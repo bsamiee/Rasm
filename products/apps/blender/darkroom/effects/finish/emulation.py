@@ -33,7 +33,7 @@ from rasm.rasters.color.colorimetry import ycbcr_weights
 from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
 from rasm.rasters.files.formats import generations, Subsampling
 from rasm.rasters.geometry.arithmetic import Elementwise, gaussian, Namespace
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, joined, Outcome
 from rasm.records.fields import Count
 from rasm.render_outputs.framing.regions import capacity

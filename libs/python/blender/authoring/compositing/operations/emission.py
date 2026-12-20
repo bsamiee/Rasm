@@ -37,17 +37,12 @@ from rasm.rasters.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome
 from rasm.records.fields import Case
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Spectrum = Tint | Incandescence | Gradient
 
 type ColorField = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
 
 type TemperatureField = Annotated[float, StockInput(node=bpy.types.ShaderNodeBlackbody, input="Temperature")]
 SPECTRUM: Final[Key] = "spectrum"
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Tint(Case, frozen=True, kw_only=True):
@@ -81,9 +76,6 @@ class Emission(msgspec.Struct, frozen=True, kw_only=True):
 
 SPECTRUM_KINDS: Final = get_args(Spectrum.__value__)
 COLOR_MENU: Final = Socket(key="color", kind=bpy.types.NodeSocketMenu, description="Spectrum coloring each tone", items=MenuItems.of(Spectrum).items)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def spectra(key: Key, chosen_spectrum: Spectrum, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
@@ -152,7 +144,5 @@ def spectrum(
         case Incandescence(cool=cool, hot=hot):
             return rgb(config, working, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["SPECTRUM", "Emission", "Gradient", "Incandescence", "Spectrum", "Tint", "colored", "emission", "emitted", "emitter", "spectra", "spectrum"]

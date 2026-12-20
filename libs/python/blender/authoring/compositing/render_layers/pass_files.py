@@ -280,6 +280,4 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
     )
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["ROUTING", "FileSocket", "FileSplit", "PassFile", "Routing", "VectorSpace", "file_nodes", "sources", "turned"]

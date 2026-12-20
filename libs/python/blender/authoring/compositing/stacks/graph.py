@@ -22,10 +22,10 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import Blend, mixed_back, MODE, OPACITY
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import KEY, luminance_group, mask_coverage, matte, relayed, TRACK_MATTE
+from rasm.compositing.render_layers.nodes import OutputPorts, render_layer
 from rasm.compositing.render_layers.recombination import lobe_group, Recombined, TermFilter
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, EFFECTS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, TITLE
 from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import subclass
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.lowering import lower_expressions
@@ -89,7 +89,7 @@ def planned(
     config: PyOpenColorIO.Config,
     scene: bpy.types.Scene,
     record: LayerStack,
-    offered: Mapping[Key, Mapping[str, str]],
+    offered: Mapping[Key, OutputPorts],
     uid: int,
     *,
     files: bool = True,
@@ -97,7 +97,7 @@ def planned(
 ) -> Outcome[NodeGroup]:
     """Builds every layer and its matte even when its composite is hidden, framed per layer and filed to one multilayer data frame."""
     shown = frozenset(layer.key for layer, _ in record.composited())
-    frame = {socket.key: group_input(socket.key) for socket in FRAME}
+    frame = {socket.key: group_input(socket) for socket in FRAME}
     aspect, scale = frame[FRAME_ASPECT.key], frame[FRAME_SCALE.key]
     ramp = Expr(kind=bpy.types.ShaderNodeTexGradient, members={"gradient_type": "LINEAR"}, socket="Color", socket_type=bpy.types.NodeSocketColor)
     canvas = with_alpha(ramp, 0.0, masked=True).keyed("canvas")
@@ -115,7 +115,7 @@ def planned(
                     return Ok(Expr(kind=bpy.types.NodeReroute, inputs=(("Input", base),), socket="Output", socket_type=bpy.types.NodeSocketColor))
                 case RenderPass(output=output) | NodeSource(output=output) as source:
                     found = option.of_optional(sockets.get(output)).to_result_with(partial(Fault.of, Reason.ABSENT, layer.node, member=output))
-                    return combined(lambda found_id, sourced_expr: sourced_expr.at(found_id, bpy.types.NodeSocketColor), found, source_node_expr(layer.node, source, scene))
+                    return combined(lambda port, node: node.at(*port), found, source_node_expr(layer.node, source, scene))
                 case Recombined() as source:
 
                     def inner(field: Key) -> Expr:
@@ -180,7 +180,7 @@ def planned(
         return joined(built_unit, entering(), accumulated(map(grouped_entry, layer.places, layer.effects)))
 
     def folded(luminance: NodeGroup, lobe: NodeGroup) -> Outcome[tuple[tuple[LayerUnit, ...], Expr]]:
-        base = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor) if not record.layers or isinstance(record.layers[0].source, Adjustment) else canvas
+        base = group_input(COLOR_INPUT) if not record.layers or isinstance(record.layers[0].source, Adjustment) else canvas
         return reduce(
             lambda held, layer: held.bind(
                 lambda state: unit(layer, state[0][-1].content if state[0] else canvas, state[1], luminance, lobe).map(lambda made: ((*state[0], made), made.composite.default_value(state[1])))
@@ -235,9 +235,9 @@ def source_node_expr(node: Key, source: RenderPass | NodeSource | Recombined, sc
     """Builds the source node of the layer under `key` at default settings."""
     match source:
         case RenderPass(layer=name) | Recombined(layer=name):
-            return Ok(Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene), "layer": name}, key=Some(node)))
+            return Ok(render_layer(scene, name).keyed(node))
         case NodeSource(node=identifier):
             return subclass(bpy.types.Node, identifier).map(lambda kind: Expr(kind=kind, key=Some(node)))
 
 
-__all__ = ["AFFINE", "TermFiltering", "planned", "stack_file"]
+__all__ = ["AFFINE", "TermFiltering", "stack_file"]

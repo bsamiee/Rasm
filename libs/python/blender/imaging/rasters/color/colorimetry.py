@@ -1,10 +1,14 @@
 """CIE 1931 2° observer, Planckian blackbody emission, Robertson white points, Bradford adaptation, Oklab, SMPTE ST.2084, sRGB, and YCbCr colorimetry."""
 
 from functools import cache
-from importlib import resources
-from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Literal, Self
 
+from colour.adaptation import CAT_BRADFORD
+from colour.colorimetry import CCS_ILLUMINANTS, MSDS_CMFS
+from colour.models import RGB_COLOURSPACE_BT709, WEIGHTS_YCBCR
+from colour.models.oklab import MATRIX_1_LMS_TO_XYZ, MATRIX_1_XYZ_TO_LMS, MATRIX_2_LAB_TO_LMS, MATRIX_2_LMS_TO_LAB
+from colour.models.rgb.transfer_functions.st_2084 import CONSTANTS_ST2084
+from colour.temperature.robertson1968 import DATA_ISOTEMPERATURE_LINES_ROBERTSON1968
 from expression import Option, Some
 from expression.extra.result import catch
 import msgspec
@@ -14,12 +18,8 @@ from scipy import constants
 
 from rasm.records.fields import Finite
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Rgb = tuple[Finite, Finite, Finite]
 type YCbCrStandard = Literal["BT.601", "BT.709", "BT.2020"]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 PLANCK_C1: Final = 2.0 * constants.h * constants.c**2
 PLANCK_C2: Final = constants.h * constants.c / constants.k
@@ -28,89 +28,30 @@ SRGB_SIGNAL_BREAK: Final = SRGB_LINEAR_BREAK * 12.92
 SRGB_OFFSET: Final = 0.055
 SRGB_SCALE: Final = 1.055
 SRGB_GAMMA: Final = 2.4
-D50_ILLUMINANT_XY: Final[tuple[float, float]] = (0.3457, 0.3585)
+_CIE_1931: Final = "CIE 1931 2 Degree Standard Observer"
+_D50 = CCS_ILLUMINANTS[_CIE_1931]["D50"]
+D50_ILLUMINANT_XY: Final = (float(_D50[0]), float(_D50[1]))
 
 # --- [TABLES] ---------------------------------------------------------------------------
 
-ROBERTSON_1968_TABLE: Final[tuple[tuple[float, float, float, float], ...]] = (
-    (0.0, 0.18006, 0.26352, -0.24341),
-    (10.0, 0.18066, 0.26589, -0.25479),
-    (20.0, 0.18133, 0.26846, -0.26876),
-    (30.0, 0.18208, 0.27119, -0.28539),
-    (40.0, 0.18293, 0.27407, -0.3047),
-    (50.0, 0.18388, 0.27709, -0.32675),
-    (60.0, 0.18494, 0.28021, -0.35156),
-    (70.0, 0.18611, 0.28342, -0.37915),
-    (80.0, 0.1874, 0.28668, -0.40955),
-    (90.0, 0.1888, 0.28997, -0.44278),
-    (100.0, 0.19032, 0.29326, -0.47888),
-    (125.0, 0.19462, 0.30141, -0.58204),
-    (150.0, 0.19962, 0.30921, -0.70471),
-    (175.0, 0.20525, 0.31647, -0.84901),
-    (200.0, 0.21142, 0.32312, -1.0182),
-    (225.0, 0.21807, 0.32909, -1.2168),
-    (250.0, 0.22511, 0.33439, -1.4512),
-    (275.0, 0.23247, 0.33904, -1.7298),
-    (300.0, 0.2401, 0.34308, -2.0637),
-    (325.0, 0.24792, 0.34655, -2.4681),
-    (350.0, 0.25591, 0.34951, -2.9641),
-    (375.0, 0.264, 0.352, -3.5814),
-    (400.0, 0.27218, 0.35407, -4.3633),
-    (425.0, 0.28039, 0.35577, -5.3762),
-    (450.0, 0.28863, 0.35714, -6.7262),
-    (475.0, 0.29685, 0.35823, -8.5955),
-    (500.0, 0.30505, 0.35907, -11.324),
-    (525.0, 0.3132, 0.35968, -15.628),
-    (550.0, 0.32129, 0.36011, -23.325),
-    (575.0, 0.32931, 0.36038, -40.77),
-    (600.0, 0.33724, 0.36051, -116.45),
-)
-
-M_BFD: Final[NDArray[numpy.float64]] = numpy.array([[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]], dtype=numpy.float64)
+M_BFD: Final[NDArray[numpy.float64]] = CAT_BRADFORD.copy()
 M_BFD.setflags(write=False)
 
-OKLAB_M1: Final[NDArray[numpy.float64]] = numpy.array(
-    [[0.8189330101, 0.3618667424, -0.1288597137], [0.0329845436, 0.9293118715, 0.0361456387], [0.0482003018, 0.2643662691, 0.6338517070]], dtype=numpy.float64
-)
-OKLAB_M1.setflags(write=False)
-
-OKLAB_M2: Final[NDArray[numpy.float64]] = numpy.array(
-    [[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4285922050, 0.4505937099], [0.0259040371, 0.7827717662, -0.8086757660]], dtype=numpy.float64
-)
-OKLAB_M2.setflags(write=False)
-
-OKLAB_M1_INV: Final[NDArray[numpy.float64]] = numpy.asarray(numpy.linalg.inv(OKLAB_M1), dtype=numpy.float64)
-OKLAB_M1_INV.setflags(write=False)
-
-OKLAB_M2_INV: Final[NDArray[numpy.float64]] = numpy.asarray(numpy.linalg.inv(OKLAB_M2), dtype=numpy.float64)
-OKLAB_M2_INV.setflags(write=False)
-
-BT709_RGB_TO_XYZ: Final[NDArray[numpy.float64]] = numpy.array(
-    [[0.41239079926595934, 0.35758433938387796, 0.18048078840183432], [0.2126390058715103, 0.7151686787677559, 0.07219231536073373], [0.019330818715591825, 0.11919477979462595, 0.9505321522496608]],
-    dtype=numpy.float64,
-)
+BT709_RGB_TO_XYZ: Final[NDArray[numpy.float64]] = RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ.copy()
 BT709_RGB_TO_XYZ.setflags(write=False)
 
-BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = numpy.array(
-    [[3.2409699419045226, -1.537383177570094, -0.49861076029300344], [-0.9692436362808798, 1.8759675015077206, 0.04155505740717561], [0.055630079696993635, -0.2039769588889765, 1.0569715142428784]],
-    dtype=numpy.float64,
-)
+BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB.copy()
 BT709_XYZ_TO_RGB.setflags(write=False)
-
-YCBCR_WEIGHTS_TABLE: Final = MappingProxyType({"BT.601": (0.299, 0.114), "BT.709": (0.2126, 0.0722), "BT.2020": (0.2627, 0.0593)})
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class St2084Constants(msgspec.Struct, frozen=True, kw_only=True):
     """Exact rational constants for SMPTE ST.2084:2014 Perceptual Quantizer."""
 
-    m1: float = 2610.0 / 16384.0
-    m2: float = 2523.0 / 4096.0 * 128.0
-    c1: float = 3424.0 / 4096.0
-    c2: float = 2413.0 / 4096.0 * 32.0
-    c3: float = 2392.0 / 4096.0 * 32.0
+    m1: float = float(CONSTANTS_ST2084.m_1)
+    m2: float = float(CONSTANTS_ST2084.m_2)
+    c1: float = float(CONSTANTS_ST2084.c_1)
+    c2: float = float(CONSTANTS_ST2084.c_2)
+    c3: float = float(CONSTANTS_ST2084.c_3)
     peak: float = 10000.0
 
 
@@ -120,8 +61,8 @@ ST2084_CONSTANTS: Final = St2084Constants()
 class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
     """Color temperature and signed Duv from the Planckian locus, bounded by the isotherms Robertson 1968 inverts."""
 
-    coolest: ClassVar[float] = 1.0e6 / ROBERTSON_1968_TABLE[-1][0]
-    hottest: ClassVar[float] = 1.0e6 / ROBERTSON_1968_TABLE[1][0]
+    coolest: ClassVar[float] = 1.0e6 / DATA_ISOTEMPERATURE_LINES_ROBERTSON1968[-1][0]
+    hottest: ClassVar[float] = 1.0e6 / DATA_ISOTEMPERATURE_LINES_ROBERTSON1968[1][0]
     temperature: Annotated[float, msgspec.Meta(ge=coolest, le=hottest)] = 6500.0
     duv: Annotated[float, msgspec.Meta(ge=-0.05, le=0.05)] = 0.0
 
@@ -135,19 +76,14 @@ class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, tristimulus: NDArray[numpy.float64]) -> Option[Self]:
         """Solves the white point of a neutral XYZ pick of shape `(3,)`, absent off the uv plane, at or past the hottest isotherm, or outside field bounds."""
         x_val, y_val, z_val = float(tristimulus[0]), float(tristimulus[1]), float(tristimulus[2])
-        ucs_sum = (x_val + 15.0 * y_val + 3.0 * z_val) / 6.0
+        denominator = x_val + 15.0 * y_val + 3.0 * z_val
 
         def solved(denominator: float) -> Option[Self]:
             uv = numpy.array((4.0 * x_val / denominator, 6.0 * y_val / denominator), dtype=numpy.float64)
             temperature, duv = uv_to_cct(uv).tolist()
             return catch(lambda: msgspec.convert({"temperature": temperature, "duv": duv}, type=cls), exception=msgspec.ValidationError)().to_option()
 
-        return Some(ucs_sum * 6.0).filter(lambda denom: denom > 0.0).bind(solved).filter(lambda white: white.temperature < cls.hottest)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [HELPERS]
+        return Some(denominator).filter(lambda total: total > 0.0).bind(solved).filter(lambda white: white.temperature < cls.hottest)
 
 
 def signed_power(values: NDArray[numpy.float64], exponent: float) -> NDArray[numpy.float64]:
@@ -160,18 +96,19 @@ def signed_power(values: NDArray[numpy.float64], exponent: float) -> NDArray[num
 
 @cache
 def observer() -> NDArray[numpy.float64]:
-    """Returns read-only float64 rows `(λ, x̄, ȳ, z̄)` at every nanometer from 360 to 830 nm (ISO/CIE 1931 2°)."""
-    with resources.files(__package__).joinpath("cie_1931_2deg.tsv").open("r", encoding="utf-8") as stream:
-        rows = numpy.loadtxt(stream, dtype=numpy.float64, delimiter="\t", skiprows=1)
+    """CIE 1931 2° observer rows of wavelength in nm and XYZ color matching values."""
+    observer = MSDS_CMFS[_CIE_1931]
+    rows = numpy.column_stack((observer.wavelengths, observer.values))
     rows.setflags(write=False)
     return rows
 
 
-def spectral_samples(bands: int = 31) -> NDArray[numpy.float64]:
-    """Returns rows `(λ, x̄, ȳ, z̄)` at `bands` midpoint wavelengths spanning 360..830 nm, long wavelengths first."""
+def spectral_samples(bands: int, *, interval: tuple[float, float] | None = None) -> NDArray[numpy.float64]:
+    """Samples the observer at descending wavelength midpoints, with zero response outside its range."""
     rows = observer()
-    wavelengths = rows[-1, 0] - (numpy.arange(bands, dtype=numpy.float64) + 0.5) * (rows[-1, 0] - rows[0, 0]) / bands
-    return numpy.column_stack((wavelengths, *(numpy.interp(wavelengths, rows[:, 0], column) for column in rows[:, 1:].T)))
+    low, high = (rows[0, 0], rows[-1, 0]) if interval is None else interval
+    wavelengths = high - (numpy.arange(bands, dtype=numpy.float64) + 0.5) * (high - low) / bands
+    return numpy.column_stack((wavelengths, *(numpy.interp(wavelengths, rows[:, 0], column, left=0.0, right=0.0) for column in rows[:, 1:].T)))
 
 
 def planck_law(wavelengths: NDArray[numpy.float64] | float, temperatures: NDArray[numpy.float64] | float) -> NDArray[numpy.float64]:
@@ -197,7 +134,7 @@ def blackbody(temperatures: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
 
 @cache
 def robertson_isotherms() -> NDArray[numpy.float64]:
-    table = numpy.asarray(ROBERTSON_1968_TABLE, dtype=numpy.float64)
+    table = numpy.asarray(DATA_ISOTEMPERATURE_LINES_ROBERTSON1968, dtype=numpy.float64)
     slopes = table[:, 3]
     directions = numpy.column_stack((numpy.ones_like(slopes), slopes)) / numpy.hypot(1.0, slopes)[:, None]
     isotherms = numpy.column_stack((table[:, :3], directions))
@@ -313,14 +250,14 @@ def bradford_matrix(source: NDArray[numpy.float64], target: NDArray[numpy.float6
 
 def xyz_to_oklab(tristimulus: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float64]:
     """Converts CIE D65 XYZ tristimulus to Björn Ottosson Oklab `(L, a, b)`."""
-    lms = numpy.asarray(tristimulus, dtype=numpy.float64) @ OKLAB_M1.T
-    return numpy.asarray(numpy.cbrt(lms) @ OKLAB_M2.T, dtype=numpy.float64)
+    lms = numpy.asarray(tristimulus, dtype=numpy.float64) @ MATRIX_1_XYZ_TO_LMS.T
+    return numpy.cbrt(lms) @ MATRIX_2_LMS_TO_LAB.T
 
 
 def oklab_to_xyz(lab: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float64]:
     """Converts Björn Ottosson Oklab `(L, a, b)` to CIE D65 XYZ tristimulus."""
-    lms_root = numpy.asarray(lab, dtype=numpy.float64) @ OKLAB_M2_INV.T
-    return numpy.asarray((lms_root * lms_root * lms_root) @ OKLAB_M1_INV.T, dtype=numpy.float64)
+    lms_root = numpy.asarray(lab, dtype=numpy.float64) @ MATRIX_2_LAB_TO_LMS.T
+    return (lms_root * lms_root * lms_root) @ MATRIX_1_LMS_TO_XYZ.T
 
 
 # --- [TRANSFER_FUNCTIONS]
@@ -360,12 +297,13 @@ def srgb_oetf(linear: NDArray[numpy.float32 | numpy.float64] | float) -> NDArray
 
 def ycbcr_weights(standard: YCbCrStandard = "BT.709") -> tuple[float, float]:
     """Returns `(Kr, Kb)` luma weights for ITU-R BT.601, BT.709, or BT.2020."""
-    return YCBCR_WEIGHTS_TABLE[standard]
+    kr, kb = WEIGHTS_YCBCR[f"ITU-R {standard}"]
+    return float(kr), float(kb)
 
 
 def rgb_to_ycbcr(rgb: NDArray[numpy.float32 | numpy.float64], weights: tuple[float, float] | None = None, *, standard: YCbCrStandard = "BT.709") -> NDArray[numpy.float64]:
     """Converts full-range normalized RGB to centered full-range `(Y, Cb, Cr)` with `Cb, Cr in [-0.5, 0.5]`."""
-    kr, kb = YCBCR_WEIGHTS_TABLE[standard] if weights is None else weights
+    kr, kb = ycbcr_weights(standard) if weights is None else weights
     kg = 1.0 - kr - kb
     values = numpy.asarray(rgb, dtype=numpy.float64)
     red, green, blue = values[..., 0], values[..., 1], values[..., 2]
@@ -377,12 +315,10 @@ def rgb_to_ycbcr(rgb: NDArray[numpy.float32 | numpy.float64], weights: tuple[flo
 
 def ycbcr_to_rgb_matrix(weights: tuple[float, float] | None = None, *, standard: YCbCrStandard = "BT.709") -> NDArray[numpy.float64]:
     """Returns the exact closed-form 3x3 full-range `YCbCr -> RGB` conversion matrix for `(Kr, Kb)` or `standard`."""
-    kr, kb = YCBCR_WEIGHTS_TABLE[standard] if weights is None else weights
+    kr, kb = ycbcr_weights(standard) if weights is None else weights
     kg = 1.0 - kr - kb
     return numpy.array([[1.0, 0.0, 2.0 * (1.0 - kr)], [1.0, -2.0 * kb * (1.0 - kb) / kg, -2.0 * kr * (1.0 - kr) / kg], [1.0, 2.0 * (1.0 - kb), 0.0]], dtype=numpy.float64)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "BT709_RGB_TO_XYZ",

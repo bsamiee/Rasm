@@ -308,6 +308,4 @@ def content_fingerprint(
             return accumulated(hashed((subject,) if weighted else subject) for subject in owner)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["Subject", "content_fingerprint"]

@@ -35,17 +35,12 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
     missing = tuple(dict.fromkeys(expr.socket for expr in views if shader and expr.kind is bpy.types.ShaderNodeSeparateColor and expr.socket in {"Alpha", 3}))
 
     def collected(order: tuple[Expr, ...]) -> Outcome[Graph]:
-        @cache
-        def claimed_group(expr: Expr) -> NodeGroup | None:
-            content = expr.content.to_optional()
-            return content if isinstance(content, NodeGroup) else None
-
-        def group_key(expr: Expr) -> Key | None:
-            held = claimed_group(expr)
-            return held.key if held is not None else None
-
+        groups = {expr: group for expr in order if isinstance(group := expr.content.to_optional(), NodeGroup)}
         indices: defaultdict[tuple[type[bpy.types.Node], Key | None], count[int]] = defaultdict(count)
-        regions = {region: next(indices[expr.kind, group_key(expr)]) for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key.is_none()}.items()}
+        regions = {
+            region: next(indices[expr.kind, group.key if (group := groups.get(expr)) is not None else None])
+            for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key.is_none()}.items()
+        }
 
         def term_form(term: Term) -> tuple[object, ...]:
             match term:
@@ -58,7 +53,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
         @cache
         def declaration(expr: Expr) -> tuple[object, ...]:
-            group = claimed_group(expr)
+            group = groups.get(expr)
             return (
                 expr.kind.__name__,
                 ordered_members(expr.paths),
@@ -79,7 +74,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         by_key = {keyed(expr): expr for expr in order}
 
         def differs(held: Expr, expr: Expr) -> bool:
-            first, second = claimed_group(held), claimed_group(expr)
+            first, second = groups.get(held), groups.get(expr)
             return ((expr.key.is_some() or held.key.is_some()) and (held.region != expr.region or declaration(held) != declaration(expr))) or (
                 first is not second and first is not None and second is not None and first.digest_form != second.digest_form
             )

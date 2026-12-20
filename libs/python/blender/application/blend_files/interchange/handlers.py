@@ -49,14 +49,9 @@ class Interchange[I: bpy.types.PropertyGroup, E: bpy.types.PropertyGroup](msgspe
         return (*self.importing.to_list(), *self.exporting.to_list(), kind)
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def dropped_in(spaces: frozenset["rna_enums.SpaceTypeItems"], context: bpy.types.Context) -> bool:
     """Returns whether a drop targets an editor of the given space types."""
     return option.of_optional(context.area).filter(lambda area: area.type in spaces).is_some()
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Interchange", "dropped_in"]

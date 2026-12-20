@@ -19,7 +19,7 @@ from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix, ResultOverBase
 from rasm.compositing.operations.blending import blended
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
-from rasm.compositing.render_layers.nodes import render_layers
+from rasm.compositing.render_layers.nodes import output_ports, render_layer, render_layers
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
@@ -35,7 +35,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import joined, Outcome
 from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.view_layers.passes import enabled_outputs, PassRequest
+from rasm.render_outputs.view_layers.passes import PassRequest
 
 STOCK_INPUTS: Final = Resource[dict[StockInput, StockSpec]](made=lambda _: nullcontext({}))
 
@@ -59,7 +59,7 @@ def effect_graph(
     rasters: Option[tuple[Raster, Raster]] = NOTHING,
 ) -> Outcome[NodeGroup]:
     """Builds effect evaluation over the entering image and requested render passes."""
-    original = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
+    original = group_input(COLOR_INPUT)
     entering = staged.map(
         lambda image: uv_mapped(
             Expr(kind=bpy.types.CompositorNodeImage, members={"image": image}, socket="Image", socket_type=bpy.types.NodeSocketColor), PixelGrid.of(original).base, interpolation="Nearest"
@@ -71,7 +71,8 @@ def effect_graph(
     derived = tuple(msgspec.structs.replace(socket, hide_in_modifier=True) for part in framing for socket in part.sockets)
     interface = Interface(outputs=(COLOR_RESULT,), inputs=(COLOR_INPUT, *inputs.inputs, *derived), panels=(*inputs.panels, *((record.blend.panel,) if mix is not Mix.REPLACE else ())))
     stocks = STOCK_INPUTS.get(identity).default_value(None)
-    render = Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene), "layer": layer}, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed("render")
+    layer = request.map(lambda held: held.layer).default_value(layer)
+    render = render_layer(scene, layer).keyed("render")
     kept = (render,) if request.filter(lambda held: bool(held.for_engine(scene.render.engine))).is_some() else ()
     source = transforms.straight(entering) if straight else entering
 
@@ -89,15 +90,15 @@ def effect_graph(
             render_layers(
                 scene,
                 (layer,),
-                lambda _layer, node: Ok(enabled_outputs(node)),
+                lambda _layer, node: Ok(output_ports(node)),
                 (node for tree in nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None) for node in tree.nodes),
             ).map(lambda found: found[layer])
-            if kept
+            if request.is_some()
             else Ok({})
         )
         return joined(
             lambda entering, outputs: record.record.graph(
-                GraphInputs(identity=identity, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, passes=outputs, rasters=rasters, preview=preview)
+                GraphInputs(identity=identity, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, output_ports=outputs, rasters=rasters, preview=preview)
             ),
             color,
             passes,
@@ -117,7 +118,7 @@ def effect_graph(
         def finished(color: Expr, background: Expr) -> Outcome[Expr]:
             alpha = original["Alpha"].keyed(item_key(COLOR_RESULT.key, "alpha_split"))
             result = with_alpha(color, alpha).keyed(item_key(COLOR_RESULT.key, "alpha")) if mix is Mix.INPUT else color
-            frame = (original, group_input(FRAME_ASPECT.key), group_input(FRAME_SCALE.key))
+            frame = (original, group_input(FRAME_ASPECT), group_input(FRAME_SCALE))
             return Ok(result) if mix is Mix.REPLACE else blended(record.blend, background, result, frame, config)
 
         return joined(finished, result, base)

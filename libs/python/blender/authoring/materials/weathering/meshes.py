@@ -22,8 +22,9 @@ def positive(value: Scalar) -> Expr:
 def prefixed(prefix: Term, suffix: str, /) -> Expr:
     """Join an attribute prefix and field name within a node tree."""
     string = bpy.types.NodeSocketString
-    word = Expr(kind=bpy.types.FunctionNodeInputString, members={"string": suffix}, socket="String", socket_type=string)
-    return Expr(kind=bpy.types.GeometryNodeStringJoin, inputs=(("Delimiter", "_"), ("Strings", prefix), ("Strings", word)), socket="String", socket_type=string)
+    text = f"{prefix}_{suffix}" if isinstance(prefix, str) else suffix
+    word = Expr(kind=bpy.types.FunctionNodeInputString, members={"string": text}, socket="String", socket_type=string)
+    return word if isinstance(prefix, str) else Expr(kind=bpy.types.GeometryNodeStringJoin, inputs=(("Delimiter", "_"), ("Strings", prefix), ("Strings", word)), socket="String", socket_type=string)
 
 
 def published(geometry: Expr, prefix: Term, fields: Mapping[str, Expr], /, *, domain: "rna_enums.AttributeDomainItems") -> Expr:
@@ -112,23 +113,4 @@ def packet(prefix: Term, field: str, socket: type[bpy.types.NodeSocket] = bpy.ty
     return column(prefixed(prefix, field), socket)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = [
-    "edge_faces",
-    "face_delivery",
-    "face_of",
-    "face_sum",
-    "grouped_sum",
-    "mesh_count",
-    "on_corner",
-    "packet",
-    "packet_cloud",
-    "points",
-    "positive",
-    "prefixed",
-    "published",
-    "sampled_index",
-    "selected",
-    "together",
-]
+__all__ = ["packet"]

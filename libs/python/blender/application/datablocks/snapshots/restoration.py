@@ -21,13 +21,9 @@ from rasm.datablocks.snapshots.capture import Capture
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.trees import Owner, revert, transfer, Tree
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type NativeValue = tuple[NativeOwner, Value | Struct | Tree[NativeValue, RnaPath, RnaPath]]
 type NativeTree = Tree[NativeValue, RnaPath, RnaPath]
 type StoredTree = Tree[tuple[tuple[object, RnaPath], object], RnaPath, RnaPath]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
@@ -40,22 +36,27 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
         """Decodes before and after trees, accumulating faults of both, absent fault before write finishes."""
         return paired(decoded_tree(self.before), option.of_optional(self.after).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member=f"{key}.after")).bind(decoded_tree))
 
-    def restored(self) -> Outcome[None]:
-        """Restores members still at their after values, every before value of an operation that never finished."""
-        match decoded_tree(self.before):
-            case Error(faults):
-                return Error(faults)
-            case Ok(before):
-                pass
-        if self.after is None:
-            return accumulated(_captured(before)).map(Tree[NativeValue, RnaPath, RnaPath].joined).bind(lambda current: _reverted(before, current, current))
-        match decoded_tree(self.after):
-            case Error(faults):
-                return Error(faults)
-            case Ok(after):
-                answers = tuple(_captured(after))
-                current = Tree[NativeValue, RnaPath, RnaPath].joined(tuple(value for answer in answers for value in answer.to_option().to_list()))
-                return paired(_reverted(before, after, current), accumulated(answers)).map(lambda _: None)
+    def restored(self, *, before_write: Callable[[NativeTree], None] | None = None) -> Outcome[None]:
+        """Restores unmodified values or all before values when the operation never finished."""
+        after = option.of_optional(self.after).map(decoded_tree).default_value(Ok(None))
+        return paired(decoded_tree(self.before), after).bind(lambda trees: restore_values(*trees, before_write=before_write))
+
+
+def restore_values(before: NativeTree, after: NativeTree | None = None, /, *, before_write: Callable[[NativeTree], None] | None = None) -> Outcome[None]:
+    """Restores native RNA captures, preserving edits since the supplied after values."""
+
+    def reset(current: NativeTree) -> Outcome[None]:
+        if before_write is not None:
+            before_write(current)
+        return _reverted(before, current if after is None else after, current)
+
+    captures = tuple(_captured(before if after is None else after))
+    joined = Tree[NativeValue, RnaPath, RnaPath].joined
+    complete = accumulated(captures)
+    if after is None:
+        return complete.map(joined).bind(reset)
+    current = joined(tuple(value for capture in captures for value in capture.to_option().to_list()))
+    return paired(reset(current), complete).map(lambda _: None)
 
 
 def temporary(scope: ExitStack, owner: object, /, **members: object) -> None:
@@ -92,8 +93,6 @@ def _reverted(before: NativeTree, after: NativeTree, current: NativeTree, /) -> 
     seq.iter(updated_curve)(dict.fromkeys(struct for _, struct, _, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
     return accumulated((*missing, *outcomes)).map(lambda _: None)
 
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CAPTURE]
 
@@ -192,7 +191,5 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
         for answer in member(lambda block, path, at: struct_at(block, path).bind(lambda struct: Descriptor.resolve(struct, at, bpy.types.Property).to_option()), name, row)
     ).map(rekeyed)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BeforeAfter", "NativeTree", "NativeValue", "StoredTree", "native", "persisted", "temporary"]

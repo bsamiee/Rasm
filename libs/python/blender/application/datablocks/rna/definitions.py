@@ -13,8 +13,6 @@ from rasm.datablocks.rna.limits import PATH_SUBTYPES
 from rasm.datablocks.rna.paths import resolve_path
 from rasm.datablocks.rna.properties import replaced_keywords
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 ARRAYED: Final = frozenset({
     "COLOR",
     "TRANSLATION",
@@ -40,8 +38,6 @@ NUMBERS: Final[Mapping[tuple[type[bpy.types.Property], bool], bpy.props._Propert
     (bpy.types.BoolProperty, False): bpy.props.BoolProperty(),
     (bpy.types.BoolProperty, True): bpy.props.BoolVectorProperty(),
 })
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types.BoolProperty | bpy.types.StringProperty | bpy.types.EnumProperty, /) -> bpy.props._PropertyDeferred:
@@ -82,7 +78,5 @@ def byte_default(prop: bpy.types.StringProperty, /) -> bytes:
         case _:
             return prop.default.encode("utf-8")
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["redeclared"]

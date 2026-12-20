@@ -17,6 +17,7 @@ from rasm.datablocks.rna.paths import RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
 from rasm.nodes.graphs.content import ItemContent
+from rasm.nodes.graphs.topology import ordered_members
 from rasm.nodes.interfaces.collections import matched_items, reconciled_items
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES, StructureType
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -41,7 +42,10 @@ class ZoneSection(Enum):
     MAIN = "main_items"
     GENERATION = "generation_items"
     LIST = "list_items"
+    GRID = "grid_items"
     CAPTURE = "capture_items"
+    BAKE = "bake_items"
+    VIEWER = "viewer_items"
 
     def address(self, item: "SocketItem", /) -> str:
         """Names a semantic address within this native item collection."""
@@ -65,7 +69,10 @@ _PORTS: Final[Mapping[type[bpy.types.Node], tuple[tuple[tuple[ZoneSection, str],
     ),
     bpy.types.GeometryNodeClosureToList: ((), ((ZoneSection.LIST, "List_"),)),
     bpy.types.GeometryNodeFieldToList: (((ZoneSection.LIST, "Field_"),), ((ZoneSection.LIST, "List_"),)),
+    bpy.types.GeometryNodeFieldToGrid: (((ZoneSection.GRID, "Field_"),), ((ZoneSection.GRID, "Grid_"),)),
     bpy.types.GeometryNodeCaptureAttribute: (((ZoneSection.CAPTURE, "Value"),), ((ZoneSection.CAPTURE, "Attribute"),)),
+    bpy.types.GeometryNodeBake: (((ZoneSection.BAKE, "Item_"),), ((ZoneSection.BAKE, "Item_"),)),
+    bpy.types.GeometryNodeViewer: (((ZoneSection.VIEWER, "Item_"),), ()),
 }
 
 
@@ -77,11 +84,22 @@ class SocketItem(msgspec.Struct, frozen=True, kw_only=True):
     structure_type: StructureType = "AUTO"
     domain: "rna_enums.AttributeDomainItems | None" = None
     key: Key | None = None
+    settings: tuple[tuple[RnaPath, Value], ...] = ()
 
     @classmethod
-    def of(cls, name: str, kind: type[bpy.types.NodeSocket], /, *, structure_type: StructureType = "AUTO", domain: "rna_enums.AttributeDomainItems | None" = None, key: Key | None = None) -> Self:
+    def of(
+        cls,
+        name: str,
+        kind: type[bpy.types.NodeSocket],
+        /,
+        *,
+        structure_type: StructureType = "AUTO",
+        domain: "rna_enums.AttributeDomainItems | None" = None,
+        key: Key | None = None,
+        settings: Iterable[tuple[RnaPath, Value]] = (),
+    ) -> Self:
         """Declares one dynamic socket from a Blender socket class."""
-        return cls(name=name, kind=kind, structure_type=structure_type, domain=domain, key=key)
+        return cls(name=name, kind=kind, structure_type=structure_type, domain=domain, key=key, settings=tuple(settings))
 
     @property
     def address(self) -> str:
@@ -108,7 +126,10 @@ class ZoneItems(ItemContent, frozen=True, kw_only=True):
     @override
     def digest_form(self) -> object:
         """Stable expression input, independent of native socket allocation."""
-        return tuple((section.value, tuple((item.name, item.socket_type, item.structure_type, item.domain, item.key) for item in items)) for section, items in self.sections)
+        return tuple(
+            (section.value, tuple((item.name, item.socket_type, item.structure_type, item.domain, item.key, *((ordered_members(dict(item.settings)),) if item.settings else ())) for item in items))
+            for section, items in self.sections
+        )
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -212,8 +233,10 @@ def _identifiers(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ..
 
 
 def _types(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ...]:
-    match section:
-        case ZoneSection.CAPTURE:
+    match section, live:
+        case ZoneSection.GRID, bpy.types.GeometryNodeFieldToGrid():
+            return tuple(item.data_type for item in live.grid_items)
+        case ZoneSection.CAPTURE, _:
             addresses = frozenset(_identifiers(live, section))
             return tuple(DATA_TYPES[base_socket(type(socket))] for socket in live.outputs or () if socket.identifier in addresses)
         case _:
@@ -221,12 +244,12 @@ def _types(live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, ...]:
 
 
 def _members(item: Struct, section: ZoneSection, wanted: SocketItem, /) -> dict[RnaPath, Value]:
-    domain = "attribute_domain" if section is ZoneSection.STATE else "domain"
+    domain = "attribute_domain" if section in {ZoneSection.STATE, ZoneSection.BAKE} else "domain"
     return {
         ("name",): wanted.name,
         **({("structure_type",): wanted.structure_type} if hasattr(item, "structure_type") or wanted.structure_type != "AUTO" else {}),
         **({(domain,): wanted.domain} if wanted.domain is not None else {}),
-    }
+    } | dict(wanted.settings)
 
 
 def _bindings(namespace: str, live: bpy.types.Node, section: ZoneSection, /) -> tuple[str, dict[str, str]]:
@@ -238,4 +261,4 @@ def _keys(identifiers: Iterable[str], expected: Iterable[SocketItem], /) -> dict
     return {identifier: item.key for identifier, item in zip(identifiers, expected) if item.key is not None}
 
 
-__all__ = ["ZONE_INPUTS", "SocketItem", "ZoneInput", "ZoneItems", "ZoneSection"]
+__all__ = ["SocketItem", "ZoneItems", "ZoneSection"]

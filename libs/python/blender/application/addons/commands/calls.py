@@ -31,7 +31,7 @@ class BoundBody[S, T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
     step: Callable[[S, Call[T]], Outcome[Answer]]
 
     def __call__(self, call: Call[T], /) -> Outcome[Answer]:
-        """Runs the step over the binding of the calling extension."""
+        """Resolve the caller's binding before running the command."""
         return self.binding(call.identity).bind(lambda bound: self.step(bound, call))
 
 
@@ -47,4 +47,4 @@ def documented[**P, R](run: Callable[P, R], /) -> tuple[str, str]:
             return type(unwrapped).__name__, inspect.getdoc(unwrapped) or ""
 
 
-__all__ = ["BoundBody", "Call", "documented"]
+__all__ = ["BoundBody", "Call"]

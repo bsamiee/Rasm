@@ -36,7 +36,7 @@ from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, joined, Outcome, Reason
 from rasm.records.fields import label, Name
 from rasm.scene_editing.lights.emitters import emitting, objects_in
 from rasm.scene_editing.lights.lists import picked
@@ -44,8 +44,7 @@ from rasm.scene_editing.objects.collections import relinked
 from rasm.scene_editing.objects.creation import spawned
 from rasm.scene_editing.objects.selection import active_object
 from rasm.scene_editing.objects.state import ObjectState
-
-# --- [TYPES] ----------------------------------------------------------------------------
+from rasm.scene_editing.worlds.environment import effective_worlds
 
 
 class Lobe(StrEnum):
@@ -65,9 +64,6 @@ class Lobe(StrEnum):
     def slot(self) -> int:
         """Position among lobes, telling apart the split children of one light."""
         return tuple(Lobe).index(self)
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Grouping(StrEnum):
@@ -149,9 +145,6 @@ class Assignment(bpy.types.PropertyGroup):
     collection: Annotated[str, SCOPE_COLLECTION]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def light_group(name: str, /) -> str:
     """Returns name as `ViewLayer.lightgroups` holds it, which replaces dots with underscores."""
     return name.replace(".", "_")
@@ -177,16 +170,13 @@ def _split_children(selected: dict[bpy.types.Object, bpy.types.Light], identity:
     return children
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 @Operator.of(Assignment, condition=LightGroupEdits.cycles)
 def light_groups_assign(call: Call[Assignment]) -> Outcome[Answer]:
     """Writes rule light groups to the emitters and worlds in scope."""
     properties = call.properties
 
     def applied(lights: Grouping, emissive: Grouping, world: Grouping, scope: tuple[bpy.types.Scene | bpy.types.ViewLayer | bpy.types.Object, ...]) -> Outcome[Answer]:
-        worlds = dict.fromkeys(scene.world for owner in scope if isinstance(scene := owner.id_data, bpy.types.Scene) and scene.world is not None)
+        worlds = dict.fromkeys(item for owner in scope if isinstance(owner, bpy.types.Scene | bpy.types.ViewLayer) for item in effective_worlds(owner))
         rules = chain(((lights if isinstance(item.data, bpy.types.Light) else emissive, item) for item in objects_in(scope) if emitting(item)), ((world, item) for item in worlds))
         shared = converted_value(properties.shared, Name, "Shared Group") if Grouping.SHARED in {lights, emissive, world} else Ok(properties.shared)
 
@@ -259,7 +249,7 @@ def light_split(call: Call[Split]) -> Outcome[Answer]:
                     option.of_optional(next(iter(holders), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection")),
                     Snapshot.capture(master.light_linking),
                 )
-                .bind(lambda _: visibility.recorded(master, ((master, hidden),), lambda ends: ends))
+                .bind(lambda _: visibility.recorded(master, ((master, hidden),), lambda ends: ends, scope=rollback, report=identity.telemetry.faulted))
                 .bind(lambda _: released(stale)),
                 rollback,
             )
@@ -295,16 +285,15 @@ def light_unsplit(call: Call[Empty]) -> Outcome[Answer]:
     def removed(view_layer: bpy.types.ViewLayer) -> Outcome[Answer]:
         match selected_splits(view_layer, call.identity):
             case held if held:
-                recovery = Recovery.before_after(call.identity.manifest.id, LightGroupEdits.children.key)
-                return accumulated(map(recovery.reverted, held)).bind(
-                    lambda _: released(tuple(chain.from_iterable(held.values()))).map(lambda count: Done(notes=(("INFO", f"Removed {count} children"),)))
-                )
+                identity = call.identity
+                recovery = Recovery.before_after(identity.manifest.id, LightGroupEdits.children.key)
+                with ExitStack() as rollback:
+                    changes = completed(recovery.reverted(item, scope=rollback, report=identity.telemetry.faulted) for item in held)
+                    return retained(changes.bind(lambda _: released(tuple(chain.from_iterable(held.values())))), rollback).map(lambda count: Done(notes=(("INFO", f"Removed {count} children"),)))
             case _:
                 return Ok(Unchanged(reason="No split light selected"))
 
     return rooted(bpy.types.ViewLayer, call.context).bind(removed)
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Assignment", "Grouping", "LightGroupEdits", "Lobe", "Split", "light_group", "light_group_select", "light_groups_assign", "light_split", "light_split_toggle", "light_unsplit"]
+__all__ = ["Assignment", "Grouping", "LightGroupEdits", "Lobe", "Split", "light_group", "light_groups_assign", "light_split", "light_split_toggle", "light_unsplit"]

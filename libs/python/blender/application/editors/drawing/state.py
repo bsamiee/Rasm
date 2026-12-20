@@ -1,7 +1,7 @@
 """Scope GPU matrices, blend modes, depth tests, and batch uniforms."""
 
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from types import MappingProxyType
 from typing import Final, get_args, Literal
@@ -28,11 +28,7 @@ UNCLIPPED: Final = partial(gpu.state.clip_distances_set, 0)
 @contextmanager
 def matrices() -> Generator[None]:
     """Scopes the native model-view and projection stacks."""
-    with ExitStack() as stack:
-        gpu.matrix.push()
-        stack.callback(gpu.matrix.pop)
-        gpu.matrix.push_projection()
-        stack.callback(gpu.matrix.pop_projection)
+    with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
         yield
 
 
@@ -58,39 +54,37 @@ def draw_batch(
 
 
 @contextmanager
-def restored[T](read: Callable[[], str], write: Callable[[T], None], table: Mapping[str, T], value: T) -> Generator[None]:
-    """Scopes one GPU state value using a static lookup table, skipping redundant writes and avoiding runtime schema conversion."""
-    prior = table[read()]
-    if prior == value:
-        yield
-        return
-    write(value)
+def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[None]:
+    if prior != value:
+        write(value)
     try:
         yield
     finally:
         write(prior)
 
 
-def blended(mode: Blend) -> AbstractContextManager[None]:
+@contextmanager
+def blended(mode: Blend) -> Generator[None]:
     """Scopes blend mode, restoring the mode it found."""
-    return restored(gpu.state.blend_get, gpu.state.blend_set, BLENDS, mode)
+    with _restored(BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
+        yield
 
 
-def depth_tested(mode: DepthTest = "LESS_EQUAL") -> AbstractContextManager[None]:
-    """Scopes the depth test, restoring the test it found."""
-    return restored(gpu.state.depth_test_get, gpu.state.depth_test_set, DEPTH_TESTS, mode)
+@contextmanager
+def depth_tested(mode: DepthTest = "LESS_EQUAL", *, write: bool | None = None) -> Generator[None]:
+    """Scopes the depth test and optionally the write mask."""
+    masking = nullcontext() if write is None else _restored(gpu.state.depth_mask_get(), gpu.state.depth_mask_set, write)
+    with _restored(DEPTH_TESTS[gpu.state.depth_test_get()], gpu.state.depth_test_set, mode), masking:
+        yield
 
 
 @contextmanager
 def mapped(rect: Rect) -> Generator[None]:
     """Scopes a model matrix mapping the unit square onto a rectangle."""
-    gpu.matrix.push()
-    try:
+    with gpu.matrix.push_pop():
         gpu.matrix.translate((rect.x, rect.y))
         gpu.matrix.scale((rect.width, rect.height))
         yield
-    finally:
-        gpu.matrix.pop()
 
 
-__all__ = ["UNCLIPPED", "Blend", "DepthTest", "Polyline", "Program", "blended", "depth_tested", "draw_batch", "mapped", "matrices"]
+__all__ = ["Blend", "DepthTest", "Polyline", "Program", "blended", "depth_tested", "draw_batch", "mapped", "matrices"]

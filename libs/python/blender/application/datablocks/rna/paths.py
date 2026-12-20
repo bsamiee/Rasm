@@ -11,8 +11,6 @@ from expression.extra.result import catch
 
 from rasm.records.faults import Fault, Outcome, Reason
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Struct = bpy.types.bpy_struct[object]
 type PropertyRows[T] = bpy.types.bpy_prop_collection_idprop[T]
 type Native = Struct | bpy.types.bpy_prop_collection[Struct]
@@ -20,11 +18,7 @@ type Step = str | int | tuple[str]
 type RnaPath = tuple[Step, ...]
 type NativeOwner = tuple[Native, RnaPath]
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 TOKEN: Final = re.compile(r'(?:(?:\A|(?<=.)\.)(?P<attr>[^\W\d]\w*)|\[(?:(?P<index>[0-9]+)|"(?P<key>(?:\\.|[^"\\])*+)")\])')
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [PATHS]
 
@@ -256,9 +250,6 @@ def held_path(struct: Struct, parent: Struct) -> Option[RnaPath]:
 def context_members[K: Native](root: type[K]) -> tuple[str, ...]:
     """Returns context pointers able to hold root type, read from the context's static definition once per type."""
     return tuple(prop.identifier for prop in bpy.types.Context.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty) and (kind := target_type(prop)) is not None and issubclass(root, kind))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 
 def referenced(owner: Native, struct: Native, path: RnaPath) -> NativeOwner:

@@ -65,9 +65,6 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
             yield joined(held, folder_made(self.located(identity)), rooted(bpy.types.Preferences, bpy.context))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.types.BlendData | None = None) -> tuple[bpy.types.PreferencesAssetLibrary | bpy.types.ProjectAssetLibrary, ...]:
     """Returns native user and project rows, borrowed until the owning preferences or project changes."""
     project = (bpy.data if data is None else data).project
@@ -91,7 +88,5 @@ def library_root(row: bpy.types.UserAssetLibrary, /) -> Option[Path]:
         case _:
             return NOTHING
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["UserLibrary", "asset_libraries", "library_root"]

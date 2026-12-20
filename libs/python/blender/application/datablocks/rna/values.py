@@ -84,4 +84,4 @@ def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Out
     return decoded().map_error(lambda error: Fault.of(Reason.OUTSIDE, subject, error, member=kind))
 
 
-__all__ = ["DTYPES", "Scalar", "Value", "assign", "converted_value", "custom_read", "scalar_value", "stored"]
+__all__ = ["DTYPES", "Scalar", "Value", "assign", "converted_value", "custom_read", "stored"]

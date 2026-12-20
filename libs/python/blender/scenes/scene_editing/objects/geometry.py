@@ -1,26 +1,23 @@
 """Read evaluated bounds and write vertex and face arrays to native meshes."""
 
-from collections.abc import Iterable
-from functools import partial
+from collections.abc import Iterable, Sequence
 from itertools import chain
 from typing import Final
 
 import bpy
-from expression import Ok
-from expression.extra.result import catch
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import attempt
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.records.faults import Fault, Outcome
+from rasm.records.faults import Outcome
 
 VERTEX: Final = Descriptor.of(bpy.types.MeshVertex, ("co",), bpy.types.FloatProperty).prop
 
 
 def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgraph, /, *, include_instances: bool = True) -> NDArray[numpy.float64]:
     """Copies evaluated world-space bounds of objects and, by default, instances they generate."""
-    sources = dict.fromkeys(source for item in items for source in (item.original if item.is_evaluated else item,) if isinstance(source, bpy.types.Object))
+    sources = dict.fromkeys(source for item in items if isinstance(source := item.original or item, bpy.types.Object))
 
     def has_points(item: bpy.types.Object, /) -> bool:
         match item.data:
@@ -38,41 +35,63 @@ def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgr
             for instance in depsgraph.object_instances
             if instance.is_instance and instance.show_self
             for parent, item in ((instance.parent, instance.object),)
-            if parent is not None and parent.original in sources and item is not None
+            if parent is not None and (parent.original or parent) in sources and item is not None
         )
         if sources and include_instances
         else ()
     )
     evaluated = tuple(
-        (box, numpy.asarray(matrix, dtype=numpy.float64)) for item, matrix in chain(direct, instances) if (box := numpy.asarray(item.bound_box, dtype=numpy.float64)).any() or has_points(item)
+        (box, numpy.asarray(matrix, dtype=numpy.float64))
+        for item, matrix in chain(direct, instances)
+        if ((box := numpy.asarray(item.bound_box, dtype=numpy.float64)).any() and (box != -1.0).any()) or has_points(item)
     )
     boxes = numpy.asarray([box for box, _ in evaluated], dtype=numpy.float64).reshape(-1, 8, 3)
     matrices = numpy.asarray([matrix for _, matrix in evaluated], dtype=numpy.float64).reshape(-1, 4, 4)
     return (boxes @ matrices[:, :3, :3].transpose(0, 2, 1) + matrices[:, None, :3, 3]).reshape(-1, 3)
 
 
-def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: NDArray[numpy.int64]) -> Outcome[None]:
-    """Writes mesh vertices and faces when they differ from live geometry."""
-    live, loops, starts = numpy.empty(len(mesh.vertices) * 3, numpy.float32), numpy.empty(len(mesh.loops), numpy.int32), numpy.empty(len(mesh.polygons), numpy.int32)
-    mesh.vertices.foreach_get("co", live)
-    mesh.loops.foreach_get("vertex_index", loops)
-    mesh.polygons.foreach_get("loop_start", starts)
-    offsets = numpy.arange(len(faces), dtype=numpy.int32) * faces.shape[1]
-    current = numpy.array_equal(live.view(numpy.uint32), vertices.ravel().view(numpy.uint32)) and numpy.array_equal(loops, faces.ravel()) and numpy.array_equal(starts, offsets)
+def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: Iterable[Sequence[int]] | NDArray[numpy.int64], *, edges: Iterable[Sequence[int]] = ()) -> Outcome[None]:
+    """Reconciles coordinates, polygon loops, and explicit edges, keeping attributes when topology is unchanged."""
 
-    @catch(exception=RuntimeError)
-    def filled() -> None:
+    def matches[T: numpy.float32 | numpy.int32, V](elements: "bpy.types.bpy_prop_collection[V]", member: str, values: NDArray[T], /, *, stride: int = 1) -> bool:
+        if len(elements) * stride != values.size:
+            return False
+        live = numpy.empty_like(values)
+        elements.foreach_get(member, live)
+        return numpy.array_equal(live.view(numpy.uint32), values.view(numpy.uint32))
+
+    def edge_topology(explicit: tuple[Sequence[int], ...]) -> bool:
+        loose = numpy.empty(len(mesh.edges), dtype=numpy.bool_)
+        mesh.edges.foreach_get("is_loose", loose)
+        if not explicit:
+            return not loose.any()
+        live = mesh.edge_keys
+        wanted = {tuple(sorted(edge)) for edge in explicit}
+        return {edge for edge, is_loose in zip(live, loose, strict=True) if is_loose} <= wanted <= set(live)
+
+    def applied() -> None:
+        polygons = faces if isinstance(faces, numpy.ndarray) else tuple(faces)
+        explicit = tuple(edges)
+        coordinates = vertices.ravel()
+        if isinstance(polygons, numpy.ndarray) and polygons.ndim == 2:
+            starts = numpy.arange(len(polygons), dtype=numpy.int32) * polygons.shape[1]
+            corners = numpy.asarray(polygons, dtype=numpy.int32).ravel()
+        else:
+            offsets = numpy.cumsum((0, *map(len, polygons)), dtype=numpy.int32)
+            starts = offsets[:-1]
+            corners = numpy.fromiter(chain.from_iterable(polygons), dtype=numpy.int32, count=int(offsets[-1]))
+        if len(mesh.vertices) == len(vertices) and matches(mesh.polygons, "loop_start", starts) and matches(mesh.loops, "vertex_index", corners) and edge_topology(explicit):
+            if not matches(mesh.vertices, VERTEX.identifier, coordinates, stride=3):
+                mesh.vertices.foreach_set(VERTEX.identifier, coordinates)
+                mesh.update()
+            return
+
         mesh.clear_geometry()
-        mesh.vertices.add(len(vertices))
-        mesh.loops.add(faces.size)
-        mesh.polygons.add(len(faces))
-        mesh.vertices.foreach_set("co", vertices.ravel())
-        mesh.polygons.foreach_set("loop_start", offsets)
-        mesh.loops.foreach_set("vertex_index", faces.ravel().astype(numpy.int32))
-        mesh.update(calc_edges=True)
-        mesh.shade_flat()
+        mesh.from_pydata(vertices.tolist(), explicit, polygons.tolist() if isinstance(polygons, numpy.ndarray) else polygons)
+        if not len(polygons) and not explicit:
+            mesh.update()
 
-    return Ok(None) if current else filled().map_error(partial(Fault.of, HostReason.REFUSED, mesh))
+    return attempt(mesh, applied)
 
 
-__all__ = ["VERTEX", "bound_corners", "shaped"]
+__all__ = ["bound_corners", "shaped"]

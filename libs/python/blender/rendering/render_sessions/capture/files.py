@@ -1,25 +1,52 @@
 """Saves native render results and transfers canonical EXR captures to consumers."""
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
+import os
 from pathlib import Path
 from shutil import copyfile
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
+import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.errors import HostReason
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.values import Value
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.images import read_codes
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import ContentHash
 from rasm.render_outputs.files.receipts import Written
-from rasm.render_outputs.formats.images import OutputFormat
+from rasm.render_outputs.formats.images import Colorspace, OutputFormat
+from rasm.render_outputs.paths.templates import Pathed
 from rasm.render_sessions.capture.frames import CanonicalCapture, FrameCapture, header_metadata, stable_metadata_key
+
+
+def exr_format(space: str | None = None, *, layered: bool = False) -> OutputFormat:
+    """Lossless RGBA capture, in native working space or an explicit linear encoding."""
+    return OutputFormat(
+        media_type="MULTI_LAYER_IMAGE" if layered else "IMAGE",
+        file_format="OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
+        color_mode="RGBA",
+        color_depth="32",
+        exr_codec="ZIP",
+        use_exr_interleave=False,
+        use_preview=False,
+        views_format="MULTIVIEW",
+        color_management="FOLLOW_SCENE" if space is None else "OVERRIDE",
+        linear_colorspace_settings=msgspec.UNSET if space is None else Colorspace(name=space),
+    )
+
+
+def file_output(directory: Path, name: str, format_: OutputFormat) -> Mapping[RnaPath, Value]:
+    """Scope Blender File Output to a literal directory and base name."""
+    folder, stem = (os.fsdecode(bpy.path.template_escape(value)) for value in (os.fspath(directory), name))
+    return {Pathed.directory.path: folder, Pathed.file_name.path: stem, **format_.members(("format",))}
 
 
 def save_slot(scene: bpy.types.Scene, slot: Option[tuple[int, str]], path: Path) -> Outcome[Path]:
@@ -67,16 +94,7 @@ def save_canonical(settings: bpy.types.ImageFormatSettings, save: Callable[[Path
         ):
             return _copied(file, path)
         case _:
-            capture = OutputFormat(
-                media_type="MULTI_LAYER_IMAGE",
-                file_format="OPEN_EXR_MULTILAYER",
-                color_depth="32",
-                exr_codec="ZIP",
-                use_exr_interleave=False,
-                views_format="MULTIVIEW",
-                color_management="FOLLOW_SCENE",
-            )
-            with capture.held(settings) as formatted:
+            with exr_format(layered=True).held(settings) as formatted:
                 return formatted.bind(lambda _: save(path))
 
 
@@ -113,4 +131,4 @@ def rewrite_exr(_scene: bpy.types.Scene, file: Written, _identity: Identity) -> 
     return Multilayer.rewritten(Path(file.path), file.display, channels).map(lambda _: None)
 
 
-__all__ = ["consume_capture", "rewrite_exr", "save_canonical", "save_slot", "write_codes_file"]
+__all__ = ["rewrite_exr", "save_canonical", "save_slot"]

@@ -14,9 +14,6 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.marks import identifier, Key
 from rasm.records.faults import Fault, joined, Outcome, Reason, typed
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 type Host = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer
 type Holder = Host | bpy.types.PropertyGroup
 
@@ -96,7 +93,5 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
         except (TypeError, ReferenceError) as error:
             return Error(Fault.of(HostReason.REFUSED, host, error, member=self.name))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Holder", "Host", "Stored"]

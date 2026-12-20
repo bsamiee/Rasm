@@ -1,7 +1,7 @@
 """Material synthesis on an independent Metal device and queue."""
 
 from collections.abc import Callable, Collection, Iterable, Mapping
-from functools import cache, partial, reduce
+from functools import cache, partial
 from importlib import import_module
 from itertools import pairwise
 from mmap import mmap, PAGESIZE
@@ -12,17 +12,10 @@ from typing import Literal, Self
 from expression import Error, Ok
 import msgspec
 import numpy
-import numpy.dtypes
 from numpy.typing import NDArray
 
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.textures.materials.maps import MaterialMaps, Plane
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _FieldDType = numpy.dtype[numpy.float32 | numpy.uint32 | numpy.void]
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class _Metal:
@@ -41,11 +34,15 @@ class _Metal:
             self.queue = self.device.newCommandQueue()
             prefix = "bake_"
             self.functions = {str(name).removeprefix(prefix): name for name in self.library.functionNames() if name.startswith(prefix)}
-        self.scalars: dict[object, _FieldDType] = {
-            api.MTLDataTypeFloat: numpy.dtypes.Float32DType(),
-            api.MTLDataTypeUInt: numpy.dtypes.UInt32DType(),
-            api.MTLDataTypeFloat2: _as_void(numpy.dtype((numpy.float32, 2))),
-            api.MTLDataTypeFloat4: _as_void(numpy.dtype((numpy.float32, 4))),
+        self.dtypes: dict[int, numpy.dtype[numpy.generic[object]]] = {
+            api.MTLDataTypeFloat: numpy.dtype(numpy.float32),
+            api.MTLDataTypeFloat2: numpy.dtype((numpy.float32, 2)),
+            api.MTLDataTypeFloat3: numpy.dtype((numpy.float32, 3)),
+            api.MTLDataTypeFloat4: numpy.dtype((numpy.float32, 4)),
+            api.MTLDataTypeHalf: numpy.dtype(numpy.float16),
+            api.MTLDataTypeInt: numpy.dtype(numpy.int32),
+            api.MTLDataTypeUInt: numpy.dtype(numpy.uint32),
+            api.MTLDataTypeBool: numpy.dtype(numpy.bool),
         }
         self.formats = {api.MTLDataTypeFloat: api.MTLPixelFormatRGBA32Float, api.MTLDataTypeUInt: api.MTLPixelFormatR32Uint}
         self.row_alignment = self.device.minimumLinearTextureAlignmentForPixelFormat_(api.MTLPixelFormatRGBA32Float)
@@ -71,7 +68,7 @@ class _Kernel:
             self.pattern = arguments["pattern"]
             self.origin = arguments.get("dispatch_origin")
             self.textures = {key: binding for key, binding in arguments.items() if binding.type() == api.MTLBindingTypeTexture}
-            self.record = _as_void(self._layout((), self.pattern.bufferDataSize())["record"])
+            self.record: numpy.dtype[numpy.void] = self._layout(self.pattern.bufferStructType(), self.pattern.bufferDataSize())["record"]
             self.outputs = {
                 field.name: field.required
                 for field in msgspec.structs.fields(MaterialMaps)
@@ -80,34 +77,36 @@ class _Kernel:
             lanes = self.pipeline.threadExecutionWidth()
             self.group = api.MTLSizeMake(lanes, self.pipeline.maxTotalThreadsPerThreadgroup() // lanes, 1)
 
-    def _layout(self, path: tuple[int, ...], size: int) -> numpy.dtype[numpy.void]:
-        gpu = self.gpu
-        structure = reduce(lambda parent, index: parent.members()[index].structType(), path, self.pattern.bufferStructType())
-        members = tuple(structure.members())
-        offsets = tuple(member.offset() for member in members)
+    def _layout(self, reflected: object, size: int) -> numpy.dtype[numpy.void]:
+        api = self.gpu.api
 
-        def field(index: int, extent: int) -> _FieldDType:
-            member = members[index]
-            match member.dataType():
-                case gpu.api.MTLDataTypeStruct:
-                    return self._layout((*path, index), extent)
-                case gpu.api.MTLDataTypeArray:
-                    series = member.arrayType()
-                    element = gpu.scalars[series.elementType()]
-                    if series.stride() != element.itemsize:
-                        element = _as_void(numpy.dtype({"names": ["value"], "formats": [element], "itemsize": series.stride()}))
-                    return _as_void(numpy.dtype((element, series.arrayLength())))
-                case kind:
-                    return gpu.scalars[kind]
+        def field(kind: int, extent: int, structure: Callable[[], object], array: Callable[[], object]) -> "numpy.dtype[numpy.generic[object]]":
+            match kind:
+                case api.MTLDataTypeStruct:
+                    return self._layout(structure(), extent)
+                case api.MTLDataTypeArray:
+                    return self._layout(array(), extent)
+                case _:
+                    return self.gpu.dtypes[kind]
 
-        return _as_void(
-            numpy.dtype({
-                "names": tuple(str(member.name()) for member in members),
-                "formats": tuple(field(index, end - start) for index, (start, end) in enumerate(pairwise((*offsets, size)))),
-                "offsets": offsets,
-                "itemsize": size,
-            })
-        )
+        match reflected:
+            case api.MTLStructType() as record:
+                members = tuple(record.members())
+                offsets = tuple(member.offset() for member in members)
+                spans = pairwise((*offsets, size))
+                return numpy.dtype({
+                    "names": tuple(member.name() for member in members),
+                    "formats": tuple(field(member.dataType(), end - start, member.structType, member.arrayType) for member, (start, end) in zip(members, spans, strict=True)),
+                    "offsets": offsets,
+                    "itemsize": size,
+                })
+            case api.MTLArrayType() as sequence:
+                stride = sequence.stride()
+                element = field(sequence.elementType(), stride, sequence.elementStructType, sequence.elementArrayType)
+                packed = numpy.dtype({"names": ["value"], "formats": [element], "itemsize": stride}) if stride != element.itemsize else element
+                return numpy.dtype((packed, sequence.arrayLength()))
+            case _:
+                raise TypeError(reflected)
 
     def descriptor(self, key: str, shape: tuple[int, int], usage: int) -> object:
         api = self.gpu.api
@@ -136,14 +135,10 @@ class _Kernel:
                 encoder.setBytes_length_atIndex_(bytes(size), size, self.origin.index())
 
             region = api.MTLRegionMake2D(0, 0, columns, rows)
-            channels = gpu.scalars[api.MTLDataTypeFloat4]
-            stride = -(-columns * channels.itemsize // gpu.row_alignment) * gpu.row_alignment
+            pixel = gpu.dtypes[api.MTLDataTypeFloat4]
+            stride = -(-columns * pixel.itemsize // gpu.row_alignment) * gpu.row_alignment
             length = -(-rows * stride // PAGESIZE) * PAGESIZE
-            planes = {
-                name: numpy.ndarray((*shape, *channels.shape), channels.base, buffer=mmap(-1, length), strides=(stride, channels.itemsize, channels.base.itemsize))
-                for name, required in self.outputs.items()
-                if required or name in layers
-            }
+            planes = {name: numpy.ndarray(shape, pixel, buffer=mmap(-1, length), strides=(stride, pixel.itemsize)) for name, required in self.outputs.items() if required or name in layers}
 
             def writable(key: str, plane: Plane) -> object:
                 buffer = gpu.device.newBufferWithBytesNoCopy_length_options_deallocator_(plane.base, length, api.MTLResourceStorageModeShared, None)
@@ -238,17 +233,6 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Error(Fault.of(Reason.FAILED, pattern, error))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _as_void(value: object) -> numpy.dtype[numpy.void]:
-    match value:
-        case dtype if isinstance(dtype, numpy.dtypes.VoidDType):
-            return dtype
-        case _:
-            raise TypeError(value)
-
-
 def _positive(value: object) -> bool:
     limits = numpy.finfo(numpy.float32)
     span = numpy.asarray(value, numpy.float64)
@@ -271,7 +255,7 @@ def _weave(layout: numpy.dtype[numpy.void], weave: object) -> dict[str, object]:
 
 def _record(layout: numpy.dtype[numpy.void], values: Mapping[str, object]) -> NDArray[numpy.void]:
     record = numpy.zeros((), dtype=layout)
-    record[list(values)] = tuple(_record(_as_void(layout[key]), {str(field): item for field, item in value.items()})[()] if isinstance(value, Mapping) else value for key, value in values.items())
+    record[list(values)] = tuple(_record(layout[key], dict(value))[()] if isinstance(value, Mapping) else value for key, value in values.items())
     return record
 
 
@@ -325,7 +309,5 @@ def _payload(pattern: str, layout: numpy.dtype[numpy.void], finish: Mapping[str,
         ),
     ).map(lambda _: (_record(layout, values | {"finish": settings}), b"".join(items.tobytes() for items in rows.values())))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MaterialLibrary"]

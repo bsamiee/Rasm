@@ -39,17 +39,19 @@ members = [
     "rasm-editors",
     "rasm-extension-tests",
     "rasm-image-data",
-    "rasm-imaging-tests",
     "rasm-lighting",
+    "rasm-lighting-tests",
     "rasm-materials",
     "rasm-nodes",
     "rasm-rasters",
+    "rasm-rasters-tests",
     "rasm-render-jobs",
+    "rasm-render-jobs-tests",
     "rasm-render-outputs",
     "rasm-render-sessions",
-    "rasm-rendering-tests",
     "rasm-scene-editing",
     "rasm-textures",
+    "rasm-textures-tests",
 ]
 constraints = [
     { name = "attrs", specifier = "==25.3" },
@@ -249,6 +251,15 @@ wheels = [
 ]
 
 [[package]]
+name = "defusedxml"
+version = "0.8.0rc2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/3b/b8849dcc3f96913924137dc4ea041d74aa513a3c5dda83d8366491290c74/defusedxml-0.8.0rc2.tar.gz", hash = "sha256:138c7d540a78775182206c7c97fe65b246a2f40b29471e1a2f1b0da76e7a3942", size = 52575, upload-time = "2023-09-29T08:01:27.517Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5d/c7/6b4ad89ca6f7732ff97ce5e9caa6fe739600d26c5d53c20d0bf9abb79ec5/defusedxml-0.8.0rc2-py2.py3-none-any.whl", hash = "sha256:1c812964311154c3bf4aaf3bc1443b31ee13530b7f255eaaa062c0553c76103d", size = 25756, upload-time = "2023-09-29T08:01:25.515Z" },
+]
+
+[[package]]
 name = "drjit"
 version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -275,11 +286,11 @@ wheels = [
 
 [[package]]
 name = "fake-bpy-module-latest"
-version = "20261217"
+version = "20261220"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a1/b0/8b4ae0d3618f4b78e4a35df81e2210855a7da0d982c021cada4e9fffb472/fake_bpy_module_latest-20261217.tar.gz", hash = "sha256:6a8d60055618dac5bed5c4d9093b2b8a023ee02423dc8cf56d338da0cd0b8438", size = 983413, upload-time = "2026-12-17T12:04:25.633Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/20/ecae13d9b916c2910974906742b3963101ed693229737b8ae4c60aeda560/fake_bpy_module_latest-20261220.tar.gz", hash = "sha256:25260bf408aae55d9f7e8a66b07e7ca0923b779a3cfe90697fb6abc98b71cc78", size = 983924, upload-time = "2026-12-20T11:22:45.717Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/81/d0/3899ec111bae212889207497f55a3e792bea6e53337c9f28052f5a9081a1/fake_bpy_module_latest-20261217-py3-none-any.whl", hash = "sha256:2068e9159bdc340c4886dcd600d2f00b7f5b6cdc1de7bbf6a0dbc05fa4264547", size = 1132201, upload-time = "2026-12-17T12:04:22.775Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/d6/d919e195b8afac53d3a69d13289386b7af2bf5ace403ce35488d60c82415/fake_bpy_module_latest-20261220-py3-none-any.whl", hash = "sha256:7b096b59bb88e6a56d7e1b334c0734b028213afaf2f1bd2d17dbbc20c5be7df0", size = 1133030, upload-time = "2026-12-20T11:22:43.561Z" },
 ]
 
 [[package]]
@@ -1398,18 +1409,15 @@ name = "rasm-bench-blender-libraries"
 version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/libraries" }
 dependencies = [
-    { name = "colour-science" },
     { name = "expression" },
-    { name = "matplotlib" },
-    { name = "mitsuba-oidn" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
-    { name = "openimageio" },
+    { name = "openexr" },
     { name = "psdtags" },
     { name = "pytest" },
     { name = "rasm-lighting" },
-    { name = "rasm-rasters", extra = ["denoise"] },
+    { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-render-jobs" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
@@ -1422,7 +1430,6 @@ version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/darkroom" }
 dependencies = [
     { name = "expression" },
-    { name = "msgspec" },
     { name = "numpy" },
     { name = "pytest" },
     { name = "rasm-addons" },
@@ -1430,9 +1437,7 @@ dependencies = [
     { name = "rasm-compositing" },
     { name = "rasm-datablocks" },
     { name = "rasm-editors" },
-    { name = "rasm-render-jobs" },
-    { name = "rasm-render-sessions" },
-    { name = "rasm-scene-editing" },
+    { name = "rasm-nodes" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
@@ -1442,17 +1447,16 @@ version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/extension" }
 dependencies = [
     { name = "expression" },
+    { name = "msgspec" },
     { name = "numpy" },
+    { name = "opencolorio" },
     { name = "pytest" },
-    { name = "rasm-addons" },
     { name = "rasm-blender-host" },
     { name = "rasm-compositing" },
-    { name = "rasm-datablocks" },
     { name = "rasm-editors" },
     { name = "rasm-image-data" },
-    { name = "rasm-nodes" },
-    { name = "rasm-records" },
     { name = "rasm-render-outputs" },
+    { name = "rasm-render-sessions" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
@@ -1484,6 +1488,7 @@ dependencies = [
     { name = "expression" },
     { name = "msgspec" },
     { name = "numpy" },
+    { name = "openexr" },
     { name = "openimageio" },
     { name = "opentelemetry-api" },
     { name = "psutil" },
@@ -1505,6 +1510,7 @@ default-groups = ["dev", "test"]
 
 [package.dev-dependencies]
 bench = [
+    { name = "defusedxml" },
     { name = "rasm-testing", extra = ["bench"] },
 ]
 dev = [
@@ -1517,10 +1523,12 @@ dev = [
     { name = "refurb-taraz" },
     { name = "scipy-stubs" },
     { name = "ty" },
+    { name = "types-defusedxml" },
     { name = "types-psutil" },
     { name = "vulture" },
 ]
 test = [
+    { name = "defusedxml" },
     { name = "rasm-testing" },
 ]
 
@@ -1686,30 +1694,6 @@ commands = [
 ]
 
 [[package]]
-name = "rasm-imaging-tests"
-version = "0.1.0"
-source = { virtual = "../../../tests/libs/python/blender/imaging" }
-dependencies = [
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "flip-evaluator" },
-    { name = "hypothesis" },
-    { name = "matplotlib" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openexr" },
-    { name = "openimageio" },
-    { name = "psdtags" },
-    { name = "pytest" },
-    { name = "rasm-rasters" },
-    { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
-    { name = "rasm-textures", extra = ["metal"] },
-    { name = "scipy" },
-    { name = "tifffile" },
-]
-
-[[package]]
 name = "rasm-lighting"
 version = "0.1.0"
 source = { editable = "scenes/lighting" }
@@ -1722,6 +1706,22 @@ dependencies = [
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "tzdata" },
+]
+
+[[package]]
+name = "rasm-lighting-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/libs/python/blender/scenes/lighting" }
+dependencies = [
+    { name = "expression" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "pytest" },
+    { name = "rasm-lighting" },
+    { name = "rasm-rasters" },
+    { name = "rasm-testing", extra = ["ocio"] },
 ]
 
 [[package]]
@@ -1769,8 +1769,10 @@ name = "rasm-rasters"
 version = "0.1.0"
 source = { editable = "imaging/rasters" }
 dependencies = [
+    { name = "colour-science" },
     { name = "expression" },
     { name = "imagecodecs" },
+    { name = "matplotlib" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
@@ -1786,6 +1788,28 @@ dependencies = [
 [package.optional-dependencies]
 denoise = [
     { name = "mitsuba-oidn" },
+]
+
+[[package]]
+name = "rasm-rasters-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/libs/python/blender/imaging/rasters" }
+dependencies = [
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "flip-evaluator" },
+    { name = "hypothesis" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openexr" },
+    { name = "openimageio" },
+    { name = "psdtags" },
+    { name = "pytest" },
+    { name = "rasm-rasters" },
+    { name = "rasm-records" },
+    { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
+    { name = "scipy" },
+    { name = "tifffile" },
 ]
 
 [[package]]
@@ -1815,6 +1839,23 @@ dependencies = [
     { name = "rasm-telemetry" },
     { name = "tenacity" },
     { name = "wakepy" },
+]
+
+[[package]]
+name = "rasm-render-jobs-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/libs/python/blender/rendering/render_jobs" }
+dependencies = [
+    { name = "anyio" },
+    { name = "expression" },
+    { name = "httpx2" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "opentelemetry-sdk" },
+    { name = "pytest" },
+    { name = "rasm-records" },
+    { name = "rasm-render-jobs" },
+    { name = "rasm-testing", extra = ["hosting"] },
 ]
 
 [[package]]
@@ -1865,27 +1906,6 @@ dependencies = [
     { name = "rasm-scene-editing" },
     { name = "typing-extensions" },
     { name = "typing-inspection" },
-]
-
-[[package]]
-name = "rasm-rendering-tests"
-version = "0.1.0"
-source = { virtual = "../../../tests/libs/python/blender/rendering" }
-dependencies = [
-    { name = "anyio" },
-    { name = "expression" },
-    { name = "httpx2" },
-    { name = "hypothesis" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "opentelemetry-sdk" },
-    { name = "pytest" },
-    { name = "rasm-lighting" },
-    { name = "rasm-rasters" },
-    { name = "rasm-records" },
-    { name = "rasm-render-jobs" },
-    { name = "rasm-testing", extra = ["hosting", "ocio"] },
 ]
 
 [[package]]
@@ -2000,6 +2020,20 @@ metal = [
     { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+]
+
+[[package]]
+name = "rasm-textures-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/libs/python/blender/imaging/textures" }
+dependencies = [
+    { name = "expression" },
+    { name = "materialx" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-rasters" },
+    { name = "rasm-testing" },
+    { name = "rasm-textures", extra = ["materialx", "metal"] },
 ]
 
 [[package]]
@@ -2184,6 +2218,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/e9/55/3bd5e411bc3b41c457fb0c4a61e19db5223b47b2b7ce6a10273d7247fe44/ty-1.5.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:af44fb4ec1a86f03c1689e45428886a9c1758307ef39af094f143d067534543a", size = 17705492, upload-time = "2026-12-17T10:20:10.502Z" },
     { url = "https://files.pythonhosted.org/packages/0d/a2/40d393b00e1193f04ec795b50bb9a73ec935e1e36314a8b69830865463ac/ty-1.5.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:514308f4282bc631150e398b6ee985b2db706f15d61babc44d6d6fd88f4b01c0", size = 16152288, upload-time = "2026-12-17T10:20:21.96Z" },
     { url = "https://files.pythonhosted.org/packages/b2/96/e425c6d203dca6ea6a086a9773f48468221743c4fc08618c83adc0631710/ty-1.5.0-py3-none-win_amd64.whl", hash = "sha256:17498058539ef9ba5fc90259ac0e5837f31e98812ffb7c380316aa59ccdab72a", size = 15916920, upload-time = "2026-12-17T10:20:26.491Z" },
+]
+
+[[package]]
+name = "types-defusedxml"
+version = "0.7.0.20260504"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/d2/4553c8fa9cdebfe1e84b950cf790a4d2376a97fa016e43f7c65323fa6c7d/types_defusedxml-0.7.0.20260504.tar.gz", hash = "sha256:2ab2828a3f97111ba1c16cee273ad4124a831fc9198c41bf8368ff6ea48ad300", size = 10729, upload-time = "2026-05-04T05:22:50.192Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bf/2d/8a4b5ba1d732b8bc691f0efbb1c6f77cb5f6f473b2afe181d83d910773c5/types_defusedxml-0.7.0.20260504-py3-none-any.whl", hash = "sha256:a959e3a0a43b93e464bd625d91ec9193a2703ddc10443bdd627792485fae0b10", size = 13467, upload-time = "2026-05-04T05:22:49.319Z" },
 ]
 
 [[package]]

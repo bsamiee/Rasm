@@ -18,12 +18,8 @@ from rasm.rasters.color.processors import bracketed, REC709_SCENE, WorkingSpace
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Share = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=1.0)]
 type Rotation = Annotated[float, msgspec.Meta(gt=-math.pi / 6.0, lt=math.pi / 6.0)]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class FilmStock(msgspec.Struct, frozen=True, kw_only=True):
@@ -157,7 +153,5 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
         """Builds a compositor-ready OCIO `GroupTransform` bracketing film formation from and back to `working`, resolving `Film.space` via `interop_id`."""
         return self.transform().bind(lambda group: bracketed(config, self.space, group, working=working))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Film", "FilmStock"]

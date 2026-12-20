@@ -15,15 +15,9 @@ from rasm.render_jobs.queues.inventory import Job, RENDER_QUEUE_DECODER, RenderQ
 from rasm.render_jobs.workers.commands import HostCommands, Program
 from rasm.render_jobs.workers.supervision import LocalMachine
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Target = LocalMachine | Renderon | JobFile
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 LINES: Final = msgspec.json.Encoder()
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Renderon(Case, frozen=True, kw_only=True):
@@ -104,7 +98,5 @@ class JobFile(Case, frozen=True, kw_only=True):
             .map(lambda _: str(path))
         )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["JobFile", "Renderon", "Target"]

@@ -142,4 +142,4 @@ class QueueState:
 QUEUES: Final = Resource[QueueState](made=QueueState.held)
 
 
-__all__ = ["QUEUES", "Observed", "QueueState"]
+__all__ = ["Observed", "QueueState"]

@@ -141,19 +141,23 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
             rollback.callback(restore_name)
 
             def swapped(block: T) -> Outcome[T]:
-                prior = block.name
-                match renamed(block, name, mode="ALWAYS" if held.library is None else "NEVER"):
-                    case Ok("RENAMED_COLLISION_ADJUSTED" | "UNCHANGED_COLLISION"):
+                previous_name = block.name
+
+                def remapped(_: None) -> Outcome[T]:
+                    rollback.callback(block.user_remap, held)
+                    return released((held,), data=data).map(lambda _: block)
+
+                def renamed_candidate(status: str) -> Outcome[T]:
+                    if status in {"RENAMED_COLLISION_ADJUSTED", "UNCHANGED_COLLISION"}:
                         taken = Fault.of(HostReason.TAKEN, name, member=collection_name(type(block)))
-                        return retained(renamed(block, prior), rollback).bind(lambda _: Error(taken))
-                    case Ok(_):
-                        return attempt(held, held.user_remap, block).map(lambda _: block)
-                    case Error(fault):
-                        return Error(fault)
+                        return retained(renamed(block, previous_name), rollback).bind(lambda _: Error(taken))
+                    return attempt(held, held.user_remap, block).bind(remapped)
+
+                return renamed(block, name, mode="ALWAYS" if held.library is None else "NEVER").bind(renamed_candidate)
 
             staged = self.marked(namespace, held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member=namespace))
             replacement = staged.bind(lambda mark: self._owned(namespace, build(), mark, Ok, Some(rollback), data)).bind(swapped)
-            return retained(replacement, rollback).bind(lambda block: released((held,), data=data).map(lambda _: block))
+            return retained(replacement, rollback)
 
     def removed(self, namespace: str, /, *, data: bpy.types.BlendData | None = None) -> Outcome[int]:
         """Releases unused local holders of a used-only policy and returns the count."""

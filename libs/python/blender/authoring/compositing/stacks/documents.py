@@ -48,7 +48,7 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
             Seq(nodes.values())
             .try_pick(lambda node: option.of_optional(try_downcast(bpy.types.CompositorNodeOutputFile, node)))
             .to_result_with(partial(Fault.of, Reason.ABSENT, tree.nodes, member=bpy.types.CompositorNodeOutputFile))
-            .bind(lambda node: file_output_path(scene, node, node.format, at, animation=NOTHING))
+            .bind(lambda node: file_output_path(scene, node, at, animation=NOTHING))
         )
 
         def planes(file: Multilayer) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:

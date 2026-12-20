@@ -13,9 +13,8 @@ import msgspec
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.sources.tags import Tag
 from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
-from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, mix_shader, ports, ThinFilm
-from rasm.materials.surfaces.factors import product, unit_factor
-from rasm.materials.surfaces.inputs import input_value, socket_name, value_or
+from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, ports, socket_name, ThinFilm
+from rasm.materials.surfaces.inputs import product, unit_factor, value_or
 from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms, phase_areas
 from rasm.materials.surfaces.normals import bump, displacement, uv_frame
 from rasm.materials.texture_maps.sampling import image_fields, ImagePlane, ImageSource
@@ -358,7 +357,5 @@ def _dielectric_ior(f0: Scalar, /) -> Scalar:
     root = min(reflectance, limit) ** 0.5 if isinstance(reflectance, float) else math("SQRT", math("MINIMUM", reflectance, limit))
     return (1.0 + root) / (1.0 - root)
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Coat", "SurfaceFields", "relief"]

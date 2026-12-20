@@ -1,12 +1,14 @@
 """Scene overscan state, camera framing, and render border commands."""
 
+from collections.abc import Iterable
 from functools import partial
+from itertools import chain, combinations
 from typing import Annotated, ClassVar, Final
 
 from bl_ui.properties_output import RENDER_PT_format, RENDER_PT_frame_range
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from mathutils import Vector
 import msgspec
 import numpy
@@ -86,30 +88,30 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
     def grown(self, scene: bpy.types.Scene) -> Outcome[tuple[Framing, tuple[int, int]]]:
         """Grows overscan, recording render and camera writes."""
 
-        def grow(held: Option[Grown]) -> Outcome[tuple[Framing, tuple[int, int]]]:
-            base = self.read(scene, Some(Whole()) if held.is_some() else NOTHING)
+        def grow(recovery: Option[Grown]) -> Outcome[tuple[Framing, tuple[int, int]]]:
+            base = self.read(scene, recovery.map(lambda _: Whole()))
 
-            def wrote(formed: tuple[Framing, tuple[int, int]]) -> Outcome[tuple[Framing, tuple[int, int]]]:
-                bigger, covered = formed
-                result = (bigger, bigger.size if isinstance(bigger.extent, RenderRegion) and not bigger.extent.crop else covered)
+            def write(formed: tuple[Framing, tuple[int, int]]) -> Outcome[tuple[Framing, tuple[int, int]]]:
+                frame, window = formed
+                output = (frame, frame.size if isinstance(frame.extent, RenderRegion) and not frame.extent.crop else window)
+                if not any(base.padding):
+                    return Ok(output)
                 return (
-                    Ok(result)
-                    if held.is_some() or not any(base.padding)
-                    else render_cameras(scene)
+                    render_cameras(scene)
                     .bind(
                         lambda cameras: self.recovery.recorded(
                             scene,
                             (
-                                (scene.render, bigger.snapshot(scene.render.ppm_base)),
-                                *((camera, snapshot) for camera in cameras for factor in base.growth(camera).to_list() for snapshot in widened(camera, float(factor)).to_list()),
+                                (scene.render, frame.snapshot(scene.render.ppm_base)),
+                                *((camera, patch) for camera in cameras for factor in base.growth(camera).to_list() for patch in widened(camera, float(factor)).to_list()),
                             ),
                             lambda ends: Grown(base=base, ends=ends),
                         )
                     )
-                    .map(lambda _: result)
+                    .map(lambda _: output)
                 )
 
-            return base.rendered().bind(wrote)
+            return base.rendered().bind(write)
 
         return self.recovery.stored.read(scene).bind(grow)
 
@@ -122,33 +124,39 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
     def selected(self, call: Call[Empty]) -> Outcome[Answer]:
         """Projects selected bounds into camera frame."""
-
-        def projected(camera: bpy.types.Object, scene: bpy.types.Scene) -> Option[Region]:
-            points = tuple(
-                point.to_tuple()
-                for item in call.context.selected_objects
-                for corner in item.bound_box
-                for point in (world_to_camera_view(scene, camera, item.matrix_world @ Vector(corner)),)
-                if point.z > 0
-            )
-            return Some(Region.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
-
-        return rooted(bpy.types.Scene, call.context).bind(
-            lambda scene: (
-                option
-                .of_optional(scene.camera)
-                .bind(lambda camera: projected(camera, scene))
-                .to_result_with(partial(Fault.of, HostReason.REQUIRED, "selection in front of scene camera"))
-                .bind(lambda region: self.bordered(scene, region))
-            )
-        )
+        return rooted(bpy.types.Scene, call.context).bind(lambda scene: projected_region(scene, call.context.selected_objects).bind(lambda region: self.bordered(scene, region)))
 
     def caption(self, context: bpy.types.Context) -> Option[str]:
         """Returns the pixels a render covers, overscan and border included, which the native size rows leave out."""
         return option.of_optional(context.scene).map(lambda scene: "{} x {} px rendered".format(*self.read(scene).pixels()))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Region]:
+    """Project object bounds clipped to the scene camera's depth interval and frame."""
+    camera = scene.camera
+    if camera is None or not isinstance(optics := camera.data, bpy.types.Camera):
+        return Error(Fault.of(HostReason.REQUIRED, scene, member="camera"))
+    view = camera.matrix_world.normalized().inverted_safe()
+    near, far = optics.clip_start, optics.clip_end
+
+    def clipped_bounds(item: bpy.types.Object) -> Iterable[Vector]:
+        world = item.matrix_world
+        corners = tuple(world @ Vector(corner) for corner in item.bound_box)
+        samples = tuple((-(view @ corner).z, corner) for corner in corners)
+        return (
+            *(point for depth, point in samples if near <= depth <= far),
+            *(
+                a.lerp(b, (plane - low) / (high - low))
+                for first, second in combinations(samples, 2)
+                for (low, a), (high, b) in (sorted((first, second), key=lambda row: row[0]),)
+                for plane in (near, far)
+                if low < plane < high
+            ),
+        )
+
+    points = tuple(world_to_camera_view(scene, camera, point).to_tuple() for point in chain.from_iterable(map(clipped_bounds, objects)))
+    region = Some(Region.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
+    return region.filter(lambda rect: rect.left < rect.right and rect.bottom < rect.top).to_result_with(partial(Fault.of, HostReason.REQUIRED, scene, member="selection in the camera frame"))
 
 
 @Operator.of(Empty, condition=Some(CAMERA_VIEW))
@@ -202,4 +210,4 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-__all__ = ["FrameSize", "Framed", "Grown", "Overscan", "camera_border", "selection_border"]
+__all__ = ["FrameSize", "Framed", "Grown", "Overscan", "camera_border", "projected_region", "selection_border"]

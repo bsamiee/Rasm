@@ -21,11 +21,11 @@ from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.forms import Callbacks
+from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.commands import Choice
 from rasm.compositing.effects.graphs import STOCK_INPUTS
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
-from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.sequencer.assets import save_effect
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained, tracked
@@ -42,13 +42,9 @@ from rasm.editors.screens.arrangements import EditorState
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.processors import called
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 type CompositorStripHolder = bpy.types.CompositorStrip | bpy.types.SequencerCompositorModifierData
 type StripCollection = bpy.types.StripsTopLevel | bpy.types.StripsMeta
@@ -61,15 +57,10 @@ class StripHolder(Enum):
     STRIP = "Compositor strip over the active strip"
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-
 ACTIVE_STRIP_PATH: Final[RnaPath] = ("workspace", "sequencer_scene", "sequence_editor", "active_strip")
 
 
 FADER: Final = Socket(key="sequencer_fader", kind=bpy.types.NodeSocketFloatFactor, hide_in_modifier=True)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class StripChoice(Choice):
@@ -104,9 +95,6 @@ class EffectStripPlacement(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
 class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Places effects on Sequencer strips or modifiers and saves effect assets."""
 
@@ -114,7 +102,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     placeable: ClassVar[AllOf] = Present(descriptor=active) & ~Setting(
         descriptor=Descriptor(root=bpy.types.Context, owner=ACTIVE_STRIP_PATH, prop=bpy.types.Strip.bl_rna.properties["type"]), accepted=("SOUND",)
     )
-    rows: SceneEffects
+    rows: EffectCatalog
 
     @cached_property
     def placing(self) -> Operator[StripChoice]:
@@ -179,9 +167,6 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def strip_ownership(owner: Ownership[bpy.types.NodeTree], holder: StripHolder, /) -> Ownership[bpy.types.NodeTree]:
     return msgspec.structs.replace(owner, key=item_key(owner.key, "strip_effect" if holder is StripHolder.STRIP else "strip"))
 
@@ -198,16 +183,7 @@ def placed_effect(
             owner = strip_ownership(group.ownership, holder)
             interface = msgspec.structs.replace(group.interface, inputs=(FADER, *group.interface.inputs)) if holder is StripHolder.STRIP else group.interface
             definition = msgspec.structs.replace(group, key=owner.key, interface=interface)
-            return (
-                owner
-                .reused(identity.manifest.id, of=Some(scene))
-                .map(Ok)
-                .default_with(
-                    lambda: install_group(definition, identity.manifest.id, of=Some(scene), scope=held, stocks=STOCK_INPUTS.get(identity).default_value(None)).bind(
-                        lambda live: arrange_tree(live, identity.manifest.id).map(lambda _: live)
-                    )
-                )
-            )
+            return install_group(definition, identity.manifest.id, of=Some(scene), scope=held, stocks=STOCK_INPUTS.get(identity).default_value(None))
 
         return retained(
             called(PyOpenColorIO.GetCurrentConfig, effect.kind)
@@ -253,9 +229,6 @@ def sequencer_compositor_groups(scene: bpy.types.Scene) -> tuple[tuple[Composito
 def sequencer_node_editor_state() -> Outcome[EditorState]:
     """Selects the Sequencer compositor in a node editor."""
     return EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SEQUENCER"})
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 
 __all__ = ["CompositorStripHolder", "EffectStripPlacement", "Strips", "placed_compositor", "placed_effect", "sequencer_compositor_groups", "sequencer_node_editor_state"]

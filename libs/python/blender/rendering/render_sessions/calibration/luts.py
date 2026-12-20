@@ -42,7 +42,7 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.rasters.files.luts import LutFormat, LutOutput
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.render_sessions.calibration.lut_cache import STAMPS
-from rasm.render_sessions.capture.passes import capture_format
+from rasm.render_sessions.capture.files import exr_format
 from rasm.render_sessions.capture.results import intermediate, INTERMEDIATES
 from rasm.render_sessions.previews.runtime import PreviewScene
 
@@ -122,7 +122,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:
         """Samples strip modifiers in one sequencer render over their native space."""
         config = PyOpenColorIO.GetCurrentConfig()
-        output = capture_format(config)
+        output = exr_format(config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName())
 
         def arranged(scene: bpy.types.Scene, look: Path, size: tuple[int, int], nodes: Path) -> Outcome[None]:
             frame = scene.frame_start

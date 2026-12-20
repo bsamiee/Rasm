@@ -40,7 +40,7 @@ from rasm.lighting.references.presets import REFERENCES
 from rasm.lighting.rigs.layouts import Arranged
 from rasm.lighting.rigs.presets import RIGS
 from rasm.nodes.controls.images import Generated
-from rasm.rasters.sampling.tiles import SEED_BOUND
+from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.fields import label, Retention
 from rasm.records.stores import content_hash
@@ -62,8 +62,6 @@ from rasm.scene_editing.lights.rigs import (
 )
 from rasm.scene_editing.objects.selection import active_object
 from rasm.scene_editing.worlds.environment import reverted
-
-# --- [MODELS] --------------------------------------------------------------------------
 
 
 class RigPick(bpy.types.PropertyGroup):
@@ -144,9 +142,6 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
         return Section(key="rig_reference", rows=tuple(OperatorButton(target=command) for command in commands))
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Done]:
     """Writes the state a change derives from the resolved rig's setup and state."""
     return (
@@ -161,12 +156,13 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
     """Renders the recipe into the rig's owned scene-linear reference image, removing unused reference images, returning the state holding the recipe."""
     chosen_recipe = recipe(state)
     config = PyOpenColorIO.GetCurrentConfig()
+    height = setup.height or setup.size
     return (
         Generated(
             ownership=REFERENCE_IMAGE,
-            content=content_hash(RigState, chosen_recipe, config.getCacheID().encode(), arrays=(numpy.asarray(setup.size, dtype=numpy.int64),)),
+            content=content_hash(RigState, chosen_recipe, config.getCacheID().encode(), arrays=(numpy.asarray((setup.size, height), dtype=numpy.int64),)),
             name=f"{holder.name} Reference",
-            plane=lambda: chosen_recipe.plane(setup.size).map(Some),
+            plane=lambda: chosen_recipe.plane(setup.size, height=height).map(Some),
             tag=Tag(space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR), view_as_render=Some(True)),
         )
         .acquire(identity.manifest.id, of=Some(holder))
@@ -260,20 +256,4 @@ def rig_reference_apply(call: Call[Empty]) -> Outcome[Done]:
     return restated(call, partial(referenced_image, lambda state: state.recipe, identity=call.identity))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "GelPick",
-    "LightRig",
-    "ReferenceDraw",
-    "ReferencePick",
-    "RigPick",
-    "rig_arrange",
-    "rig_pick",
-    "rig_place",
-    "rig_reference_apply",
-    "rig_reference_draw",
-    "rig_reference_gel",
-    "rig_reference_pick",
-    "rig_remove",
-]
+__all__ = ["LightRig"]

@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.scene_editing.cameras.settings import camera_type
 

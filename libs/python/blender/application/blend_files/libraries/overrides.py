@@ -32,9 +32,6 @@ class OverrideResync(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def override_made[T: bpy.types.ID](block: T, make: Callable[[T], T | None], /) -> Outcome[T]:
     """Creates an override through `ID.override_create` or `ID.override_hierarchy_create`."""
     return (
@@ -77,7 +74,5 @@ def edits(block: bpy.types.ID) -> Outcome[tuple[Descriptor[bpy.types.Property], 
         lambda items: accumulated(parsed_path(item.rna_path).bind(lambda path: Descriptor.resolve(block, path, bpy.types.Property)) for item in items)
     )
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["OverrideResync", "edits", "overridden", "override_made", "override_resynced"]

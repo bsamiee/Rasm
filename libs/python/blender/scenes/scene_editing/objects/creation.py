@@ -13,15 +13,15 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import kept_block, retained
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.records.faults import Fault, Outcome, typed
-from rasm.scene_editing.objects.collections import relinked
 
 
-def spawned(name: str, data: bpy.types.ID | None, collection: bpy.types.Collection) -> Outcome[bpy.types.Object]:
-    """Creates object linked into collection, removing it on fault."""
-    return kept_block(
-        catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, HostReason.REFUSED, name)),
-        lambda item: relinked(collection, (item,), linked=True).map(lambda _: item),
-    )
+def spawned(name: str, data: bpy.types.ID | None, collection: bpy.types.Collection, *, configure: Callable[[bpy.types.Object], Outcome[object]] = Ok) -> Outcome[bpy.types.Object]:
+    """Creates and configures an object before linking it into the collection."""
+
+    def linked(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+        return catch(collection.objects.link, exception=RuntimeError)(item).map_error(partial(Fault.of, HostReason.REFUSED, collection)).map(lambda _: item)
+
+    return kept_block(catch(bpy.data.objects.new, exception=RuntimeError)(name, data).map_error(partial(Fault.of, HostReason.REFUSED, name)), lambda item: configure(item).bind(lambda _: linked(item)))
 
 
 def owned_object[D: bpy.types.ID](

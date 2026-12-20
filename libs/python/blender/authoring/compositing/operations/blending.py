@@ -38,9 +38,6 @@ MIX_RESULT: Final = Socket(key="result", kind=bpy.types.NodeSocketColor)
 MIX_WEIGHT: Final = msgspec.structs.replace(OPACITY, key="weight")
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class Blend(msgspec.Struct, frozen=True, kw_only=True):
     """Count of the masks limiting where a result mixes over its base, mode and opacity held by the blend sockets."""
 
@@ -57,7 +54,6 @@ class Blend(msgspec.Struct, frozen=True, kw_only=True):
         return InterfacePanel.of(BLEND, self.interface)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
 def photoshop(name: str) -> psdtags.PsdBlendMode:
     """Photoshop mode of a Mix formula's menu item."""
     match next(item.identifier for item in FORMULAS.enum_items if item.name == name):
@@ -104,6 +100,4 @@ def blended(blend: Blend, base: Term, result: Expr, frame: tuple[Expr, Term, Ter
     )
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["BLEND", "MODE", "OPACITY", "Blend", "blended", "mixed_back", "photoshop"]
+__all__ = ["BLEND", "OPACITY", "Blend", "blended", "mixed_back", "photoshop"]

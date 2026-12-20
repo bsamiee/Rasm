@@ -19,13 +19,10 @@ from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.fields import Name
 
-# --- [TYPES] ---------------------------------------------------------------------------
-
 type ColorSpace = Annotated[Name, Descriptor(root=bpy.types.ColorManagedInputColorspaceSettings, prop=bpy.types.ColorManagedInputColorspaceSettings.bl_rna.properties["name"])]
 type EmulationMode = Literal["OFF", "AUTO"]
+type ViewOwner = bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | bpy.types.ImageFormatSettings
 
-
-# --- [CONSTANTS] -----------------------------------------------------------------------
 
 CONFIGURED: Final = Setting(
     descriptor=Descriptor(root=bpy.types.BlendData, owner=("colorspace",), prop=bpy.types.BlendFileColorspace.bl_rna.properties["is_missing_opencolorio_config"]), accepted=(False,)
@@ -35,16 +32,10 @@ NO_LOOK: Final[str] = "None"
 TINT_PER_DUV: Final = 3000.0
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def working_space() -> WorkingSpace:
     """Returns the blend file's working space, including its OCIO interop identifier."""
     colorspace = bpy.data.colorspace
     return WorkingSpace(name=colorspace.working_space, interop_id=colorspace.working_space_interop_id or None)
-
-
-# --- [COLORS]
 
 
 def white_of(temperature: float, tint: float) -> WhitePoint:
@@ -57,10 +48,10 @@ def tint_of(white: WhitePoint) -> float:
     return white.duv * TINT_PER_DUV
 
 
-def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = 1024) -> NDArray[numpy.float32]:
-    """Samples Blender's RGB channels or a film-like master in normalized curve coordinates."""
+def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = 1024, domain: tuple[float, float] = (0.0, 1.0)) -> NDArray[numpy.float32]:
+    """Samples Blender RGB curves or the film-like master over the given domain."""
     curves = tuple(mapping.curves)
-    grid = numpy.linspace(0.0, 1.0, samples).tolist()
+    grid = numpy.linspace(*domain, samples).tolist()
     master = partial(mapping.evaluate, curves[3]) if len(curves) > 3 else float
     table = (
         numpy.fromiter(map(master, grid), dtype=numpy.float32, count=samples)
@@ -74,15 +65,12 @@ def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = 102
     return table
 
 
-# --- [VIEWS]
-
-
-def bare_view(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | bpy.types.ImageFormatSettings) -> DisplayView:
+def bare_view(holder: ViewOwner) -> DisplayView:
     """Reads display and transform without sampling curves or white balance."""
     return DisplayView(display=holder.display_settings.display_device, view=holder.view_settings.view_transform)
 
 
-def viewed(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | bpy.types.ImageFormatSettings) -> DisplayView:
+def viewed(holder: ViewOwner) -> DisplayView:
     """Reads the host owner's full OCIO view, including its white balance and curves."""
     settings = holder.view_settings
     white_balance = (
@@ -124,6 +112,4 @@ def view_members(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", ton
     return {("display_settings", "display_device"): view.display, ("display_settings", "emulation"): emulation, **{("view_settings", member): value for member, value in viewing.items()}}
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["CONFIGURED", "EXPOSURE", "NO_LOOK", "ColorSpace", "EmulationMode", "bare_view", "sampled_curve_mapping", "tint_of", "view_members", "viewed", "white_of", "working_space"]
+__all__ = ["CONFIGURED", "EXPOSURE", "NO_LOOK", "ColorSpace", "EmulationMode", "ViewOwner", "bare_view", "sampled_curve_mapping", "tint_of", "view_members", "viewed", "white_of", "working_space"]

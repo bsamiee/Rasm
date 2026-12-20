@@ -2,8 +2,8 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from functools import partial, reduce
-from itertools import accumulate, chain, repeat
+from functools import partial
+from itertools import accumulate, chain
 from typing import TYPE_CHECKING
 
 import bpy
@@ -20,7 +20,7 @@ from rasm.datablocks.rna.paths import rna_definition
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.assignments import Applied
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, paired, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -103,7 +103,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
         def each(found: tuple[Option[bpy.types.ID | None], Option[bpy.types.Object | None]], source: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...]) -> Outcome[Applied]:
             item = original if isinstance(original := source.original, bpy.types.Object) else source
 
-            def applied(_: None) -> Outcome[Applied]:
+            def applied() -> Outcome[Applied]:
                 pairs = chain(
                     ((item, values) for values in (*self.values.to_list(), *framed.to_list())),
                     (pair for slots in self.material_slots.to_list() for pair in zip(item.material_slots, slots)),
@@ -180,9 +180,9 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
             )).map(lambda parts: tuple(chain.from_iterable(parts)))
             return (
                 plan
-                .bind(lambda planned: accumulated(written(item, path, block) for path, block in pointed).map(lambda _: planned))
-                .bind(lambda planned: reduce(lambda done, step: done.bind(lambda _: step()), planned, Ok(None)))
-                .bind(applied)
+                .bind(lambda planned: completed(written(item, path, block) for path, block in pointed).map(lambda _: planned))
+                .bind(lambda planned: completed(step() for step in planned))
+                .bind(lambda _: applied())
             )
 
         return paired(live(self.data), live(self.parent)).map(lambda found: partial(each, found))
@@ -197,18 +197,17 @@ def vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcome
     groups = item.vertex_groups
     before = groups.find(name)
 
-    def shifted(_: None) -> Outcome[None]:
-        return called(bpy.ops.object.vertex_group_move, {"direction": "UP" if index < before else "DOWN"}, override=Some(bpy.context.temp_override(object=item, active_object=item))).map(
-            lambda _: None
-        )
+    override = bpy.context.temp_override(object=item, active_object=item)
+    direction = "UP" if index < before else "DOWN"
 
-    with ExitStack() as scope:
+    with ExitStack() as scope, override:
         return (
             option
             .of_optional(groups.active)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, groups, member="active"))
             .bind(lambda active: written(groups, ("active_index",), before).map(lambda _: scope.callback(setattr, groups, "active", active)))
-            .bind(lambda _: reduce(lambda held, step: held.bind(step), repeat(shifted, abs(index - before)), Ok(None)))
+            .bind(lambda _: completed(called(bpy.ops.object.vertex_group_move, {"direction": direction}) for _ in range(abs(index - before))))
+            .map(lambda _: None)
         )
 
 

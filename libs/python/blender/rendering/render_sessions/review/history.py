@@ -9,6 +9,7 @@ from typing import ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
@@ -17,7 +18,7 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.blocks import released
+from rasm.datablocks.ids.blocks import released, retained, tracked
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.rna.paths import rooted
@@ -39,8 +40,6 @@ from rasm.render_sessions.capture.results import ResultRead
 from rasm.render_sessions.execution.slots import RENDER_HISTORY
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
 from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Renders(msgspec.Struct, frozen=True, kw_only=True):
@@ -75,15 +74,10 @@ RENDERS_DECODER: Final = msgspec.json.Decoder(Renders)
 SERVED: Final = Resource[dict[Path, Renders]](made=lambda _identity: nullcontext({}))
 COMPLETED: Final = Resource[dict[Path, tuple[str, CompletedRender]]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _held: {}))
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 
 def placed_file(source: Path, destination: Path) -> Outcome[None]:
     """Stores the render through an atomic hard link or copy."""
     return committed(destination, lambda stage: catch(stage.hardlink_to, exception=OSError)(source).map(lambda _: ()).or_else_with(lambda _: files_copied(((source, stage),)))).map(lambda _: None)
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
@@ -233,18 +227,20 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 released(tuple(self.stored.found(identity.manifest.id, content=Some(key)).to_list())),
             ).map(lambda _: None)
 
+        def published(_: Path) -> Outcome[None]:
+            cache = COMPLETED[identity]
+            self.served(identity, current)
+            seq.iter(lambda path: cache.pop(path, None))(
+                self.frame(identity, entry.value)
+                for entry in current.history.past
+                for stem in (entry.value.hex(),)
+                if (before.origins.get(stem), before.samples.get(stem)) != (current.origins.get(stem), current.samples.get(stem))
+            )
+            return paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda _: None)
+
         with ExitStack() as rollback:
-            match staged(rollback).bind(lambda _: self.record(identity).written(current)):
-                case Error() as refused:
-                    return refused
-                case Ok():
-                    rollback.pop_all()
-        self.served(identity, current)
-        for entry in current.history.past:
-            stem = entry.value.hex()
-            if (before.origins.get(stem), before.samples.get(stem)) != (current.origins.get(stem), current.samples.get(stem)):
-                COMPLETED[identity].pop(self.frame(identity, entry.value), None)
-        return paired(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda _: None)
+            written = retained(staged(rollback).bind(lambda _: self.record(identity).written(current)), rollback)
+        return written.bind(published)
 
     # --- [STORING]
 
@@ -290,12 +286,10 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
             fresh = any(entry.value == key for entry in added.history.past) and all(entry.value != key for entry in renders.history.past)
 
-            def owned(rollback: ExitStack, path: Path) -> None:
-                rollback.callback(lambda: identity.telemetry.faulted(removed(path)))
-
             def staged(rollback: ExitStack) -> Outcome[None]:
                 frame, settings = self.frame(identity, key), self.snapshot(identity, key)
-                return placed_file(canonical_path, frame).map(lambda _: owned(rollback, frame)).bind(lambda _: settings.written(snapshot)).map(partial(owned, rollback))
+                remove = identity.telemetry.reported(removed)
+                return tracked(rollback, remove, placed_file(canonical_path, frame).map(lambda _: frame)).bind(lambda _: tracked(rollback, remove, settings.written(snapshot))).map(lambda _: None)
 
             def scheduled() -> Outcome[None]:
                 PreviewQueue.invalidate(identity, feed=self.jobs)
@@ -328,7 +322,5 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             ),
         )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RenderHistory", "Renders"]

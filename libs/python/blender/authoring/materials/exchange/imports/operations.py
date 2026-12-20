@@ -12,13 +12,11 @@ from msgspec import Struct
 from msgspec.structs import replace
 
 from rasm.materials.surfaces.closures import mix_shader
-from rasm.materials.surfaces.factors import product
+from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import bump, tangent_normal, uv_frame
 from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar, Term, typed_mix, vector, xyz
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import component_count, component_index
-
-# --- [CONSTANTS] ----------------------------------------------------------------------------
 
 FRAME_AXES: Final = ("tangent", "bitangent", "normal")
 VALUE_INPUTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
@@ -27,9 +25,6 @@ VALUE_INPUTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
     "rotate3d": ("in",),
     **dict.fromkeys(("ifequal", "ifgreater", "ifgreatereq"), ("in1", "in2")),
 })
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class HeightField(Struct, frozen=True):
@@ -94,9 +89,6 @@ class PortValue(Struct, frozen=True):
                 raise MaterialXError("missing MaterialX component", index)
 
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
-
 # --- [VALUES]
 
 
@@ -143,7 +135,7 @@ def normal_map(
 ) -> PortValue:
     """Reconstruct height, tangent-space or explicitly oriented normal inputs."""
     sample, scale = (inputs[key] for key in ("in", "scale"))
-    normal, tangent, bitangent = (inputs[key].term for key in ("normal", "tangent", "bitangent"))
+    tangent, bitangent, normal = (inputs[key].term for key in FRAME_AXES)
     unidentified = frozenset((None,))
     if isinstance(sample.value, HeightField) and gain_width == 1 and tangent is None and bitangent is None and isinstance(invert, bool):
         distance = scale.term
@@ -338,6 +330,4 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
             raise MaterialXError("unsupported MaterialX operation", name, output, widths)
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["FRAME_AXES", "HeightField", "Opinion", "PortValue", "added_shaders", "mixed_values", "native_operation", "normal_map", "packed_value", "shading_frame"]
+__all__ = ()

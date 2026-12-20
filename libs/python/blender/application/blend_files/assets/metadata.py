@@ -94,6 +94,4 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
                 return Error(Fault.of(HostReason.REFUSED, block, error))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["AssetMark"]

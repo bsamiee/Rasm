@@ -18,14 +18,10 @@ from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Outcome
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Root = type[Struct] | Attachment
 type At = tuple[Native, str]
 type Reach = Callable[[bpy.types.Context], Option[Struct]]
 type LocatedMembers = tuple[tuple[Descriptor, At], ...]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class ResolvedMember[P: bpy.types.Property = bpy.types.Property]:
@@ -110,8 +106,6 @@ class Member[R: Root = Root]:
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 # --- [IDENTITY]
 
 
@@ -188,6 +182,4 @@ def bound(
     return accumulated(member.located(identity).bind(lambda found: found.bound()) for member in members).map(lambda held: partial(drawn, held))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["At", "LocatedMembers", "Member", "ResolvedMember", "bound", "marked", "owner_key", "resolved_at"]
+__all__ = ["At", "LocatedMembers", "Member", "ResolvedMember", "bound"]

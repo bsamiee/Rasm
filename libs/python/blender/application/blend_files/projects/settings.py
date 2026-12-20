@@ -15,7 +15,7 @@ import msgspec
 from rasm.blend_files.projects.variables import variable_placed, variable_value, VariableValue
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.operators import called
+from rasm.datablocks.operators import called, Setting
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.edits import assigned, edited
 from rasm.datablocks.rna.values import Value
@@ -70,13 +70,13 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
             color_config=current.ocio_config_path if current.ocio_config == "PATH" else current.ocio_config,
         )
 
-    def created(self) -> Outcome[bpy.types.BlenderProject]:
+    def created(self, **options: Setting) -> Outcome[bpy.types.BlenderProject]:
         """Creates the project and configures it in the current blend session."""
-        return called(bpy.ops.project.new, {"name": self.name, "directory": str(self.root)}).bind(lambda _: self.configured())
+        return called(bpy.ops.project.new, {**options, "name": self.name, "directory": str(self.root)}).bind(lambda _: self.configured())
 
-    def opened(self, *, use_factory_startup: bool = False) -> Outcome[bpy.types.BlenderProject]:
+    def opened(self, **options: Setting) -> Outcome[bpy.types.BlenderProject]:
         """Replaces the blend session through project-open before applying configuration."""
-        return called(bpy.ops.project.open, {"directory": str(self.root), "use_factory_startup": use_factory_startup}).bind(lambda _: self.configured())
+        return called(bpy.ops.project.open, {**options, "directory": str(self.root)}).bind(lambda _: self.configured())
 
     def configured(self) -> Outcome[bpy.types.BlenderProject]:
         """Applies settings to the matching active project and saves its configuration."""
@@ -115,32 +115,31 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
             return Error(Fault.of(HostReason.REFUSED, self.root, error))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def library_placed(spec: ProjectLibrary, current: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[None]:
     rows = current.asset_libraries
     match spec.source:
-        case SplitResult():
-            source, created, updated, remote = spec.source.geturl(), "remote_url", "remote_url", True
-        case Path():
-            source, created, updated, remote = str(spec.source), "directory", "path", False
+        case SplitResult() as source:
+            directory, url = "", source.geturl()
+            remote, location = True, {"remote_url": url}
+        case Path() as source:
+            directory, url = str(source), ""
+            remote, location = False, {"path": directory}
     identity = str(spec.uuid) if spec.uuid is not None else ""
     prior = next((row for row in rows if (row.uuid == identity if identity else (row.name, row.use_remote_url) == (spec.name, remote))), None)
     fields: dict[str, Value] = {key: value for key, value in (("import_method", spec.method), ("enabled", spec.enabled), ("use_relative_path", spec.relative)) if value is not None}
     match prior:
+        case None if remote and not url:
+            return Error(Fault.of(Reason.ABSENT, spec.name, member="remote_url"))
         case None:
-            row = rows.new(name=spec.name, uuid=identity or str(uuid4()), **{created: source})
+            row = rows.new(name=spec.name, uuid=identity or str(uuid4()), directory=directory, remote_url=url)
             if row is None:
                 return Error(Fault.of(Reason.ABSENT, rows, member=spec.name))
             scope.callback(rows.remove, row)
             return assigned(row, {(key,): value for key, value in fields.items()})
         case row if row.use_remote_url == remote:
-            return edited(scope, row, {"name": spec.name, updated: source, **fields})
+            return edited(scope, row, {"name": spec.name, **location, **fields})
         case _:
             return Error(Fault.of(Reason.INVALID, spec.uuid, "asset library kind differs from the registered UUID"))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Project", "ProjectLibrary"]

@@ -6,6 +6,7 @@ from typing import Annotated
 import bpy
 from msgspec import Meta
 
+from rasm.materials.weathering.exposure import receiver_transform
 from rasm.materials.weathering.meshes import edge_faces, face_delivery, face_of, face_sum, mesh_count, on_corner, packet, packet_cloud, points, positive, published, sampled_index, selected, together
 from rasm.nodes.expressions.choices import compare, switched
 from rasm.nodes.expressions.regions import repeat_zone
@@ -99,9 +100,7 @@ def transport(
         water volume and solute mass on the geometry's point cloud.
     """
     integer, direction, matrix = bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketMatrix
-    owner = Expr.of(bpy.types.GeometryNodeSelfObject, socket_type=bpy.types.NodeSocketObject)
-    world = Expr.of(bpy.types.GeometryNodeObjectInfo, owner, socket="Transform", socket_type=matrix)
-    frame = composed(transform(scale=positive(meters_per_unit)), world)
+    frame = composed(transform(scale=positive(meters_per_unit)), receiver_transform())
     inverse = inverted(frame)
     normal_frame = Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverse, socket_type=matrix)
     original_normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=direction)
@@ -351,7 +350,5 @@ def transport(
     )
     return together(discharged, result["Events"])
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["simulate", "transport"]

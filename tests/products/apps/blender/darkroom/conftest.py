@@ -19,12 +19,15 @@ from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
+from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.stores import RecordFile
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import RunCommand
 from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.targets import JobFile
+from rasm.render_sessions.queues.dispatch import QueueRun
 from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
@@ -34,8 +37,8 @@ from rasm.testing.outcomes import settled
 @pytest.fixture(scope="session")
 def offered(installed: Installed) -> SceneEffects:
     """Returns the installed effect catalog."""
-    rows: SceneEffects = installed("catalog").effect_chain.rows
-    return rows
+    catalog: SceneEffects = installed("catalog").effect_chain.rows
+    return catalog
 
 
 @pytest.fixture(scope="session")
@@ -49,9 +52,9 @@ def build_stage(
     installed: Installed, identity: Identity, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene
 ) -> Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage]:
     """Creates a CPU preparation stage for the test's scene and raster."""
-    frames = installed("rasm.rasters.geometry.frames")
-    stage: type[Stage] = installed("rasm.compositing.effects.records").Stage
-    default_precision = installed("rasm.rasters.sampling.integration").Precision()
+    frames = installed(Raster.__module__)
+    stage: type[Stage] = installed.symbol(Stage)
+    default_precision = installed.symbol(Precision)()
 
     def built(plane: NDArray[numpy.float32], values: Mapping[Key, Value], precision: Precision | None, /) -> Stage:
         raster = frames.Raster(bounds=frames.Region(), shape=plane.shape[:2])
@@ -65,12 +68,11 @@ def prepare_queue(
     installed: Installed, identity: Identity, blender_artifacts: Path, call_op: CallOp
 ) -> Iterator[Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, tuple[str, ...], RecordFile[Progress]]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
-    queue_kind = installed("rasm.render_sessions.queues.dispatch").QueueRun
+    queue_kind = installed.symbol(QueueRun)
     row = next(row for row in installed("render.workflow").rows if isinstance(row, queue_kind))
     dispatcher = settled(row.bound(identity))
-    target = installed("rasm.render_jobs.workers.targets").JobFile
-    run_type: type[Run] = installed("rasm.render_jobs.workers.supervision").Run
-    command_kind: type[RunCommand] = installed("rasm.render_jobs.workers.commands").RunCommand
+    run_type: type[Run] = installed.symbol(Run)
+    command_kind: type[RunCommand] = installed.symbol(RunCommand)
     preferences = bpy.context.preferences
     assert preferences is not None
     paths = preferences.filepaths
@@ -81,7 +83,7 @@ def prepare_queue(
     with ExitStack() as cleanup:
         cleanup.callback(bpy.ops.wm.save_userpref)
         cleanup.callback(setattr, paths, "render_output_directory", paths.render_output_directory)
-        for key, value in {"kind": target.__name__, "folder": str(blender_artifacts), "command": "", "awake": False, "shutdown": False, "topic": ""}.items():
+        for key, value in {"kind": JobFile.__name__, "folder": str(blender_artifacts), "command": "", "awake": False, "shutdown": False, "topic": ""}.items():
             if options.is_property_set(key, ghost=False):
                 cleanup.callback(setattr, options, key, getattr(options, key))
             else:
@@ -120,20 +122,21 @@ def motion_scene(installed: Installed, identity: Identity, camera_scene: bpy.typ
     assert camera is not None
     optics = camera.data
     assert isinstance(optics, bpy.types.Camera)
-    camera.location = (0.0, 0.0, 16.0)
-    camera.rotation_euler = (0.0, 0.0, 0.0)
+    camera.location.z = 16.0
     optics.type = "ORTHO"
-    frame_size = 64.0
-    optics.ortho_scale = frame_size
+    optics.ortho_scale = 64.0
+    offset = (optics.ortho_scale - 1.0) / 2.0
 
-    offset = (frame_size - 1.0) / 2.0
-
-    for frame in (2, 4, 8, 9):
-        shot = camera if frame < 8 else camera.copy()
-        assert shot is not None
-        if shot != camera:
-            camera_scene.collection.objects.link(shot)
+    def mark(frame: int, shot: bpy.types.Object) -> None:
         camera_scene.timeline_markers.new(f"Shot {frame}", frame=frame).camera = shot
+
+    for frame in (2, 4):
+        mark(frame, camera)
+    for frame in (8, 9):
+        shot = camera.copy()
+        assert shot is not None
+        camera_scene.collection.objects.link(shot)
+        mark(frame, shot)
 
     quad, color = emission_plane(camera_scene, size=5.0, name="Temporal test emission")
 

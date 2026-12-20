@@ -96,6 +96,4 @@ class BakeOptions(TypedDict):
     tiles: NotRequired[tuple[int, ...]]
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["Bake", "BakeOptions", "Channel", "Normals", "Projection", "ShaderField", "Signal", "Source"]

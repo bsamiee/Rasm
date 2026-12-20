@@ -6,8 +6,6 @@ from typing import Literal, Protocol
 import numpy
 from optype import CanAddSame, CanModSame, CanMulSame, CanRAddSelf, CanRMulSelf, CanRSubSelf, CanRTruedivSelf, CanSubSame, CanTruedivSame
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type WaveProfile = Literal["SIN", "SAW", "TRI"]
 
 
@@ -83,9 +81,6 @@ class Namespace[V: Elementwise, B](Protocol):
         """`x1` where `condition` holds, else `x2`."""
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def periodic[V: Elementwise, B](profile: WaveProfile, cycles: V, ns: Namespace[V, B]) -> V:
     """Returns the Wave Texture profile in [0, 1] at a cycle coordinate, one period per unit, its identifiers those of `ShaderNodeTexWave.wave_profile`."""
     match profile:
@@ -118,7 +113,5 @@ def smoothstep[V: Elementwise](values: V) -> V:
     """Returns cubic Hermite ease of unit-interval values."""
     return values * values * (3.0 - values * 2.0)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Arithmetic", "Elementwise", "Namespace", "WaveProfile", "gaussian", "periodic", "smoothstep"]

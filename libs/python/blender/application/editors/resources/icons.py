@@ -27,13 +27,9 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Icon = rna_enums.IconItems | Path | bpy.types.ID
 type IconValue = Callable[[Color], int]
 type Widget = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColors]
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class _IconSet:
@@ -170,7 +166,5 @@ def _builtin_icon(name: str, /) -> bpy.types.EnumPropertyItem | None:
     prop = rna_definition(bpy.types.UILayout).functions["prop"].parameters["icon"]
     return prop.enum_items_static.get(name) if isinstance(prop, bpy.types.EnumProperty) else None
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Icon", "IconValue", "Icons", "Widget"]

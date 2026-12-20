@@ -15,8 +15,6 @@ from rasm.rasters.files.buffers import checked, pixels, unassociated
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.fields import Frozen, NonNegative
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class TemporalDenoise(msgspec.Struct, frozen=True, kw_only=True):
     """Perceptual HSV rejection thresholds, neighbor blend ceiling, and bidirectional flow tolerance."""
@@ -33,9 +31,6 @@ class TemporalFrame(Frozen, frozen=True, kw_only=True, eq=False):
 
     color: NDArray[numpy.float32]
     motion: NDArray[numpy.float32]
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def rgb_to_hsv(rgb: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
@@ -113,7 +108,5 @@ def _warped(mapping: OpenImageIO.ImageBuf, plane: NDArray[numpy.float32], filter
     source = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane))
     return checked(OpenImageIO.ImageBufAlgo.st_warp(source, mapping, filtername, width, flip_t=False)).bind(pixels)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TemporalDenoise", "TemporalFrame", "reconstruct", "rgb_to_hsv"]

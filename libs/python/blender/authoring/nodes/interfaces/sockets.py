@@ -1,6 +1,6 @@
 """Native socket types and live socket addressing."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from types import MappingProxyType
 from typing import Final, Literal, TYPE_CHECKING
 
@@ -95,4 +95,9 @@ def interface_of(tree: bpy.types.NodeTree, /) -> bpy.types.NodeTreeInterface:
             raise TypeError(tree)
 
 
-__all__ = ["DATA_TYPES", "DefaultInput", "StructureType", "base_socket", "interface_of", "socket_at", "socket_index"]
+def interface_sockets(tree: bpy.types.NodeTree, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Iterator[bpy.types.NodeTreeInterfaceSocket]:
+    """Reads live interface sockets of one native side in tree order, including panel toggles."""
+    return (item for item in interface_of(tree).items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket) and item.in_out == side)
+
+
+__all__ = ["DATA_TYPES", "DefaultInput", "StructureType", "base_socket", "interface_of", "interface_sockets", "socket_at", "socket_index"]

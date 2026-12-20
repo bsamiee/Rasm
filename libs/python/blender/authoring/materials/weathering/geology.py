@@ -7,7 +7,7 @@ import bpy
 from expression import option
 import msgspec
 
-from rasm.materials.surfaces.factors import unit_factor
+from rasm.materials.surfaces.inputs import unit_factor
 from rasm.materials.weathering.fields import marked_sites, metric_noise, PeriodicChart, profile, strongest, transition_above
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
@@ -187,7 +187,5 @@ def geology(
     residual = (grain - 0.5) * grain_height_m + remaining_grain * micro_height_m - residual_loss
     return Geology(bedding=bed_mask, pores=pore_mask, grain=grain, coarse_m=math("MULTIPLY", coarse_loss, -1.0), residual_m=residual, susceptibility=susceptibility)
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Bed", "Geology", "Pore", "bed_field", "bedding", "geology"]

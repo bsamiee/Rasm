@@ -25,11 +25,7 @@ from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import Finite
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type DocumentLayers = tuple[PixelLayer | LayerGroup, ...]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PixelLayer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -238,9 +234,6 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _read_page[T](path: pathlib.Path, decode: Callable[[tifffile.TiffPage, bytes | None], Outcome[T]]) -> Outcome[T]:
     """Opens the composite page and decodes its optional Photoshop tag within the file lifetime."""
     try:
@@ -374,7 +367,5 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, i
 
     return tuple(children())[::-1]
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Document", "DocumentLayers", "LayerGroup", "LinearRaw", "PixelLayer"]

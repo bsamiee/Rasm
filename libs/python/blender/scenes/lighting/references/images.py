@@ -10,14 +10,12 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.lighting.errors import LightingReason
-from rasm.lighting.references.distributions import DRAWS, Gel, ReferenceDistribution
+from rasm.lighting.references.distributions import Draw, Gel, ReferenceDistribution
 from rasm.rasters.color.colorimetry import Rgb
-from rasm.rasters.sampling.tiles import rng, Seed, SEED_BOUND
+from rasm.rasters.sampling.noise import rng, Seed, SEED_BOUND
 from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Finite, NonNegative, Unit
 from rasm.records.stores import content_hash
-
-# --- [MODELS] --------------------------------------------------------------------------
 
 
 class Highlight(msgspec.Struct, frozen=True, kw_only=True):
@@ -59,8 +57,6 @@ class Rim(msgspec.Struct, frozen=True, kw_only=True):
 class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
     """Scene-linear lighting reference image."""
 
-    # --- [STATE]
-
     tint: Rgb = Gel.NEUTRAL.value
     level: NonNegative = 0.08
     gradient: tuple[Finite, Finite] = (0.0, 0.0)
@@ -70,13 +66,16 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
     rim: Rim | None = None
     vignette: Unit = 0.0
 
-    # --- [DISTRIBUTIONS]
-
     @classmethod
-    def drawn(cls, distribution: ReferenceDistribution, seed: int) -> Self:
-        """Draws editable reference from distribution and seed."""
-        generator = rng(content_hash(ReferenceDistribution), seed, int(distribution))
-        draw = DRAWS[distribution]
+    def drawn(cls, distribution: ReferenceDistribution | Draw, seed: int) -> Self:
+        """Draws a reference recipe from a built-in or custom distribution and seed."""
+        match distribution:
+            case ReferenceDistribution():
+                generator = rng(content_hash(ReferenceDistribution), seed, int(distribution))
+                draw = distribution.draw
+            case Draw():
+                generator = rng(content_hash(Draw), seed)
+                draw = distribution
 
         def chosen[T](items: tuple[T, ...]) -> T:
             return items[int(generator.integers(len(items)))]
@@ -98,25 +97,28 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
             dapple=Dapple(count=dapple_count, seed=int(generator.integers(SEED_BOUND + 1))) if dapple_count > 0 else None,
         )
 
-    # --- [DRAWING]
+    def plane(self, size: int, *, height: int | None = None) -> Outcome[NDArray[numpy.float32]]:
+        """Samples unclipped RGB at pixel centers, with a square extent by default."""
+        rows = size if height is None else height
+        across = ((2.0 * numpy.arange(size, dtype=numpy.float64) + 1.0 - size) / size + 1.0)[None, :] / 2.0
+        centers = (rows - 2.0 * numpy.arange(rows, dtype=numpy.float64) - 1.0)[:, None]
+        return self._sample(across, (centers / rows + 1.0) / 2.0, (rows, centers))
 
-    def plane(self, size: int) -> Outcome[NDArray[numpy.float32]]:
-        """Returns unclipped float32 RGB of square image."""
+    def sample(self, u: NDArray[numpy.float64], v: NDArray[numpy.float64], /) -> Outcome[NDArray[numpy.float32]]:
+        """Samples RGB at broadcastable normalized coordinates, with origin at the lower left."""
+        return self._sample(u, v)
 
+    def _sample(self, u: NDArray[numpy.float64], v: NDArray[numpy.float64], grid: tuple[int, NDArray[numpy.float64]] | None = None, /) -> Outcome[NDArray[numpy.float32]]:
         @catch(exception=FloatingPointError)
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def formed() -> NDArray[numpy.float32]:
             @numpy.errstate(over="ignore", under="ignore")
             def glow(x: float, y: float, spread: float) -> NDArray[numpy.float64]:
-                horizontal = numpy.exp(-4.0 * numpy.square((across - x) * spread))
-                vertical = numpy.exp(-4.0 * numpy.square((along - y) * spread))
-                return numpy.asarray(horizontal * vertical, dtype=numpy.float64)
+                return numpy.asarray(numpy.exp(-4.0 * numpy.square((u - x) * spread)) * numpy.exp(-4.0 * numpy.square((v - y) * spread)))
 
-            centers = (numpy.arange(size, dtype=numpy.float64) + 0.5 - size / 2.0) / (size / 2.0)
-            xs, ys = numpy.meshgrid(centers, -centers, sparse=True)
-            across, along = (xs + 1.0) / 2.0, (ys + 1.0) / 2.0
-            reach, tint = numpy.hypot(xs, ys), numpy.array(self.tint)
-            lit = self.level * tint + numpy.maximum(self.gradient[0] * across + self.gradient[1] * along, 0.0)[..., None] * tint
+            ys = 2.0 * v - 1.0
+            reach, tint = numpy.hypot(2.0 * u - 1.0, ys), numpy.asarray(self.tint)
+            lit = self.level * tint + numpy.maximum(self.gradient[0] * u + self.gradient[1] * v, 0.0)[..., None] * tint
             highlights = (glow(*spot.position, math.sqrt(spot.sharpness))[..., None] * spot.intensity * spot.color for spot in self.highlights)
             dapples = (
                 dapple.intensity * envelope * tint + float(intensity) * dapple.intensity_spread * envelope * tint
@@ -127,9 +129,13 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
             )
 
             def shadow(blinds: Blinds) -> NDArray[numpy.float64]:
-                rows = size - 2.0 * numpy.arange(size) - 1.0
-                phase = numpy.remainder((numpy.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
-                return numpy.asarray(blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)), dtype=numpy.float64).reshape(-1, 1, 1)
+                if grid is None:
+                    phase = blinds.cycles * ys
+                else:
+                    rows, centers = grid
+                    phase = (numpy.remainder(blinds.cycles, 2.0 * rows) / rows) * centers
+                period = numpy.remainder(phase, 2.0)
+                return numpy.asarray(blinds.shade + (1.0 - blinds.shade) * ((period > 0.0) & (period < 1.0)))[..., None]
 
             rim = self.rim
             direct = sum(dapples, start=sum(highlights, start=lit))
@@ -139,7 +145,5 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
 
         return formed().map_error(partial(Fault.of, LightingReason.OVERFLOW, self, member="float32 radiance"))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Blinds", "Dapple", "Highlight", "ReferenceImage", "Rim"]

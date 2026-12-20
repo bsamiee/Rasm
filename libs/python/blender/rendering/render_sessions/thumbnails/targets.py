@@ -18,8 +18,6 @@ from rasm.nodes.trees.traversal import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import reached
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class PreviewScope(Enum):
     """Nodes that take a thumbnail."""
@@ -44,11 +42,7 @@ class TargetFilter(Protocol):
     fields: bool
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 VALUED_SOCKETS: Final = frozenset({"VALUE", "INT", "BOOLEAN"})
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class NodeSetting(bpy.types.PropertyGroup):
@@ -113,9 +107,6 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
     valued: bool
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settings: TargetFilter) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
     """Returns in-scope tree nodes outside zones with the targets their outputs and setting choose."""
     scope = PreviewScope[settings.scope]
@@ -177,9 +168,5 @@ def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node,
     return accumulated(itertools.starmap(entered, itertools.pairwise(trees)))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["SETTING", "Editor", "PreviewScope", "PreviewTarget", "RenderKind", "targets"]
+__all__ = ["PreviewScope"]

@@ -10,7 +10,7 @@ from expression import Ok, option
 import msgspec
 
 from rasm.datablocks.rna.values import Value
-from rasm.materials.surfaces.factors import product, unit_factor
+from rasm.materials.surfaces.inputs import product, unit_factor
 from rasm.nodes.expressions.terms import Expr, Term, typed_mix
 from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
 
@@ -73,8 +73,8 @@ class ThinFilm(msgspec.Struct, frozen=True):
         thickness, weight = native.get(FILM_THICKNESS), native.get(FILM_WEIGHT)
         if thickness is None and weight is None:
             return None
-        width = option.of_optional(thickness).default_with(lambda: stock_default(kind, FILM_THICKNESS))
-        ior = option.of_optional(native.get("Thin Film IOR")).default_with(lambda: stock_default(kind, "Thin Film IOR"))
+        width = input_value(kind, FILM_THICKNESS, native)
+        ior = input_value(kind, "Thin Film IOR", native)
         if kind is bpy.types.ShaderNodeBsdfOpenPBR:
             return cls(width, ior, unit_factor(weight) if weight is not None else stock_default(kind, FILM_WEIGHT))
         return cls(product(width, 0.001), ior, unit_factor(weight) if weight is not None else 1.0)
@@ -88,6 +88,17 @@ def ports(terms: Iterable[tuple[str | None, Term]], /) -> dict[str, Term]:
 def bsdf_socket(kind: Bsdf, openpbr_name: str, /) -> str | None:
     """Returns the native input name for an OpenPBR input role, when supported."""
     return PRINCIPLED_INPUTS.get(openpbr_name, openpbr_name) if kind is bpy.types.ShaderNodeBsdfPrincipled else openpbr_name
+
+
+def socket_name(kind: Bsdf, role: str, /) -> str:
+    """Resolve a shader role to its native socket name."""
+    return bsdf_socket(kind, role) or role
+
+
+def input_value(kind: Bsdf, role: str, native: Mapping[str, Term], /) -> Term:
+    """Read a shader input or the node's default for the selected BSDF."""
+    socket = socket_name(kind, role)
+    return option.of_optional(native.get(socket)).default_with(lambda: stock_default(kind, socket))
 
 
 def bsdf_inputs(kind: Bsdf, roles: Iterable[tuple[str | None, Term]], /) -> dict[str, Term]:
@@ -170,6 +181,4 @@ def conductor_bsdf(
     return shader if opacity == 1.0 else mix_shader(opacity, Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader), shader)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["FILM_THICKNESS", "FILM_WEIGHT", "PRINCIPLED_INPUTS", "Bsdf", "ThinFilm", "bsdf", "bsdf_inputs", "bsdf_socket", "conductor_bsdf", "mix_shader", "ports", "stock_default"]
+__all__ = ["Bsdf", "ThinFilm", "bsdf", "bsdf_inputs", "bsdf_socket", "conductor_bsdf", "mix_shader", "stock_default"]

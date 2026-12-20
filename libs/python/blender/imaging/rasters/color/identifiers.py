@@ -3,8 +3,6 @@
 from expression import NOTHING, Option, option, Some
 import PyOpenColorIO
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 
 def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[PyOpenColorIO.ColorSpace]:
     """Resolves a declared Color Interop ID using the preferred OCIO alias or a unique matching space."""
@@ -36,7 +34,5 @@ def named_space(config: PyOpenColorIO.Config, name: str, /, *, interop_id: str |
     """Resolves a native OCIO name, alias or role, falling back to an explicit interoperability ID."""
     return option.of_optional(config.getColorSpace(name)).or_else_with(lambda: interop_space(config, name if interop_id is None else interop_id))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["interop_space", "named_space"]

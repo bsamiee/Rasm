@@ -46,4 +46,4 @@ def ranked_item(prop: bpy.types.Property, item: Struct) -> tuple[bool, object]:
     return position.is_none(), position.default_value(0)
 
 
-__all__ = ["Predicate", "eval_predicate", "filter_flags", "item_name", "ranked_item"]
+__all__ = ["Predicate"]

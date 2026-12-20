@@ -36,16 +36,11 @@ from rasm.render_outputs.paths.templates import OutputPath, Pathed
 from rasm.render_outputs.view_layers.selection import used
 from rasm.render_sessions.errors import SessionReason
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Shader(bpy.types.PropertyGroup):
     """Shader node class to list material users of."""
 
     kind: Annotated[str, bpy.props.EnumProperty(name="Shader", description="Shader node class to find", items=lambda _owner, _context: shader_rows(shader_kinds()))]
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -154,9 +149,6 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Section(key="preflight", rows=(*(OperatorButton(target=row) for row in self.operators), OperatorButton(target=Placement(bpy.ops.file.find_missing_files))))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def preflight_ocio() -> Outcome[None]:
     """Read the active OCIO configuration status."""
     colorspace = bpy.data.colorspace
@@ -236,6 +228,4 @@ def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[st
     return tuple((kind.__name__, rna.name, rna.description) for kind in kinds for rna in (rna_definition(kind),))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Preflight", "file_audit", "preflight_ocio", "preflight_scene", "templated"]
+__all__ = ["Preflight", "preflight_ocio", "preflight_scene"]

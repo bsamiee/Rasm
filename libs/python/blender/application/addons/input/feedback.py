@@ -49,15 +49,15 @@ class Feedback:
 
     def release(self, operator: bpy.types.Operator, /) -> None:
         """Restore the preceding modal cursor and remove the last status hook when idle."""
-        match self.active.get(operator):
-            case None:
-                return
-            case window, _, _:
-                cursors = ((active, cursor) for active, (owner, cursor, _) in reversed(self.active.items()) if owner == window and cursor is not None)
-                newest = next(cursors, None)
-                owns_cursor = newest is not None and newest[0] == operator
-                previous = next(cursors, None) if owns_cursor else None
-                del self.active[operator]
+        held = self.active.get(operator)
+        if held is None:
+            return
+        window, _, _ = held
+        cursors = ((active, cursor) for active, (owner, cursor, _) in reversed(self.active.items()) if owner == window and cursor is not None)
+        newest = next(cursors, None)
+        owns_cursor = newest is not None and newest[0] == operator
+        previous = next(cursors, None) if owns_cursor else None
+        del self.active[operator]
         try:
             if owns_cursor:
                 match previous:
@@ -78,4 +78,4 @@ def feedback(_identity: object, /) -> Generator[Feedback]:
 
 FEEDBACK: Final = Resource(made=feedback)
 
-__all__ = ["FEEDBACK", "Feedback", "redraw_status"]
+__all__ = ["Feedback"]

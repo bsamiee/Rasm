@@ -1,7 +1,7 @@
 """Local queue control and supervisor cancellation."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 from datetime import timedelta
 from enum import auto, StrEnum
 import socket
@@ -16,8 +16,6 @@ import msgspec
 from rasm.records.faults import Fault, Outcome
 from rasm.render_jobs.errors import JobReason
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class Request(StrEnum):
     """Control of one live supervisor attempt."""
@@ -27,12 +25,8 @@ class Request(StrEnum):
     CANCEL_SHUTDOWN = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 ADDRESS: Final = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4))
 TIMEOUT: Final = 0.5
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
@@ -60,8 +54,6 @@ class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
 # --- [CODECS] ---------------------------------------------------------------------------
 
 REQUEST_DECODER: Final = msgspec.json.Decoder(tuple[UUID, Request])
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class QueueControl:
@@ -113,9 +105,6 @@ class QueueControl:
         return self.finish(None)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 @contextmanager
 def listening(control: QueueControl) -> Generator[ControlAddress]:
     """Serves controls scoped to a freshly bound endpoint."""
@@ -132,12 +121,14 @@ def listening(control: QueueControl) -> Generator[ControlAddress]:
             except (OSError, msgspec.DecodeError):
                 return
 
-    with socketserver.TCPServer((ADDRESS, 0), Handler) as server, ExitStack() as scope:
-        Thread(target=server.serve_forever).start()
-        scope.callback(server.shutdown)
-        yield ControlAddress(port=server.server_address[1], attempt=attempt)
+    with socketserver.ThreadingTCPServer((ADDRESS, 0), Handler) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield ControlAddress(port=server.server_address[1], attempt=attempt)
+        finally:
+            server.shutdown()
+            worker.join()
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["ControlAddress", "QueueControl", "Request", "listening"]

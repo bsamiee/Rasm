@@ -32,6 +32,7 @@ from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.testing.outcomes import settled
 
 if TYPE_CHECKING:
+    from rasm.blender_host.plugin import Installed
     from rasm.compositing.effects.registration import SceneEffects
 
 
@@ -43,10 +44,9 @@ class EffectPlacement(Protocol):
         ...
 
 
-def effect_placement(installed: Callable[[str], ModuleType], identity: Identity, offered: "SceneEffects", /) -> EffectPlacement:
+def effect_placement(installed: "Installed", identity: Identity, offered: "SceneEffects", /) -> EffectPlacement:
     """Binds the catalog and the installed entry and input operations once."""
-    entry = getattr(installed(Entry.__module__), Entry.__name__)
-    write = getattr(installed(entered.__module__), entered.__name__)
+    entry, write = installed.symbol(Entry), installed.symbol(entered)
 
     def placed(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         active = settled(offered.placed(identity, scene, effect, entry(settled(effect.seeded(scene)) if record is None else record)))

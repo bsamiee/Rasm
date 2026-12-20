@@ -77,4 +77,4 @@ def write_index(selection: Index, row: int) -> Outcome[None]:
             return assign(owner, member, row).map_error(partial(Fault.of, HostReason.REFUSED, member)).map(lambda _: None)
 
 
-__all__ = ["Index", "list_instance", "picked_item", "read_index", "region_index", "selected_index", "write_index", "write_selected"]
+__all__ = ["selected_index", "write_selected"]

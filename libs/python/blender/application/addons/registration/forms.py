@@ -3,7 +3,7 @@
 from base64 import b32encode
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
-from functools import cache, partial
+from functools import partial
 import graphlib
 from types import FunctionType, MappingProxyType
 from typing import Final, Literal, Never, ReadOnly, TypedDict, TypeGuard
@@ -56,33 +56,30 @@ def hosted(
     /,
     *,
     remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({}),
-    callbacks: Mapping[str, object] = MappingProxyType({}),
+    callbacks: Callbacks[Never] | None = None,
     change: Option[Changed] = NOTHING,
 ) -> bpy.props._PropertyDeferred:
-    """Binds targets and callbacks into one Blender property definition."""
-    definition = replaced_keywords(definition, callbacks) if callbacks else definition
+    """Bind callbacks and resolve the registered targets of pointer and collection properties."""
+    supplied = callbacks or {}
+    keywords = definition.keywords.copy()
+    keywords.update(supplied)
     target = group_target(definition)
-    pointed = {"type": remap[target]} if target is not None and target in remap and remap[target] is not target else {}
+    pointed = remap.get(target, target) if target is not None else None
 
-    def changed(notify: Changed, /) -> Callbacks:
-        prior = definition.keywords.get("update")
+    def changed(notify: Changed, /) -> dict[str, object]:
+        prior = keywords.get("update")
 
         def update(owner: Struct, context: bpy.types.Context) -> None:
-            match prior:
-                case None:
-                    pass
-                case called:
-                    called(owner, context)
+            if callable(prior):
+                prior(owner, context)
             notify(owner, context)
 
-        return Callbacks(update=update)
-
-    changes: Mapping[str, object] = {**pointed, **change.filter(lambda _: definition.function is not bpy.props.CollectionProperty and target is None).map(changed).default_value(Callbacks())}
+        return {"update": update}
 
     def adapted(name: str, callback: Callable[[*tuple[object, ...]], object], /) -> object:
         match name, CALLBACK_ARITIES[name]:
             case "items", _:
-                return kept_items(definition.keywords[name])
+                return kept_items(keywords[name])
             case _, 1:
                 return lambda a, /: callback(a)
             case _, 2:
@@ -92,8 +89,10 @@ def hosted(
             case _, 4:
                 return lambda a, b, c, d, /: callback(a, b, c, d)
 
-    adapted_keywords = {name: adapted(name, callback) for name, callback in definition.keywords.items() if name not in changes and _callback_needs_hosting(callback, name)}
-    return replaced_keywords(definition, {**adapted_keywords, **changes}) if changes or adapted_keywords else definition
+    adapted_keywords = {name: adapted(name, callback) for name, callback in keywords.items() if _callback_needs_hosting(callback, name)}
+    updates = change.filter(lambda _: definition.function is not bpy.props.CollectionProperty and target is None).map(changed).default_value({})
+    overrides = {**supplied, **adapted_keywords, **updates, **({"type": pointed} if pointed is not target else {})}
+    return replaced_keywords(definition, overrides) if overrides else definition
 
 
 def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callable[[*tuple[object, ...]], object]]:
@@ -102,7 +101,7 @@ def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callabl
         case None, _:
             return False
         case arity, FunctionType() as function:
-            return name == "items" or function.__code__.co_argcount != arity
+            return function.__code__.co_argcount != arity or (name == "items" and function.__code__ not in kept_items.__code__.co_consts)
         case _:
             return callable(callback)
 
@@ -130,36 +129,28 @@ def scoped_group_name(identity: Identity, cls: type[bpy.types.PropertyGroup], /,
     """Returns a collision-free Blender RNA class name for a property group under `identity`, staying within 63 bytes."""
     stem = f"{scope}_{cls.__name__}" if scope else cls.__name__
     candidate = identity.name(bpy.types.PropertyGroup, stem)
-    match len(candidate.encode("utf-8")) <= MAX_STRUCT_NAME_BYTES:
-        case True:
-            return candidate
-        case False:
-            digest = b32encode(uuid5(NAMESPACE_URL, f"{identity.manifest.id}/{stem}").bytes).decode("ascii").rstrip("=")
-            return f"{identity.manifest.id.upper()}_{digest}"[:MAX_STRUCT_NAME_BYTES]
+    if len(candidate.encode("utf-8")) <= MAX_STRUCT_NAME_BYTES:
+        return candidate
+    digest = b32encode(uuid5(NAMESPACE_URL, f"{identity.manifest.id}/{stem}").bytes).decode("ascii").rstrip("=")
+    return f"{identity.manifest.id.upper()}_{digest}"[:MAX_STRUCT_NAME_BYTES]
 
 
 def declaring[G: bpy.types.PropertyGroup](
     identity: Identity, form: type[G], callbacks: Mapping[str, Callbacks[Never]], change: Option[Changed], /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
     """Create the form and nested property groups for one registration without mutating their source classes."""
-    definitions = cache(annotated)
-
     dependencies = {group: tuple(group_targets(group)) for group in reached((form,), group_targets)}
-    ordered = graphlib.TopologicalSorter(dependencies).static_order()
+    groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
 
-    @cache
-    def rebuilt(group: type[bpy.types.PropertyGroup]) -> type[bpy.types.PropertyGroup]:
-        remap = {target: rebuilt(target) for target in dependencies[group]}
-        bindings = callbacks if group is form else {}
-        fresh = {name: hosted(definition, remap=remap, callbacks=bindings.get(name, Callbacks[Never]()), change=change) for name, definition in definitions(group).items()}
+    def rebuilt[P: bpy.types.PropertyGroup](group: type[P], bindings: Mapping[str, Callbacks[Never]], /) -> type[P]:
+        fresh = {name: hosted(definition, remap=groups, callbacks=bindings.get(name), change=change) for name, definition in annotated(group).items()}
         return subclass(group, scoped_group_name(identity, group, scope=scope), fresh)
 
-    groups = tuple(map(rebuilt, ordered))
-    match rebuilt(form):
-        case type() as derived_form if issubclass(derived_form, form):
-            return groups, derived_form
-        case other:
-            raise TypeError(other)
+    ordered = tuple(graphlib.TopologicalSorter(dependencies).static_order())
+    for group in ordered[:-1]:
+        groups[group] = rebuilt(group, {})
+    derived = rebuilt(form, callbacks)
+    return (*groups.values(), derived), derived
 
 
 @contextmanager
@@ -192,4 +183,4 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[Handle[T], Iden
         yield changed
 
 
-__all__ = ["Callbacks", "Changed", "declaring", "hosted_annotations", "needs_hosting", "pointed", "rebound", "reconciling", "scoped_group_name"]
+__all__ = ["Callbacks", "Changed", "declaring", "needs_hosting", "pointed", "rebound", "reconciling"]

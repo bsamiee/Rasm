@@ -20,19 +20,13 @@ from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import Blend, blended, draw_batch, mapped, Polyline
 from rasm.editors.resources.theme import Color, display_color, Metrics, Spacing
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Mark = Literal["LINES", "LINE_STRIP", "POINTS", "TRIS"]
 type NumericArray = NDArray[numpy.float32] | NDArray[numpy.float64] | NDArray[numpy.uint32] | NDArray[numpy.int64]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 GRID: Final[Color] = (1.0, 1.0, 1.0, 0.2)
 MAJOR: Final[Color] = (1.0, 1.0, 1.0, 0.5)
 TRACE: Final[Color] = (1.0, 1.0, 1.0, 0.75)
 UNITS: Final = 10
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -93,14 +87,10 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         else:
             polyline: Polyline = "POLYLINE_UNIFORM_COLOR" if uniform else "POLYLINE_FLAT_COLOR"
             name, program = polyline, partial(Canvas.lines, width=self.width, shader=polyline)
-        color_attribute = {} if uniform else {"color": gpu.types.Buffer("FLOAT", colors.shape, memoryview(colors))}
-        batch = batch_for_shader(
-            gpu.shader.from_builtin(name), primitive, {"pos": gpu.types.Buffer("FLOAT", points.shape, memoryview(points)), **color_attribute}, indices=None if indices is None else memoryview(indices)
-        )
-        if not uniform:
-            return lambda canvas: draw_batch(batch, program(canvas))
-        color = tuple(map(float, colors[0]))
-        return lambda canvas: draw_batch(batch, program(canvas), color=color)
+        attributes = {"pos": points} if uniform else {"pos": points, "color": colors}
+        batch = batch_for_shader(gpu.shader.from_builtin(name), primitive, attributes, indices=None if indices is None else memoryview(indices))
+        uniforms = {"color": tuple(map(float, colors[0]))} if uniform else {}
+        return lambda canvas: draw_batch(batch, program(canvas), **uniforms)
 
     def drawn(self, canvas: Canvas) -> None:
         """Draws cached geometry under its blend."""
@@ -204,8 +194,6 @@ class PresentedChart(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
         return NOTHING
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 # --- [MARKS]
 
 
@@ -308,7 +296,5 @@ def vectorscope_chart(
     labels = tuple(Label(text=name, x=tx + 0.5, y=ty + 0.5, align=Align.CENTER) for name, tx, ty in targets)
     return Chart(width=side, height=side, layers=layers, labels=labels, caption=caption, corner=corner)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["GRID", "TRACE", "Chart", "Label", "Layer", "PresentedChart", "Sample", "ruled", "stop_histogram_chart", "vectorscope_chart"]

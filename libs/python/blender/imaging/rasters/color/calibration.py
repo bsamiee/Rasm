@@ -1,9 +1,10 @@
-"""Cheung 2004 3x3 and 14-term color correction fits, Oklab residual reporting, and RGB row conversion."""
+"""Color correction from measured RGB patches and Oklab residuals."""
 
 import functools
 import math
-from typing import Final, Literal, Self
+from typing import Final, Self
 
+from colour.characterisation import matrix_augmented_Cheung2004
 from expression import Error, NOTHING, Ok, Option
 from expression.extra.result import catch
 import msgspec
@@ -18,22 +19,15 @@ from rasm.rasters.errors import RasterReason
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.fields import Frozen
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Colors = tuple[Rgb, ...]
-type CheungTerms = Literal[3, 14]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 CEILING: Final = 1.0 / (3 * float(numpy.finfo(numpy.float64).eps))
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
     """Per-patch Oklab residuals and Euclidean ΔE statistics of a color calibration fit in explicit working space."""
 
-    terms: CheungTerms
+    terms: int
     condition: float
     oklab_residuals: NDArray[numpy.float64]
     delta_e: NDArray[numpy.float64]
@@ -41,9 +35,7 @@ class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
     max_delta_e: float
 
     @classmethod
-    def of(
-        cls, config: PyOpenColorIO.Config, working: WorkingSpace | str, predicted: NDArray[numpy.float64], reference: NDArray[numpy.float64], *, terms: CheungTerms, condition: float
-    ) -> Outcome[Self]:
+    def of(cls, config: PyOpenColorIO.Config, working: WorkingSpace | str, predicted: NDArray[numpy.float64], reference: NDArray[numpy.float64], *, terms: int, condition: float) -> Outcome[Self]:
         """Evaluates per-patch Oklab and Euclidean ΔE residuals between `predicted` and `reference` RGB rows in `working`."""
 
         def measured(space_basis: NDArray[numpy.float64], report: type[Self] = cls) -> Self:
@@ -64,17 +56,20 @@ class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
 
 
 class PolynomialCalibration(Frozen, frozen=True, kw_only=True, eq=False):
-    """Cheung 2004 3-term linear or 14-term polynomial color correction fit via `scipy.linalg.lstsq`."""
+    """Least-squares fit of a Cheung polynomial to reference RGB values."""
 
-    terms: CheungTerms
+    terms: int
     coefficients: NDArray[numpy.float64]
     condition: float
 
     @classmethod
-    def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...], *, terms: CheungTerms = 14) -> Outcome[Self]:
-        """Fits Cheung 2004 `terms` (3 or 14) polynomial mapping measured to reference RGB, refusing rank-deficient or ill-conditioned systems with `RANK_DEFICIENT`."""
+    def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...], *, terms: int = 14) -> Outcome[Self]:
+        """Fit the requested Cheung expansion when the measured patches span its basis."""
         source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
-        design = cheung_features(source, terms)
+        try:
+            design = matrix_augmented_Cheung2004(source, terms=terms)
+        except ValueError as error:
+            return Error(Fault.of(Reason.INVALID, cls, error, member="terms"))
         if design.shape[0] < terms:
             return Error(Fault.of(RasterReason.RANK_DEFICIENT, cls, f"requires at least {terms} patches, got {design.shape[0]}"))
         try:
@@ -91,7 +86,7 @@ class PolynomialCalibration(Frozen, frozen=True, kw_only=True, eq=False):
 
     def predict(self, values: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Evaluates the fitted Cheung polynomial on `(..., 3)` RGB rows."""
-        return numpy.asarray(cheung_features(values, self.terms) @ self.coefficients.T, dtype=numpy.float64)
+        return numpy.asarray(matrix_augmented_Cheung2004(values, terms=self.terms) @ self.coefficients.T, dtype=numpy.float64)
 
     def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
         """Evaluates per-patch Oklab residuals of this fit against `(measured, reference)` pairs in `working`."""
@@ -170,20 +165,6 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         return matrix(numpy.array(self.color_matrix, dtype=numpy.float64))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def cheung_features(rgb: NDArray[numpy.float64], terms: CheungTerms = 3) -> NDArray[numpy.float64]:
-    """Expands `(..., 3)` RGB rows into Cheung 2004 3-term linear or 14-term cubic polynomial features."""
-    match terms:
-        case 3:
-            return numpy.asarray(rgb, dtype=numpy.float64)
-        case 14:
-            squares = numpy.square(rgb)
-            pairs = rgb[..., (0, 0, 1)] * rgb[..., (1, 2, 2)]
-            return numpy.concatenate((rgb, pairs, squares, numpy.prod(rgb, axis=-1, keepdims=True), squares * rgb, numpy.ones_like(rgb[..., :1])), axis=-1)
-
-
 @numpy.errstate(over="raise")
 def converted_colors(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, values: Colors) -> Outcome[Colors]:
     """Returns finite RGB rows converted from explicit `source` to explicit `target`, or `INVALID_SPACE`, `FAILED`, and `INVALID` faults."""
@@ -203,6 +184,4 @@ def validated_colors(values: NDArray[numpy.float32 | numpy.float64]) -> Outcome[
     return catch(lambda: msgspec.convert(values.tolist(), tuple[Rgb, ...]), exception=msgspec.ValidationError)().map_error(functools.partial(Fault.of, Reason.INVALID, Colors))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Calibration", "CalibrationReport", "CheungTerms", "Colors", "PolynomialCalibration", "cheung_features", "converted_colors", "validated_colors"]
+__all__ = ["Calibration", "CalibrationReport", "Colors", "PolynomialCalibration", "converted_colors"]

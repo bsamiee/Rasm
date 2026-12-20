@@ -10,7 +10,7 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Body
+from rasm.addons.commands.operators import Body, Draw
 from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
@@ -81,8 +81,24 @@ class Popup[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
 
         return cls(confirmed)
 
+    @classmethod
+    def layout[M: bpy.types.UIPieMenu | bpy.types.UIPopover | bpy.types.UIPopupMenu](
+        cls, present: Callable[[bpy.types.Context, bpy.types.Event, Callable[[M, bpy.types.Context], None]], None], draw: Draw[T], /
+    ) -> Self:
+        """Opens a native menu, pie, or popover over the command form."""
+
+        def opened(call: Call[T], _operator: bpy.types.Operator, event: bpy.types.Event) -> Outcome[None]:
+            def drawn(menu: M, context: bpy.types.Context) -> None:
+                if menu.layout is not None:
+                    draw(menu.layout, context, call.properties, call.identity)
+
+            present(call.context, event, drawn)
+            return Ok(None)
+
+        return cls(opened)
+
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
-        """Binds the opener to the operator's form and native undo flags."""
+        """Bind the popup and its undo behavior to the operator."""
         options = (base.bl_options - {"UNDO_GROUPED"}) | {"UNDO"} if self.undo else base.bl_options
         return (body.derived(base, {"invoke": body.invoking(lambda operator, context, event: self.opening(body.call(operator, context), operator, event)), "bl_options": options}),)
 
@@ -97,7 +113,7 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
 
     @staticmethod
     def flag(key: Key, /) -> str:
-        """Returns the add-on preferences flag a command's confirmation reads."""
+        """Name the preference that controls confirmation for this command."""
         return f"ask_{key}"
 
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:

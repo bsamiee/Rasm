@@ -27,8 +27,6 @@ from rasm.telemetry.otlp import Collector
 from rasm.telemetry.process import instrumented
 from rasm.telemetry.settings import LogSettings
 
-# --- [SERVICES]
-
 
 class Telemetry(AbstractContextManager["Telemetry"]):
     """Log file and local span provider for one enabled extension."""
@@ -36,7 +34,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     __slots__ = ("_configuration", "_events", "_export", "_lock", "_logged", "_resources", "_scope", "_service", "_version", "logger", "logs", "settings", "tracer")
 
     def __init__(self, package: str, folder: Path, /, *, extension: str, version: str, events: EventListeners | None = None) -> None:
-        """Binds log and span identity to the extension user folder and runtime package."""
+        """Associate the logger and trace provider with the installed extension."""
         self.logs, self._service, self._version = folder / "logs", extension, version
         self._scope, self._resources, self._events = ExitStack(), ExitStack(), events or EventListeners()
         self.logger, self.settings, self.tracer = logger(package), LogSettings(), trace.get_tracer(package)
@@ -170,7 +168,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
             self.logger.error("Callback failed", report=report_level(fault), message=message, **detail)
 
     def settled[T](self, result: Outcome[T], /) -> Option[T]:
-        """Returns an optional result and logs any faults."""
+        """Log faults and retain only the successful value."""
         self.faulted(result)
         return result.to_option()
 

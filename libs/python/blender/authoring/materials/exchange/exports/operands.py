@@ -16,19 +16,13 @@ from rasm.materials.exchange.bindings import gf, sdf, shade
 from rasm.materials.exchange.exports.fields import FIELD_OPERATIONS, float_values
 from rasm.materials.exchange.exports.networks import ShaderNetwork
 from rasm.materials.exchange.exports.sources import MaterialExport, socket_inputs
+from rasm.materials.texture_maps.sampling import MATERIALX_ADDRESS
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_library
 from rasm.textures.materialx.graph import component_count, unwrap
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
-ADDRESS_MODES: Final[Mapping[str, str]] = MappingProxyType({"REPEAT": "periodic", "EXTEND": "clamp", "CLIP": "constant", "MIRROR": "mirror"})
-FILTERS: Final[Mapping[str, str]] = MappingProxyType({"Linear": "linear", "Closest": "closest", "Cubic": "cubic", "Smart": "cubic"})
 MATH_OPERATIONS: Final[Mapping[str, str]] = MappingProxyType({"MINIMUM": "min", "MAXIMUM": "max", "ABSOLUTE": "absval", "ARCTAN2": "atan2"})
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 def scalar_operation(network: ShaderNetwork, operation: str, /, *operands: object) -> object:
@@ -84,9 +78,6 @@ def placed_coordinates(network: ShaderNetwork, mapping: bpy.types.ShaderNodeMapp
     )
 
 
-# --- [COMPOSITION] --------------------------------------------------------------------------
-
-
 def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str], object]:
     """Returns a function authoring the value behind a Blender shader input once per MaterialX type.
 
@@ -120,8 +111,9 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
         asset = source.assets.get(node.image) if node.image is not None else None
         if node.projection != "FLAT" or asset is None:
             raise MaterialXError(node.name, "unsupported image mapping")
-        address = ADDRESS_MODES[node.extension]
-        texture = network.materialx("ND_image_color4", file=sdf.AssetPath(asset), texcoord=coordinates(coordinate), uaddressmode=address, vaddressmode=address, filtertype=FILTERS[node.interpolation])
+        address = MATERIALX_ADDRESS[node.extension]
+        interpolation = "cubic" if node.interpolation == "Smart" else node.interpolation.lower()
+        texture = network.materialx("ND_image_color4", file=sdf.AssetPath(asset), texcoord=coordinates(coordinate), uaddressmode=address, vaddressmode=address, filtertype=interpolation)
         if space := source.spaces.get(PurePosixPath(asset), ""):
             shade.Shader(shade.Output.GetPrim(texture)).GetInput("file").GetAttr().SetColorSpace(space)
         return texture
@@ -153,7 +145,7 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
                 return scalar_operation(network, "clamp", result, 0.0, 1.0) if clamped else result
             case bpy.types.ShaderNodeNormalMap(space="TANGENT", convention=convention) if kind == "vector3":
                 color = read("Color", "vector3")
-                encoded = network.materialx("ND_multiply_vector3", color, gf.Vec3f(1.0, -1.0, 1.0)) if convention == "DIRECTX" else color
+                encoded = network.materialx("ND_add_vector3", network.materialx("ND_multiply_vector3", color, gf.Vec3f(1.0, -1.0, 1.0)), gf.Vec3f(0.0, 1.0, 0.0)) if convention == "DIRECTX" else color
                 return network.materialx("ND_normalmap_float", **{"in": encoded, "scale": read("Strength", "float")})
             case bpy.types.ShaderNodeBump(invert=inverted) if kind == "vector3":
                 height = network.materialx("ND_heighttonormal_vector3", **{"in": read("Height", "float"), "scale": read("Strength", "float")})
@@ -171,6 +163,4 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
     return operand
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["operand_author", "scalar_operation"]
+__all__ = ()

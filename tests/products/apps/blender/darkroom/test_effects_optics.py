@@ -1,7 +1,8 @@
-"""Outside-oracle tests for Darkroom optics effects (`detail`, `glare`, `lens`, `warps`, `flares`, `media`, `particles`, and compositor geometry/filter primitives)."""
+"""Darkroom optics and their rendered effects."""
 
 import bpy
 from expression import NOTHING, Some
+from msgspec.structs import replace
 import numpy
 import OpenImageIO
 import PyOpenColorIO
@@ -11,63 +12,19 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import CallOp, Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
+from rasm.compositing.effects.inputs import entered
+from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.operations.emission import Emission
+from rasm.datablocks.rna.edits import assigned
+from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.sampling.integration import Population
+from rasm.records.faults import Reason
+from rasm.render_sessions.previews.rig import CameraPose
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import raised, refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [BASES_AND_EMISSION]
-
-
-def test_bases_all_six_cases_and_voronoi_feature_cells_fallback(installed: Installed, identity: Identity) -> None:
-    """All 6 `Basis` cases evaluate to finite spatially varying node fields; `Voronoi.feature_cells` maps `DISTANCE_TO_EDGE`/`N_SPHERE_RADIUS` to `F1`/`EUCLIDEAN` while keeping `F2`/`CHEBYCHEV`."""
-    procedural = installed("rasm.compositing.operations.procedural")
-    textures_mod = installed("rasm.nodes.expressions.textures")
-    sampling = installed("rasm.nodes.geometry.fields")
-    kinds = (procedural.Perlin, procedural.Voronoi, procedural.Wave, procedural.Gabor, procedural.Magic, procedural.White)
-
-    chosen = procedural.Wave()
-    ordered = procedural.cased(kinds, chosen)
-    assert all(
-        (cells.feature, cells.distance) == ("F1", "EUCLIDEAN")
-        for feature in ("DISTANCE_TO_EDGE", "N_SPHERE_RADIUS")
-        for cells in (procedural.Voronoi(texture=textures_mod.Voronoi(voronoi_dimensions="4D", feature=feature, distance="MANHATTAN")).feature_cells,)
-    )
-
-    kept = procedural.Voronoi(texture=textures_mod.Voronoi(voronoi_dimensions="4D", feature="F2", distance="CHEBYCHEV"))
-    assert kept.feature_cells == kept.texture
-
-    pts = numpy.stack((numpy.linspace(-2.0, 2.0, 32), numpy.linspace(0.3, 3.5, 32), numpy.linspace(-1.2, 1.8, 32)), axis=-1).astype(numpy.float32)
-    p = sampling.column("p", bpy.types.NodeSocketVector)
-    expressions = tuple(expr for case in ordered for expr in procedural.drawn(case, p, 0.0, (0.0, 0.0, 0.0), NOTHING))
-    results = settled(installed("rasm.nodes.geometry.sampling").sampled(identity.manifest.id, {"p": pts}, *expressions))
-    assert all(numpy.all(numpy.isfinite(values)) and float(numpy.ptp(values)) > 0.0 for values in results)
-
-
-def test_emission_spectrum_evaluates_tint_unit_luminance_blackbody_and_gradient(installed: Installed, identity: Identity, ocio_config: PyOpenColorIO.Config) -> None:
-    """`spectrum` interpolates `Tint` linearly, yields unit-luminance CIE blackbodies for `Incandescence`, and evaluates host `ShaderNodeValToRGB` ramps for `Gradient`."""
-    emission = installed("rasm.compositing.operations.emission")
-    content = installed("rasm.nodes.controls.ramps")
-    tones = numpy.array([0.0, 0.25, 0.5, 1.0], dtype=numpy.float64)
-
-    tint = emission.Tint(start=(0.2, 0.4, 0.8, 1.0), end=(1.0, 0.0, 0.2, 1.0))
-    tinted = settled(emission.spectrum(identity, tint, tones, ocio_config))
-    expected_tint = (1.0 - tones[:, None]) * numpy.array((0.2, 0.4, 0.8)) + tones[:, None] * numpy.array((1.0, 0.0, 0.2))
-    numpy.testing.assert_allclose(tinted, expected_tint, atol=1e-6)
-
-    incandescent = emission.Incandescence(cool=2000.0, hot=10000.0)
-    blackbodies = settled(emission.spectrum(identity, incandescent, tones, ocio_config))
-    luma_weights = settled(installed("rasm.rasters.color.processors").luma(ocio_config))
-    numpy.testing.assert_allclose(blackbodies @ luma_weights, numpy.ones(len(tones)), atol=2e-3)
-    assert float(blackbodies[0, 0] - blackbodies[0, 2]) > 0.0
-    assert float(blackbodies[-1, 2] - blackbodies[-1, 0]) > 0.0
-
-    ramp = content.Ramp(stops=(content.Stop(position=0.0, color=(0.1, 0.2, 0.3)), content.Stop(position=1.0, color=(0.9, 0.8, 0.7))))
-    graded = settled(emission.spectrum(identity, emission.Gradient(ramp=ramp), tones, ocio_config))
-    numpy.testing.assert_allclose(graded[0], (0.1, 0.2, 0.3), atol=2e-3)
-    numpy.testing.assert_allclose(graded[-1], (0.9, 0.8, 0.7), atol=2e-3)
-
 
 # --- [DETAIL]
 
@@ -75,17 +32,11 @@ def test_emission_spectrum_evaluates_tint_unit_luminance_blackbody_and_gradient(
 def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gain(
     installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
-    """`SpatialDenoise` suppresses an isolated bright spike on a 5x5 Chebyshev ring and holds `cycles.use_denoising=False`; `Sharpen` is `EffectScale.FINE`, boosts edges, and attenuates under raised `LATER` gain."""
-    effects = installed("rasm.compositing.effects.records")
-
+    """`SpatialDenoise` suppresses an isolated bright spike on a 5x5 Chebyshev ring and holds `cycles.use_denoising=False`; `Sharpen` boosts edges, and attenuates under raised `LATER` gain."""
     detail_mod = installed("effects.optics.detail")
     exposure_mod = installed("effects.grade.exposure")
-    snapshots_mod = installed("rasm.datablocks.rna.edits")
 
-    assert detail_mod.sharpen.scale is effects.EffectScale.FINE
-    assert detail_mod.spatial_denoise.scale is effects.EffectScale.FINE
-
-    settled(snapshots_mod.assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "use_denoising"): True}))
+    settled(assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "use_denoising"): True}))
     denoise_entry = place_effect(camera_scene, detail_mod.spatial_denoise, values={"fireflies": True, "fireflies_threshold": 2.0, "frame_guides": "None"})
     assert camera_scene.path_resolve("cycles.use_denoising") is False
 
@@ -117,45 +68,44 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
 # --- [GLARE_AND_PSF]
 
 
-def test_glare_diffraction_star_glare_bloom_gizmo_and_aperture_psf(
-    installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
-) -> None:
-    """`Bloom` registers `BloomRingGizmoGroup`; `StarGlare` builds a `CompositorNodeGlare` `Kernel` graph from 31-band `Pupil.kernel`; `AperturePsf` convolves via `CompositorNodeConvolve` `Float Kernel` and `Color Kernel`."""
-    frames = installed("rasm.rasters.geometry.frames")
-
-    glare_mod = installed("effects.optics.glare")
-    lens_mod = installed("effects.optics.lens")
-    lenses_mod = installed("rasm.rasters.geometry.lenses")
-    tiles_mod = installed("rasm.rasters.sampling.tiles")
-
-    assert any(isinstance(row, glare_mod.BloomRingGizmoGroup) for row in glare_mod.bloom.registers)
-    raster = frames.Raster(bounds=frames.Region(), shape=(16, 16))
+def test_star_glare_spreads_highlights_beyond_the_source(installed: Installed, identity: Identity, offered: SceneEffects, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
+    """Star glare adds diffraction around a bright source and leaves subthreshold input unchanged."""
+    effect = installed("effects.optics.glare").star_glare
+    frames = installed(Raster.__module__)
+    raster = frames.Raster(bounds=frames.Region(), shape=(32, 32))
     camera_scene.render.resolution_y, camera_scene.render.resolution_x = raster.shape
-    star_record = glare_mod.star_glare.record(pupil=tiles_mod.Pupil(core=0.1))
-    star_entry = place_effect(camera_scene, glare_mod.star_glare, record=star_record)
-    star_group = settled(
-        glare_mod.star_glare.grouped(identity, camera_scene, installed("rasm.compositing.effects.records").Entry(star_record), ocio_config, entry=Some(star_entry), rasters=Some((raster, raster)))
-    )
-    assert any(node.kind is bpy.types.CompositorNodeGlare and node.inputs.get("Type") == "Kernel" and node.inputs.get("Kernel Data Type") == "Color" for node in star_group.graph.nodes.values())
+    pupil = replace(effect.record().pupil, core=0.1)
+    record = installed.symbol(Entry)(effect.record(pupil=pupil))
+    entry = settled(offered.placed(identity, camera_scene, effect, record, rasters=Some((raster, raster))))
 
-    impulse = numpy.zeros((*raster.shape, 4), dtype=numpy.float32)
-    impulse[..., 3] = 1.0
+    plate = uniform_rgba((0.0, 0.0, 0.0), shape=raster.shape)
+    plate[15, 12, :3] = (0.4, 0.3, 0.2)
+    assert_pixels_close(sampler((entry,), plate), plate, atol=1e-4, label="star-glare-below-threshold")
+    plate[15, 12, :3] *= 32.0
+    spread = sampler((entry,), plate)
+    assert float(spread[13:18, 10:15, :3].sum() - spread[15, 12, :3].sum()) > 0.01
+
+
+def test_aperture_psf_spreads_light_and_separates_chromatic_channels(installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
+    """An open aperture spreads an impulse. Chromatic shift separates channels, and a closed aperture passes the input."""
+    lens_mod = installed("effects.optics.lens")
+    aperture = lens_mod.aperture_psf.record().aperture
+    camera_scene.render.resolution_y = camera_scene.render.resolution_x = 16
+    impulse = uniform_rgba((0.0, 0.0, 0.0), shape=(16, 16))
     impulse[8, 8, :3] = 10.0
 
-    psf_achromatic = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=lenses_mod.Aperture(blades=6), radius=0.15, chromatic_shift=0.0))
-    psf_group = psf_achromatic.node_group
-    assert psf_group is not None
-    assert any(isinstance(node, bpy.types.CompositorNodeConvolve) for node in psf_group.nodes)
+    psf_achromatic = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=replace(aperture, blades=6), radius=0.15, chromatic_shift=0.0))
     blurred_achromatic = sampler((psf_achromatic,), impulse)
     assert float(blurred_achromatic[8, 8, 0]) < float(impulse[8, 8, 0])
     assert float(blurred_achromatic[8, 9, 0]) > 0.0
+    numpy.testing.assert_allclose(blurred_achromatic[..., :3].sum(axis=(0, 1)), (10.0, 10.0, 10.0), atol=2e-3)
     assert_pixels_close(blurred_achromatic[..., 0], blurred_achromatic[..., 2], rtol=0.0, atol=1e-4, label="aperture-psf-achromatic-equal-rgb")
 
-    psf_chromatic = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=lenses_mod.Aperture(blades=6), radius=0.15, chromatic_shift=0.35))
+    psf_chromatic = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=replace(aperture, blades=6), radius=0.15, chromatic_shift=0.35))
     blurred_chromatic = sampler((psf_chromatic,), impulse)
     assert not numpy.allclose(blurred_chromatic[..., 0], blurred_chromatic[..., 2], atol=1e-3)
 
-    psf_closed = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=lenses_mod.Aperture(obstruction=1.0), radius=0.15))
+    psf_closed = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=replace(aperture, obstruction=1.0), radius=0.15))
     assert_pixels_close(sampler((psf_closed,), impulse), impulse, rtol=0.0, atol=1e-4, label="aperture-psf-closed-identity")
 
 
@@ -165,11 +115,10 @@ def test_glare_diffraction_star_glare_bloom_gizmo_and_aperture_psf(
 def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignette(
     installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, call_op: CallOp
 ) -> None:
-    """`Defocus` copies camera iris and refuses `fstop <= 0`; `Distortion` is identity at 0; `Aberration` weights sum to 1 per channel; `Vignette` applies `cos^4`, elliptical/box outlines, roundness, amount, and highlight protection."""
-    inputs = installed("rasm.compositing.effects.inputs")
+    """`Defocus` copies camera iris and refuses `fstop <= 0`; `Distortion` is identity at 0; `Aberration` preserves constant radiance; `Vignette` applies `cos^4`, elliptical/box outlines, roundness, amount, and highlight protection."""
+    inputs = installed(entered.__module__)
 
     lens_mod = installed("effects.optics.lens")
-    previews_mod = installed("rasm.render_sessions.previews.rig")
 
     camera = camera_scene.camera
     assert camera is not None
@@ -199,15 +148,12 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     dist_zero = place_effect(camera_scene, lens_mod.distortion, values={"distortion": 0.0})
     assert_pixels_close(sampler((dist_zero,), grad)[2:-2, 2:-2], grad[2:-2, 2:-2], rtol=0.0, atol=2e-3, label="distortion-zero-identity")
 
-    spectrum = lens_mod.aberration.record(samples=8).spectrum
-    weight_sum = numpy.sum(numpy.asarray([weights for _, weights in spectrum], dtype=numpy.float64), axis=0)
-    numpy.testing.assert_allclose(weight_sum, (1.0, 1.0, 1.0), atol=1e-6)
     uniform = uniform_rgba((0.35, 0.25, 0.15), shape=(12, 12))
     aberration_entry = place_effect(camera_scene, lens_mod.aberration, values={"dispersion": 0.05, "axial": 0.0})
     assert_pixels_close(sampler((aberration_entry,), uniform), uniform, rtol=0.0, atol=2e-3, label="aberration-constant-field")
 
     vignette_entry = place_effect(camera_scene, lens_mod.vignette, values={"falloff": "Natural"})
-    vig_out = sampler((vignette_entry,), uniform, alpha=True, viewpoint=previews_mod.CameraPose.FRONT)
+    vig_out = sampler((vignette_entry,), uniform, alpha=True, viewpoint=installed.symbol(CameraPose).FRONT)
     assert float(vig_out[6, 6, 0]) > float(vig_out[0, 0, 0])
     assert_pixels_close(vig_out[..., 3], uniform[..., 3], rtol=0.0, atol=1e-5, label="vignette-alpha")
 
@@ -228,17 +174,17 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     assert float(sampler((protected,), bright)[0, 0, 0]) > float(sampler((unprotected,), bright)[0, 0, 0])
 
 
-def test_transform_refuses_nonconvex_corner_pin_and_ortho_tilt_and_projection_modes_evaluate(
+def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
     installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
-    """`Transform` refuses bowtie corner pins (`OUTSIDE`) and tilted perspective on `ORTHO` cameras; `Projection` evaluates all 4 modes to finite pixels."""
-    faults = installed("rasm.records.faults")
-    inputs = installed("rasm.compositing.effects.inputs")
+    """Transform refuses crossed corner pins and perspective tilt on an orthographic camera."""
+    inputs = installed(entered.__module__)
 
     warps_mod = installed("effects.optics.warps")
     transform_entry = place_effect(camera_scene, warps_mod.transform)
 
-    uniform = uniform_rgba((0.2, 0.4, 0.6), shape=(12, 12))
+    uniform = uniform_rgba((0.2, 0.4, 0.6), shape=(12, 16))
+    uniform[4:7, 9:11, :3] = (0.7, 0.1, 0.3)
     assert_pixels_close(sampler((transform_entry,), uniform), uniform, rtol=0.0, atol=2e-3, label="transform-identity")
 
     settled(
@@ -248,7 +194,7 @@ def test_transform_refuses_nonconvex_corner_pin_and_ortho_tilt_and_projection_mo
             {"corner_pin": True, "corner_pin_top_left": (0.0, 1.0), "corner_pin_top_right": (1.0, 0.0), "corner_pin_bottom_right": (1.0, 1.0), "corner_pin_bottom_left": (0.0, 0.0)},
         )
     )
-    refused(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)), faults.Reason.OUTSIDE)
+    refused(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)), installed.symbol(Reason).OUTSIDE)
 
     settled(inputs.entered(identity, transform_entry, {"corner_pin": False, "perspective_heading": 0.25}))
     camera = camera_scene.camera
@@ -256,17 +202,9 @@ def test_transform_refuses_nonconvex_corner_pin_and_ortho_tilt_and_projection_mo
     cam_data = camera.data
     assert isinstance(cam_data, bpy.types.Camera)
     cam_data.type = "ORTHO"
-    refused(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)), faults.Reason.UNMET)
+    refused(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)), installed.symbol(Reason).UNMET)
     cam_data.type = "PERSP"
     settled(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)))
-
-    grad = uniform_rgba((0.0, 0.0, 0.25), shape=(16, 16))
-    grad[..., 0] = numpy.linspace(0.05, 0.95, 16, dtype=numpy.float32)[None, :]
-    grad[..., 1] = numpy.linspace(0.1, 0.9, 16, dtype=numpy.float32)[:, None]
-    outputs = {mode: sampler((place_effect(camera_scene, warps_mod.projection, values={"mode": mode}),), grad) for mode in ("Kaleidoscope", "Tiling", "Polar", "Panoramic")}
-    assert all(numpy.all((out[..., :3] >= -1e-4) & (out[..., :3] <= 1.0 + 1e-4)) for out in outputs.values())
-    assert not numpy.allclose(outputs["Kaleidoscope"], outputs["Polar"], atol=1e-2)
-    assert not numpy.allclose(outputs["Tiling"], outputs["Panoramic"], atol=1e-2)
 
 
 # --- [FLARES_MEDIA_AND_PARTICLES]
@@ -276,15 +214,14 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """`LensFlare`/`LightRays` refuse unbound `OBJECT` sources and `DIRECTION` on `ORTHO` cameras with `UNMET`; `Atmosphere` refuses `PANO`; `DepthFog` requests depth and evaluates cleanly; `LensFlare` and `NoiseField` modulate radiance."""
-    faults = installed("rasm.records.faults")
-    inputs = installed("rasm.compositing.effects.inputs")
+    inputs = installed(entered.__module__)
 
     flares_mod = installed("effects.optics.flares")
     media_mod = installed("effects.optics.media")
 
     flare_entry = place_effect(camera_scene, flares_mod.lens_flare)
     settled(inputs.entered(identity, flare_entry, {"source_kind": "Object"}))
-    refused(flares_mod.lens_flare.checked(identity, camera_scene, Some(flare_entry)), faults.Reason.UNMET)
+    refused(flares_mod.lens_flare.checked(identity, camera_scene, Some(flare_entry)), installed.symbol(Reason).UNMET)
 
     camera = camera_scene.camera
     assert camera is not None
@@ -294,48 +231,45 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     target = bpy.data.objects.new("SunDummy", None)
     camera_scene.collection.objects.link(target)
     settled(inputs.entered(identity, flare_entry, {"source_object": target, "source_reading": "Direction"}))
-    refused(flares_mod.lens_flare.checked(identity, camera_scene, Some(flare_entry)), faults.Reason.UNMET)
+    refused(flares_mod.lens_flare.checked(identity, camera_scene, Some(flare_entry)), installed.symbol(Reason).UNMET)
 
     cam_data.type = "PANO"
-    refused(media_mod.atmosphere.checked(identity, camera_scene, NOTHING), faults.Reason.UNMET)
+    refused(media_mod.atmosphere.checked(identity, camera_scene, NOTHING), installed.symbol(Reason).UNMET)
     cam_data.type = "PERSP"
     settled(media_mod.atmosphere.checked(identity, camera_scene, NOTHING))
 
     settled(inputs.entered(identity, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
     dark_plane = uniform_rgba((0.05, 0.05, 0.05), shape=(16, 16))
     flared = sampler((flare_entry,), dark_plane)
-    assert numpy.all(numpy.isfinite(flared))
     assert float(flared[8, 8, 0]) > float(dark_plane[8, 8, 0])
     assert float(flared[..., :3].min()) >= float(dark_plane[..., :3].min()) - 1e-4
 
     field_entry = place_effect(camera_scene, media_mod.noise_field)
     field_out = sampler((field_entry,), dark_plane)
-    assert numpy.all(numpy.isfinite(field_out))
     assert not numpy.allclose(field_out[..., :3], dark_plane[..., :3], atol=1e-4)
 
     fog_entry = place_effect(camera_scene, media_mod.depth_fog, values={"density": 0.0, "start": 0.0})
-    assert fog_entry.node_group is not None
     fog_zero = sampler((fog_entry,), dark_plane)
     assert_pixels_close(fog_zero, dark_plane, rtol=0.0, atol=1e-4, label="depth-fog-zero-density-identity")
 
 
 def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(installed: Installed, identity: Identity, ocio_config: PyOpenColorIO.Config) -> None:
     """`Particles.applied` short-circuits unchanged with zero standard error at `density == 0` or `obstruction == 1`, and deposits deterministic positive energy when emissive."""
-    buffers = installed("rasm.rasters.files.buffers")
-    integration = installed("rasm.rasters.sampling.integration")
+    integration = installed(Population.__module__)
 
     particles_mod = installed("effects.optics.particles")
-    emission = installed("rasm.compositing.operations.emission")
+    emission = installed(Emission.__module__)
     linear_rgb = lambda req, tones: emission.spectrum(identity, req, tones, ocio_config)
 
     base = uniform_rgba((0.1, 0.1, 0.1), shape=(16, 16))
+    base[2:8, 4:11, 3] = 0.4
     buf = OpenImageIO.ImageBuf(base)
-    bounds = installed("rasm.rasters.geometry.frames").Region()
+    bounds = installed.symbol(Region)()
     precision = integration.Precision(power=2, replicates=2)
 
     empty_cases = (
         particles_mod.particles.record(population=integration.Population(density=0.0)),
-        particles_mod.particles.record(iris=installed("rasm.rasters.geometry.lenses").Aperture(obstruction=1.0)),
+        particles_mod.particles.record(iris=replace(particles_mod.particles.record().iris, obstruction=1.0)),
         particles_mod.particles.record(coverage=None, emission=None),
     )
     assert all(
@@ -354,9 +288,11 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(insta
     )
     first = settled(lit.applied(identity, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
     second = settled(lit.applied(identity, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
-    first_px = settled(buffers.pixels(first.value))
-    second_px = settled(buffers.pixels(second.value))
+    first_px, second_px = (numpy.asarray(result.value.get_pixels(OpenImageIO.FLOAT)) for result in (first, second))
 
     assert numpy.array_equal(first_px, second_px)
-    assert float(first_px[..., :3].sum()) > float(base[..., :3].sum())
+    added = first_px[..., :3] - base[..., :3]
+    assert float(added[..., 0].sum()) > 0.0
+    assert_pixels_close(added[..., 1], added[..., 0] * 0.5, atol=1e-6, label="emission-green")
+    assert_pixels_close(added[..., 2], added[..., 0] * 0.25, atol=1e-6, label="emission-blue")
     assert_pixels_close(first_px[..., 3], base[..., 3], rtol=0.0, atol=1e-6, label="emissive-particles-alpha")

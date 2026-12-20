@@ -5,17 +5,14 @@ name    = "rasm-bench-darkroom"
 version = "0.1.0"
 
 dependencies = [
-    "expression",           # `Some` and `NOTHING` of queue observations, `catch` over render log reads
-    "msgspec",              # Worker log entry decoding
-    "numpy",                # Plates, motion vectors, and pixel oracles
-    "pytest",               # Benchmark discovery, parametrization, and fixtures
+    "expression",
+    "numpy",
+    "pytest",
     "rasm-addons",
+    "rasm-blender-host",
     "rasm-compositing",
     "rasm-datablocks",
     "rasm-editors",
-    "rasm-render-jobs",
-    "rasm-render-sessions",
-    "rasm-scene-editing",
-    "rasm-blender-host",    # In-Blender pytest host, preview sampler, scene builders, Cycles devices, and EXR readback
-    "rasm-testing[arrays]", # Settled outcomes, synthetic HDR plates, array digests, and the benchmark fixture
+    "rasm-nodes",
+    "rasm-testing[arrays]",
 ]

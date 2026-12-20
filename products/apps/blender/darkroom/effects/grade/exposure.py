@@ -32,7 +32,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.editors.viewers import READ
 

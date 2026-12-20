@@ -34,4 +34,4 @@ def chosen(form: ScopeForm) -> Outcome[Scope]:
     return converted_value({Case.__struct_config__.tag_field: form.scope, "collection": form.collection}, Scope, form)
 
 
-__all__ = ["SCOPES", "SCOPE_COLLECTION", "ScopeForm", "chosen", "scope_choice"]
+__all__ = ["SCOPE_COLLECTION", "ScopeForm", "chosen", "scope_choice"]

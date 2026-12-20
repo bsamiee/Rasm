@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from functools import partial
+from itertools import compress
 from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -103,28 +104,17 @@ def acquired[T: bpy.types.ID](
     return result.map(lambda _: None)
 
 
-@catch(exception=OSError)
-def blends(root: Path) -> tuple[Path, ...]:
-    """Lists every `.blend` file under `root` in path order."""
-    return tuple(sorted(root.rglob("*.blend")))
+def bundled[T: bpy.types.ID](kind: type[T], name: str, /, *, root: Path | None = None) -> Outcome[T]:
+    """Imports the first matching asset from Blender's bundled library or a supplied root."""
+    root = Path(bpy.utils.resource_path("LOCAL")) / "datafiles" / "assets" if root is None else root
 
+    def first(paths: list[Path]) -> Outcome[Path]:
+        return accumulated(inventory(path, kinds=(kind,), assets_only=True).map(lambda record: name in record.names(kind)) for path in paths).bind(
+            lambda matches: option.of_optional(next(compress(paths, matches), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=name))
+        )
 
-def bundled[T: bpy.types.ID](kind: type[T], name: str) -> Outcome[T]:
-    """Imports a named asset from the bundled libraries."""
-    root = Path(bpy.utils.resource_path("LOCAL")) / "datafiles" / "assets"
-
-    def listed(path: Path) -> Outcome[Option[Path]]:
-        return inventory(path, kinds=(kind,), assets_only=True).map(lambda record: Some(path).filter(lambda _: name in record.names(kind)))
-
-    found = (
-        blends(root)
-        .map_error(partial(Fault.of, Reason.UNREADABLE, root))
-        .bind(lambda paths: accumulated(map(listed, paths)))
-        .bind(lambda listings: option.of_optional(next((path for lookup in listings for path in lookup.to_list()), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=name)))
-    )
+    found = catch(lambda: sorted(root.rglob("*.blend")), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)).bind(first)
     return joined(lambda path, method: asset_loaded(path, kind, name, loading(method, relative=True)), found, essential())
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["acquired", "bundled", "import_options", "imported", "loading"]

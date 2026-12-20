@@ -31,9 +31,6 @@ class ExternalPath(msgspec.Struct, frozen=True, kw_only=True):
     metadata: bpy.types.BlendDataPathMeta
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def absolute_path(owner: bpy.types.ID, path: str, /, *, data: bpy.types.BlendData | None = None) -> Path:
     """Resolves a path in its owning blend, including indirect libraries stored relative to Main."""
     start = Path((bpy.data if data is None else data).filepath).parent
@@ -42,7 +39,7 @@ def absolute_path(owner: bpy.types.ID, path: str, /, *, data: bpy.types.BlendDat
     return Path(os.path.abspath(bpy.path.abspath(path, start=str(base))))
 
 
-def external_paths(*, subset: set[bpy.types.ID] | None = None, data: bpy.types.BlendData | None = None, caches: bool = False) -> tuple[ExternalPath, ...]:
+def external_paths(*, subset: set[bpy.types.ID] | None = None, visit_types: set[str] | None = None, data: bpy.types.BlendData | None = None, caches: bool = False) -> tuple[ExternalPath, ...]:
     """Reads concrete external references, omitting embedded libraries and optional generated caches."""
     database = bpy.data if data is None else data
     paths: list[ExternalPath] = []
@@ -51,12 +48,19 @@ def external_paths(*, subset: set[bpy.types.ID] | None = None, data: bpy.types.B
         if not (isinstance(owner, bpy.types.Library) and (owner.is_archive or (not owner.users_id and owner.archive_libraries))):
             paths.append(ExternalPath(owner=owner, path=absolute_path(owner, path, data=database), metadata=meta))
 
-    database.file_path_foreach(visited, subset=subset, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES", *({"EXPAND_CACHES"} if caches else ())})
+    flags = {"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES"}
+    database.file_path_foreach(visited, subset=subset, visit_types=visit_types, flags=flags | ({"EXPAND_CACHES"} if caches else set()))
     return tuple(paths)
 
 
 def relinked(
-    relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str, int], str], /, *, subset: set[bpy.types.ID] | None = None, data: bpy.types.BlendData | None = None
+    relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str, int], str] | Callable[[bpy.types.ID, str, bpy.types.BlendDataPathMeta], str | None],
+    /,
+    *,
+    subset: set[bpy.types.ID] | None = None,
+    visit_types: set[str] | None = None,
+    data: bpy.types.BlendData | None = None,
+    reload: bool = False,
 ) -> dict[tuple[Handle[bpy.types.ID], str, int], str]:
     """Rewrites native path occurrences or restores an inverse in the same traversal scope."""
     originals: dict[tuple[Handle[bpy.types.ID], str, int], str] = {}
@@ -68,39 +72,35 @@ def relinked(
     def identified(owner: bpy.types.ID, /) -> Handle[bpy.types.ID]:
         return Handle.of(owner, data=database)
 
-    def moved(source: Path, target: Path, owner: bpy.types.ID, path: str, _slot: int) -> str | None:
+    def moved(source: Path, target: Path, owner: bpy.types.ID, path: str, _slot: int, _meta: bpy.types.BlendDataPathMeta) -> str | None:
         absolute = absolute_path(owner, path, data=database)
         if not absolute.is_relative_to(source):
             return None
         location = target / absolute.relative_to(source)
         return bpy.path.relpath(str(location), start=start) if path.startswith("//") and location.anchor == absolute.anchor else str(location)
 
-    destination: Callable[[bpy.types.ID, str, int], str | None]
-    if isinstance(relink, Rebased):
-        source, target = (Path(os.path.abspath(path)) for path in (relink.source, relink.target))
-        destination = partial(moved, source, target)
-    else:
-
-        def restore(owner: bpy.types.ID, path: str, slot: int) -> str | None:
-            return relink.get((identified(owner), path, slot))
-
-        destination = restore
+    destination: Callable[[bpy.types.ID, str, int, bpy.types.BlendDataPathMeta], str | None]
+    match relink:
+        case Rebased(source=source, target=target):
+            destination = partial(moved, Path(os.path.abspath(source)), Path(os.path.abspath(target)))
+        case rewrite if callable(rewrite):
+            destination = lambda owner, path, _slot, meta: rewrite(owner, path, meta)
+        case lookup:
+            destination = lambda owner, path, slot, _meta: lookup.get((identified(owner), path, slot))
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
         slot = slots[owner]
         slots[owner] += 1
-        match None if meta.is_readonly else destination(owner, path, slot):
+        match None if meta.is_readonly else destination(owner, path, slot, meta):
             case str(new) if new != path:
                 originals[identified(owner), new, slot] = path
                 return new
             case _:
                 return None
 
-    database.file_path_foreach(visited, subset=subset, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "SKIP_LINKED"})
+    flags = {"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "SKIP_LINKED"}
+    database.file_path_foreach(visited, subset=subset, visit_types=visit_types, flags=flags | ({"RELOAD_EDITED"} if reload else set()))
     return originals
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 
 def referenced(
@@ -111,7 +111,5 @@ def referenced(
     path = path_reference(filepath, bpy.path.abspath("//"), str(destination), mode=mode, copy_subdir=copy_subdir, copy_set=copies, library=library)
     return files_copied((Path(source), Path(target)) for source, target in copies).map(lambda _: path)
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["ExternalPath", "Rebased", "absolute_path", "external_paths", "referenced", "relinked"]

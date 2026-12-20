@@ -21,6 +21,4 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
         return (*(case.ownership for case in get_args(ShadingSetup.__value__)), FIELDS, *color_matrix.group.imported_ownership(), import_texture_set)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["MaterialRegistration"]

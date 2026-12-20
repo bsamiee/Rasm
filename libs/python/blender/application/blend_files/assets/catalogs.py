@@ -18,18 +18,13 @@ type CatalogPath = Annotated[str, msgspec.Meta(pattern=r"\A(?!(?:.*/)?\.(?:/|\Z)
 CATALOG_FILENAME: Final = "blender_assets.cats.txt"
 CATALOG_VERSION: Final = "VERSION 1"
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class CatalogEntry(msgspec.Struct, frozen=True, kw_only=True):
     """Single row of a Blender `blender_assets.cats.txt` catalog definition file."""
 
-    uuid: str
+    uuid: UUID
     path: str
     simple_name: str
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def catalog_name(path: str, /, limit: int = 0) -> str:
@@ -54,19 +49,18 @@ def read_catalogs(path: Path, /) -> Outcome[tuple[Option[str], tuple[CatalogEntr
 
 def indexed_catalogs(
     existing: tuple[CatalogEntry, ...], paths: Iterable[CatalogPath], namespace: str, name_limit: int, /, *, selected: UUID | None = None, subject: object = CATALOG_FILENAME
-) -> Outcome[tuple[dict[str, str], tuple[CatalogEntry, ...]]]:
+) -> Outcome[tuple[dict[str, UUID], tuple[CatalogEntry, ...]]]:
     """Reuses a selected native UUID or extends the path index with newly named catalogs."""
     if selected is not None:
-        uuid = str(selected)
-        return Ok((dict.fromkeys(paths, uuid), ())) if any(row.uuid == uuid for row in existing) else Error(Fault.of(Reason.ABSENT, subject, member=uuid))
+        return Ok((dict.fromkeys(paths, selected), ())) if any(row.uuid == selected for row in existing) else Error(Fault.of(Reason.ABSENT, subject, member=selected))
 
     held = {row.path: row.uuid for row in reversed(existing)}
     occupied = {row.uuid for row in existing}
 
-    def available(path: str) -> str:
+    def available(path: str) -> UUID:
         seed = uuid5(NAMESPACE_URL, f"{namespace}/{path}")
         candidates = chain((seed,), (uuid5(seed, str(index)) for index in count()))
-        return next(uid for candidate in candidates if (uid := str(candidate)) not in occupied)
+        return next(candidate for candidate in candidates if candidate not in occupied)
 
     added = tuple(CatalogEntry(uuid=available(path), path=path, simple_name=catalog_name(path, name_limit)) for path in sorted(set(paths) - held.keys()))
     return Ok((held | {row.path: row.uuid for row in added}, added))
@@ -83,7 +77,7 @@ def parse_catalogs(text: str, /, *, subject: object = CATALOG_FILENAME) -> Outco
                 return (
                     catch(UUID, exception=ValueError)(raw_uuid.strip())
                     .map_error(partial(Fault.of, Reason.UNREADABLE, subject))
-                    .map(lambda uid: CatalogEntry(uuid=str(uid), path=normalized_path, simple_name=simple))
+                    .map(lambda uid: CatalogEntry(uuid=uid, path=normalized_path, simple_name=simple))
                 )
             case (_, _, *_):
                 return Error(Fault.of(Reason.UNREADABLE, subject, f"empty catalog path in {line!r}"))
@@ -106,10 +100,10 @@ def format_catalogs(entries: Iterable[CatalogEntry], /, *, prior: str | None = N
     rows = tuple(f"{entry.uuid}:{entry.path}:{entry.simple_name}" for entry in entries)
     if prior is not None:
         newline = "\r\n" if "\r\n" in prior else "\n"
-        return newline.join((prior.removesuffix(newline), *rows, "")) if rows else prior
+        header = () if any(line.strip() == CATALOG_VERSION for line in prior.splitlines()) else (CATALOG_VERSION, "")
+        prefix = (prior.removesuffix(newline),) if prior else ()
+        return newline.join((*prefix, *header, *rows, "")) if rows else prior
     return "\n".join(("# Blender Asset Catalog Definition File", "", CATALOG_VERSION, *(("", *rows) if rows else ()), ""))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["CATALOG_FILENAME", "CatalogEntry", "CatalogPath", "format_catalogs", "indexed_catalogs", "parse_catalogs", "read_catalogs"]
+__all__ = ["CatalogEntry", "CatalogPath", "format_catalogs", "parse_catalogs", "read_catalogs"]

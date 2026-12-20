@@ -17,7 +17,7 @@ from rasm.compositing.effects.recipes import applied, projected, recorded, Value
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import RnaPath, rooted
+from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.galleries import PresetGallery
 from rasm.editors.layout.presets import Listing
@@ -26,10 +26,8 @@ from rasm.records.faults import accumulated, combined, Outcome, paired
 from rasm.records.fields import Name
 from rasm.records.stores import content_hash
 from rasm.render_outputs.view_layers.selection import layer_of
-from rasm.render_sessions.setups.locks import ENTRY_LOCKS, Locks, SCENE_HOLDER, SETTING_LOCKS, WHOLE
+from rasm.render_sessions.setups.locks import ENTRY_LOCKS, Locks, SETTING_LOCKS
 from rasm.render_sessions.setups.members import KEY, Members
-
-# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Capture[C: msgspec.Struct](Protocol):
@@ -96,21 +94,21 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def projected(members: Members, scene: bpy.types.Scene, recipe: EffectSetup, current: EffectSetup, /) -> Outcome[tuple[EffectSetup, EffectSetup]]:
         """Projects recipe settings over current ones on the scene and its unlocked view layers present in both, and recipe entries over current ones, setting and entry locks kept."""
 
-        def held(locks: Locks[RnaPath]) -> Outcome[tuple[CategorySettings, CategorySettings]]:
+        def held(locks: Locks) -> Outcome[tuple[CategorySettings, CategorySettings]]:
             layers = tuple(layer for layer in members.unlocked(scene.view_layers) if layer.name in recipe.settings.layers and layer.name in current.settings.layers)
             return combined(
                 lambda scene_pair, layer_pairs: (
                     CategorySettings(scene=scene_pair[0], layers={name: pair[0] for name, pair in layer_pairs}),
                     CategorySettings(scene=scene_pair[1], layers={**current.settings.layers, **{name: pair[1] for name, pair in layer_pairs}}),
                 ),
-                recipe.settings.scene.projected(scene, current.settings.scene, locks.of(SCENE_HOLDER)),
+                recipe.settings.scene.projected(scene, current.settings.scene, locks.of()),
                 accumulated(recipe.settings.layers[layer.name].projected(layer, current.settings.layers[layer.name], locks.of(layer.name)).map(lambda pair: (layer.name, pair)) for layer in layers),
             )
 
         return combined(
-            lambda settings, locked: (
+            lambda settings, locks: (
                 EffectSetup(settings=settings[0], effects=recipe.effects),
-                EffectSetup(settings=settings[1], effects=projected(current.effects, recipe.effects, locked=locked.whole(WHOLE), fields=locked.held)),
+                EffectSetup(settings=settings[1], effects=projected(current.effects, recipe.effects, locks=locks.held)),
             ),
             SETTING_LOCKS.read(members.identity, scene).bind(held),
             ENTRY_LOCKS.read(members.identity, scene),
@@ -122,7 +120,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             sparse.settings.scene.apply(scene).outcome.bind(
                 lambda _: accumulated(layer_of(scene, name).bind(lambda layer: snapshot.apply(layer).outcome) for name, snapshot in sparse.settings.layers.items())
             ),
-            ENTRY_LOCKS.read(members.identity, scene).bind(lambda locks: applied(self.effects, members.identity, scene, sparse.effects, locked=locks.whole(WHOLE), fields=locks.held)),
+            ENTRY_LOCKS.read(members.identity, scene).bind(lambda locks: applied(self.effects, members.identity, scene, sparse.effects, locks=locks.held)),
         ).map(lambda _: None)
 
     def rows(self, _members: Members, scope: "SetupScope[EffectSetup]", /) -> tuple[RowContent, ...]:
@@ -132,8 +130,8 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def tiled(self, tile: Callable[[Identity, bpy.types.Scene, Key, tuple[Valued[Entry], ...]], Option[int]], identity: Identity, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
         """Returns the icon of the preview-enabled entries a setup projects over the context scene's entries, locks kept."""
 
-        def shown_entries(scene: bpy.types.Scene, current: Mapping[Name, Valued[Entry]], locks: Locks[Key]) -> Option[int]:
-            entries = tuple(held for held in projected(current, setup.effects, locked=locks.whole(WHOLE), fields=locks.held).values() if Enabled.PREVIEW in held.enables)
+        def shown_entries(scene: bpy.types.Scene, current: Mapping[Name, Valued[Entry]], locks: Locks) -> Option[int]:
+            entries = tuple(held for held in projected(current, setup.effects, locks=locks.held).values() if Enabled.PREVIEW in held.enables)
             return tile(identity, scene, f"{KEY}_{content_hash(EffectSetups, setup).hex()}", entries)
 
         return (
@@ -187,7 +185,5 @@ class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
 
         return self.members.member_scenes(context).bind(lambda scenes: accumulated(map(planned, self.members.unlocked(scenes)))).bind(wrote)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Capture", "CategorySettings", "EffectSetup", "EffectSetups", "SetupScope"]

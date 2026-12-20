@@ -89,6 +89,4 @@ def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) 
     return place(assets).map(lambda _: None) if files else Ok(None)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["publish_dependencies"]
+__all__ = ()

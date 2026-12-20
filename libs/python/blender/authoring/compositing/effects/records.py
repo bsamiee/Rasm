@@ -122,6 +122,4 @@ def requires_preparation(entry: Entry, /) -> TypeGuard[Entry[StagedEffect]]:
     return isinstance(entry.record, StagedEffect) and entry.record.has_preparation
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["CompositorRecord", "EffectScale", "Entry", "Mix", "PassThrough", "Prepared", "ResultOverBase", "Stage", "StagedEffect", "requires_preparation"]

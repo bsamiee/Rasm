@@ -13,8 +13,6 @@ from rasm.records.faults import Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Operation = Callable[[rna_enums.OperatorContextItems, bool], set[rna_enums.OperatorReturnItems]]
 type Setting = Scalar | tuple[Scalar, ...] | Mapping[str, Setting]
 
@@ -24,9 +22,6 @@ class _Handle(Protocol):
     def __call__(self, *execution: *tuple["rna_enums.OperatorContextItems", bool], **properties: object) -> set["rna_enums.OperatorReturnItems"]: ...
     def idname_py(self, /) -> str: ...
     def get_rna_type(self, /) -> bpy.types.Struct: ...
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def called(

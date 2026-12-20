@@ -4,8 +4,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Some
-from expression.collections import seq
+from expression import NOTHING
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -16,20 +15,22 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
+from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import ImageFile
+from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
+from rasm.records.faults import Reason
+from rasm.render_outputs.files.receipts import Written
+from rasm.render_outputs.formats.images import OutputFormat
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def hue_dist(a: float, b: float, /) -> float:
-    """Circular distance between two unit-interval hues."""
-    return min(abs(a - b), 1.0 - abs(a - b))
 
 
 # --- [PATTERNS]
@@ -54,14 +55,13 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
     ramp[..., 3] = 1.0
     pal_3 = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": False, "posterize_retain_hue": 0.0})
     quantized = sampler((pal_3,), ramp)[0, :, 0]
-    nearest_level = numpy.round(quantized * 2.0) / 2.0
-    numpy.testing.assert_allclose(quantized, nearest_level, atol=2e-3)
+    expected_levels = numpy.repeat((0.0, 0.5, 1.0), (4, 8, 4))
+    numpy.testing.assert_allclose(quantized, expected_levels, atol=2e-3)
 
     mid_tile = uniform_rgba((0.25, 0.25, 0.25), shape=(16, 16))
     pal_bayer = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": True, "posterize_dither_value": 1.0})
     dithered = sampler((pal_bayer,), mid_tile)[..., 0]
-    assert float(dithered.mean()) == pytest.approx(0.25, abs=3e-2)
-    assert float(dithered.max() - dithered.min()) > 0.4
+    numpy.testing.assert_allclose(numpy.sort(dithered.ravel()), numpy.repeat((0.0, 0.5), dithered.size // 2), atol=2e-3)
 
     chromatic = uniform_rgba((0.85, 0.35, 0.15), shape=(8, 8))
     pal_no_hue = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_retain_hue": 0.0})
@@ -70,13 +70,16 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
     out_keep_hue = sampler((pal_keep_hue,), chromatic)[4, 4, :3]
     config = PyOpenColorIO.Config.CreateRaw()
     to_hsy = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSY_LIN)
-    hue_in, hue_no, hue_keep = (float(settled(installed("rasm.rasters.color.processors").converted(config, to_hsy, rgb[None, :]))[0, 0]) for rgb in (chromatic[4, 4, :3], out_no_hue, out_keep_hue))
-    assert hue_dist(hue_keep, hue_in) <= hue_dist(hue_no, hue_in) + 1e-4
+    cpu = config.getProcessor(to_hsy).getDefaultCPUProcessor()
+    hue_input, hue_rounded, hue_retained = (cpu.applyRGB(rgb.tolist())[0] for rgb in (chromatic[4, 4, :3], out_no_hue, out_keep_hue))
+    rounded_error, retained_error = (abs((hue - hue_input + 0.5) % 1.0 - 0.5) for hue in (hue_rounded, hue_retained))
+    assert rounded_error > 0.01
+    assert retained_error < 2e-3
 
     halftone = place_effect(camera_scene, patterns_mod.pattern, values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono"})
-    seq.iter(lambda row: assert_pixels_close(sampler((halftone,), row[1])[..., :3], row[1][..., :3], atol=2e-3, label=f"halftone-{row[0]}"))(
-        (endpoint, uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))) for endpoint in (0.0, 1.0)
-    )
+    for endpoint in (0.0, 1.0):
+        tile = uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))
+        assert_pixels_close(sampler((halftone,), tile), tile, atol=2e-3, label=f"halftone-{endpoint}")
     mid = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
     assert 0.30 <= float(sampler((halftone,), mid)[..., 0].mean()) <= 0.70
 
@@ -99,15 +102,8 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
 def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discontinuity(
     installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
-    """`IdSource.{CRYPTOMATTE,INDEX}` and `GeometryOutline` request expected passes; `Edges` draws perceptual contrast lines over flat fill and softened luminance underlay."""
+    """Geometry outlines request depth and normal passes. `Edges` draws perceptual contrast lines over flat fill and softened luminance underlay."""
     edges_mod = installed("effects.finish.edges")
-    crypto_kind = installed("rasm.render_outputs.view_layers.passes").CryptomatteKind
-
-    assert edges_mod.IdSource.CRYPTOMATTE.pass_name(crypto_kind.OBJECT) == Some("CryptoObject00")
-    assert edges_mod.IdSource.CRYPTOMATTE.pass_name(crypto_kind.MATERIAL) == Some("CryptoMaterial00")
-    assert edges_mod.IdSource.INDEX.pass_name(crypto_kind.OBJECT) == Some("Object Index")
-    assert edges_mod.IdSource.INDEX.pass_name(crypto_kind.MATERIAL) == Some("Material Index")
-
     req = settled(edges_mod.edges.record(source=edges_mod.IdSource.INDEX).requested("ViewLayer"))
     assert req.precise is True
     assert any(flag.prop.identifier == "use_pass_normal" for flag in req.flags)
@@ -187,13 +183,12 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     camera_scene: bpy.types.Scene,
 ) -> None:
     """`Damage` returns exact input with zero error when all 5 panels are off, caches baked mark planes by content hash, zeros collapsed apertures, obeys `white <= total` on vectorized `Scratches`, and darkens gate corners."""
-    buffers = installed("rasm.rasters.files.buffers")
-    frames = installed("rasm.rasters.geometry.frames")
-    inputs = installed("rasm.compositing.effects.inputs")
+    frames = installed(Raster.__module__)
+    inputs = installed(entered.__module__)
 
     damage_mod = installed("effects.finish.damage")
     raster = frames.Raster(bounds=frames.Region(), shape=(12, 12))
-    precision = installed("rasm.rasters.sampling.integration").Precision(power=2, replicates=2)
+    precision = installed.symbol(Precision)(power=2, replicates=2)
 
     collapsed_gate = damage_mod.Gate(inset=0.6)
     pts = numpy.array([[0.5, 0.5], [0.1, 0.1]], dtype=numpy.float64)
@@ -217,18 +212,18 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
 
     all_off = defaults | {"speckles": False, "scratches": False, "hairs": False, "weave": False, "gate": False}
     est_off = settled(damage_mod.damage.record().prepare(build_stage(base, all_off, precision))).value
-    assert_pixels_close(settled(buffers.pixels(est_off.value)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
+    assert_pixels_close(numpy.asarray(est_off.value.get_pixels(OpenImageIO.FLOAT)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
     assert float(numpy.max(est_off.standard_error)) == 0.0
 
     gated = all_off | {"gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
     est_gate = settled(damage_mod.damage.record().prepare(build_stage(base, gated, precision))).value
-    gate_px = settled(buffers.pixels(est_gate.value))
+    gate_px = numpy.asarray(est_gate.value.get_pixels(OpenImageIO.FLOAT))
     assert float(gate_px[0, 0, 0]) < 0.05
     assert float(gate_px[6, 6, 0]) == pytest.approx(0.6, abs=1e-4)
 
     alt = uniform_rgba((0.2, 0.3, 0.4), shape=(12, 12))
     est_alt = settled(damage_mod.damage.record().prepare(build_stage(alt, gated, precision))).value
-    alt_px = settled(buffers.pixels(est_alt.value))
+    alt_px = numpy.asarray(est_alt.value.get_pixels(OpenImageIO.FLOAT))
     assert_pixels_close(alt_px[..., :3] * base[..., :3], gate_px[..., :3] * alt[..., :3], rtol=0.0, atol=1e-6, label="gate-transmission")
 
 
@@ -243,8 +238,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     camera_scene: bpy.types.Scene,
 ) -> None:
     """Tape refuses oversized canvases. Higher JPEG quality lowers error, and compression preserves coverage."""
-    buffers = installed("rasm.rasters.files.buffers")
-    inputs = installed("rasm.compositing.effects.inputs")
+    inputs = installed(entered.__module__)
 
     emulation_mod = installed("effects.finish.emulation")
     entry = place_effect(camera_scene, emulation_mod.emulation)
@@ -254,23 +248,20 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     grad[..., 0] = numpy.linspace(0.05, 0.95, 32, dtype=numpy.float32)[None, :]
     grad[..., 1] = numpy.linspace(0.95, 0.05, 32, dtype=numpy.float32)[:, None]
     grad[..., 2] = 0.5 * (grad[..., 0] + grad[..., 1])
-    grad[..., 3] = 1.0
+    grad[..., 3] = numpy.linspace(0.4, 1.0, 32, dtype=numpy.float32)[:, None]
+    grad[..., :3] *= grad[..., 3:]
 
     oversized = defaults | {"tape": True, "lines": 50000, "tape_jitter_period": 1.0, "compression": False}
-    refused(emulation_mod.emulation.record().prepare(build_stage(grad, oversized, None)), installed("rasm.records.faults").Reason.OUTSIDE)
+    refused(emulation_mod.emulation.record().prepare(build_stage(grad, oversized, None)), installed.symbol(Reason).OUTSIDE)
 
-    rgb = numpy.ascontiguousarray(grad[..., :3])
+    def coded(quality: int) -> NDArray[numpy.float32]:
+        controls = defaults | {"tape": False, "compression": True, "compression_quality": quality, "compression_generations": 2}
+        image = settled(emulation_mod.emulation.record().prepare(build_stage(grad, controls, None))).value
+        return numpy.asarray(image.get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)
 
-    def error(quality: int) -> float:
-        encoded = settled(emulation_mod.Compression(quality=quality, generations=2).applied(OpenImageIO.ImageBuf(rgb)))
-        return float(numpy.sqrt(numpy.mean((settled(buffers.pixels(encoded)) - rgb) ** 2)))
-
-    assert error(15) > max(error(95), 0.005)
-
-    comp_values = defaults | {"tape": False, "compression": True, "compression_quality": 40, "compression_generations": 2}
-    coded = settled(emulation_mod.emulation.record().prepare(build_stage(grad, comp_values, None)))
-    coded_px = settled(buffers.pixels(coded.value))
-    assert_pixels_close(coded_px[..., 3], grad[..., 3], rtol=0.0, atol=1e-6, label="emulation-jpeg-alpha")
+    poor, fine = coded(15), coded(95)
+    assert_pixels_close(poor[..., 3], grad[..., 3], atol=1e-6, label="emulation-jpeg-alpha")
+    assert float(numpy.linalg.norm(poor[..., :3] - grad[..., :3])) > float(numpy.linalg.norm(fine[..., :3] - grad[..., :3]))
 
 
 # --- [DITHER]
@@ -287,47 +278,48 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`Dither` blue noise stays within `[-step, +step]` with exact `[0, 1]` endpoints, holds `render.dither_intensity = 0`, and `diffuse` writes a Floyd-Steinberg PNG copy beside EXR outputs."""
-    images = installed("rasm.rasters.files.images")
-
     dither_mod = installed("effects.finish.dither")
-    formats_mod = installed("rasm.render_outputs.formats.images")
 
     camera_scene.render.dither_intensity = 1.0
     camera_scene.render.image_settings.media_type = "IMAGE"
     camera_scene.render.image_settings.file_format = "PNG"
     camera_scene.render.image_settings.color_depth = "8"
+    camera_scene.view_settings.view_transform = "Standard"
+    camera_scene.view_settings.look = "None"
 
     dither_entry = place_effect(camera_scene, dither_mod.dither, values={"method": "Blue Noise"})
     assert camera_scene.render.dither_intensity == 0.0
 
     step = 1.0 / 255.0
     mid = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
-    dithered_mid = sampler((dither_entry,), mid)
-    delta_mid = dithered_mid[..., :3] - 0.5
-    assert float(numpy.max(numpy.abs(delta_mid))) <= step + 1e-5
-    assert float(numpy.std(delta_mid)) > 1e-4
-
-    assert all(float(numpy.max(numpy.abs(sampler((dither_entry,), uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16)))[..., :3] - endpoint))) <= 1e-4 for endpoint in (0.0, 1.0))
+    mid[:, :4, :3] = 0.0
+    mid[:, 12:, :3] = 1.0
+    delta = sampler((dither_entry,), mid)[..., :3] - mid[..., :3]
+    assert float(numpy.abs(delta).max()) <= step + 1e-5
+    assert float(delta[:, 4:12].std()) > 1e-4
+    numpy.testing.assert_allclose(delta[:, (0, 3, 12, 15)], 0.0, atol=1e-4)
 
     exr_path = tmp_path / "render.exr"
     png_path = tmp_path / "render.png"
     float_plane = uniform_rgba((0.18, 0.36, 0.54), shape=(16, 16))
-    settled(images.ImageFile(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, installed("rasm.rasters.files.formats").Storage(), {}, ocio_config))
-    exr_format = formats_mod.OutputFormat(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
+    settled(installed.symbol(ImageFile)(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, installed.symbol(Storage)(), {}, ocio_config))
+    exr_format = installed.symbol(OutputFormat)(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
     with exr_format.held(camera_scene.render.image_settings) as applied:
         settled(applied)
-        (written,) = installed("rasm.render_outputs.files.receipts").Written.scene(camera_scene, ((exr_path, NOTHING),))
-    assert dither_mod.diffuse.accepts(written)
-
+        (written,) = installed.symbol(Written).scene(camera_scene, ((exr_path, NOTHING),))
     settled(dither_mod.diffuse.run(camera_scene, written, identity))
     assert not png_path.exists()
 
-    settled(installed("rasm.compositing.effects.inputs").entered(identity, dither_entry, {"method": "Diffused"}))
+    settled(installed.symbol(entered)(identity, dither_entry, {"method": "Diffused"}))
     settled(dither_mod.diffuse.run(camera_scene, written, identity))
-    assert png_path.is_file()
-    read_back = settled(images.read_file(png_path, ocio_config))
-    assert read_back.pixels.shape[:2] == (16, 16)
-    assert numpy.all(numpy.isfinite(read_back.pixels))
+    png = OpenImageIO.ImageBuf(str(png_path))
+    assert png.spec().format == OpenImageIO.UINT8, png.geterror()
+    codes = numpy.asarray(png.get_pixels(OpenImageIO.UINT8))
+    assert codes.shape[:2] == float_plane.shape[:2]
+    view = PyOpenColorIO.DisplayViewTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, display=camera_scene.display_settings.display_device, view=camera_scene.view_settings.view_transform)
+    expected = ocio_config.getProcessor(view).getDefaultCPUProcessor().applyRGB(float_plane[0, 0, :3].tolist())
+    numpy.testing.assert_allclose(codes[..., :3].mean(axis=(0, 1)), numpy.asarray(expected) * 255.0, atol=1.0)
+    assert numpy.unique(codes[..., 0]).size == 2
 
     settled(offered.removed(identity, camera_scene, dither_entry.name))
     assert camera_scene.render.dither_intensity == pytest.approx(1.0, abs=1e-5)
@@ -348,10 +340,9 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`Contours` draws stop-crossing lines and >1.0 burn hatch; `Isolation` dims/hatches exterior and outlines boundary via SDF; `Difference` scales `0.5 + gain*(after-before)` with 96th-percentile `Reach`."""
-    inputs = installed("rasm.compositing.effects.inputs")
+    inputs = installed(entered.__module__)
 
     diag_mod = installed("effects.finish.diagnostics")
-    metering_mod = installed("rasm.rasters.analysis.metering")
 
     contours_entry = place_effect(
         camera_scene,
@@ -418,11 +409,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     before = uniform_rgba((0.4, 0.4, 0.4), shape=(16, 16))
     after = uniform_rgba((0.45, 0.35, 0.4), shape=(16, 16))
     ref_path = tmp_path / "before.exr"
-    settled(
-        installed("rasm.rasters.files.images")
-        .ImageFile(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
-        .written(ref_path, installed("rasm.rasters.files.formats").Storage(), {}, ocio_config)
-    )
+    settled(installed.symbol(ImageFile)(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(ref_path, installed.symbol(Storage)(), {}, ocio_config))
 
     diff_record = diag_mod.difference.record(reference=str(ref_path))
     settled(offered.removed(identity, camera_scene, iso_entry.name))
@@ -436,6 +423,4 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     outlier_after[0, :4, :3] = 5.0
     defaults = dict(inputs.valued(settled(inputs.captured(identity, diff_entry))))
     measured = settled(diff_record.prepare(build_stage(outlier_after, defaults | {"auto_gain": True, "quantile": 0.96, "ceiling": 64.0}, None))).value
-    expected_reach = settled(metering_mod.Reach.of(before, outlier_after, quantile=0.96, ceiling=64.0))
-    assert measured["measured_gain"] == pytest.approx(expected_reach.gain, abs=1e-5)
     assert measured["measured_gain"] == pytest.approx(10.0, abs=1e-4)

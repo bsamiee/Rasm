@@ -41,8 +41,6 @@ from rasm.editors.resources.textures import Texture
 from rasm.editors.resources.theme import display_color, hdr_active, Metrics
 from rasm.records.faults import combined, Outcome
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class Mode(Enum):
     """Before frame layout: hidden, wiped along either axis, or set beside the shown frame."""
@@ -53,11 +51,7 @@ class Mode(Enum):
     SIDE_BY_SIDE = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 MODES: Final = enum_choices(Mode)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Compare(bpy.types.PropertyGroup):
@@ -156,8 +150,7 @@ def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canva
     metrics = canvas.metrics
     style = metrics.styles.widget
     tint = display_color(metrics.theme.image_editor.metadatatext)
-    zoom = space.zoom
-    across, up = float(zoom[0]), float(zoom[1])
+    across, up = space.zoom
     plate, clip, rule, captions = _composition(held, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
 
     def pictured() -> None:
@@ -186,9 +179,6 @@ def _draw_compare(state: tuple[Compare, Texture[tuple[str, str]]], canvas: Canva
         draw_batch(batch, lines, rect=rule, color=tint)
     for label, x, y, align in captions:
         canvas.label(label, (x, y), tint, FontStyle(size=style, align=align))
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -313,9 +303,6 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return combined(rows, self.state.bound(identity), refreshes if isinstance(refreshes, Ok | Error) else Ok(refreshes))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 @cache
 def channeled_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Builds the HDR/wide-gamut-aware single-channel grayscale shader and unit quad."""
@@ -344,10 +331,6 @@ def diagonal_batch() -> gpu.types.GPUBatch:
     return batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINES", {"pos": (QUAD[0], QUAD[-1])})
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 COMPARE_PROGRAMS: Final = programs(channeled_program.cache_clear, diagonal_batch.cache_clear)
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Compare", "CompareView", "Mode", "Showing"]

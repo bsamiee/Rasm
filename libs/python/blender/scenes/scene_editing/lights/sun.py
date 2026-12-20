@@ -48,8 +48,6 @@ from rasm.scene_editing.worlds.atmosphere import Sky
 from rasm.scene_editing.worlds.environment import effective_worlds, followers, following_atmosphere, WorldEnvironment
 from rasm.scene_editing.worlds.solar import clear_solar_keys, editable_world_trees, solar_channels
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 SPLINE_POINT: Final = Descriptor.of(bpy.types.SplinePoint, ("co",), bpy.types.FloatProperty).prop
 CAMERA_ALONE: Final[Mapping[RnaPath, Value]] = MappingProxyType(dict[RnaPath, Value]({(name,): False for name in (*(lobe.value for lobe in Lobe), "visible_shadow")}))
 
@@ -134,9 +132,6 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             header=(OperatorButton(target=sun_place), OperatorButton(target=sun_sync), OperatorButton(target=sun_remove)),
             store=Some(Store(attachment=SceneSun.attachment, retention=self.retention)),
         )
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def sun_placed(scene: bpy.types.Scene, identity: Identity, *, paths: bool = True) -> Outcome[bpy.types.Object]:
@@ -256,9 +251,6 @@ def removed_sun_blocks(blocks: tuple[bpy.types.Object, ...], identity: Identity)
     return released(blocks).bind(lambda count: accumulated(row.removed(identity.manifest.id) for row in (SceneSun.light, SceneSun.mesh, SceneSun.curve)).map(lambda counts: count + sum(counts)))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 @Operator.of(Empty)
 def sun_place(call: Call[Empty]) -> Outcome[Done]:
     """Places and keys the scene sun with following world nodes."""
@@ -287,6 +279,4 @@ def sun_remove(call: Call[Empty]) -> Outcome[Answer]:
     )
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["SceneSun", "sun_place", "sun_remove", "sun_sync"]
+__all__ = ["SceneSun", "sun_place", "sun_remove"]

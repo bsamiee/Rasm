@@ -1,5 +1,6 @@
 """Copy evaluated linear camera transforms and project axial footprints."""
 
+from collections.abc import Iterable
 from functools import partial
 import math
 from typing import Literal, Self
@@ -12,6 +13,7 @@ import msgspec
 
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.evaluation.transforms import matrix_rows
+from rasm.rasters.geometry.frames import Region
 from rasm.records.faults import Fault, joined, Outcome, Reason
 
 
@@ -92,20 +94,56 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
         """World-to-camera transform."""
         return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera pose", error))
 
-    def footprint(self, depth: float, /) -> Outcome[tuple[Vector, ...]]:
-        """Returns the world-space rectangle at axial depth, counterclockwise from the lower-left corner."""
+    @classmethod
+    def for_view(cls, view: bpy.types.RegionView3D, /) -> Outcome[Self]:
+        """Copies the active projection of a Blender viewport region."""
+        return (
+            catch(view.view_matrix.inverted, exception=ValueError)()
+            .map_error(partial(Fault.of, HostReason.REFUSED, view, member="view_matrix"))
+            .map(lambda pose: cls.from_matrices(pose, view.window_matrix, perspective=view.is_perspective))
+        )
 
-        def projected(inverse: Matrix) -> tuple[Vector, ...]:
-            near = (inverse @ Vector((x, y, -1.0, 1.0)) for x, y in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)))
+    def cropped(self, bounds: Region, /) -> Self:
+        """Fills the raster with the given normalized left, bottom, right, and top bounds."""
+        left, bottom, right, top = bounds.left, bounds.bottom, bounds.right, bounds.top
+        sx, sy = 1.0 / max(right - left, 1e-4), 1.0 / max(top - bottom, 1e-4)
+        viewport = Matrix(((sx, 0.0, 0.0, sx * (1.0 - left - right)), (0.0, sy, 0.0, sy * (1.0 - bottom - top)), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
+        return msgspec.structs.replace(self, clip_from_camera=matrix_rows(viewport @ self.matrix))
+
+    def project(self, position: Vector, /) -> Outcome[Vector]:
+        """Returns normalized raster X and Y and signed axial depth for a world position."""
+
+        def projected(view: Matrix, /) -> Outcome[Vector]:
+            local = view @ position.to_3d()
+            clip = self.matrix @ local.to_4d()
+            return (
+                Ok(clip.w)
+                .filter_with(lambda w: w != 0.0, lambda _: Fault.of(Reason.OUTSIDE, position, member="camera projection plane"))
+                .map(lambda w: Vector((0.5 * (clip.x / w + 1.0), 0.5 * (clip.y / w + 1.0), -local.z)))
+            )
+
+        return self.view.bind(projected)
+
+    def _unprojected(self, samples: Iterable[tuple[float, float]], depth: float, /) -> Outcome[tuple[Vector, ...]]:
+        def projected(inverse: Matrix, /) -> tuple[Vector, ...]:
             pose = self.pose
-            return tuple(pose @ Vector((corner.x * factor, corner.y * factor, -depth)) for corner in near for factor in (-depth / corner.z if self.kind == "PERSP" else 1.0 / corner.w,))
+            plane = (inverse @ Vector((2.0 * x - 1.0, 2.0 * y - 1.0, -1.0, 1.0)) for x, y in samples)
+            return tuple(pose @ Vector((point.x * scale, point.y * scale, -depth)) for point in plane for scale in (-depth / point.z if self.kind == "PERSP" else 1.0 / point.w,))
 
         return (
             Ok(depth)
-            .filter(lambda value: math.isfinite(value) and value > 0.0, Fault.of(Reason.OUTSIDE, "Camera footprint", depth, member="positive camera depth"))
-            .bind(lambda _: catch(self.matrix.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera projection", error)))
-            .map(projected)
+            .filter_with(lambda value: math.isfinite(value) and value > 0.0, lambda _: Fault.of(Reason.OUTSIDE, depth, member="positive camera depth"))
+            .bind(lambda _: catch(self.matrix.inverted, exception=ValueError)().map_error(partial(Fault.of, HostReason.REFUSED, self)))
+            .bind(lambda inverse: catch(projected, exception=ZeroDivisionError)(inverse).map_error(partial(Fault.of, Reason.OUTSIDE, self)))
         )
+
+    def unproject(self, sample: tuple[float, float], depth: float, /) -> Outcome[Vector]:
+        """Returns the world point at axial depth for a normalized raster sample measured from the lower left."""
+        return self._unprojected((sample,), depth).map(lambda points: points[0])
+
+    def footprint(self, depth: float, /) -> Outcome[tuple[Vector, ...]]:
+        """Returns the world-space raster rectangle at axial depth, counterclockwise from the lower-left corner."""
+        return self._unprojected(((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)), depth)
 
 
 __all__ = ["CameraProjection"]

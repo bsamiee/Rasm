@@ -60,6 +60,4 @@ def install_surface(
         )
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["DISPLACEMENT_METHOD", "install_surface"]
+__all__ = ["install_surface"]

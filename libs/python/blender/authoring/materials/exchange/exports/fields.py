@@ -13,12 +13,8 @@ from numpy.typing import ArrayLike, NDArray
 
 from rasm.textures.errors import MaterialXError
 
-# --- [TYPES] --------------------------------------------------------------------------------
-
 type Field = float | tuple[float, ...] | Coordinates | Sample | Expression
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
+type Calculation = Callable[[*tuple[NDArray[numpy.float32], ...]], object]
 
 
 class Coordinates(Struct, frozen=True):
@@ -81,12 +77,14 @@ class Sample(Struct, frozen=True):
 class Expression(Struct, frozen=True):
     """Array calculation over fields that samples at least one texture."""
 
-    calculate: Callable[[tuple[NDArray[numpy.float32], ...]], object]
+    calculate: Calculation
     operands: tuple[Field, ...]
     textures: tuple[Texture, ...]
 
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
+    @staticmethod
+    def arguments(field: Field, calculation: Calculation, /) -> tuple[Field, ...]:
+        """Return the original operands when this operation produced the field."""
+        return field.operands if isinstance(field, Expression) and field.calculate is calculation else ()
 
 
 # --- [VALUES]
@@ -117,17 +115,17 @@ def field_textures(field: Field, /) -> tuple[Texture, ...]:
             return ()
 
 
-def expression(calculate: Callable[[tuple[NDArray[numpy.float32], ...]], object], /, *operands: Field) -> Field:
+def expression(calculate: Calculation, /, *operands: Field) -> Field:
     """Applies a calculation to fields, evaluating it at once over constants."""
     if all(isinstance(operand, float | tuple) for operand in operands):
-        return constant_field(calculate(tuple(numpy.atleast_1d(numpy.asarray(operand, dtype=numpy.float32)) for operand in operands)))
+        return constant_field(calculate(*(numpy.atleast_1d(numpy.asarray(operand, dtype=numpy.float32)) for operand in operands)))
     return Expression(calculate, operands, tuple(dict.fromkeys(texture for operand in operands for texture in field_textures(operand))))
 
 
 # --- [COMPONENTS]
 
 
-def joined(values: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
+def joined(*values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
     """Concatenates components along the last axis."""
     shape = numpy.broadcast_shapes(*(value.shape[:-1] for value in values))
     return numpy.concatenate(tuple(numpy.broadcast_to(value, (*shape, value.shape[-1])) for value in values), axis=-1)
@@ -158,11 +156,11 @@ def selected_channels(field: Field, channels: tuple[int, ...], /) -> Field:
         case Coordinates():
             matrix = numpy.take(numpy.reshape(field.matrix, (-1, 2)), channels, axis=0)
             return replace(field, matrix=float_values(matrix), offset=float_values(numpy.take(field.offset, channels)))
-        case Expression() if field.calculate is joined:
-            selected = tuple(field.operands[channel] for channel in channels)
+        case _ if joined_fields := Expression.arguments(field, joined):
+            selected = tuple(joined_fields[channel] for channel in channels)
             return selected[0] if len(selected) == 1 else combined(*selected)
         case _:
-            return expression(lambda values: numpy.take(values[0], channels, axis=-1), field)
+            return expression(partial(numpy.take, indices=channels, axis=-1), field)
 
 
 # --- [ARITHMETIC]
@@ -181,43 +179,29 @@ def affine_terms(calculate: numpy.ufunc, fixed: float | tuple[float, ...], /, *,
     return part(image.imag), part(image.real)
 
 
-def spread(calculate: numpy.ufunc, operands: tuple[NDArray[numpy.float32], ...], /) -> object:
-    """Passes each operand as its own argument."""
-    return calculate(*operands)
-
-
 def componentwise(calculate: numpy.ufunc, /, *operands: Field) -> Field:
     """Applies a sum, difference, product or quotient, keeping a sample or coordinates affine against a constant."""
     match operands:
         case (Sample() | Coordinates()) as varying, fixed if not isinstance(fixed, Sample | Coordinates | Expression):
             return varying.affine(*affine_terms(calculate, fixed, reverse=False))
-        case fixed, (Sample() | Coordinates()) as varying if not isinstance(fixed, Sample | Coordinates | Expression) and calculate is not AFFINE_OPERATIONS["divide"]:
+        case fixed, (Sample() | Coordinates()) as varying if not isinstance(fixed, Sample | Coordinates | Expression) and calculate in {numpy.add, numpy.subtract, numpy.multiply}:
             return varying.affine(*affine_terms(calculate, fixed, reverse=True))
         case _:
-            return expression(partial(spread, calculate), *operands)
+            return expression(calculate, *operands)
 
 
-def dot(operands: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
+def dot(left: NDArray[numpy.float32], right: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     """Calculates the dot product over components."""
-    left, right = operands
     return numpy.asarray(numpy.sum(left * right, axis=-1, keepdims=True), dtype=numpy.float32)
 
 
-def mix(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+def mix(foreground: NDArray[numpy.float32], background: NDArray[numpy.float32], weight: NDArray[numpy.float32], /) -> object:
     """Interpolates from the background to the foreground by a weight."""
-    foreground, background, weight = operands
     return background + weight * (foreground - background)
 
 
-def clip(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
-    """Limits values to a low and a high bound."""
-    values, low, high = operands
-    return numpy.clip(values, low, high)
-
-
-def chosen(compare: numpy.ufunc, operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+def chosen(compare: numpy.ufunc, left: NDArray[numpy.float32], right: NDArray[numpy.float32], held: NDArray[numpy.float32], other: NDArray[numpy.float32], /) -> object:
     """Selects the third operand where the comparison of the first two holds, else the fourth."""
-    left, right, held, other = operands
     return numpy.where(compare(left, right), held, other)
 
 
@@ -227,40 +211,18 @@ def normalized(vector: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     return numpy.asarray(numpy.divide(vector, length, out=numpy.broadcast_to((0.0, 0.0, 1.0), vector.shape).copy(), where=length > 0.0), dtype=numpy.float32)
 
 
-AFFINE_OPERATIONS: Final[Mapping[str, numpy.ufunc]] = MappingProxyType({"add": numpy.add, "subtract": numpy.subtract, "multiply": numpy.multiply, "divide": numpy.divide})
 FIELD_OPERATIONS: Final[Mapping[str, Callable[[*tuple[Field, ...]], Field]]] = MappingProxyType({
-    **{name: partial(componentwise, operation) for name, operation in AFFINE_OPERATIONS.items()},
+    **{operation.__name__: partial(componentwise, operation) for operation in (numpy.add, numpy.subtract, numpy.multiply, numpy.divide)},
     **{name: partial(expression, partial(chosen, compare)) for name, compare in (("ifgreater", numpy.greater), ("ifgreatereq", numpy.greater_equal), ("ifequal", numpy.equal))},
     **{
-        name: partial(expression, partial(spread, operation))
+        name: partial(expression, operation)
         for name, operation in (("min", numpy.minimum), ("max", numpy.maximum), ("power", numpy.power), ("sqrt", numpy.sqrt), ("absval", numpy.abs), ("sign", numpy.sign))
     },
     **dict.fromkeys(("combine2", "combine3", "combine4"), combined),
-    "clamp": partial(expression, clip),
+    "clamp": partial(expression, numpy.clip),
     "dotproduct": partial(expression, dot),
     "mix": partial(expression, mix),
 })
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = [
-    "AFFINE_OPERATIONS",
-    "FIELD_OPERATIONS",
-    "Coordinates",
-    "Expression",
-    "Field",
-    "Sample",
-    "Texture",
-    "clip",
-    "combined",
-    "componentwise",
-    "constant_field",
-    "dot",
-    "expression",
-    "field_textures",
-    "float_values",
-    "mix",
-    "normalized",
-    "selected_channels",
-]
+__all__ = ()

@@ -30,8 +30,6 @@ from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.faults import accumulated, Fault, Outcome, paired
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class Enabled(StrEnum):
     """Compositor effect enable flag an evaluation reads, valued by its RNA identifier."""
@@ -68,15 +66,10 @@ class Toward(Enum):
         return min(max(index + self.value, 0), count - 1)
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-
 EXECUTING: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
 
 
 composites: Final = Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_compositing"]))
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Named(bpy.types.PropertyGroup):
@@ -102,9 +95,6 @@ class Pinned(msgspec.Struct, frozen=True, kw_only=True):
     def checked(self, context: bpy.types.Context, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         """Checks every condition the pinned entry needs against the entry."""
         return accumulated(condition.check(context, Some(entry)) for condition in self.conditions).map(lambda _: None)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def added_entry(
@@ -166,22 +156,15 @@ def capturing(
 
         seq.iter(restore)(suffix)
 
-        def placed(tree: bpy.types.NodeTree) -> Outcome[bpy.types.SceneCompositorEffect]:
-            scope.callback(bpy.data.node_groups.remove, tree)
-            return added_entry(scope, scene, tree, at=Some(at))
-
         yield (
             composites
             .check(bpy.context, Some(scene))
             .bind(lambda _: accumulated(Enabled.RENDER.descriptor.write(entry, value=False) for entry in suffix))
-            .bind(lambda _: build_group("input_capture", interface, {COLOR_RESULT.key: group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor).keeping(*output)}, bpy.types.CompositorNodeTree))
+            .bind(lambda _: build_group("input_capture", interface, {COLOR_RESULT.key: group_input(COLOR_INPUT).keeping(*output)}, bpy.types.CompositorNodeTree))
             .map(lambda group: msgspec.structs.replace(group, single=False, saved=Saved.NEVER))
-            .bind(lambda group: install_group(group, identity.manifest.id, of=Some(scene)))
-            .bind(placed)
+            .bind(lambda group: install_group(group, identity.manifest.id, of=Some(scene), scope=Some(scope)))
+            .bind(lambda tree: added_entry(scope, scene, tree, at=Some(at)))
         )
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-
-__all__ = ["EXECUTING", "Enabled", "Named", "Pinned", "StackEnd", "Toward", "added_entry", "capturing", "composites", "keeping_active", "marked", "relocated"]
+__all__ = ["EXECUTING", "Enabled", "Named", "Pinned", "StackEnd", "Toward", "added_entry", "capturing", "composites"]

@@ -1,27 +1,27 @@
 """Linear-light image proxies and their source files."""
 
-from functools import partial
-import math
+from math import ceil
 from pathlib import Path
 import sys
 from typing import Annotated
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
-from expression.extra.result import catch
 import msgspec
-import numpy
-from numpy.typing import NDArray
+import msgspec.structs
+import OpenImageIO
 import PyOpenColorIO
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import attempt
 from rasm.datablocks.ids.marks import identifier
 from rasm.datablocks.rna.writes import written
-from rasm.rasters.color.processors import converted
+from rasm.image_data.sources.files import tagged_file
+from rasm.image_data.sources.tags import ImageTag
+from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth, fitted
 from rasm.rasters.files.formats import Format, Storage
-from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import Fault, Outcome
+from rasm.rasters.files.images import ImageFile
+from rasm.records.faults import Outcome
 from rasm.records.fields import Case
 
 
@@ -33,7 +33,7 @@ class LongestSide(Case, frozen=True, kw_only=True):
     def fitted(self, width: int, height: int) -> Option[tuple[int, int]]:
         """Returns sides rounded up, or Nothing for source within bound."""
         longest = max(width, height)
-        return Some((width, height)).filter(lambda _: longest > self.pixels).map(lambda sides: ((sides[0] * self.pixels + longest - 1) // longest, (sides[1] * self.pixels + longest - 1) // longest))
+        return Some((width, height)).filter(lambda _: longest > self.pixels).map(lambda _: ((width * self.pixels + longest - 1) // longest, (height * self.pixels + longest - 1) // longest))
 
 
 class Scaled(Case, frozen=True, kw_only=True):
@@ -43,7 +43,7 @@ class Scaled(Case, frozen=True, kw_only=True):
 
     def fitted(self, width: int, height: int) -> Option[tuple[int, int]]:
         """Returns each scaled side rounded up to whole pixel."""
-        return Some((math.ceil(width * self.factor), math.ceil(height * self.factor)))
+        return Some((ceil(width * self.factor), ceil(height * self.factor)))
 
 
 def proxied(image: bpy.types.Image, namespace: str, downscale: Scaled | LongestSide, config: PyOpenColorIO.Config) -> Outcome[Option[str]]:
@@ -51,32 +51,30 @@ def proxied(image: bpy.types.Image, namespace: str, downscale: Scaled | LongestS
     key = identifier(namespace, "proxy")
     source = Path(option.of_optional(try_downcast(str, image.get(key))).default_with(lambda: bpy.path.abspath(image.filepath, library=image.library)))
 
-    def linear(file: ImageFile, width: int, height: int) -> Outcome[NDArray[numpy.float32]]:
-        def moved(values: NDArray[numpy.float32], direction: PyOpenColorIO.TransformDirection) -> Outcome[NDArray[numpy.float32]]:
-            transform = PyOpenColorIO.ColorSpaceTransform(src=file.colorspace, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, direction=direction)
-            return converted(config, transform, values) if values.shape[2] in {3, 4} else Ok(values)
-
-        return (
-            moved(file.pixels, PyOpenColorIO.TRANSFORM_DIR_FORWARD)
-            .bind(lambda values: fitted(values, (width, height), exact=True))
-            .bind(lambda values: moved(values, PyOpenColorIO.TRANSFORM_DIR_INVERSE))
-        )
-
-    def proxy(row: Format, file: ImageFile, width: int, height: int) -> Outcome[str]:
+    def proxy(row: Format, tag: ImageTag, file: ImageFile, size: tuple[int, int]) -> Outcome[str]:
+        width, height = size
         target = source.with_stem(f"{source.stem}.{width}x{height}")
-        depth = row.depths[-1] if image.is_float else Depth.UINT8
+        depth = Depth.UINT8 if file.header.format.basetype == OpenImageIO.UINT8 and Depth.UINT8 in row.depths else row.depths[-1]
+        linear = PyOpenColorIO.ROLE_SCENE_LINEAR
+        straight = tag.is_data or tag.alpha_mode in {"CHANNEL_PACKED", "NONE"}
+
+        def converted(held: ImageFile, space: str, /) -> Outcome[ImageFile]:
+            return Ok(held) if tag.is_data else space_processor(config, held.colorspace, space).map(lambda cpu: held.transformed(cpu, space, straight=straight))
+
         return (
-            linear(file, width, height)
-            .bind(lambda values: ImageFile(pixels=values, colorspace=file.colorspace, header=file.header).written(target, Storage(depth=depth), {}, config))
-            .bind(lambda _: catch(image.__setitem__, exception=TypeError)(key, str(source)).map_error(partial(Fault.of, HostReason.REFUSED, image)))
+            converted(file, linear)
+            .bind(lambda held: fitted(held.pixels, size, exact=True).map(lambda values: msgspec.structs.replace(held, pixels=values)))
+            .bind(lambda held: converted(held, file.colorspace))
+            .bind(lambda held: held.written(target, Storage(depth=depth), {}, config, straight=straight))
+            .bind(lambda _: attempt(image, image.__setitem__, key, str(source)))
             .bind(lambda _: written(image, ("filepath",), str(target)).map(lambda _: str(target)))
         )
 
-    return Format.of(source).bind(
-        lambda row: read_file(source, config).bind(
-            lambda file: downscale.fitted(file.pixels.shape[1], file.pixels.shape[0]).map(lambda size: proxy(row, file, *size).map(Some)).default_value(Ok(NOTHING))
-        )
-    )
+    def tagged(row: Format, held: tuple[ImageFile, ImageTag]) -> Outcome[Option[str]]:
+        file, tag = held
+        return downscale.fitted(file.pixels.shape[1], file.pixels.shape[0]).map(lambda size: proxy(row, tag, file, size).map(Some)).default_value(Ok(NOTHING))
+
+    return Format.of(source).bind(lambda row: tagged_file(source, image, config).bind(lambda held: tagged(row, held)))
 
 
 def restored(image: bpy.types.Image, namespace: str) -> Outcome[None]:
@@ -85,11 +83,9 @@ def restored(image: bpy.types.Image, namespace: str) -> Outcome[None]:
     return (
         option
         .of_optional(try_downcast(str, image.get(key)))
-        .map(lambda source: written(image, ("filepath",), source).bind(lambda _: catch(image.pop, exception=KeyError)(key).map_error(partial(Fault.of, HostReason.REFUSED, image))).map(lambda _: None))
+        .map(lambda source: written(image, ("filepath",), source).bind(lambda _: attempt(image, image.pop, key)).map(lambda _: None))
         .default_value(Ok(None))
     )
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["LongestSide", "Scaled", "proxied", "restored"]

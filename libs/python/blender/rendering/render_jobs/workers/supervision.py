@@ -6,7 +6,7 @@ from datetime import timedelta
 from functools import partial
 from graphlib import TopologicalSorter
 from heapq import heappop, heappush
-from itertools import chain, groupby, repeat, takewhile
+from itertools import groupby, repeat, takewhile
 import os
 from pathlib import Path
 import subprocess
@@ -21,7 +21,7 @@ from tenacity import retry_if_result, Retrying, stop_after_attempt
 
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.records.fields import Case
-from rasm.records.stores import ContentHash, RecordFile
+from rasm.records.stores import RecordFile
 from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.control import ControlAddress, listening, QueueControl, Request
 from rasm.render_jobs.queues.files import RunFile
@@ -30,8 +30,6 @@ from rasm.render_jobs.queues.leases import leased
 from rasm.render_jobs.queues.progress import Ending, observed, Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import signal_group
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PowerOff(msgspec.Struct, frozen=True, kw_only=True):
@@ -46,31 +44,26 @@ class LocalMachine(Case, frozen=True, kw_only=True):
 
     retries: Annotated[int, msgspec.Meta(ge=0)] = 3
     sampled: bool = True
+    sample_frames: Annotated[int, msgspec.Meta(ge=0)] = 2
 
     def schedule(self, queue: RenderQueue) -> Iterable[tuple[int, int]]:
-        """Streams frame order with a fresh traversal of prerequisites each time."""
+        """Renders lead frames of ready jobs before their tails, keeping whole outputs together."""
 
         def ordered() -> Iterator[tuple[int, int]]:
-            graph = TopologicalSorter({part: job.prerequisites for part, job in enumerate(queue.jobs)})
-            frames = tuple(job.frames.numbers for job in queue.jobs)
-            ready: list[tuple[bool, int]] = []
-
-            def advance() -> Iterator[tuple[int, int]] | None:
-                for part in graph.get_ready():
-                    heappush(ready, (False, part))
-                if not ready:
-                    return None
-                tail, part = heappop(ready)
-                pending = frames[part]
-                samples = 2 if self.sampled and not queue.jobs[part].whole_output else 0
-                if not tail and 0 < samples < len(pending):
-                    heappush(ready, (True, part))
-                    return zip(repeat(part), pending[:samples], strict=False)
-                graph.done(part)
-                return zip(repeat(part), pending[samples if tail else 0 :], strict=False)
-
+            graph = TopologicalSorter(queue.dependencies)
             graph.prepare()
-            return chain.from_iterable(iter(advance, None))
+            ready: list[tuple[bool, int, range]] = []
+            while graph.is_active():
+                for part in graph.get_ready():
+                    heappush(ready, (False, part, queue.jobs[part].frames.numbers))
+                tail, part, frames = heappop(ready)
+                samples = self.sample_frames if self.sampled and not tail and not queue.jobs[part].whole_output else 0
+                if 0 < samples < len(frames):
+                    heappush(ready, (True, part, frames[samples:]))
+                    frames = frames[:samples]
+                else:
+                    graph.done(part)
+                yield from zip(repeat(part), frames, strict=False)
 
         return Seq.delay(ordered)
 
@@ -104,17 +97,9 @@ class Run(Case, frozen=True, kw_only=True):
             lambda path: host.supervised(msgspec.structs.replace(self, queue=str(path)), str(host.files.path(stem, RunFile.LOG)))
         )
 
-    @staticmethod
-    def key_for(queue: RenderQueue, _host: HostCommands) -> ContentHash:
-        """Derives identity from the submitted queue contents."""
-        return queue.key
-
     def progress(self, queue: RenderQueue, host: HostCommands, /) -> RecordFile[Progress]:
         """Returns the durable frame receipt where this run's supervisor writes it."""
         return host.beside(self.queue).files.progress(queue.stem)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def supervise(
@@ -160,21 +145,25 @@ def supervise(
         missing = frozenset(pending) - held.marked
         return Error(Fault.of(Reason.UNMET, records.path, tuple(sorted(missing)), member="worker frame marks")) if missing else Ok(None)
 
-    def batch(part: int, frames: tuple[tuple[int, int], ...], address: ControlAddress | None) -> Outcome[None]:
-        worker = msgspec.structs.replace(run, queue=str(host.files.inventory(stem).path), control=address)
-        argv = host.argv(RunCommand.RENDER, worker, Some(queue.jobs[part].file))
-        return (
-            records
-            .revised(lambda held: msgspec.structs.replace(held, pending=frames))
-            .bind(lambda _: restarted(lambda: host.run(stem, argv, waited, owned=True)))
-            .bind(lambda _: records.read().bind(partial(confirmed, pending=frames)))
-        )
+    def batch(worker: Run, part: int, frames: tuple[tuple[int, int], ...]) -> Outcome[None]:
+        job = queue.jobs[part]
+        launch = partial(host.run, stem, host.argv(RunCommand.RENDER, worker, Some(job.file)), waited, owned=True)
+
+        def assign(progress: Progress) -> Progress:
+            held = progress.recovered(queue, part=part) if job.whole_output else progress
+            return msgspec.structs.replace(held, pending=frames)
+
+        def attempt() -> Outcome[None]:
+            return records.revised(assign).bind(lambda _: launch())
+
+        result = restarted(attempt) if job.whole_output else records.revised(assign).bind(lambda _: restarted(launch))
+        return result.bind(lambda _: records.read().bind(partial(confirmed, pending=frames)))
 
     def rendered(progress: Progress) -> Outcome[None]:
+        worker = msgspec.structs.replace(run, queue=str(host.files.path(stem, RunFile.QUEUE)), control=progress.control)
         marked = progress.marked
-        remaining = (step for step in run.target.schedule(queue) if step not in marked)
-        batches = takewhile(lambda _: not control.stopped, groupby(remaining, lambda step: step[0]))
-        return next((answer for part, frames in batches if (answer := batch(part, tuple(frames), progress.control)).is_error()), Ok(None))
+        batches = groupby((step for step in run.target.schedule(queue) if step not in marked), lambda step: step[0])
+        return next((answer for part, frames in takewhile(lambda _: not control.stopped, batches) if (answer := batch(worker, part, tuple(frames))).is_error()), Ok(None))
 
     def ended(ending: Ending) -> Outcome[Progress]:
         return records.revised(lambda held: msgspec.structs.replace(held, ending=ending, pending=() if ending is Ending.SUCCEEDED else held.pending))
@@ -183,26 +172,21 @@ def supervise(
         return Error((*faults, *ended(Ending.FAILED).swap().default_value(())))
 
     def outcome(progress: Progress) -> Outcome[Progress]:
-        with ExitStack() as scope:
-            scope.callback(lambda: ended(Ending.FAILED if control.finish(None) else Ending.CANCELLED))
+        try:
             started(progress)
             answer = rendered(progress)
-            scope.pop_all()
-        match (control.finish(Request.CANCEL_SHUTDOWN if power_off is not None and isinstance(answer, Ok) else None), answer):
-            case (False, _):
-                result = ended(Ending.CANCELLED)
-            case (True, Ok()):
-                result = host.files.completed(queue).bind(lambda _: ended(Ending.SUCCEEDED)).or_else_with(failed)
-            case (True, Error(faults)):
-                return failed(faults)
-        return result.map(reported).bind(powered)
+        except BaseException as error:
+            if isinstance(saved := ended(Ending.FAILED if control.finish(None) else Ending.CANCELLED), Error):
+                error.add_note("\n".join(fault.message for fault in saved.error))
+            raise
+        phase = Request.CANCEL_SHUTDOWN if power_off is not None and answer.is_ok() else None
+        result = answer.bind(lambda _: host.files.completed(queue)).bind(lambda _: ended(Ending.SUCCEEDED)).or_else_with(failed) if control.finish(phase) else ended(Ending.CANCELLED)
 
-    def reported(progress: Progress) -> Progress:
-        finished(progress)
-        return progress
+        def delivered(settled: Progress) -> Outcome[Progress]:
+            finished(settled)
+            return power_off.perform().map(lambda _: settled) if settled.ending is Ending.SUCCEEDED and power_off is not None and control.power(power_off.delay) else Ok(settled)
 
-    def powered(progress: Progress) -> Outcome[Progress]:
-        return power_off.perform().map(lambda _: progress) if progress.ending is Ending.SUCCEEDED and power_off is not None and control.power(power_off.delay) else Ok(progress)
+        return result.bind(delivered)
 
     def supervised() -> Outcome[Progress]:
         with listening(control) as address:
@@ -242,7 +226,5 @@ def worked[T](run: Run, queue: RenderQueue, host: HostCommands, operation: Calla
                 lambda _: leased(host.files.lease(stem, worker=True), lambda: records.read().filter_with(lambda progress: progress.control == control, lambda _: unelected).bind(watched))
             )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LocalMachine", "PowerOff", "Run", "supervise", "worked"]

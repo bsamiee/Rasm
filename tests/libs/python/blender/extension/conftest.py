@@ -18,10 +18,10 @@ from rasm.records.faults import Outcome
 
 
 @pytest.fixture
-def linked(scene: bpy.types.Scene) -> Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]:
+def linked(scene: bpy.types.Scene) -> Callable[[bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves], bpy.types.Object]:
     """Link a geometric data-block to the current scene under its own name."""
 
-    def place(data: bpy.types.Mesh | bpy.types.Curve) -> bpy.types.Object:
+    def place(data: bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves) -> bpy.types.Object:
         obj = bpy.data.objects.new(data.name, data)
         scene.collection.objects.link(obj)
         return obj

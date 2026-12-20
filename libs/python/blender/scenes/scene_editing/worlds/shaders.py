@@ -6,7 +6,7 @@ from itertools import starmap
 from pathlib import Path
 
 import bpy
-from expression import option, Some
+from expression import NOTHING, Option, option, Some
 import numpy
 
 from rasm.datablocks.ids.marks import Key
@@ -24,15 +24,16 @@ from rasm.scene_editing.worlds.atmosphere import SKY, Sky, SKY_DEFAULT, SKY_FIEL
 from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
 
-def shaders(lighting: Term, overrides: Iterable[tuple[Term, Term]] = ()) -> Outcome[Graph]:
-    """Builds an active world output from a lighting shader and ordered ray-specific shader overrides."""
+def shaders(lighting: Term, overrides: Iterable[tuple[Term, Term]] = (), *, volume: Option[Term] = NOTHING) -> Outcome[Graph]:
+    """Builds an active world output with ray-specific surface overrides and optional volume shading."""
 
     def joined_ray(shader: Term, override: tuple[Term, Term]) -> Expr:
         mask, alternate = override
         return Expr.of(bpy.types.ShaderNodeMixShader, mask, shader, alternate, socket_type=bpy.types.NodeSocketShader)
 
     surface = reduce(joined_ray, overrides, lighting)
-    return lower_expressions(bpy.types.ShaderNodeTree, Expr.of(bpy.types.ShaderNodeOutputWorld, surface, members={"is_active_output": True}))
+    inputs = (("Surface", surface), *(("Volume", medium) for medium in volume.to_list()))
+    return lower_expressions(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=inputs, members={"is_active_output": True}))
 
 
 def world_graph(environment: Environment) -> Outcome[Graph]:

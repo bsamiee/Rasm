@@ -36,4 +36,4 @@ def effective(struct: Native) -> bool:
     )
 
 
-__all__ = ["GATED", "disabled", "effective"]
+__all__ = ()

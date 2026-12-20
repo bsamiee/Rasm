@@ -7,14 +7,14 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, Ok, Option, option
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.commands.results import answered
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.edits import assigned, restored, values_of
 from rasm.datablocks.rna.paths import RnaPath, rooted
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
@@ -22,12 +22,11 @@ from rasm.editors.layout.presets import Listing
 from rasm.image_data.color.views import EmulationMode
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.trees import transfer
 from rasm.render_jobs.outputs import Output
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
+_LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"]
 EXR: Final = frozenset({"OPEN_EXR", "OPEN_EXR_MULTILAYER"})
 EXTENSIONS: Final = MappingProxyType({
     item.identifier: suffix
@@ -36,7 +35,14 @@ EXTENSIONS: Final = MappingProxyType({
     if suffix
 })
 
-# --- [MODELS] ---------------------------------------------------------------------------
+
+def _colorspace_initialized(settings: bpy.types.ImageFormatSettings) -> bool:
+    return settings.has_linear_colorspace or settings.color_management == "OVERRIDE" or not isinstance(settings.id_data, bpy.types.Scene) or settings.linear_colorspace_settings.interop_id != "NONE"
+
+
+def _image_snapshot(settings: bpy.types.ImageFormatSettings) -> Outcome[Snapshot]:
+    selection = NOTHING if _colorspace_initialized(settings) else Some(Descriptor.saved(settings, lambda prop: prop != _LINEAR_SPACE, inactive=True))
+    return Snapshot.capture(settings, selection, inactive=True)
 
 
 class Settings(msgspec.Struct, frozen=True, kw_only=True):
@@ -144,7 +150,8 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
     @classmethod
     def stored(cls, settings: bpy.types.ImageFormatSettings) -> Self:
         """Reads every member image format settings hold."""
-        return msgspec.convert(settings, cls, from_attributes=True)
+        values = {name: getattr(settings, name) for name in cls.__struct_fields__ if name != _LINEAR_SPACE.identifier or _colorspace_initialized(settings)}
+        return msgspec.convert(values, cls, from_attributes=True)
 
     @property
     def layered(self) -> bool:
@@ -158,12 +165,26 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
 
     def _staged(self, settings: bpy.types.ImageFormatSettings, rollback: ExitStack) -> Outcome[None]:
         scene = settings.id_data
-        affected = (
-            (scene.render.ffmpeg, settings)
-            if isinstance(scene, bpy.types.Scene) and settings == scene.render.image_settings and (self.media_type != msgspec.UNSET or self.file_format != msgspec.UNSET)
-            else (settings,)
-        )
-        return accumulated(Snapshot.capture(owner, inactive=True).map(lambda prior: rollback.callback(prior.apply, owner)) for owner in affected).bind(lambda _: assigned(settings, self.members()))
+        members = self.members()
+        selectors = ("media_type", "file_format")
+
+        def stage(image: Snapshot) -> Outcome[None]:
+            if isinstance(scene, bpy.types.Scene) and settings == scene.render.image_settings and any((name,) in members for name in selectors):
+                ffmpeg = scene.render.ffmpeg
+                prior = values_of(settings, selectors)
+
+                def stage_video(video: Snapshot) -> Outcome[None]:
+                    rollback.callback(lambda: restored(image.apply(settings).outcome))
+                    rollback.callback(lambda: restored(video.apply(ffmpeg).outcome))
+                    rollback.callback(lambda: restored(assigned(settings, prior)))
+                    return assigned(settings, members)
+
+                return Snapshot.capture(ffmpeg, inactive=True).bind(stage_video)
+
+            rollback.callback(lambda: restored(image.apply(settings).outcome))
+            return assigned(settings, members)
+
+        return _image_snapshot(settings).bind(stage)
 
     @contextmanager
     def held(self, settings: bpy.types.ImageFormatSettings) -> Generator[Outcome[None]]:
@@ -175,23 +196,21 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
             yield outcome
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def storage_depth(settings: bpy.types.ImageFormatSettings) -> Option[Depth]:
-    """Returns the depth storing the format's bits, the float type of a linear format and else the integer one, Nothing for packed 10-bit and 12-bit files."""
+    """Return the matching native raster storage depth."""
     bits = int(settings.color_depth)
-    return option.of_optional(min((depth for depth in Depth if depth.bits == bits), key=lambda depth: -depth if settings.has_linear_colorspace else depth, default=None))
+    depths = (Depth.HALF, Depth.FLOAT) if settings.file_format in EXR or settings.file_format == "HDR" else (Depth.UINT8, Depth.UINT16)
+    return option.of_optional(next((depth for depth in depths if depth.bits == bits), None))
 
 
 def code_step(settings: bpy.types.ImageFormatSettings) -> float:
-    """Returns the value between adjacent integer codes the format stores, 0 for a linear format, which stores floats."""
-    return 0.0 if settings.has_linear_colorspace else 1.0 / ((1 << int(settings.color_depth)) - 1)
+    """Return the step between adjacent integer codes, or zero for float storage."""
+    return 0.0 if settings.file_format in EXR or settings.file_format == "HDR" else 1.0 / ((1 << int(settings.color_depth)) - 1)
 
 
 def rounds_straight(settings: bpy.types.ImageFormatSettings) -> bool:
     """Whether the writer rounds straight color, as every integer format holding alpha does but 16-bit TIFF, which stores associated alpha."""
-    return not settings.has_linear_colorspace and settings.color_mode == "RGBA" and not (settings.file_format == "TIFF" and settings.color_depth == "16")
+    return code_step(settings) > 0 and settings.color_mode in {"RGBA", "BW_A"} and (settings.file_format, settings.color_depth) != ("TIFF", "16")
 
 
 def extension(settings: bpy.types.ImageFormatSettings) -> Option[str]:
@@ -199,23 +218,27 @@ def extension(settings: bpy.types.ImageFormatSettings) -> Option[str]:
     return option.of_optional(".j2c" if (settings.file_format, settings.jpeg2k_codec) == ("JPEG2000", "J2K") else EXTENSIONS.get(settings.file_format))
 
 
+def file_format_owner(node: bpy.types.CompositorNodeOutputFile, item: bpy.types.NodeCompositorFileOutputItem | None, /) -> bpy.types.CompositorNodeOutputFile | bpy.types.NodeCompositorFileOutputItem:
+    """Select the writer's effective format and render-colorspace settings."""
+    return item if item is not None and item.override_node_format and node.format.file_format != "OPEN_EXR_MULTILAYER" else node
+
+
 def image_formats(scene: bpy.types.Scene) -> tuple[bpy.types.ImageFormatSettings, ...]:
     """Returns scene, nested File Output, and overriding item formats once per tree."""
-    nodes = tuple(
-        node
+    formats = (
+        owner.format
         for tree in nested(effect.node_group for effect in scene.compositor_effects if isinstance(effect.node_group, bpy.types.CompositorNodeTree))
         for node in tree.nodes
         if isinstance(node, bpy.types.CompositorNodeOutputFile)
+        for owner in (node, *(file_format_owner(node, item) for item in node.file_output_items))
     )
-    return (scene.render.image_settings, *(node.format for node in nodes), *(item.format for node in nodes for item in node.file_output_items if item.override_node_format))
+    return tuple(dict.fromkeys(chain((scene.render.image_settings,), formats)))
 
 
 def captured_format(context: bpy.types.Context) -> Outcome[Snapshot]:
     """Context scene's output format settings."""
     return rooted(bpy.types.Scene, context).bind(lambda scene: Snapshot.capture(scene.render.image_settings))
 
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 format_listing: Final = Listing(
     preset=Preset(key="image_formats", decoder=SNAPSHOT_DECODER),
@@ -227,7 +250,6 @@ format_listing: Final = Listing(
 
 __all__ = [
     "EXR",
-    "EXTENSIONS",
     "Colorspace",
     "DisplaySettings",
     "OutputFormat",

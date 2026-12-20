@@ -14,11 +14,7 @@ from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Outcome
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
 LOCATION: Final = Descriptor(root=bpy.types.Node, prop=bpy.types.Node.bl_rna.properties["location_absolute"])
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 def placeable_nodes(tree: bpy.types.NodeTree, namespace: str) -> dict[str, bpy.types.Node]:
@@ -118,7 +114,5 @@ def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, across: float = 80
     moves = compute_moves(tree, moving, across=across, down=down, band=band, beside=beside)
     return accumulated(starmap(LOCATION.write, moves)).map(lambda rows: any(row.is_some() for row in rows))
 
-
-# --- [EXPORTS] ------------------------------------------------------------------------------
 
 __all__ = ["LOCATION", "arrange_tree", "arranged_positions", "node_moves"]

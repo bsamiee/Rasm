@@ -38,10 +38,10 @@ from rasm.datablocks.rna.values import converted_value
 from rasm.image_data.color.views import working_space
 from rasm.image_data.sources.tags import Tag
 from rasm.materials.exchange.imports.operations import added_shaders, FRAME_AXES, HeightField, mixed_values, native_operation, normal_map, Opinion, packed_value, PortValue, shading_frame
-from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
-from rasm.materials.surfaces.factors import product, unit_factor
+from rasm.materials.surfaces.closures import bsdf, conductor_bsdf, mix_shader
+from rasm.materials.surfaces.inputs import product, unit_factor
 from rasm.materials.surfaces.normals import displacement, uv_frame
-from rasm.materials.texture_maps.sampling import image_texture
+from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture
 from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.terms import broadcast_term, Expr, math, Term, typed_mix, vector
 from rasm.rasters.color.identifiers import named_space
@@ -50,15 +50,8 @@ from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_filename, materialx_library, materialx_search
 from rasm.textures.materialx.graph import component_count, graph_values, selected_output, unwrap
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
-ADDRESS_MODES: Final[Mapping[str, str]] = MappingProxyType({"periodic": "REPEAT", "clamp": "EXTEND", "constant": "CLIP", "mirror": "MIRROR"})
-FILTERS: Final[Mapping[str, str]] = MappingProxyType({"closest": "Closest", "linear": "Linear", "cubic": "Cubic"})
 SURFACE_LENGTHS: Final[Mapping[str, str]] = MappingProxyType({"transmission_depth": "centimeter", "subsurface_radius": "centimeter", "thin_film_thickness": "micron"})
 CLOSURE_TYPES: Final = frozenset((BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING))
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class Instance(Struct, frozen=True, kw_only=True):
@@ -216,9 +209,6 @@ class Definitions(Struct, frozen=True, kw_only=True):
         return expanded(implementation)
 
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
-
 # --- [TEXTURES]
 
 
@@ -242,7 +232,7 @@ def sampled_image(definitions: Definitions, node: PlacedNode, /) -> PortValue:
     texture = image_texture(
         definitions.load(path, Tag(space=tag, alpha=Some("CHANNEL_PACKED"))),
         uv_frame("")[0] if coordinates.term is None else coordinates.term,
-        members={"extension": ADDRESS_MODES[address_u], "interpolation": FILTERS[sample]},
+        members={"extension": ADDRESS_MODES[address_u][0], "interpolation": IMAGE_INTERPOLATION[sample]},
     )
     sampled = PortValue(texture, (*(PortValue(texture).channel(index) for index in range(3)), texture.at("Alpha")))
     size = component_count(kind)
@@ -348,6 +338,23 @@ def shaded_surface(_: Definitions, node: PlacedNode, /) -> PortValue:
     return PortValue(shading if opacity == 1.0 else mixed_values(opacity, transparent, shading))
 
 
+def unlit_surface(_: Definitions, node: PlacedNode, /) -> PortValue:
+    """Translate MaterialX unlit emission, straight-through transmission and cutout coverage."""
+    terms = node.terms
+    transmission, opacity = (unit_factor(terms[name]) for name in ("transmission", "opacity"))
+    tint = terms["transmission_color"]
+    match tint, transmission:
+        case (float(red), float(green), float(blue), _), float(gain):
+            attenuated = (red * gain, green * gain, blue * gain, 1.0)
+        case _:
+            attenuated = vector("SCALE", tint, transmission)
+    emitted = Expr.of(bpy.types.ShaderNodeEmission, terms["emission_color"], product(1.0 - transmission, terms["emission"]), socket_type=bpy.types.NodeSocketShader)
+    transmitted = Expr.of(bpy.types.ShaderNodeBsdfTransparent, attenuated, socket_type=bpy.types.NodeSocketShader)
+    uncovered = Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader)
+    surface = emitted if transmission == 0.0 else added_shaders(emitted, transmitted)
+    return PortValue(mix_shader(opacity, uncovered, surface))
+
+
 def volume_coefficients(*coefficients: tuple[str, Term]) -> Expr:
     """Places Blender's volume node over absorption, scattering and emission coefficients."""
     return Expr(kind=bpy.types.ShaderNodeVolumeCoefficients, socket="Volume", socket_type=bpy.types.NodeSocketShader, inputs=coefficients)
@@ -393,11 +400,10 @@ TRANSLATIONS: Final[Mapping[str, Callable[[Definitions, PlacedNode], PortValue |
     "normalmap": normal_vector,
     "open_pbr_surface": open_pbr,
     "surface": shaded_surface,
+    "surface_unlit": unlit_surface,
     "uniform_edf": lambda _, node: node.inputs["color"],
     "volume": shaded_volume,
 })
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["Definitions", "Instance"]
+__all__ = ()

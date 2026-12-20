@@ -1,15 +1,15 @@
 """Blend-library inventory, linking, appending and reload."""
 
+from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, TypedDict, Unpack
+from typing import Protocol, TypedDict, TypeIs, Unpack
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
-from expression.extra.result import catch
 import msgspec
 
 from rasm.blend_files.storage.paths import absolute_path
@@ -18,18 +18,14 @@ from rasm.datablocks.ids.references import collection_name, STORES
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 
-class LibrarySource(Protocol):
+class _LibrarySource(Protocol):
     """Metadata Blender exposes on the input of a blend-library load."""
 
     @property
-    def version(self) -> tuple[int, int, int]:
-        """Blend file version from the file header."""
-        ...
+    def version(self) -> tuple[int, int, int]: ...
 
     @property
-    def libraries(self) -> Sequence[tuple[str, bool]]:
-        """Dependency file names paired with their archive flags."""
-        ...
+    def libraries(self) -> Sequence[tuple[str, bool]]: ...
 
 
 class LoadOptions(TypedDict, total=False):
@@ -49,9 +45,6 @@ class LoadOptions(TypedDict, total=False):
     create_liboverrides_runtime: bool
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class LibraryContents(msgspec.Struct, frozen=True, kw_only=True):
     """One file's Blender version, absolute link targets with archive flags and linkable names by collection."""
 
@@ -64,79 +57,89 @@ class LibraryContents(msgspec.Struct, frozen=True, kw_only=True):
         return self.collections.get(collection_name(kind), ())
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
+def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple[_LibrarySource, object]]]:
+    return isinstance(value, AbstractContextManager)
 
 
-def sourced[T](
-    data: bpy.types.BlendData, path: Path, take: Callable[[LibrarySource], Outcome[tuple[T, Mapping[str, Sequence[str]]]]], **load: Unpack[LoadOptions]
-) -> Outcome[tuple[T, dict[str, tuple[bpy.types.ID | None, ...]]]]:
-    """Selects names before assigning native load targets. Blender transfers IDs as the context exits."""
+def _library[**P](open_library: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> AbstractContextManager[tuple[_LibrarySource, object]]:
+    context = open_library(*args, **kwargs)
+    if _is_library_context(context):
+        return context
+    raise RuntimeError("Blender library load did not return a context manager")
 
-    def select(context: object) -> Outcome[tuple[T, dict[str, tuple[bpy.types.ID | None, ...]]]]:
-        if not isinstance(context, AbstractContextManager):
-            return Error(Fault.of(HostReason.REFUSED, path, member="blend library"))
-        with context as handles:
-            if not isinstance(handles, tuple):
-                return Error(Fault.of(HostReason.REFUSED, path, member="library source and destination"))
-            source, target = handles
-            match take(source):
-                case Error() as error:
-                    return error
-                case Ok((value, requests)):
-                    for name, names in requests.items():
-                        setattr(target, name, list(names))
-        return Ok((value, {name: tuple(getattr(target, name)) for name in requests}))
 
-    try:
-        return catch(data.libraries.load, exception=OSError)(str(path), **load).map_error(partial(Fault.of, Reason.UNREADABLE, path)).bind(select)
-    except (OSError, RuntimeError, ValueError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, path, error))
+def _contents(source: _LibrarySource, path: Path, stores: Iterable[str], /) -> LibraryContents:
+    available = set(dir(source)).intersection(stores) - {collection_name(bpy.types.Library)}
+    return LibraryContents(
+        version=source.version,
+        dependencies=tuple((Path(bpy.path.abspath(name, start=str(path.parent))).absolute(), archive) for name, archive in source.libraries),
+        collections=MappingProxyType({name: tuple(getattr(source, name)) for name in sorted(available)}),
+    )
 
 
 @contextmanager
 def inspected(path: Path) -> Generator[Outcome[bpy.types.BlendData]]:
-    """Yields temporary BlendData of another file until scope exit, leaving libraries and workspaces unlinked."""
-    stores = frozenset(identifier for kind, identifier in STORES.items() if not issubclass(kind, bpy.types.Library | bpy.types.WorkSpace))
-    source_file = Path(bpy.path.abspath(str(path))).absolute()
+    """Yields temporarily linked data from another file in its own database."""
+    path = Path(bpy.path.abspath(str(path))).absolute()
+
+    def selected(source: LibraryContents) -> dict[type[bpy.types.ID], tuple[str, ...]]:
+        return {kind: source.collections[store] for kind, store in STORES.items() if issubclass(kind, bpy.types.ID) and not issubclass(kind, bpy.types.WorkSpace) and store in source.collections}
+
     with bpy.data.temp_data(filepath="") as data:
-        yield sourced(data, source_file, lambda source: Ok((None, {name: getattr(source, name) for name in dir(source) if name in stores})), link=True).map(lambda _: data)
+        yield loaded(path, selected, data=data, link=True).map(lambda _: data)
 
 
 def inventory(path: Path, /, *, kinds: Iterable[type[bpy.types.ID]] | None = None, assets_only: bool = False) -> Outcome[LibraryContents]:
-    """Reads a library's metadata and names without linking or appending any data-blocks."""
-    stores = STORES.values() if kinds is None else map(collection_name, kinds)
-    collections = frozenset(stores) - {collection_name(bpy.types.Library)}
+    """Reads metadata and names without importing data-blocks."""
     path = Path(bpy.path.abspath(str(path))).absolute()
+    try:
+        stores = STORES.values() if kinds is None else {collection_name(kind) for kind in kinds}
+        with bpy.data.temp_data(filepath="") as data, _library(data.libraries.load, str(path), assets_only=assets_only) as (source, _):
+            return Ok(_contents(source, path, stores))
+    except StopIteration as error:
+        return Error(Fault.of(Reason.INVALID, path, error, member="library collection"))
+    except (OSError, RuntimeError, ValueError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, path, error))
 
-    def read(source: LibrarySource) -> Outcome[tuple[LibraryContents, Mapping[str, Sequence[str]]]]:
-        return Ok((
-            LibraryContents(
-                version=source.version,
-                dependencies=tuple((Path(bpy.path.abspath(name, start=str(path.parent))).absolute(), archive) for name, archive in source.libraries),
-                collections=MappingProxyType({name: tuple(getattr(source, name)) for name in dir(source) if name in collections}),
-            ),
-            {},
-        ))
 
-    with bpy.data.temp_data(filepath="") as data:
-        return sourced(data, path, read, assets_only=assets_only).map(lambda report: report[0])
+def loaded[T: bpy.types.ID](
+    path: Path, selection: Mapping[type[T], Iterable[str]] | Callable[[LibraryContents], Mapping[type[T], Iterable[str]]], /, *, data: bpy.types.BlendData | None = None, **load: Unpack[LoadOptions]
+) -> Outcome[dict[type[T], tuple[T, ...]]]:
+    """Links or appends a selection of names and ID types in one Blender library operation."""
+    data = bpy.data if data is None else data
+    path = Path(bpy.path.abspath(str(path), start=str(Path(data.filepath).parent))).absolute()
+    absent = partial(Fault.of, Reason.ABSENT, path)
+    try:
+        with _library(data.libraries.load, str(path), **load) as (source, target):
+            selected = selection(_contents(source, path, STORES.values())) if callable(selection) else selection
+            rows = [(kind, collection_name(kind), tuple(names)) for kind, names in selected.items()]
+            requests: defaultdict[str, dict[str, None]] = defaultdict(dict)
+            for _, store, names in rows:
+                requests[store].update(dict.fromkeys(names))
+            excluded = (bpy.types.Library, bpy.types.WorkSpace) if load.get("link") else (bpy.types.Library,)
+            stores = requests.keys() & (set(dir(source)) - set(map(collection_name, excluded)))
+            available = {store: frozenset(getattr(source, store)) for store in stores}
+            missing = accumulated(
+                Error(absent(member=member)) for store, names in requests.items() for member in ((name for name in names if name not in available[store]) if store in available else (store,))
+            )
+            if isinstance(missing, Error):
+                return missing
+            for store, names in requests.items():
+                setattr(target, store, list(names))
+        blocks: dict[str, dict[str, bpy.types.ID | None]] = {store: dict(zip(names, getattr(target, store), strict=True)) for store, names in requests.items()}
+    except StopIteration as error:
+        return Error(Fault.of(Reason.INVALID, path, error, member="library collection"))
+    except (OSError, RuntimeError, ValueError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, path, error))
+
+    return accumulated(
+        accumulated(Ok(block) if isinstance(block := blocks[store][name], kind) else Error(absent(member=name)) for name in names).map(lambda found: (kind, found)) for kind, store, names in rows
+    ).map(dict)
 
 
 def blocks_loaded[T: bpy.types.ID](path: Path, kind: type[T], names: tuple[str, ...], *, data: bpy.types.BlendData | None = None, **load: Unpack[LoadOptions]) -> Outcome[tuple[T, ...]]:
-    """Load the named data blocks with the requested linking and packing options."""
-    store = collection_name(kind)
-    absent = partial(Fault.of, Reason.ABSENT, path)
-
-    def available(source: LibrarySource) -> Outcome[tuple[None, Mapping[str, Sequence[str]]]]:
-        listed = getattr(source, store, None)
-        if listed is None or issubclass(kind, bpy.types.Library):
-            return Error(absent(member=store))
-        available_names = frozenset(listed)
-        return accumulated(Ok(name) if name in available_names else Error(absent(member=name)) for name in names).map(lambda present: (None, {store: present}))
-
-    return sourced(bpy.data if data is None else data, path, available, **load).bind(
-        lambda answer: accumulated(Ok(block) if isinstance(block, kind) else Error(absent(member=name)) for name, block in zip(names, answer[1][store], strict=True))
-    )
+    """Returns loaded IDs in the requested order and with their concrete type."""
+    return loaded(path, {kind: names}, data=data, **load).map(lambda blocks: blocks[kind])
 
 
 # --- [LIBRARIES]
@@ -161,6 +164,4 @@ def reloaded(library: bpy.types.Library, path: Option[Path] = NOTHING) -> Outcom
     )
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["LibraryContents", "LibrarySource", "LoadOptions", "blocks_loaded", "inspected", "inventory", "reloaded", "sourced"]
+__all__ = ["LibraryContents", "LoadOptions", "inspected", "inventory", "loaded", "reloaded"]

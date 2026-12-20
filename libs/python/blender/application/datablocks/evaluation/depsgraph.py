@@ -1,16 +1,15 @@
 """Native dependency graphs, sampled frame state, and copied object instances."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack
-from functools import partial
 from typing import Self
 
 import bpy
-from expression import Error, NOTHING, Option, option, Some
-from expression.extra.result import catch
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.datablocks.errors import HostReason
+from rasm.datablocks.evaluation.transforms import matrix_rows
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 
@@ -57,34 +56,43 @@ class Instance(msgspec.Struct, frozen=True, kw_only=True):
     instancing: Option[Instancing]
 
 
-def instances(depsgraph: bpy.types.Depsgraph) -> tuple[Instance, ...]:
+def instances(depsgraph: bpy.types.Depsgraph, *, where: Callable[[bpy.types.Object], bool] = bool) -> tuple[Instance, ...]:
     """Copies instance values within the native iterator's lifetime."""
-    return tuple(
-        Instance(source=source, matrix=tuple(row[:] for row in item.matrix_world[:]), show_self=item.show_self, show_particles=item.show_particles, instancing=instancing(item))
+    return tuple(iter_instances(depsgraph, where=where))
+
+
+def iter_instances(depsgraph: bpy.types.Depsgraph, *, where: Callable[[bpy.types.Object], bool] = bool) -> Iterator[Instance]:
+    """Yields copied instances in evaluation order until the next graph update."""
+    return (
+        Instance(source=source, matrix=matrix_rows(item.matrix_world), show_self=item.show_self, show_particles=item.show_particles, instancing=_instancing(item))
         for item in depsgraph.object_instances
-        if (evaluated := (item.instance_object if item.is_instance else item.object)) is not None and isinstance(source := evaluated.original, bpy.types.Object)
+        if (evaluated := (item.instance_object if item.is_instance else item.object)) is not None and isinstance(source := evaluated.original, bpy.types.Object) and where(source)
     )
 
 
-def instancing(item: bpy.types.DepsgraphObjectInstance, /) -> Option[Instancing]:
-    if (parent := item.parent) is not None and isinstance(original := parent.original, bpy.types.Object):
-        return Some(
-            Instancing(
-                instancer=original,
-                persistent_id=tuple(item.persistent_id),
-                random_id=item.random_id,
-                orco=item.orco[:],
-                uv=tuple(item.uv),
-                particle_system=option.of_optional(item.particle_system).map(lambda system: system.name),
-            )
+def _instancing(item: bpy.types.DepsgraphObjectInstance, /) -> Option[Instancing]:
+    if (parent := item.parent) is None or not isinstance(original := parent.original, bpy.types.Object):
+        return NOTHING
+    return Some(
+        Instancing(
+            instancer=original,
+            persistent_id=tuple(item.persistent_id),
+            random_id=item.random_id,
+            orco=item.orco[:],
+            uv=tuple(item.uv),
+            particle_system=option.of_optional(item.particle_system).map(lambda system: system.name),
         )
-    return NOTHING
+    )
 
 
-def evaluated_depsgraph(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Depsgraph]:
-    """Returns the layer's ensured, updated dependency graph, refused fault while evaluation runs."""
-    with bpy.context.temp_override(scene=view_layer.id_data, view_layer=view_layer):
-        return catch(bpy.context.evaluated_depsgraph_get, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, view_layer))
+def evaluated_depsgraph(view_layer: bpy.types.ViewLayer, *, context: bpy.types.Context | None = None) -> Outcome[bpy.types.Depsgraph]:
+    """Returns the layer's updated dependency graph in the supplied context."""
+    host = bpy.context if context is None else context
+    try:
+        with host.temp_override(scene=view_layer.id_data, view_layer=view_layer):
+            return Ok(host.evaluated_depsgraph_get())
+    except (ReferenceError, RuntimeError, TypeError, ValueError) as error:
+        return Error(Fault.of(HostReason.REFUSED, view_layer, error))
 
 
 def playback[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneSample], read: Callable[[bpy.types.Depsgraph], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
@@ -106,4 +114,4 @@ def playback[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneSample],
         return accumulated(sampled(moment).map(lambda value: (moment, value)) for moment in dict.fromkeys(requested)).map(lambda values: tuple(map(dict(values).__getitem__, requested)))
 
 
-__all__ = ["Instance", "Instancing", "SceneSample", "evaluated_depsgraph", "instances", "playback"]
+__all__ = ["Instance", "Instancing", "SceneSample", "evaluated_depsgraph", "instances", "iter_instances", "playback"]

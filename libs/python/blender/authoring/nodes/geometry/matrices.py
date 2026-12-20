@@ -6,8 +6,6 @@ import bpy
 
 from rasm.nodes.expressions.terms import Expr, Scalar, Term
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
 
 def matrix(cells: Mapping[tuple[int, int], Scalar], /) -> Expr:
     """Builds Combine Matrix of cells keyed by 1-based `(row, column)`, namespace elsewhere."""
@@ -48,7 +46,5 @@ def transform(*, translation: Term | None = None, rotation: Term | None = None, 
     entries = tuple((name, value) for name, value in (("Translation", translation), ("Rotation", rotation), ("Scale", scale)) if value is not None)
     return Expr(kind=bpy.types.FunctionNodeCombineTransform, inputs=entries, socket="Transform", socket_type=bpy.types.NodeSocketMatrix)
 
-
-# --- [EXPORTS] ------------------------------------------------------------------------------
 
 __all__ = ["cell", "composed", "inverted", "matrix", "transform", "transformed"]

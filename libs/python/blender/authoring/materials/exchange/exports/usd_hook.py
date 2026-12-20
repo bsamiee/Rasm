@@ -5,7 +5,6 @@ from typing import Protocol
 
 import bpy
 from expression import Ok
-import PyOpenColorIO
 
 from rasm.datablocks.errors import attempt
 from rasm.datablocks.rna.units import length_scale
@@ -14,12 +13,9 @@ from rasm.materials.exchange.exports.materials import export_material
 from rasm.materials.exchange.exports.meshes import bound_meshes
 from rasm.materials.exchange.exports.networks import ShaderNetwork
 from rasm.materials.exchange.exports.rasters import field_rasterizer
-from rasm.materials.exchange.exports.sources import material_source, MaterialExport, MaterialSource, SocketSources
-from rasm.nodes.trees.traversal import upstream
+from rasm.materials.exchange.exports.sources import material_source, MaterialExport, MaterialSource
 from rasm.records.faults import Outcome
 from rasm.textures.errors import MaterialXError
-
-# --- [TYPES] --------------------------------------------------------------------------------
 
 
 class MaterialExportContext(Protocol):
@@ -42,17 +38,13 @@ class SceneExportContext(Protocol):
         """Returns the data-blocks behind each prim path."""
 
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
-
 def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, report: Callable[[Outcome[None]], None], engine: str = "CYCLES") -> type[bpy.types.USDHook]:
     """Complete the exported MaterialX and Preview Surface networks before Blender saves the USD stage."""
-    sockets = SocketSources(upstream())
     materials: dict[object, MaterialSource] = {}
 
     def on_material_export(context: MaterialExportContext, material: bpy.types.Material, target: object, /) -> bool:
         path = shade.Material.GetPath(target)
-        match attempt(path, material_source, sockets, context.export_texture, material, engine):
+        match attempt(path, material_source, context.export_texture, material, engine):
             case Ok(ok=source) if source is not None:
                 materials[path] = source
                 return True
@@ -65,7 +57,7 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
     def complete(context: SceneExportContext, /) -> None:
         stage, scene = context.get_stage(), context.get_depsgraph().scene
         meshes = bound_meshes(stage, context.get_prim_map(), renamed_uv=renamed_uv)
-        rasterize = field_rasterizer(stage, PyOpenColorIO.GetCurrentConfig())
+        rasterize = field_rasterizer(stage)
         if scene is None:
             raise MaterialXError(stage, "missing export scene")
         registry, meters_per_unit = sdr.Registry(), length_scale(scene.unit_settings)
@@ -82,7 +74,5 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
     name = "OpenPBRPreviewFallback"
     return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": "OpenPBR Preview", "on_export": staticmethod(on_export), "on_material_export": staticmethod(on_material_export)})
 
-
-# --- [EXPORTS] ------------------------------------------------------------------------------
 
 __all__ = ["export_hook"]

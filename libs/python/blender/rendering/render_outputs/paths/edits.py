@@ -108,9 +108,6 @@ def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[Answ
             ).bind(lambda _: reported(tuple(written(rename.owner, (rename.prop.identifier,), rename.requested) for rename in changed)))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 @Operator.of(
     Replace,
     condition=Some(EDITED),

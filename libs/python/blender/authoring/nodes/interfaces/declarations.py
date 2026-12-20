@@ -175,4 +175,4 @@ def found_item(panel: InterfacePanel, key: Key, /) -> Option[DesiredItem]:
     return option.of_optional(next((item for held, item, _, _ in panel.walked() if held == key), None))
 
 
-__all__ = ["DesiredItem", "Interface", "InterfacePanel", "address", "logical", "record_interface"]
+__all__ = ["DesiredItem", "Interface", "InterfacePanel", "record_interface"]

@@ -43,4 +43,4 @@ def _draw_backdrop(layout: bpy.types.UILayout, holder: Struct, _context: bpy.typ
             seq.iter(lambda member: layout.prop(holder.sky, member))(member for member in fields if member not in hidden)
 
 
-__all__ = ["backdrop_section"]
+__all__ = ()

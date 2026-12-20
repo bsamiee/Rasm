@@ -22,12 +22,10 @@ from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_text
-from rasm.datablocks.rna.paths import rna
+from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired
 from rasm.records.fields import Name
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 @final
@@ -54,9 +52,6 @@ class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_struc
         return self.captured.map(lambda values: rebased(values, (self.prefix, prefix)))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def recorded(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene) -> Outcome[dict[Name, Valued[Entry]]]:
     """Reads owned entry records, input values, and enables by name in stack order."""
     return accumulated(
@@ -69,20 +64,12 @@ def recorded(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene) -> 
     ).map(dict[Name, Valued[Entry]])
 
 
-def applied(
-    rows: SceneEffects,
-    identity: Identity,
-    scene: bpy.types.Scene,
-    recipe: Mapping[Name, Valued[Entry]],
-    *,
-    locked: frozenset[Name] = frozenset(),
-    fields: Mapping[Name, frozenset[Key]] = MappingProxyType({}),
-) -> Outcome[None]:
+def applied(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[RnaPath]] = MappingProxyType({})) -> Outcome[None]:
     """Applies sparse named records, keeping locked, unlisted, and user entries, the active entry kept active."""
 
     def merged(current: Mapping[Name, Valued[Entry]]) -> Outcome[None]:
-        desired = projected(current, recipe, locked=locked, fields=fields)
-        requested = {name: desired[name] for name in recipe if name not in locked}
+        desired = projected(current, recipe, locks=locks)
+        requested = {name: desired[name] for name in recipe if () not in locks.get(name, ())}
         native = {entry.name: entry for entry in scene.compositor_effects}
         kinds = frozenset(type(val.structure.record) for val in desired.values())
         retired = tuple(dict.fromkeys(type(val.structure.record) for val in current.values() if type(val.structure.record) not in kinds))
@@ -133,31 +120,27 @@ def applied(
     return recorded(rows, identity, scene).bind(merged)
 
 
-def projected(
-    current: Mapping[Name, Valued[Entry]], recipe: Mapping[Name, Valued[Entry]], *, locked: frozenset[Name] = frozenset(), fields: Mapping[Name, frozenset[Key]] = MappingProxyType({})
-) -> dict[Name, Valued[Entry]]:
+def projected(current: Mapping[Name, Valued[Entry]], recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[RnaPath]] = MappingProxyType({})) -> dict[Name, Valued[Entry]]:
     """Merges sparse recipe entries and order into current ones, keeping locked entries whole and, on others, input values and enables at locked keys."""
 
-    def kept(prior: Valued[Entry], val: Valued[Entry], keys: frozenset[Key]) -> Valued[Entry]:
+    def kept(prior: Valued[Entry], val: Valued[Entry], paths: frozenset[RnaPath]) -> Valued[Entry]:
         owners = {
             key: owner
             for held, locking in ((val, False), (prior, True))
             for key, owner in held.captured.map(lambda values: values.tree.rows).default_value(())
-            if key and (rna(key) in keys) == locking
+            if key and any(key[: len(path)] == path for path in paths) == locking
         }
         return msgspec.structs.replace(
             val,
             values=val.captured.or_else(prior.captured).map(lambda values: regrouped(values, owners)).to_optional(),
-            enables=frozenset(enabled for enabled in Enabled if enabled in (prior.enables if enabled.value in keys else val.enables)),
+            enables=frozenset(enabled for enabled in Enabled if enabled in (prior.enables if enabled.descriptor.path in paths else val.enables)),
         )
 
-    changed = {name: kept(current[name], val, fields.get(name, frozenset())) if name in current else val for name, val in recipe.items() if name not in locked}
+    changed = {name: kept(current[name], val, paths) if name in current else val for name, val in recipe.items() for paths in (locks.get(name, frozenset()),) if () not in paths}
     ordered = iter(name for name in changed if name in current)
     return {selected: changed[selected] if selected in changed else current[selected] for name in current for selected in (next(ordered) if name in changed else name,)} | {
         name: val for name, val in changed.items() if name not in current
     }
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Valued", "applied", "projected", "recorded"]

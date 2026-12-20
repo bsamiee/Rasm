@@ -24,7 +24,7 @@ from rasm.rasters.files.manifests import ID_MANIFEST_ATTRIBUTES, IdManifest
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.stores import committed, content_hash, ContentHash
 
-# --- [TYPES] ----------------------------------------------------------------------------
+type _NativePixels = NDArray[numpy.float16 | numpy.float32 | numpy.uint32]
 
 
 class PassRole(IntEnum):
@@ -32,9 +32,6 @@ class PassRole(IntEnum):
 
     COLOR = 1
     DATA = 2
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Pass(msgspec.Struct, frozen=True, kw_only=True):
@@ -92,6 +89,20 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     def id_manifest(self, part: int = 0) -> Outcome[Option[IdManifest]]:
         """Reads and decodes the OpenEXR `IDManifest` attribute on `part` when present."""
         return option.of_optional(self.parts.get(part)).map(lambda spec: IdManifest.from_spec(spec, subject=self.path)).default_value(Ok(NOTHING))
+
+    def deep_samples(self, part: int = 0, *, miplevel: int = 0) -> Outcome[OpenImageIO.DeepData]:
+        """Reads the native channels and variable-length samples of a deep part."""
+
+        def decoded(image: OpenImageIO.ImageInput) -> Outcome[OpenImageIO.DeepData]:
+            match image.spec(part, miplevel):
+                case spec if spec.width <= 0 or spec.height <= 0:
+                    return Error(Fault.of(Reason.ABSENT, self.path, (part, miplevel), member="subimage and mip level"))
+                case spec if not spec.deep:
+                    return Error(Fault.of(Reason.OUTSIDE, self.path, part, member="deep subimage"))
+                case _:
+                    return option.of_optional(image.read_native_deep_image(part, miplevel)).to_result_with(lambda: Fault.of(Reason.UNREADABLE, self.path, image.geterror()))
+
+        return opened(self.path, decoded)
 
     def plane(self, layer: Layer, channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         """Reads named layer channels in plane order as a float32 plane.
@@ -181,24 +192,22 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                 if include(field.name)
             )
             header.extra_attribs.free()
-            planes = accumulated(
-                option
-                .of_optional(image.read_image(index, 0, run[0], run[-1] + 1, kind))
-                .to_result_with(lambda: Fault.of(Reason.UNREADABLE, self.path, image.geterror()))
-                .map(lambda plane: content_hash(type(self), arrays=(plane,)))
-                for kind, channels in itertools.groupby(range(spec.nchannels), spec.channelformat)
-                for run in (tuple(channels),)
-            )
+            planes = _native_planes(self.path, image, index, spec, lambda _, plane: content_hash(type(self), arrays=(plane,)))
             return combined(partial(content_hash, type(self), index, header.to_xml(), tuple(map(str, spec.channelformats))), attributes, planes)
 
         return opened(self.path, lambda image: accumulated(hashed(image, *part) for part in self.parts.items()).map(lambda hashes: content_hash(type(self), *hashes)))
 
     def _indices(self, layer: Layer, channels: tuple[str, ...]) -> Outcome[tuple[int, ...]]:
-        return accumulated(
-            Some(self.parts[layer.part].channelindex(layer.qualified(name)))
-            .filter(lambda index: index >= 0)
-            .to_result_with(partial(Fault.of, Reason.ABSENT, f"{self.path}:{layer.name}", member=f"{name} channel"))
-            for name in channels
+        return (
+            option
+            .of_optional(self.parts.get(layer.part))
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, self.path, layer.part, member="EXR part"))
+            .bind(
+                lambda spec: accumulated(
+                    Some(spec.channelindex(layer.qualified(name))).filter(lambda index: index >= 0).to_result_with(partial(Fault.of, Reason.ABSENT, f"{self.path}:{layer.name}", member=name))
+                    for name in channels
+                )
+            )
         )
 
     def picked(self, names: tuple[str, ...], channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
@@ -207,7 +216,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         return (
             option
             .of_optional(next((layer for name in names for layer in layers if layer.name == name), None))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, self.path, member=f"{names[-1]} layer"))
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, self.path, member=next(iter(reversed(names)), "layer")))
             .bind(lambda layer: self.plane(layer, channels))
         )
 
@@ -274,7 +283,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """Rewrites display framing and channel names while preserving each stored channel's type.
 
         Display bounds use the source coordinate system. The display origin becomes zero and the same translation applies to every part's data window.
-        Compatible parts retain their compressed pixels. Typed transfer uses `compression` when provided, otherwise a lossless codec.
+        Compatible parts retain compressed pixels. Recompression uses the requested codec or a lossless default.
 
         Returns:
             Path, or the native read, rewrite, or publication fault.
@@ -292,58 +301,52 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             windows = canvas.filter(lambda bounds: not numpy.array_equal(part.header["displayWindow"], bounds)).map(lambda bounds: {"displayWindow": bounds}).default_with(dict)
             if shift != (0, 0):
                 windows["dataWindow"] = ((int(left) + dx, int(top) + dy), (int(right) + dx, int(bottom) + dy))
-            return _PartEdit(windows=MappingProxyType(windows), names=MappingProxyType({name: target for name, target in zip(original, targets, strict=True) if name != target}))
+            renamed = {name: target for name, target in zip(original, targets, strict=True) if name != target}
+            return _PartEdit(windows=windows, names=renamed, compression=compression)
 
         def planned(source: OpenEXR.File) -> Outcome[Callable[[pathlib.Path], Outcome[object]] | None]:
             parts = tuple(source.parts)
             edits = tuple(map(edit, parts))
-            count = sum(row.typed for row in edits)
+            typed = tuple(index for index, (part, row) in enumerate(zip(parts, edits, strict=True)) if row.decodes(part))
 
             def headers_only(stage: pathlib.Path, current: OpenEXR.File) -> Outcome[None]:
                 for part, row in zip(current.parts, edits, strict=True):
                     part.header.update(row.windows)
                 return _write_exr(stage, current)
 
-            match count:
-                case 0 if not any(row.windows for row in edits):
-                    return Ok(None)
-                case 0:
-                    return Ok(lambda stage: _opened_exr(path, partial(headers_only, stage), header_only=True))
-                case _ if count < len(edits) and not OpenImageIO.get_int_attribute("openexr:core") and all(map(_supports_packed_parts, parts)):
-                    return Ok(lambda stage: _mixed_parts(path, stage, parts, edits, compression))
-                case _:
-                    return Ok(lambda stage: _typed_parts(path, stage, parts, edits, compression))
+            if not typed:
+                return Ok(lambda stage: _opened_exr(path, partial(headers_only, stage), header_only=True)) if any(row.windows for row in edits) else Ok(None)
+            if len(typed) < len(edits) and not OpenImageIO.get_int_attribute("openexr:core") and all(map(_supports_packed_parts, parts)):
+                names = tuple(part.name() for part in parts)
+                native = {index: edits[index].header(parts[index]) for index in typed}
+                return Ok(lambda stage: _mixed_parts(path, stage, edits, names, native))
+            multilevel = next((tiles.mode for part in parts if isinstance(tiles := part.header.get("tiles"), OpenEXR.TileDescription) and tiles.mode != OpenEXR.ONE_LEVEL), None)
+            if multilevel is not None:
+                return Error(Fault.of(Reason.OUTSIDE, path, multilevel, member="single-level tiled OpenEXR for pixel rewrites"))
+            return Ok(lambda stage: _typed_parts(path, stage, edits))
 
         try:
-            return (
-                _opened_exr(path, planned, header_only=True)
-                .bind(lambda encode: Ok(path) if encode is None else committed(path, encode))
-                .or_else_with(partial(_copied_manifest, path, display, shift, channels))
-            )
+            result = _opened_exr(path, planned, header_only=True).bind(lambda encode: Ok(path) if encode is None else committed(path, encode))
+            return result.or_else_with(partial(_copied_manifest, path, display, shift, channels)) if compression is None else result
         except (RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error))
 
 
 class _PartEdit(msgspec.Struct, frozen=True):
-    windows: MappingProxyType[str, tuple[tuple[int, int], tuple[int, int]]]
-    names: MappingProxyType[str, str]
+    windows: Mapping[str, tuple[tuple[int, int], tuple[int, int]]]
+    names: Mapping[str, str]
+    compression: OpenEXR.Compression | None
 
-    @property
-    def typed(self) -> bool:
-        return bool(self.names) or "dataWindow" in self.windows
+    def decodes(self, part: OpenEXR.Part) -> bool:
+        return bool(self.names or "dataWindow" in self.windows or (self.compression is not None and self.compression != part.compression()))
 
-    def header(self, part: OpenEXR.Part, compression: OpenEXR.Compression | None) -> dict[str, object]:
-        header = part.header | self.windows
-        if compression is not None:
-            header["compression"] = compression
+    def header(self, part: OpenEXR.Part) -> dict[str, object]:
+        header: dict[str, object] = part.header | self.windows | {"compression": self.compression if self.compression is not None else _lossless_compression(part)}
         if self.names and (manifest := part.header.get("idManifest")) is not None:
             for index in range(manifest.size()):
                 group = manifest[index]
                 group.setChannels(self.names.get(name, name) for name in group.getChannels())
         return header
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _opened_exr[T](path: pathlib.Path, use: Callable[[OpenEXR.File], Outcome[T]], *, header_only: bool = False) -> Outcome[T]:
@@ -360,27 +363,23 @@ def _write_exr(path: pathlib.Path, file: OpenEXR.File) -> Outcome[None]:
     return Ok(None)
 
 
-def _typed_compression(part: OpenEXR.Part, codec: OpenEXR.Compression | None) -> OpenEXR.Compression:
-    match codec, part.compression(), part.type():
-        case None, OpenEXR.NO_COMPRESSION | OpenEXR.RLE_COMPRESSION | OpenEXR.ZIPS_COMPRESSION | OpenEXR.ZIP_COMPRESSION | OpenEXR.PIZ_COMPRESSION as source, _:
+def _lossless_compression(part: OpenEXR.Part) -> OpenEXR.Compression:
+    source = part.compression()
+    match source:
+        case (
+            OpenEXR.NO_COMPRESSION | OpenEXR.RLE_COMPRESSION | OpenEXR.ZIPS_COMPRESSION | OpenEXR.ZIP_COMPRESSION | OpenEXR.PIZ_COMPRESSION | OpenEXR.HTJ2K32_COMPRESSION | OpenEXR.HTJ2K256_COMPRESSION
+        ):
             return source
-        case None, _, OpenEXR.deepscanline | OpenEXR.deeptile:
-            return OpenEXR.ZIPS_COMPRESSION
         case _:
-            return OpenEXR.ZIP_COMPRESSION if codec is None else codec
+            return OpenEXR.ZIPS_COMPRESSION if part.type() in {OpenEXR.deepscanline, OpenEXR.deeptile} else OpenEXR.ZIP_COMPRESSION
 
 
-def _typed_parts(path: pathlib.Path, stage: pathlib.Path, parts: tuple[OpenEXR.Part, ...], edits: tuple[_PartEdit, ...], compression: OpenEXR.Compression | None) -> Outcome[None]:
-    multilevel = next((tiles.mode for part in parts if isinstance(tiles := part.header.get("tiles"), OpenEXR.TileDescription) and tiles.mode != OpenEXR.ONE_LEVEL), None)
-    if multilevel is not None:
-        return Error(Fault.of(Reason.OUTSIDE, path, multilevel, member="single-level tiled OpenEXR for pixel rewrites"))
-
+def _typed_parts(path: pathlib.Path, stage: pathlib.Path, edits: tuple[_PartEdit, ...]) -> Outcome[None]:
     def encode(file: OpenEXR.File) -> Outcome[None]:
         return _write_exr(
             stage,
             OpenEXR.File([
-                OpenEXR.Part(row.header(part, _typed_compression(part, compression if row.typed else None)), {row.names.get(name, name): channel for name, channel in part.channels.items()})
-                for part, row in zip(file.parts, edits, strict=True)
+                OpenEXR.Part(row.header(part), {row.names.get(name, name): channel for name, channel in part.channels.items()}, part.name()) for part, row in zip(file.parts, edits, strict=True)
             ]),
         )
 
@@ -406,38 +405,44 @@ def _packed_file(path: pathlib.Path, stage: pathlib.Path, subimages: tuple[Subim
     )
 
 
-def _mixed_parts(path: pathlib.Path, stage: pathlib.Path, parts: tuple[OpenEXR.Part, ...], edits: tuple[_PartEdit, ...], compression: OpenEXR.Compression | None) -> Outcome[pathlib.Path]:
-    typed = tuple((index, part, row) for index, (part, row) in enumerate(zip(parts, edits, strict=True)) if row.typed)
-    typed_indices = {index: selected for selected, (index, _, _) in enumerate(typed)}
+def _native_planes[T](path: pathlib.Path, source: OpenImageIO.ImageInput, index: int, spec: OpenImageIO.ImageSpec, project: Callable[[tuple[int, ...], _NativePixels], T]) -> Outcome[tuple[T, ...]]:
+    return accumulated(
+        option
+        .of_optional(source.read_image(index, 0, run[0], run[-1] + 1, kind))
+        .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, source.geterror(), member=spec.channelnames[run[0]]))
+        .map(partial(project, run))
+        for kind, channels in itertools.groupby(range(spec.nchannels), spec.channelformat)
+        for run in (tuple(channels),)
+    )
+
+
+def _mixed_parts(path: pathlib.Path, stage: pathlib.Path, edits: tuple[_PartEdit, ...], names: tuple[str, ...], typed: Mapping[int, dict[str, object]]) -> Outcome[pathlib.Path]:
+    typed_indices = {index: selected for selected, index in enumerate(typed)}
     payload = stage.with_suffix(".typed.exr")
 
     def encoded(source: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
-        def decoded(index: int, part: OpenEXR.Part, row: _PartEdit) -> Outcome[OpenEXR.Part]:
+        def decoded(index: int, header: dict[str, object]) -> Outcome[OpenEXR.Part]:
             spec = source.spec(index, 0)
-            planes = accumulated(
-                option
-                .of_optional(source.read_image(index, 0, channel, channel + 1, spec.channelformat(channel)))
-                .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, source.geterror(), member=name))
-                .map(lambda samples: (row.names.get(name, name), numpy.ascontiguousarray(samples[..., 0])))
-                for channel, name in enumerate(spec.channelnames)
-            )
-            return planes.map(lambda values: OpenEXR.Part(row.header(part, _typed_compression(part, compression)), dict(values)))
+            renamed = edits[index].names
+
+            def named(run: tuple[int, ...], samples: _NativePixels) -> Iterator[tuple[str, _NativePixels]]:
+                return ((renamed.get(name, name), numpy.ascontiguousarray(samples[..., offset])) for offset, name in enumerate(spec.channelnames[run[0] : run[-1] + 1]))
+
+            return _native_planes(path, source, index, spec, named).map(lambda groups: OpenEXR.Part(header, dict(itertools.chain.from_iterable(groups)), names[index]))
 
         def packed(held: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
             def subimage(index: int, row: _PartEdit) -> Subimage:
-                match typed_indices.get(index):
-                    case int(selected):
-                        return _packed_subimage(payload, held, selected, held.spec(selected, 0))
-                    case _:
-                        spec = source.spec(index, 0)
-                        if (window := row.windows.get("displayWindow")) is not None:
-                            (left, top), (right, bottom) = window
-                            spec.full_x, spec.full_y, spec.full_width, spec.full_height = left, top, right - left + 1, bottom - top + 1
-                        return _packed_subimage(path, source, index, spec)
+                reader, slot = (source, index) if (selected := typed_indices.get(index)) is None else (held, selected)
+                spec = reader.spec(slot, 0)
+                spec.attribute("oiio:subimagename", names[index])
+                if (window := row.windows.get("displayWindow")) is not None:
+                    (left, top), (right, bottom) = window
+                    spec.full_x, spec.full_y, spec.full_width, spec.full_height = left, top, right - left + 1, bottom - top + 1
+                return _packed_subimage(path, reader, slot, spec)
 
             return _packed_file(path, stage, tuple(itertools.starmap(subimage, enumerate(edits))))
 
-        return accumulated(itertools.starmap(decoded, typed)).bind(lambda values: _write_exr(payload, OpenEXR.File(list(values)))).bind(lambda _: opened(payload, packed))
+        return accumulated(itertools.starmap(decoded, typed.items())).bind(lambda values: _write_exr(payload, OpenEXR.File(list(values)))).bind(lambda _: opened(payload, packed))
 
     return opened(path, encoded)
 
@@ -490,7 +495,5 @@ def frozen_metadata_value(value: object) -> object:
         return held
     return value
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Layer", "Multilayer", "Pass", "PassRole"]

@@ -1,9 +1,8 @@
 """Native registries for interface translations, manuals, presets, and command-line entry points."""
 
 from base64 import b64decode
-from collections import deque
 from collections.abc import Callable, Iterator, Mapping
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 import sys
 from typing import TYPE_CHECKING
@@ -17,11 +16,10 @@ from rasm.addons.registration.acquisitions import scoped, Tier
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.trees import reached
 
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Acquisitions
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Translations(msgspec.Struct, frozen=True, kw_only=True):
@@ -30,7 +28,7 @@ class Translations(msgspec.Struct, frozen=True, kw_only=True):
     table: Mapping[str, Mapping[tuple[str, str], str]]
 
     def acquisitions(self, identity: Identity, /) -> "Acquisitions":
-        """Builds the registry acquisition holding the table under the extension package."""
+        """Register the extension translation dictionaries."""
         table = {locale: dict(entries) for locale, entries in self.table.items()}
         return _registered(identity.package, partial(bpy.app.translations.register, identity.package, table), lambda _: bpy.app.translations.unregister(identity.package))
 
@@ -42,7 +40,7 @@ class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
     subject: str = "manual_map"
 
     def acquisitions(self, _identity: Identity, /) -> "Acquisitions":
-        """Builds the registry acquisition holding the manual map hook until scope exit."""
+        """Register manual links for the extension."""
         hook = partial(self.hook)
         return _registered(self.subject, partial(bpy.utils.register_manual_map, hook), lambda _: bpy.utils.unregister_manual_map(hook))
 
@@ -53,7 +51,7 @@ class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
     folder: Option[Path] = NOTHING
 
     def acquisitions(self, identity: Identity, /) -> "Acquisitions":
-        """Builds the registry acquisition holding the preset path until scope exit."""
+        """Expose the preset directory during registration."""
         target = str(self.folder.default_with(lambda: identity.installed))
         return _registered(target, partial(bpy.utils.register_preset_path, target), lambda owned: owned and bpy.utils.unregister_preset_path(target))
 
@@ -96,9 +94,6 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
             return status
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _registered[H](subject: str, enter: Callable[[], H], leave: Callable[[H], object], /) -> "Acquisitions":
     return ((Tier.REGISTRIES, scoped(subject, enter, leave)),)
 
@@ -137,14 +132,12 @@ def mapped(identity: Identity, website: str, /) -> tuple[str, list[tuple[str, st
 
 
 def _walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.Struct], bool], /) -> Iterator[tuple[str, bpy.types.Struct]]:
-    seen, pending = {start.identifier for start in starts}, deque(starts)
-    while pending:
-        for prop in pending.popleft().properties:
-            if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (target := prop.fixed_type) is not None:
-                if target.identifier not in seen and followed(target):
-                    seen.add(target.identifier)
-                    pending.append(target)
-                yield prop.identifier, target
+    @cache
+    def links(struct: bpy.types.Struct) -> tuple[tuple[str, bpy.types.Struct], ...]:
+        return tuple((prop.identifier, target) for prop in struct.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (target := prop.fixed_type) is not None)
+
+    structs = reached(starts, lambda struct: (target for _, target in links(struct) if followed(target)))
+    return (link for struct in structs for link in links(struct))
 
 
-__all__ = ["CliCommand", "ManualMap", "PresetPath", "Translations", "mapped"]
+__all__ = ["CliCommand", "ManualMap", "PresetPath", "Translations"]

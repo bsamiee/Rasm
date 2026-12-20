@@ -18,8 +18,6 @@ from rasm.blend_files.storage.sessions import BlendFile, Pending
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Pack(msgspec.Struct, frozen=True, kw_only=True):
     """Packed blend file, copied files, faults for skipped files, and total/copied transfer counts."""
@@ -28,9 +26,6 @@ class Pack(msgspec.Struct, frozen=True, kw_only=True):
     files: tuple[Path, ...]
     skipped: tuple[Fault, ...]
     transferred: tuple[int, int]
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
@@ -44,28 +39,16 @@ class PackReport(BATPackReporter):
         self.faults.extend(Fault.of(Reason.FAILED, message, exception))
 
     @override
-    def on_copy_start(self, src: Path, dest: PurePath) -> None:
-        """Leaves retried copies to BAT until their terminal result."""
-
-    @override
     def on_copy_done(self, src: Path, dest: PurePath) -> None:
         self.copied.add(Path(dest))
 
     @override
     def on_copy_error(self, src: Path, dest: PurePath, errormsg: str) -> None:
-        self.faults.extend(Fault.of(Reason.UNWRITABLE, dest, errormsg))
-
-    @override
-    def on_rewrite_start(self, blendfile: Path, save_to: Path) -> None:
-        """Awaits the rewrite result."""
-
-    @override
-    def on_rewrite_done(self, blendfile: Path, save_to: Path) -> None:
-        """Leaves the rewritten file with BAT for transfer."""
+        self.faults.extend(Fault.of(Reason.UNWRITABLE, dest, errormsg, member=src))
 
     @override
     def on_rewrite_error(self, blendfile: Path, save_to: Path, errormsg: str) -> None:
-        self.faults.extend(Fault.of(Reason.UNWRITABLE, save_to, errormsg))
+        self.faults.extend(Fault.of(Reason.UNWRITABLE, save_to, errormsg, member=blendfile))
 
     @override
     def on_missing_file(self, blendfile: Path, relpath_in_pack: PurePath) -> None:
@@ -95,9 +78,6 @@ class PackReport(BATPackReporter):
                 )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def packing(
     target: Path | FileTransferProtocol,
     finished: Callable[[Outcome[Pack]], Outcome[object] | None],
@@ -111,26 +91,24 @@ def packing(
     session = BlendFile.read()
 
     def started(source: Path) -> Outcome[Pending[Pack]]:
+        failures = (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError)
+        destination, transfer = (target.absolute(), None) if isinstance(target, Path) else (None, target)
         report = PackReport()
         try:
             packer = BATPacker(
-                Path(os.path.abspath(project or session.project or source.parent)),
-                Options() if options is None else options,
-                report,
-                pack_target_dir=target.absolute() if isinstance(target, Path) else None,
-                file_transfer=None if isinstance(target, Path) else target,
+                Path(os.path.abspath(project or session.project or source.parent)), Options() if options is None else options, report, pack_target_dir=destination, file_transfer=transfer
             )
             with ExitStack() as release:
                 release.callback(packer.abort)
                 packer.start()
                 release.pop_all()
-        except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
+        except failures as error:
             return Error(Fault.of(Reason.UNREADABLE, source, error))
 
         def poll() -> Outcome[Option[Pack]]:
             try:
                 return Ok(NOTHING) if packer.step() else report.receipt(packer, optional).map(Some)
-            except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
+            except failures as error:
                 packer.abort()
                 return Error(Fault.of(Reason.UNWRITABLE, source, error))
 
@@ -138,7 +116,5 @@ def packing(
 
     return session.path.filter(lambda _: not session.dirty).to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).bind(started)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Pack", "packing"]

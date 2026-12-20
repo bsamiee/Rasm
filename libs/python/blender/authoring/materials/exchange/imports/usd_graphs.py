@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 from functools import cache
 from graphlib import CycleError, TopologicalSorter
 from types import MappingProxyType
-from typing import Final
 
 from MaterialX.PyMaterialXCore import DISPLACEMENT_SHADER_TYPE_STRING, Input, NodeDef, Output, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING
 from msgspec import Struct
@@ -14,53 +13,20 @@ from rasm.materials.exchange.bindings import CONTEXT, geom, gf, sdf, sdr, shade,
 from rasm.materials.exchange.imports.definitions import Definitions, Instance
 from rasm.materials.exchange.imports.materials import material_plan, MaterialPlan
 from rasm.materials.exchange.imports.operations import FRAME_AXES, Opinion, PortValue
-from rasm.materials.exchange.usd_shaders import authored_layer, color_space, color_space_name, shader_definition, value_producer, written_by_blender
+from rasm.materials.exchange.usd_shaders import authored_layer, color_space, color_space_name, MATERIAL_TERMINALS, materialx_declaration, shader_definition, value_producer, written_by_blender
 from rasm.records.faults import Outcome
 from rasm.records.trees import reached
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_document
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
-TERMINALS: Final[Mapping[str, Callable[[object, str], object]]] = MappingProxyType({
-    "surface": shade.Material.GetSurfaceOutput,
-    "displacement": shade.Material.GetDisplacementOutput,
-    "volume": shade.Material.GetVolumeOutput,
-})
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
-
 
 class PlacedShader(Struct, frozen=True):
-    """Composed shader output bound to its MaterialX definition.
-
-    Attributes:
-        shader: Shader prim schema.
-        declaration: MaterialX definition of the shader.
-        output: Output of the definition the attribute names.
-        producers: Attribute supplying each input by name, absent for an unauthored one.
-    """
+    """Composed shader output with its MaterialX declaration and input producers."""
 
     shader: object
     declaration: NodeDef
     output: Output
     producers: Mapping[str, object | None]
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
-
-def terminal_producer(port: object, /) -> object | None:
-    """Resolves the shader output behind a material terminal, absent when unconnected."""
-    producers: tuple[object, ...] = tuple(shade.Output.GetValueProducingAttributes(port, shaderOutputsOnly=True)) if port else ()
-    match producers:
-        case () if not port or not shade.Output.GetAttr(port).GetConnections():
-            return None
-        case (producer,):
-            return producer
-        case _:
-            raise MaterialXError(shade.Output.GetAttr(port).GetPath(), "expected one composed MaterialX terminal", producers)
 
 
 def mesh_charts(stage: object, /) -> frozenset[str]:
@@ -118,13 +84,7 @@ def network_values(definitions: Definitions, /) -> Callable[[object], PortValue]
     @cache
     def placed(attr: object, /) -> PlacedShader:
         shader = shade.Shader(usd.Attribute.GetPrim(attr))
-        asset = shader.GetSourceAsset(CONTEXT)
-        definition = shader_definition(registry, shader)
-        identifier = shader.GetSourceAssetSubIdentifier(CONTEXT) if asset else sdr.ShaderNode.GetIdentifier(definition) if definition else shader.GetIdAttr().Get()
-        scope = document(asset.resolvedPath) if asset and asset.resolvedPath else definitions.library
-        declaration = scope.getNodeDef(identifier) if identifier else None
-        if declaration is None or (asset and not asset.resolvedPath):
-            raise MaterialXError(usd.Attribute.GetPath(attr), "unresolved MaterialX definition", identifier, asset)
+        declaration = materialx_declaration(shader, shader_definition(registry, shader), definitions.library, document)
         framed = declaration.getNodeString() == "normalmap" and isinstance(shader.GetPrim().GetCustomDataByKey("blender:normalChart"), str)
         producers = {key: None if framed and key in FRAME_AXES[:2] else value_producer(shader.GetInput(key)) for port in declaration.getActiveInputs() for key in (port.getName(),)}
         name = shade.Output(attr).GetBaseName()
@@ -175,7 +135,7 @@ def material_plans(definitions: Definitions, /) -> Callable[[object], Outcome[Ma
         prim = shade.Material.GetPrim(material)
 
         def read(name: str, /) -> PortValue | None:
-            root = terminal_producer(TERMINALS[name](material, CONTEXT))
+            root = value_producer(MATERIAL_TERMINALS[name](material, CONTEXT), terminal=True)
             return resolve(root) if root is not None else None
 
         return material_plan(str(prim.GetPath()), read, method=prim.GetCustomDataByKey("blender:displacementMethod"))
@@ -183,6 +143,4 @@ def material_plans(definitions: Definitions, /) -> Callable[[object], Outcome[Ma
     return planned
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["material_plans"]
+__all__ = ()

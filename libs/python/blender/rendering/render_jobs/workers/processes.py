@@ -20,11 +20,7 @@ from opentelemetry import propagate
 
 from rasm.records.faults import Fault, Outcome, Reason
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 ENV_KEY: Final = re.compile(r"[^A-Za-z0-9_]")
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def env_key(key: str) -> str:
@@ -129,6 +125,4 @@ def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = Fals
     return started().map_error(partial(Fault.of, Reason.FAILED, shlex.join(argv)))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["output_lines", "reaped", "signal_group", "spawned", "terminate_child", "traced_environment"]
+__all__ = ["reaped", "spawned", "terminate_child", "traced_environment"]

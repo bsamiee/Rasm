@@ -17,8 +17,6 @@ from rasm.rasters.files.buffers import Coded, Coding, Depth
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Case
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Subsampling = Literal["4:4:4", "4:2:2", "4:2:0", "4:1:1"]
 
 
@@ -33,6 +31,7 @@ class Codec(StrEnum):
     B44 = "b44"
     B44A = "b44a"
     HTJ2K256 = "htj2k256"
+    HTJ2K32 = "htj2k32"
     ZSTD = "zstd"
     LZW = "lzw"
     PACKBITS = "packbits"
@@ -49,13 +48,11 @@ DEPTH_WRITERS: Final = MappingProxyType({
 })
 CODEC_WRITERS: Final = MappingProxyType({
     Codec.NONE: frozenset({"openexr", "tiff"}),
-    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A, Codec.HTJ2K256), frozenset({"openexr"})),
+    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A, Codec.HTJ2K256, Codec.HTJ2K32), frozenset({"openexr"})),
     Codec.ZSTD: frozenset(),
     **dict.fromkeys((Codec.LZW, Codec.PACKBITS), frozenset({"tiff"})),
     Codec.LOSSLESS: frozenset({"webp"}),
 })
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Plain(Case, frozen=True, kw_only=True):
@@ -99,6 +96,7 @@ class Dwa(Case, frozen=True, kw_only=True):
 
     lossy = True
     level: Annotated[int, msgspec.Meta(ge=0, le=450)] = 45
+    scanlines: Literal[32, 256] = 32
 
     @property
     def writers(self) -> frozenset[str]:
@@ -113,7 +111,8 @@ class Dwa(Case, frozen=True, kw_only=True):
     @property
     def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
         """Spec attributes the level sets."""
-        return (("compression", OpenImageIO.TypeString, f"dwaa:{self.level}"),)
+        codec = "dwaa" if self.scanlines == 32 else "dwab"
+        return (("compression", OpenImageIO.TypeString, f"{codec}:{self.level}"),)
 
 
 class Quality(Case, frozen=True, kw_only=True):
@@ -229,7 +228,5 @@ def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsamp
     except (imagecodecs.Jpeg8Error, ValueError) as error:
         return Error(Fault.of(Reason.FAILED, generations, error))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Codec", "Compression", "Deflate", "Dwa", "Format", "Plain", "Quality", "Storage", "Subsampling", "generations"]

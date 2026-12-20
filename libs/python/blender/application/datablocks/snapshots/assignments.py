@@ -1,5 +1,6 @@
 """Applies captured RNA values in native order, reporting writes by path."""
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 import copy
 from functools import partial
@@ -78,7 +79,7 @@ def is_compound[W](value: Value | Struct | Tree[W, RnaPath, RnaPath], /) -> Type
 
 
 def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: Callable[[W], Value | Struct | Tree[W, RnaPath, RnaPath]]) -> Applied:
-    """Writes stored or native values in host order via direct bounded recursion, reporting every write, resize, and skip once."""
+    """Apply an RNA tree in host dependency order."""
 
     def application(target_owner: Native, target_tree: Tree[W, RnaPath, RnaPath], depth: int) -> Applied:
         if depth >= MAX_DEPTH:
@@ -169,12 +170,17 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
                     return Applied(skipped=(key,))
 
         def phases() -> Iterator[Applied]:
+            leading = frozenset((prop.identifier,) for prop in LEADING)
+            rows: defaultdict[RnaPath, list[tuple[RnaPath, W]]] = defaultdict(list)
+            for key, held in owners.items():
+                for name, value in held.rows:
+                    if name in leading:
+                        rows[name].append((key, value))
             for prop in LEADING:
                 name: RnaPath = (prop.identifier,)
                 leads = tuple(
-                    (struct, key, Descriptor(root=type(struct), prop=prop), held.values[name])
-                    for key, held in owners.items()
-                    if name in held.values
+                    (struct, key, Descriptor(root=type(struct), prop=prop), value)
+                    for key, value in rows[name]
                     for struct in struct_at(target_owner, key, bpy.types.bpy_struct).to_list()
                     if try_downcast(bpy.types.Property, rna_definition(struct).properties.get(prop.identifier)) == prop
                 )
@@ -196,7 +202,8 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
 def at_path(path: RnaPath, faults: Faults, /) -> Faults:
     """Identify the RNA path that produced each fault."""
     subject = rna(path)
-    return (copy.replace(faults[0], subject=subject), *(copy.replace(fault, subject=subject) for fault in faults[1:]))
+    first, *rest = faults
+    return (copy.replace(first, subject=subject), *(copy.replace(fault, subject=subject) for fault in rest))
 
 
 def updated_curve(holder: Native, /) -> None:
@@ -232,4 +239,4 @@ def written_members[W](struct: Native, key: RnaPath, rows: tuple[tuple[RnaPath, 
             return copy.replace(written, skipped=(*written.skipped, *((*key, *path) for path, _ in remaining)))
 
 
-__all__ = ["Applied", "applied_tree", "at_path", "is_compound", "updated_curve", "written_members"]
+__all__ = ["Applied", "at_path"]

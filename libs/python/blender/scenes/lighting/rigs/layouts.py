@@ -1,12 +1,11 @@
 """Fixed and image-matched lighting layouts."""
 
 from functools import partial
+from itertools import chain, islice
 import math
-from typing import Annotated
 
 from expression import option
 from expression.extra.result import catch
-import msgspec
 import numpy
 from numpy.typing import NDArray
 
@@ -15,14 +14,9 @@ from rasm.rasters.analysis.lighting import LightingReading
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case, Finite, NonNegative
-
-# --- [TYPES] ---------------------------------------------------------------------------
+from rasm.records.fields import Case, Count, Finite, NonNegative
 
 type Layout = Arranged | Matched
-
-
-# --- [MODELS] --------------------------------------------------------------------------
 
 
 class Arranged(Case, frozen=True, kw_only=True):
@@ -35,7 +29,7 @@ class Arranged(Case, frozen=True, kw_only=True):
 class Matched(Case, frozen=True, kw_only=True):
     """Lights derived from reference reading."""
 
-    count: Annotated[int, msgspec.Meta(ge=1, le=8)] = 3
+    count: Count = 3
     key: Emitter = Disk()
     softness: NonNegative = 1.0
     fill_size: Diameter = math.radians(44.0)
@@ -51,7 +45,7 @@ class Matched(Case, frozen=True, kw_only=True):
             return max(float(color.max()), Samples.floor)
 
         def filtered(color: NDArray[numpy.float64]) -> tuple[float, float, float]:
-            values = color * self.tint / peak(color)
+            values = color / peak(color) * self.tint
             return values.item(0), values.item(1), values.item(2)
 
         @catch(exception=FloatingPointError)
@@ -87,13 +81,11 @@ class Matched(Case, frozen=True, kw_only=True):
                 for swatch in reading.palette[1:]
             )
             return Arranged(
-                lights=(key, fill, *rim.to_list(), *accents)[: self.count],
+                lights=tuple(islice(chain((key, fill), rim.to_list(), accents), self.count)),
                 ambient=option.of_optional(self.ambient).map(lambda offset: AmbientLight(color=filtered(reading.ambient), stops=math.log2(peak(reading.ambient)) - key_stops + offset)).to_optional(),
             )
 
         return lit().map_error(partial(Fault.of, Reason.FAILED, reading))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Arranged", "Layout", "Matched"]

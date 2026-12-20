@@ -34,8 +34,6 @@ from rasm.records.fields import label
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     """Toolbar tool labelled by its key, running an operator, with its icon, key bindings, widget group, cursor drawing, and header settings."""
@@ -180,9 +178,6 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
             yield each(placed, zip(tools, names, (None, *names[:-1]), strict=True))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def draw_tool_settings(
     operator: str, draws: tuple[Option[RowDraw], Option[RowDraw], Option[RowDraw]], context: bpy.types.Context, layout: bpy.types.UILayout, tool: bpy.types.WorkSpaceTool, *, extra: bool = False
 ) -> None:
@@ -202,7 +197,5 @@ def draw_tool_settings(
             seq.iter(lambda draw: draw(layout, tool.gizmo_group_properties(tool.widget), context))(widgeted.filter(lambda _: bool(tool.widget)).to_list())
             seq.iter(lambda _: layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="..."))(extras.to_list())
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Tool", "Tools", "draw_tool_settings"]

@@ -175,4 +175,4 @@ def icon_keywords(
     return {"icon_value": icon.value(tint)}
 
 
-__all__ = ["Collapsible", "Iconed", "MemberControl", "Property", "draw_panel", "icon_keywords"]
+__all__ = ["Collapsible", "Iconed", "MemberControl", "Property"]

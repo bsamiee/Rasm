@@ -97,4 +97,4 @@ def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHa
     return Mark.read(namespace, live).to_result_with(partial(Fault.of, Reason.ABSENT, live, member=namespace)).bind(lambda mark: msgspec.structs.replace(mark, content=content).write(namespace, live))
 
 
-__all__ = ["Content", "Edited", "ItemContent", "NodeSettings", "stamped_mark"]
+__all__ = ["Content", "Edited", "ItemContent", "NodeSettings"]

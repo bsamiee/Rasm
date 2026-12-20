@@ -51,8 +51,6 @@ from rasm.render_sessions.staging.preview import captured_input
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 type PendingReads = tuple[dict[Handle[bpy.types.Scene], PendingRead], Callable[[Handle[bpy.types.Scene], PendingRead, ImageFile], None]]
 
@@ -65,9 +63,6 @@ class Measure(Protocol):
     def __call__(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile, /) -> Outcome[bool]:
         """Measures the frame into the entry."""
         ...
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class ViewTarget(Named):
@@ -84,9 +79,6 @@ class PendingRead(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     encoding: Option[PyOpenColorIO.Processor]
     region: Option[Region]
     consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]]
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -121,18 +113,18 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
             pending = held[handle] = PendingRead(name=entry.name, encoding=encoding, region=region, consume=consume)
             deferred(handle, pending, file)
 
-        def prepared(config: PyOpenColorIO.Config, original: bpy.types.NodeTree, keyed_nodes: OwnedNodes, source: bpy.types.NodeSocket) -> Outcome[None]:
+        def prepared(config: PyOpenColorIO.Config, keyed_nodes: OwnedNodes, source: bpy.types.NodeSocket) -> Outcome[None]:
             return (
                 entering_space(config, entry, source.identifier)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace"))
                 .bind(lambda space: (Ok(NOTHING) if native else captured_scene_source(config, space)).map(lambda encoding: (space, encoding)))
-                .bind(lambda found: connected_viewer(identity, entry, keyed_nodes, source).bind(lambda _: captured_input(identity, scene, entry, original, found[0])).map(partial(queued, found[1])))
+                .bind(lambda found: connected_viewer(identity, entry, keyed_nodes, source).bind(lambda _: captured_input(identity, scene, entry, found[0])).map(partial(queued, found[1])))
             )
 
         return joined(
             lambda config, nodes: prepared(config, *nodes),
             called(PyOpenColorIO.GetCurrentConfig, entry.name),
-            grouped(entry).bind(lambda tree: (keyed_nodes := OwnedNodes.of(tree, identity.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (tree, keyed_nodes, source))),
+            grouped(entry).bind(lambda tree: (keyed_nodes := OwnedNodes.of(tree, identity.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keyed_nodes, source))),
         )
 
     def delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
@@ -289,9 +281,6 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 pass
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = None) -> Option[bpy.types.Image]:
     """Resolve the active viewer image from the editor and scene."""
     from_space = option.of_optional(context).bind(lambda ctx: option.of_optional(try_downcast(bpy.types.SpaceImageEditor, ctx.space_data))).bind(lambda space: render_viewer_image(scene, space))
@@ -332,11 +321,6 @@ def connected_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect,
         ).bind(lambda node: written(entry, ("is_active",), value=True).bind(lambda _: written(tree.nodes, ("active",), node)).map(lambda _: None))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 READ: Final = ViewerRead()
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["READ", "ViewTarget", "ViewerRead", "Viewers", "viewer_image"]

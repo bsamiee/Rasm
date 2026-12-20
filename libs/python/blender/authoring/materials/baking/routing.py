@@ -137,6 +137,4 @@ def route_signal(
     return signal.bind(lambda socket: node(kind).bind(lambda added: wired(added, ((inlet, socket),)))).bind(lambda ready: connected(ready.outputs[0]))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["field_tree", "group_outputs", "route_signal"]
+__all__ = ()

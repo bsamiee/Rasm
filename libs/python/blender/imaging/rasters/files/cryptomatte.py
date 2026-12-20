@@ -18,8 +18,6 @@ import OpenImageIO
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Matte(msgspec.Struct, frozen=True, kw_only=True):
     """One view's Cryptomatte layer with hash per ID and rank layers in order, each holding its RGBA channel names."""
@@ -133,7 +131,5 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
             .map(lambda stacked: (stacked.view(numpy.uint32)[..., 0::2], stacked[..., 1::2]))
         )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Matte"]

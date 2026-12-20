@@ -17,13 +17,11 @@ import PyOpenColorIO
 
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import space_processor
-from rasm.rasters.files.buffers import applied, unassociated
+from rasm.rasters.files.buffers import applied, rgba, unassociated
 from rasm.rasters.files.images import display_pixels, headers, opened, read_pixels
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.textures.materialx.documents import materialx_filename
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def reachable_nodes(outputs: Iterable[Output], /) -> tuple[Node, ...]:
@@ -39,23 +37,27 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
     def decoded(reader: OpenImageIO.ImageInput) -> Outcome[NDArray[numpy.float32]]:
         parts = dict(headers(reader))
         layers = Multilayer(path=path, parts=parts).layers
-        names = tuple((item.name, parts[item.part].get_string_attribute("oiio:subimagename") or parts[item.part].get_string_attribute("name")) for item in layers)
-        wanted = (layer,) if layer else ("default", "rgba")
-        matches = next((found for name in wanted if (found := tuple(item for group, item in zip(names, layers, strict=True) if name in group))), layers if not layer else ())
+        names = tuple((item, {item.name, parts[item.part].get_string_attribute("oiio:subimagename") or parts[item.part].get_string_attribute("name")}) for item in layers)
+        matches = next((found for name in ((layer,) if layer else ("default", "rgba")) if (found := tuple(item for item, aliases in names if name in aliases))), () if layer else layers)
         match matches:
             case (selected,):
                 spec = parts[selected.part]
             case _:
-                return Error(Fault.of(Reason.OUTSIDE, path, names, member=layer or "one default or rgba layer"))
+                return Error(Fault.of(Reason.OUTSIDE, path, tuple(name for _, aliases in names for name in sorted(aliases)), member=layer or "one default or rgba layer"))
         if (layer or len(layers) > 1) and len(selected.channels) != width:
             return Error(Fault.of(Reason.OUTSIDE, path, selected.channels, member=f"{width} components in {layer or selected.name}"))
         if spec.deep or spec.depth != 1:
             return Error(Fault.of(Reason.OUTSIDE, path, spec.depth, member="flat two-dimensional texture"))
 
-        encoded = encoding
-        if encoding is not None and not encoding:
-            header = spec.get_string_attribute("colorInteropID") or spec.get_string_attribute("oiio:ColorSpace")
-            encoded = header or (target if config.filepathOnlyMatchesDefaultRule(str(path)) else config.getColorSpaceFromFilepath(str(path))[0])
+        encoded = (
+            (
+                spec.get_string_attribute("colorInteropID")
+                or spec.get_string_attribute("oiio:ColorSpace")
+                or (target if config.filepathOnlyMatchesDefaultRule(str(path)) else config.getColorSpaceFromFilepath(str(path))[0])
+            )
+            if encoding is not None and not encoding
+            else encoding
+        )
         numeric = encoded is None or named_space(config, encoded).filter(PyOpenColorIO.ColorSpace.isData).is_some()
         indices = tuple(spec.channelindex(selected.qualified(channel)) for channel in selected.channels)
         count, alpha = min(width, len(indices)), spec.alpha_channel
@@ -64,10 +66,13 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
         if encoded is None or numeric:
             return plane.bind(partial(display_pixels, spec))
 
+        declared_alpha = channels.index(alpha) if alpha in channels else -1
+        associated = declared_alpha >= 0 and not spec.get_int_attribute("oiio:UnassociatedAlpha")
+        alpha_channel = 3 if declared_alpha < 0 and width == len(channels) == 4 else declared_alpha
+
         def converted(cpu: PyOpenColorIO.CPUProcessor, data: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-            straight = unassociated(data, alpha_channel=channels.index(alpha)) if alpha in channels and not spec.get_int_attribute("oiio:UnassociatedAlpha") else data
-            colors = numpy.pad(straight[..., :count], ((0, 0), (0, 0), (0, max(0, 3 - count))))
-            return applied(cpu, colors, straight=True, alpha_channel=-1)
+            straight = unassociated(data, alpha_channel=alpha_channel) if associated else data
+            return applied(cpu, rgba(straight, alpha_channel=alpha_channel), straight=True)[..., :width]
 
         return space_processor(config, encoded, target).bind(lambda cpu: plane.map(partial(converted, cpu))).bind(partial(display_pixels, spec))
 
@@ -92,7 +97,8 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
         if port.isColorType() and port.hasValueString():
             port.setColorSpace(port.getActiveColorSpace())
 
-    seq.iter(anchored)(port for document in (source, library) for port in document.traverseTree() if isinstance(port, Input))
+    libraries = seq.unfold(lambda held: option.of_optional(held).map(lambda document: (document, document.getDataLibrary())))(library)
+    seq.iter(anchored)(port for document in (source, *libraries) for port in document.traverseTree() if isinstance(port, Input))
 
     def bridge(graph: GraphElement, output: Output) -> None:
         node = graph.addNode("dot", graph.createValidChildName(output.getName()), output.getType())
@@ -126,7 +132,7 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
                 node.addInput(port.getName(), port.getType()).copyContentFrom(port)
         return True
 
-    graphs = (source, *source.getNodeGraphs())
+    graphs = (source, *(graph for graph in source.getNodeGraphs() if graph.getDocument() is source))
     for graph in graphs:
         seq.iter(partial(bridge, graph))(output for output in graph.getOutputs() if output.hasNodeGraphString())
     reachable = {node.getNamePath() for node in reachable_nodes(outputs)}
@@ -135,45 +141,49 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
 
 def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path, str, int, str | None], Outcome[str]], /) -> Outcome[None]:
     """Validates a texture node's sampler settings and binds resolved image resources through `register`."""
-    definition = _texture_definition(node, context.getShaderGenerator().getTarget())
+    target = context.getShaderGenerator().getTarget()
+    definition = _texture_definition(node, target)
     if definition is None:
         return Ok(None)
 
-    def authored(name: str) -> Input | None:
-        port = node.getActiveInput(name) or definition.getActiveInput(name)
-        if port is None or not port.hasInterfaceName():
+    graph = node.getParent()
+    declaration = graph.getDeclaration(target) if isinstance(graph, NodeGraph) else None
+
+    def authored(port: Input) -> Input:
+        port = node.getActiveInput(port.getName()) or port
+        if not port.hasInterfaceName():
             return port
-        interface_name = port.getInterfaceName()
-        graph = node.getParent()
-        declaration = graph.getDeclaration(context.getShaderGenerator().getTarget()) if isinstance(graph, NodeGraph) else None
-        return (
-            option.of_optional(port.getInterfaceInput()).or_else_with(lambda: option.of_optional(declaration.getActiveInput(interface_name) if declaration is not None else None)).default_value(port)
-        )
+        return option.of_optional(port.getInterfaceInput()).default_with(lambda: (declaration.getActiveInput(port.getInterfaceName()) if declaration is not None else None) or port)
+
+    ports = {port.getName(): authored(port) for port in definition.getActiveInputs()}
+
+    def connected(port: Input) -> bool:
+        return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
 
     def value(name: str) -> str:
-        return option.of_optional(authored(name)).map(Input.getValueString).default_value("")
+        return ports[name].getValueString() if name in ports else ""
 
-    files = tuple((element.getName(), authored(element.getName()) or element) for element in definition.getActiveInputs() if element.getType() == FILENAME_TYPE_STRING)
-    default = authored("default")
+    files = {name: port for name, port in ports.items() if port.getType() == FILENAME_TYPE_STRING}
+    default = ports.get("default")
     if not files or default is None:
         return Ok(None)
-    if any(file.getConnectedOutput() or file.getConnectedNode() for _, file in files):
+    if any(map(connected, files.values())):
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture filenames"))
-    if not any(file.getValueString() for _, file in files):
+    if not any(file.getValueString() for file in files.values()):
         node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
         seq.iter(node.removeInput)(port.getName() for port in node.getInputs() if port.getName() != "in")
         node.removeAttribute(node.NODE_DEF_ATTRIBUTE)
         node.setCategory("dot")
         return Ok(None)
-    samplers = tuple((name, port) for name in ("uaddressmode", "vaddressmode", "filtertype") if (port := authored(name)) is not None)
-    if any(port.getConnectedNode() is not None for _, port in samplers):
+    samplers = tuple((name, ports[name]) for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports)
+    if any(connected(port) for _, port in samplers):
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture address and filter modes"))
     if value("filtertype") == "cubic":
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), "cubic", member="Metal texture filters"))
     width = context.getTypeDesc(node.getType()).getSize()
     if "constant" in {value("uaddressmode"), value("vaddressmode")}:
         colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
-        if default.getConnectedNode() or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
+        if connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
             return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), default.getValueString(), member="opaque black or white Metal border"))
         samplers = (*samplers, ("default", default))
     for name, port in samplers:
@@ -196,7 +206,7 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
 
         return register(Path(filename), value("layer"), width, space).map(install)
 
-    return completed(starmap(bound, files)).map(lambda _: None)
+    return completed(starmap(bound, files.items())).map(lambda _: None)
 
 
 def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, working_name: str, /) -> Outcome[None]:
@@ -215,9 +225,7 @@ def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, work
 
         def apply(processor: PyOpenColorIO.CPUProcessor) -> None:
             if not processor.isNoOp():
-                updated = [*channels]
-                updated[:3] = processor.applyRGB(updated[:3])
-                port.setValueString(", ".join(map(str, updated)))
+                port.setValueString(", ".join(map(str, (*processor.applyRGB(channels[:3]), *channels[3:]))))
             port.setColorSpace("data")
 
         return literal_processor(port.getActiveColorSpace()).map(apply)
@@ -227,6 +235,4 @@ def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, work
     return completed(map(linearized, literals.values())).map(lambda _: None)
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["bind_texture_node", "expand_graph", "linearize_literals", "reachable_nodes", "read_texture"]
+__all__ = ["reachable_nodes", "read_texture"]

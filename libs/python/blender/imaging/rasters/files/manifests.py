@@ -18,8 +18,6 @@ import OpenImageIO
 from rasm.rasters.errors import RasterReason
 from rasm.records.faults import Fault, Outcome
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class IdLifetime(IntEnum):
     """OpenEXR IDManifest mapping validity horizon."""
@@ -29,11 +27,7 @@ class IdLifetime(IntEnum):
     STABLE = 2
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 ID_MANIFEST_ATTRIBUTES: Final = frozenset({"openexr:compressedidmanifest", "idmanifest"})
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class ChannelGroupManifest(msgspec.Struct, frozen=True, kw_only=True):
@@ -90,9 +84,6 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
             case other:
                 return Error(Fault.of(RasterReason.CORRUPT_IMAGE, subject, f"unexpected IDManifest attribute type {type(other).__name__}"))
         return cls.from_bytes(blob, subject=subject).map(Some)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def read_exact(stream: io.BytesIO, size: int, label: str) -> bytes:
@@ -192,6 +183,4 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
         return tuple(read_group(stream, mapping, strings) for _ in range(group_count))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["ID_MANIFEST_ATTRIBUTES", "ChannelGroupManifest", "IdLifetime", "IdManifest"]
+__all__ = ["ChannelGroupManifest", "IdLifetime", "IdManifest"]

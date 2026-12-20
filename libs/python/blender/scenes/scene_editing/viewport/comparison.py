@@ -43,7 +43,7 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
 
     @staticmethod
     def deferred(_call: Call[Empty]) -> Outcome[Answer]:
-        """Compare registered pictures. Hover to expand, 1-6/Enter/Click to apply, PageUp/PageDown to paginate, Esc/Right-click to close."""
+        """Compare candidate images in the active editor."""
         return Ok(Unchanged(reason="Open comparison interactively in an Image Editor or 3D View"))
 
     @property
@@ -69,16 +69,11 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
 
         def refreshed() -> Outcome[None]:
             def reload(session: SliceComparison[K]) -> Outcome[None]:
-                match session.live():
-                    case Some(at):
-                        with at.override:
-                            match self.read(identity, bpy.context).bind(session.loaded) if session.current(bpy.context) else session.loaded(()):
-                                case Ok() as displayed:
-                                    return displayed
-                                case Error(faults):
-                                    return Error((*faults, *session.loaded(()).swap().default_value(())))
-                    case _:
-                        return session.loaded(())
+                if isinstance(at := session.live(), Some):
+                    with at.value.override:
+                        if session.current(bpy.context):
+                            return self.read(identity, bpy.context).bind(session.loaded).map_error(lambda faults: (*faults, *session.loaded(()).swap().default_value(())))
+                return session.loaded(())
 
             return accumulated(map(reload, tuple(sessions.values()))).map(lambda _: None)
 
@@ -144,7 +139,5 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
         overlays = tuple(Overlay(area=AreaQuery(space=space), read=reading, drawn=lambda state, canvas: state[0].drawn(state[1], canvas), respect_overlays=False) for space in self.spaces)
         return (*modal.classed(msgspec.structs.replace(body, command=msgspec.structs.replace(body.command, run=accepted)), base), *overlays, *refreshing(identity, self.refreshes, refreshed))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["SliceView"]

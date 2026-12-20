@@ -23,12 +23,7 @@ from rasm.rasters.color.processors import converted, processor
 from rasm.records.faults import Outcome
 from rasm.records.stores import content_hash
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 TILES: Final = Ownership(kind=bpy.types.Image, key="table", saved=Saved.USED)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_tetrahedral"))
@@ -116,7 +111,5 @@ def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, 
 
     return processor(config, transform_op).map(tables)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TILES", "curved", "latticed", "tabled"]

@@ -8,6 +8,7 @@ from typing import Annotated, Final
 import zoneinfo
 
 import bpy
+from expression import Error, Ok
 from expression.extra.result import catch
 from mathutils import Color
 
@@ -27,14 +28,14 @@ class Timing(Enum):
 
 ZONES: Final = tuple(sorted(zoneinfo.available_timezones()))
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class SunSetup(bpy.types.PropertyGroup):
     """Scene sun setup: observer site, local timing, refraction, SI distance, and path objects."""
 
     latitude: Annotated[float, bpy.props.FloatProperty(name="Latitude", description="Angle north of equator", subtype="ANGLE", min=-math.pi / 2.0, max=math.pi / 2.0)]
     longitude: Annotated[float, bpy.props.FloatProperty(name="Longitude", description="Angle east of Greenwich", subtype="ANGLE", min=-math.pi, max=math.pi)]
+    altitude: Annotated[float, bpy.props.FloatProperty(name="Altitude (m)", description="Observer elevation above sea level")]
+    delta_t: Annotated[float, bpy.props.FloatProperty(name="Delta T (s)", description="Terrestrial time minus UT1")]
     north: Annotated[float, bpy.props.FloatProperty(name="North", description="True north counterclockwise from +Y", subtype="ANGLE", min=-math.pi, max=math.pi)]
     zone: Annotated[
         str,
@@ -77,9 +78,6 @@ class SunSetup(bpy.types.PropertyGroup):
     bevel: Annotated[float, bpy.props.FloatProperty(name="Bevel", description="Analemma tube radius", subtype="DISTANCE", min=0.0, soft_min=0.005, soft_max=0.5, default=0.025)]
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def sited(setup: SunSetup) -> Outcome[tuple[Site, Study]]:
     """Returns the site and timing a setup states, a moment as a one-frame study, `outside` for a site or time zone the record refuses."""
 
@@ -93,13 +91,13 @@ def sited(setup: SunSetup) -> Outcome[tuple[Site, Study]]:
         }[Timing[setup.timing]]
         return Study(start=start, step=step, frames=frames)
 
-    site = catch(Site, exception=ValueError)(latitude=setup.latitude, longitude=setup.longitude, north=setup.north, zone=setup.zone)
-    return paired(
-        site.map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="a site the time zone database holds")),
-        study().map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="Blender's solar study calendar")),
-    )
+    def site() -> Outcome[Site]:
+        try:
+            return Ok(Site(latitude=setup.latitude, longitude=setup.longitude, north=setup.north, zone=setup.zone, altitude=setup.altitude, delta_t=datetime.timedelta(seconds=setup.delta_t)))
+        except (ValueError, OverflowError) as error:
+            return Error(Fault.of(Reason.OUTSIDE, setup, error, member="a site the time zone database holds"))
+
+    return paired(site(), study().map_error(partial(Fault.of, Reason.OUTSIDE, setup, member="Blender's solar study calendar")))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["SunSetup", "Timing", "sited"]
+__all__ = ["SunSetup", "Timing"]

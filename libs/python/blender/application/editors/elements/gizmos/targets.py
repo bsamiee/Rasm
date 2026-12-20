@@ -89,4 +89,4 @@ def gizmo_call[T](owner: bpy.types.Gizmo | bpy.types.GizmoGroup, member: str, ac
         return Error(Fault.of(HostReason.REFUSED, owner, error, member=member))
 
 
-__all__ = ["Target", "TargetHandler", "TargetUpdate", "TargetValue", "computed", "gizmo_call"]
+__all__ = ["Target", "TargetHandler", "TargetUpdate", "TargetValue", "computed"]

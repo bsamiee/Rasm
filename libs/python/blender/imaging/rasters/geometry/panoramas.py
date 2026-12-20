@@ -16,21 +16,21 @@ from rasm.rasters.geometry.frames import Quad
 from rasm.rasters.geometry.units import Bearing, Inclination
 from rasm.records.fields import Case, Finite, NonNegative, Positive, Unit
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type FieldOfView = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=math.pi)]
 type Ray[V] = tuple[V, V, V, V]
 type ImagePoint[V] = tuple[V, V, V]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Panorama(Case, frozen=True, kw_only=True):
     """Projection between camera-space rays (x, y, z, coverage) and image points (s, t, coverage)."""
 
-    extension: ClassVar[tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]] = (OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black)
     upright: ClassVar[bool] = False
     centered: ClassVar[bool] = False
+
+    @property
+    def extension(self) -> tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]:
+        """Horizontal and vertical sampling modes."""
+        return OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Black
 
 
 class Fisheye(Panorama, frozen=True, kw_only=True):
@@ -72,33 +72,78 @@ class Rectilinear(Panorama, frozen=True, kw_only=True):
 
 
 class Equirectangular(Panorama, frozen=True, kw_only=True):
-    """Latitude and longitude over full sphere."""
+    """Longitude and latitude bounds in radians, defaulting to the full sphere."""
 
-    extension = (OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Clamp)
+    longitude: tuple[Finite, Finite] = (-math.pi, math.pi)
+    latitude: tuple[Inclination, Inclination] = (-math.pi / 2.0, math.pi / 2.0)
     upright = True
+
+    @property
+    def extension(self) -> tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]:
+        """Wraps matching longitude edges and clamps at both poles."""
+        start, end = self.longitude
+        south, north = self.latitude
+        turns = abs(end - start) / math.tau
+        complete = math.isfinite(turns) and turns >= 0.5 and math.isclose(turns, round(turns), rel_tol=0.0, abs_tol=math.ulp(turns))
+        return (OpenImageIO.Wrap.Periodic if complete else OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp if abs(north - south) >= math.pi else OpenImageIO.Wrap.Black)
+
+    def to_image[V: Elementwise, B](self, ray: Ray[V], ns: Namespace[V, B]) -> ImagePoint[V]:
+        """Projects a nonzero direction into the longitude and latitude bounds."""
+        x, y, z, coverage = ray
+        start, end = self.longitude
+        south, north = self.latitude
+        width, height = end - start, north - south
+        radial = ns.hypot(x, z)
+        delta = ns.atan2(x, ns.negative(z)) - math.remainder(start / 2.0 + end / 2.0, math.tau)
+        longitude = ns.where(ns.less_equal(ns.abs(delta), math.pi), delta, (delta + math.pi) % math.tau - math.pi)
+        s = longitude / (width or 1.0) + 0.5
+        t = (ns.atan2(y, radial) - south) / (height or 1.0)
+        inside = ns.logical_and(_within_frame(ns, s - 0.5, t - 0.5), ns.greater(ns.maximum(radial, ns.abs(y)), 0.0))
+        return s, t, ns.where(inside, coverage * float(bool(width and height)), 0.0)
+
+    def to_ray[V: Elementwise, B](self, point: ImagePoint[V], ns: Namespace[V, B]) -> Ray[V]:
+        """Lifts image coordinates to a unit direction on the sphere."""
+        s, t, coverage = point
+        start, end = self.longitude
+        south, north = self.latitude
+        longitude, latitude = s * (end - start) + start, t * (north - south) + south
+        radial = ns.cos(latitude)
+        return radial * ns.sin(longitude), ns.sin(latitude), ns.negative(radial * ns.cos(longitude)), coverage * float(start != end and south != north)
+
+
+class EquiangularCubemapFace(Panorama, frozen=True):
+    """Ninety-degree cubemap face with equal angular steps along each axis."""
 
     @staticmethod
     def to_image[V: Elementwise, B](ray: Ray[V], ns: Namespace[V, B]) -> ImagePoint[V]:
-        """Maps rays to longitude and latitude."""
+        """Projects a direction onto the forward cube face."""
         x, y, z, coverage = ray
-        return ns.atan2(x, ns.negative(z)) / math.tau + 0.5, ns.atan2(y, ns.hypot(x, z)) / math.pi + 0.5, coverage
+        depth = ns.negative(z)
+        across, up = ns.atan2(x, depth) / (math.pi / 2.0), ns.atan2(y, depth) / (math.pi / 2.0)
+        inside = ns.logical_and(ns.greater(depth, 0.0), _within_frame(ns, across, up))
+        return across + 0.5, up + 0.5, ns.where(inside, coverage, 0.0)
 
     @staticmethod
     def to_ray[V: Elementwise, B](point: ImagePoint[V], ns: Namespace[V, B]) -> Ray[V]:
-        """Maps longitude and latitude to unit rays."""
+        """Lifts coordinates on the cube face to a unit direction."""
         s, t, coverage = point
-        longitude, latitude = (s - 0.5) * math.tau, (t - 0.5) * math.pi
-        radial = ns.cos(latitude)
-        return radial * ns.sin(longitude), ns.sin(latitude), ns.negative(radial * ns.cos(longitude)), coverage
+        u, v = s - 0.5, t - 0.5
+        across, up = u * (math.pi / 2.0), v * (math.pi / 2.0)
+        ax, ay = ns.cos(across), ns.cos(up)
+        return (*_normalized(ns, ns.sin(across) * ay, ns.sin(up) * ax, ns.negative(ax * ay)), ns.where(_within_frame(ns, u, v), coverage, 0.0))
 
 
 class CentralCylindrical(Panorama, frozen=True, kw_only=True):
     """Projection from cylinder center about vertical axis."""
 
-    extension = (OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Black)
     upright = True
     height_min: Finite = -1.0
     height_max: Finite = 1.0
+
+    @property
+    def extension(self) -> tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]:
+        """Wraps horizontal samples around the cylinder."""
+        return OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Black
 
     def to_image[V: Elementwise, B](self, ray: Ray[V], ns: Namespace[V, B]) -> ImagePoint[V]:
         """Projects rays, zero coverage on axis or for zero-height cylinder."""
@@ -263,7 +308,7 @@ class Panini(Panorama, frozen=True, kw_only=True):
         return ns.where(ahead, x, 0.0), ns.where(ahead, y, 0.0), ns.where(ahead, z, 0.0), ns.where(ahead, coverage, 0.0)
 
 
-type Panoramas = Rectilinear | Equirectangular | CentralCylindrical | MirrorBall | FisheyeEquidistant | FisheyeEquisolid | Stereographic | Panini
+type Panoramas = Rectilinear | Equirectangular | EquiangularCubemapFace | CentralCylindrical | MirrorBall | FisheyeEquidistant | FisheyeEquisolid | Stereographic | Panini
 
 
 class Camera(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -344,8 +389,6 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.stack((x, y, z), axis=-1), coverage
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 # --- [FRAMES]
 
 
@@ -388,6 +431,10 @@ def over[V: Elementwise, B](ns: Namespace[V, B], numerator: V, denominator: V, d
     return ns.where(defined, numerator / ns.where(defined, denominator, 1.0), 0.0)
 
 
+def _within_frame[V: Elementwise, B](ns: Namespace[V, B], across: V, up: V) -> B:
+    return ns.less_equal(ns.maximum(ns.abs(across), ns.abs(up)), 0.5 + 4.0 * math.ulp(1.0))
+
+
 def _normalized[V: Elementwise, B](ns: Namespace[V, B], x: V, y: V, z: V | float) -> tuple[V, V, V]:
     """Scales a 3-vector to unit Euclidean length."""
     length = ns.sqrt(x * x + y * y + z * z)
@@ -405,11 +452,10 @@ def _fisheye_ray[V: Elementwise, B](x: V, y: V, radius: V, angle: V, coverage: V
     return over(ns, x, radius, off_axis) * radial, over(ns, y, radius, off_axis) * radial, ns.negative(ns.cos(angle)), coverage
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
 __all__ = [
     "Camera",
     "CentralCylindrical",
+    "EquiangularCubemapFace",
     "Equirectangular",
     "Fisheye",
     "FisheyeEquidistant",
@@ -424,6 +470,5 @@ __all__ = [
     "Stereographic",
     "folded",
     "from_polar",
-    "shares",
     "to_polar",
 ]

@@ -192,6 +192,11 @@ def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
     return MappingProxyType({owner: tuple(found for _, found in group) for owner, group in groupby(entries, key=lambda pair: pair[0])})
 
 
+def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
+    """Selects the native Combined color channels with alpha when present."""
+    return "R", "G", "B", *(channel for channel in available if channel == "A")
+
+
 def combined(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
     """Reads associated Combined RGBA and requires a view when the selected layer is multiview."""
     return Multilayer.read(Path(path)).bind(lambda file: combined_part(file, config, layer=layer, view=view))
@@ -210,7 +215,7 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Opti
     def selected(owner: str) -> Outcome[ImageFile]:
         match tuple(found for found in owners.get(owner, ()) if view.is_none() or views[found.part] == view):
             case (found,):
-                return file.image(found, ("R", "G", "B", "A"), config)
+                return file.image(found, combined_channels(found.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba()))
             case (first, *rest):
                 return Error(Fault.of(HostReason.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
             case _:
@@ -219,4 +224,4 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Opti
     return layer.or_else_with(fallback).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=COMBINED)).bind(selected)
 
 
-__all__ = ["COMBINED", "CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined", "combined_part", "header_metadata", "stable_metadata_key"]
+__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined", "combined_part"]

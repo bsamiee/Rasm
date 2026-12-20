@@ -90,4 +90,4 @@ FRAMING: Final = DerivedInputs(
 )
 
 
-__all__ = ["FRAME", "FRAME_ASPECT", "FRAME_METERS", "FRAME_SCALE", "FRAMING", "CameraFrame"]
+__all__ = ["FRAME_ASPECT", "FRAME_METERS", "FRAME_SCALE", "FRAMING", "CameraFrame"]

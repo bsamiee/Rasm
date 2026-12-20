@@ -200,4 +200,4 @@ def blend_digest(path: Path) -> bytes:
         return file_digest(stream, "sha256").digest()
 
 
-__all__ = ["prepared"]
+__all__ = ()

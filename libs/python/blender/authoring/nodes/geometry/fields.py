@@ -9,9 +9,9 @@ from expression import Some
 import msgspec.structs
 import numpy
 
-from rasm.nodes.expressions.regions import bind_sockets, project_sockets
+from rasm.nodes.expressions.regions import bind_sockets, project_sockets, wire_sockets
 from rasm.nodes.expressions.terms import Expr, Term, widest
-from rasm.nodes.interfaces.sockets import base_socket
+from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
 from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
 
 if TYPE_CHECKING:
@@ -93,4 +93,18 @@ def to_lists(count: Term, source: Expr | Mapping[str, Term], outputs: Iterable[S
     return project_sockets(node, section, ports, structure_type="LIST")
 
 
-__all__ = ["POSITION", "STORED_ATTRIBUTES", "W", "at_index", "capture", "column", "stored", "to_lists"]
+def to_grids(topology: Term, fields: Iterable[tuple[SocketItem, Term]], /, *, topology_type: type[bpy.types.NodeSocket] | None = None) -> Mapping[str, Expr]:
+    """Evaluate fields over an existing grid's active voxels."""
+    section = ZoneSection.GRID
+    operands = tuple(fields)
+    ports = tuple(item for item, _ in operands)
+    node = Expr(
+        kind=bpy.types.GeometryNodeFieldToGrid,
+        members={"data_type": DATA_TYPES[base_socket(topology_type or widest(topology))]},
+        inputs=(("Topology", topology), *wire_sockets(section, operands)),
+        content=Some(ZoneItems.of(section, ports)),
+    )
+    return project_sockets(node, section, ports, structure_type="GRID")
+
+
+__all__ = ["POSITION", "STORED_ATTRIBUTES", "W", "at_index", "capture", "column", "stored", "to_grids", "to_lists"]

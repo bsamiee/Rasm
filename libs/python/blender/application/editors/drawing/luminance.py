@@ -7,16 +7,15 @@ from typing import Final
 
 from expression import Error, Ok
 import gpu
-from gpu_extras.batch import batch_for_shader
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.registration.resources import Resource
 from rasm.datablocks.errors import HostReason
-from rasm.editors.drawing.framebuffer import pixel_frame
+from rasm.editors.drawing.framebuffer import captured, pixel_frame
 from rasm.editors.drawing.offscreen import Offscreen, OffscreenPool
-from rasm.editors.drawing.programs import programs, QUAD
+from rasm.editors.drawing.programs import programs, quad_batch
 from rasm.editors.drawing.state import blended, depth_tested
 from rasm.editors.resources.textures import ensure_gpu
 from rasm.records.faults import Fault, Outcome, Reason
@@ -124,17 +123,9 @@ class LuminanceReducer:
         width, height = texture.width, texture.height
         scale = min(1.0, self._max_fallback_side / max(width, height))
         target_w, target_h = (max(1, min(self._max_fallback_side, round(side * scale))) for side in (width, height))
+        surface = Offscreen(width=target_w, height=target_h, format="RGBA16F")
 
-        def reduced(target: gpu.types.GPUOffScreen, reusable: gpu.types.Buffer | None) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32] | None]]:
-            try:
-                with pixel_frame(target) as framebuffer, depth_tested("NONE"), blended("NONE"):
-                    shader, quad = bilinear_program()
-                    shader.uniform_sampler("source", texture)
-                    quad.draw(shader)
-                    read = framebuffer.read_color(0, 0, target_w, target_h, 4, 0, "FLOAT", data=reusable)
-            except (RuntimeError, ValueError, TypeError) as error:
-                return Error(Fault.of(HostReason.REFUSED, type(self), error))
-            plane = numpy.asarray(read, dtype=numpy.float32)[::-1]
+        def reduced(plane: NDArray[numpy.float32]) -> tuple[NDArray[numpy.uint32], NDArray[numpy.uint32] | None]:
             bins = self._bins
             luma = plane[..., :3] @ numpy.asarray(weights, dtype=numpy.float32)
             covered = (plane[..., 3] > 0.0) & numpy.isfinite(luma)
@@ -145,9 +136,20 @@ class LuminanceReducer:
             def binned(samples: NDArray[numpy.intp]) -> NDArray[numpy.uint32]:
                 return numpy.bincount(samples.ravel(), minlength=bins + 1)[:bins].astype(numpy.uint32)
 
-            return Ok((binned(indices), binned(indices[middle(target_h, target_w)]) if middle is not None else None))
+            return binned(indices), binned(indices[middle(target_h, target_w)]) if middle is not None else None
 
-        return self._fallback.using(Offscreen(width=target_w, height=target_h, format="RGBA16F"), reduced, readback=True)
+        def sampled(target: gpu.types.GPUOffScreen, reusable: gpu.types.Buffer | None) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32] | None]]:
+            try:
+                with pixel_frame(target), depth_tested("NONE"), blended("NONE"):
+                    shader, quad = bilinear_program()
+                    shader.uniform_sampler("source", texture)
+                    quad.draw(shader)
+                    pixels = captured(surface.bounds, data=reusable)
+            except (RuntimeError, ValueError, TypeError) as error:
+                return Error(Fault.of(HostReason.REFUSED, type(self), error))
+            return pixels.map(reduced)
+
+        return self._fallback.using(surface, sampled, readback=True)
 
     def close(self) -> None:
         """Clears Python references to SSBO and fallback GPU resources before context teardown."""
@@ -187,8 +189,7 @@ void main() {
     fragColor = mix(bottom, top, weight.y);
 }
 """)
-    shader = gpu.shader.create_from_info(info)
-    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+    return quad_batch(info)
 
 
 @cache

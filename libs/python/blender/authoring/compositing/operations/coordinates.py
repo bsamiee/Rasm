@@ -20,8 +20,6 @@ from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Homography
 
-# --- [ENUMS] ----------------------------------------------------------------------------
-
 
 class Border(IntEnum):
     """Sampling past an image edge, valued by OpenImageIO's wrap mode."""
@@ -37,13 +35,8 @@ class Border(IntEnum):
         return OpenImageIO.Wrap(self.value)
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 BORDERS: Final = MenuItems.of(Border)
 PIN_ROWS: Final = tuple(Socket(key=key, kind=bpy.types.NodeSocketVector, description="Corner pin homography row") for key in ("first", "second", "third"))
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PixelGrid(msgspec.Struct, frozen=True, kw_only=True):
@@ -167,9 +160,6 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         return switched(inverted(pixel).at("Invertible", bpy.types.NodeSocketBool), (0.0, 0.0, 0.0, 0.0), image)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def dimensions(image: Scalar) -> Expr:
     """Data-window size of an image in pixels."""
     return Expr(kind=bpy.types.CompositorNodeImageInfo, inputs=(("Image", image),), socket="Dimensions", socket_type=bpy.types.NodeSocketVector)
@@ -249,7 +239,5 @@ def extended(source: Scalar, uv: Expr, borders: Border | Scalar | tuple[Border |
     image, cov = uv_mapped(source, xyz(x, y, uv["Z"]), interpolation=interpolation, extension=(x_extension, y_extension)), x_coverage * y_coverage
     return with_alpha(image, cov, masked=True) if clipped and isinstance(cov, Expr) else image
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["BORDERS", "PIN_ROWS", "Border", "FrameSpace", "PixelGrid", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]

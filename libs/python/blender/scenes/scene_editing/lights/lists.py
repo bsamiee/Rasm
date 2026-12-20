@@ -1,5 +1,6 @@
 """Emitter selection, solo visibility, bulk adjustment, and the native lights list."""
 
+from contextlib import ExitStack
 from functools import partial
 from itertools import chain
 from typing import Annotated
@@ -15,6 +16,8 @@ from rasm.addons.commands.results import Answer, answered, Done, Unchanged
 from rasm.addons.commands.scopes import chosen, scope_choice, SCOPE_COLLECTION
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.datablocks.errors import attempt
+from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.rna.paths import RnaPath, root_in, rooted, subclass
 from rasm.datablocks.rna.values import Value
@@ -27,13 +30,10 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.lists.items import ItemList
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
-from rasm.records.faults import accumulated, joined, Outcome
+from rasm.records.faults import accumulated, completed, joined, Outcome
 from rasm.scene_editing.lights.emitters import emitters, emitting, objects_in, strengths
 from rasm.scene_editing.lights.photometry import TEMPERATURE
 from rasm.scene_editing.objects.selection import active_object
-from rasm.scene_editing.objects.state import ObjectState
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Bulk(bpy.types.PropertyGroup):
@@ -102,12 +102,11 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def picked(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:
     """Selects chosen objects of view layer alone."""
-    return accumulated(ObjectState(selected=Some(item in chosen_items)).apply(item, (view_layer,)) for item in view_layer.objects).map(lambda _: None)
+    return accumulated(
+        attempt(item, item.select_set, selected, view_layer=view_layer) for item in view_layer.objects if (selected := item in chosen_items) != item.select_get(view_layer=view_layer)
+    ).map(lambda _: None)
 
 
 def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, identity: Identity, /) -> Outcome[Answer]:
@@ -115,11 +114,17 @@ def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, identity: I
     hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True, ("hide_viewport",): True})
     wanted = frozenset(item for item in emitters(scene) if item != chosen) if chosen is not None else frozenset()
     held = frozenset(item for item in scene.objects if item.get(recovery.stored.name) is not None)
-    changed = held ^ wanted
-    changes = tuple(
-        recovery.reverted(item).map(lambda _: None) if item in held else recovery.recorded(item, ((item, hidden),), lambda ends: ends).map(lambda _: None) for item in scene.objects if item in changed
-    )
-    return accumulated(changes).map(lambda _: Done()) if changes else Ok(Unchanged(reason="Emitter visibility already matches the solo selection"))
+    changed = tuple(item for item in scene.objects if (item in held) != (item in wanted))
+    with ExitStack() as rollback:
+        changes = (
+            (
+                recovery.reverted(item, scope=rollback, report=identity.telemetry.faulted)
+                if item in held
+                else recovery.recorded(item, ((item, hidden),), lambda ends: ends, scope=rollback, report=identity.telemetry.faulted)
+            ).map(lambda _: None)
+            for item in changed
+        )
+        return retained(completed(changes).map(lambda _: Done()) if changed else Ok(Unchanged(reason="Emitter visibility already matches the solo selection")), rollback)
 
 
 @Operator.of(Empty)
@@ -165,6 +170,4 @@ def emissives_select(call: Call[Emissives]) -> Outcome[Answer]:
     ).map(lambda _: Done())
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Bulk", "Emissives", "LightList", "emissives_select", "light_bulk", "light_solo", "light_unsolo", "picked"]
+__all__ = ["Bulk", "LightList", "light_bulk", "light_solo", "light_unsolo"]

@@ -34,8 +34,6 @@ from rasm.editors.screens.areas import Located
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, typed
 from rasm.records.fields import label
 
-# --- [MODELS] --------------------------------------------------------------------------
-
 
 class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """A keyed form hosted by extension preferences."""
@@ -150,9 +148,6 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         return (*groups, show_preferences, *sections, *section_popovers(sections), (Tier.PREFERENCES, prepared()))
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def preference_values(struct: Struct) -> tuple[tuple[str, object], ...]:
     def read(prop: bpy.types.Property) -> object:
         name = prop.identifier
@@ -203,7 +198,5 @@ def show_preferences(call: Call[Empty]) -> Outcome[Answer]:
     """Open the calling extension's preferences in Blender."""
     return Located.current(call.context).bind(lambda located: located.run(bpy.ops.preferences.addon_show, {"module": call.identity.package})).map(lambda _: Done())
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Preference", "PreferencesPage", "show_preferences"]

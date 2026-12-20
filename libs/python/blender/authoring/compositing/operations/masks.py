@@ -31,9 +31,6 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 
-# --- [ENUMS] ----------------------------------------------------------------------------
-
-
 class MaskOperation(Enum):
     """Join of a key with the coverage of the masks before it, clamped to unit coverage."""
 
@@ -42,8 +39,6 @@ class MaskOperation(Enum):
     SUBTRACT = "SUBTRACT"
     MULTIPLY = "MULTIPLY"
 
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 KEY: Final = Socket(key="key", kind=bpy.types.NodeSocketFloat)
 LUMINANCE: Final = Socket(key="luminance", kind=bpy.types.NodeSocketFloat)
@@ -113,9 +108,6 @@ SCALE_SOCKET: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat)
 FRAMED_SOCKETS: Final = (COLOR_INPUT, ASPECT_SOCKET, SCALE_SOCKET)
 RUNNING_SOCKET: Final = Socket(key="running", kind=bpy.types.NodeSocketFloat)
 FIRST_SOCKET: Final = Socket(key="first_mask", kind=bpy.types.NodeSocketBool, description="Starts a new coverage chain")
-
-
-# --- [OPERATIONS] ----------------------------------------------------------------------
 
 
 def input_socket(socket: Socket) -> Expr:
@@ -294,8 +286,6 @@ def mask_coverage(count: int, image: Term, aspect: Term, scale: Term, outer: Cal
     return mask(config).map(lambda group: Some(chained(group))) if count else Ok(NOTHING)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 KEYING: Final[tuple[tuple[MenuItem, Interface, Callable[[PyOpenColorIO.Config], Outcome[NodeGroup]]], ...]] = (
     (SHAPED_ITEM, SHAPE, lambda _: shape()),
     (QUALIFIED_ITEM, QUALIFIER, qualifier),
@@ -312,8 +302,6 @@ MASK: Final = Interface(
 )
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = [
     "ASPECT_SOCKET",
     "BOX_ITEM",
@@ -321,19 +309,16 @@ __all__ = [
     "KEY",
     "KEYING",
     "LUMINANCE",
-    "MASK",
     "QUALIFIED_ITEM",
     "QUALIFIER",
     "SCALE_SOCKET",
     "SHAPE",
     "SHAPED_ITEM",
-    "TRACK_MATTE",
     "TRANSITION",
     "TRANSITIONED_ITEM",
     "MaskOperation",
     "centered_stroke",
     "edge",
-    "input_socket",
     "luminance",
     "luminance_group",
     "mask_coverage",

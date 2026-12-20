@@ -7,7 +7,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.rasters.geometry.frames import Raster
-from rasm.textures.synthesis.exemplars import Captured, Category, FloatPlane, Phase, Placement, SeamContribution, Transfer, Window
+from rasm.textures.synthesis.exemplars import Captured, Category, FloatPlane, Indices, Phase, Placement, Transfer, Window
 from rasm.textures.synthesis.sampling import (
     bilinear_stencil,
     field_sampler,
@@ -21,8 +21,6 @@ from rasm.textures.synthesis.sampling import (
     weighted_mode,
 )
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """One periodic ownership map and a shared regional correspondence for registered fields."""
@@ -35,7 +33,7 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     phase: Phase
     _captures: tuple[Captured, ...] = ()
     _required: Phase | None = None
-    _contributions: tuple[SeamContribution, ...] = ()
+    _contributions: tuple[tuple[int, Indices, NDArray[numpy.float32]], ...] = ()
 
     def project(
         self, planes: tuple[FloatPlane, ...], *, phase: int | None = None, region: tuple[Window, Window] | None = None, transform: Transfer | None = None, out: FloatPlane | None = None
@@ -135,7 +133,5 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 output[pixels] = modes.reshape((len(part), *planes[0].shape[2:]))
         return output
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["PatchPlan"]

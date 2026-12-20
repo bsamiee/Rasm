@@ -1,32 +1,31 @@
 """Conversion and scene tracking of compositor entry colors across working-space changes."""
 
 from collections.abc import Generator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass
-from functools import partial
+from functools import cache, partial
+from itertools import chain
 from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 import msgspec
-import numpy
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, Startup
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.resources import Resource
-from rasm.compositing.effects.inputs import interface_input
+from rasm.compositing.effects.inputs import interface_input, read_value
+from rasm.compositing.sequencer.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import updated
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.ids.blocks import retained
+from rasm.datablocks.rna.values import converted_value
 from rasm.datablocks.snapshots.storage import Stored
-from rasm.nodes.interfaces.keys import interface_sockets
-from rasm.rasters.color.processors import space_processor
-from rasm.records.faults import accumulated, Outcome
-
-# --- [MODELS] ---------------------------------------------------------------------------
+from rasm.nodes.interfaces.sockets import interface_sockets
+from rasm.nodes.trees.writes import written_member
+from rasm.rasters.color.processors import called, space_processor
+from rasm.records.faults import accumulated, completed, Outcome
 
 
 @dataclass(slots=True)
@@ -36,11 +35,8 @@ class PreviousSpace:
     name: str | None = None
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Entry color inputs kept in the working space across its changes, each scene stamped with the space its entry colors hold."""
+    """Keep scene effect and sequencer controls in the file's working colorspace."""
 
     previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _identity: nullcontext(PreviousSpace())))
 
@@ -55,34 +51,40 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def recolored() -> Outcome[Option[str]]:
             target = bpy.data.colorspace.working_space
+            config = PyOpenColorIO.GetCurrentConfig()
+            processor = cache(partial(space_processor, config))
 
             def converted(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor) -> Outcome[bool]:
-                held = tuple(
-                    (owner, numpy.asarray(descriptor.read(owner), dtype=numpy.float32))
-                    for entry in scene.compositor_effects
-                    for group in option.of_optional(entry.node_group).to_list()
+                entries = ((entry, entry.node_group) for entry in scene.compositor_effects if entry.node_group is not None)
+                holders = (
+                    partial(interface_input, entry, socket.identifier)
+                    for entry, group in chain(entries, sequencer_compositor_groups(scene))
                     for socket in interface_sockets(group)
                     if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor)
-                    for owner in interface_input(entry, socket.identifier).to_option().to_list()
-                    for descriptor in Descriptor.resolve(owner, ("value",), bpy.types.FloatProperty).to_option().to_list()
                 )
 
-                def recolor(values: numpy.ndarray[tuple[int], numpy.dtype[numpy.float32]]) -> None:
-                    cpu.applyRGB(values[:3])
+                def recolor(color: tuple[float, float, float, float]) -> Outcome[tuple[float, ...]]:
+                    return called(cpu.applyRGB, scene, color[:3]).map(lambda rgb: (*rgb, color[3]))
 
-                seq.iter(recolor)(values for _, values in held)
-                return accumulated(written(owner, ("value",), tuple(values.tolist())).map(lambda wrote: wrote.is_some()) for owner, values in held).map(any)
+                with ExitStack() as rollback:
+                    writes = completed(
+                        read_value(owner)
+                        .bind(lambda value: converted_value(value, tuple[float, float, float, float], owner))
+                        .bind(recolor)
+                        .bind(lambda value: written_member(rollback, holder, ("value",), value))
+                        for holder in holders
+                        for owner in holder().to_option().to_list()
+                    )
+                    return retained(writes.bind(lambda changed: stamp.write(scene, target).map(lambda _: any(changed))), rollback)
 
             def each(scene: bpy.types.Scene, source: str) -> Outcome[bool]:
-                return (
-                    Ok(False)
-                    if source == target
-                    else space_processor(PyOpenColorIO.GetCurrentConfig(), source, target).bind(partial(converted, scene)).bind(lambda wrote: stamp.write(scene, target).map(lambda _: wrote))
-                )
+                return Ok(False) if source == target else processor(source, target).bind(partial(converted, scene))
 
-            counted = accumulated(start(scene, target).bind(partial(each, scene)) for scene in bpy.data.scenes)
-            self.previous[identity].name = target
-            return counted.map(lambda wrote: Some("Convert Effect Colors") if any(wrote) else NOTHING)
+            def remembered(wrote: tuple[bool, ...]) -> Option[str]:
+                self.previous[identity].name = target
+                return Some("Convert Effect Colors") if any(wrote) else NOTHING
+
+            return accumulated(start(scene, target).bind(partial(each, scene)) for scene in bpy.data.scenes).map(remembered)
 
         def seeded() -> Outcome[None]:
             self.previous[identity].name = bpy.data.colorspace.working_space
@@ -97,11 +99,6 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             yield self.previous, Startup(body=seeded), DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), checked))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 WORKING_SPACE: Final = WorkingSpace()
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["WORKING_SPACE"]

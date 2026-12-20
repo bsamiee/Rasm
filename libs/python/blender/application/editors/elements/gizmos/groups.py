@@ -1,17 +1,16 @@
 """Declare and register native gizmo instances and editor groups."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from itertools import starmap
 from types import MappingProxyType
-from typing import final, Literal, override, TYPE_CHECKING, TypeIs
+from typing import final, Literal, override, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-from expression.extra.result import catch
 import mathutils
 import msgspec
 
@@ -20,7 +19,7 @@ from rasm.addons.input.keymaps import Location, nesting
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Classes, Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import attempt, HostReason
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -93,13 +92,12 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
     def ensured(self, identity: Identity) -> Generator[Outcome[None]]:
         """Links a group without `PERSISTENT` into every region of its type for the scope."""
         name = identity.name(bpy.types.GizmoGroup, self.key)
-        with ExitStack() as stack:
-            yield (
-                catch(bpy.types.WindowManager.gizmo_group_type_ensure, exception=RuntimeError)(name)
-                .map(lambda _: stack.callback(bpy.types.WindowManager.gizmo_group_type_unlink_delayed, name))
-                .map(lambda _: None)
-                .map_error(partial(Fault.of, HostReason.REFUSED, name))
-            )
+        added = attempt(name, bpy.types.WindowManager.gizmo_group_type_ensure, name)
+        try:
+            yield added
+        finally:
+            if added.is_ok():
+                bpy.types.WindowManager.gizmo_group_type_unlink_delayed(name)
 
 
 @final
@@ -221,7 +219,7 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
     placements: tuple[tuple[str, Pairs], ...] = ()
     named: Iterable[tuple[str, Target[S]]] = ()
     binding = model.bind
-    if _operator_placements(binding):
+    if isinstance(binding, tuple):
         placements = tuple(placement.resolved(identity) for placement in binding)
     elif isinstance(binding, Member | TargetHandler):
         match tuple(defaults):
@@ -273,13 +271,9 @@ def _setup[S](model: Gizmo[S], identity: Identity) -> Outcome[Callable[[bpy.type
 
 
 def _declarations[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placement, ...]) -> Iterable[object]:
-    if _operator_placements(binding):
+    if isinstance(binding, tuple):
         return binding
     return (binding,) if isinstance(binding, Member | TargetHandler) else binding.values()
-
-
-def _operator_placements[S](binding: Target[S] | Mapping[str, Target[S]] | tuple[Placement, ...], /) -> TypeIs[tuple[Placement, ...]]:
-    return isinstance(binding, tuple)
 
 
 def _property(gizmo: bpy.types.Gizmo, member: str, value: object) -> Outcome[None]:

@@ -23,13 +23,8 @@ from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import label
 from rasm.records.stores import no_clobber_move, RecordFile
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type PresetName = Annotated[str, msgspec.Meta(pattern=r"[^\W_]")]
 type Revision = tuple[Path, int, int, int, int, int]
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -45,7 +40,6 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
     # --- [LISTINGS]
 
     def _subdirectory(self, identity: Identity) -> str:
-        """Returns the preset subdirectory every host preset path holds for this key."""
         return f"{identity.manifest.id}/{self.key}"
 
     def folder(self, identity: Identity) -> Path:
@@ -69,7 +63,7 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
 
     @staticmethod
     def stem_of(name: str) -> str:
-        """Returns the file stem the host gives a preset of name."""
+        """Normalize a preset filename with Blender's naming rules."""
         return str(AddPresetBase.as_filename(name))
 
     @staticmethod
@@ -84,7 +78,7 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         return choices((*prefix, *((stem, Preset.titled(stem, value), str(value) if isinstance(value, Path) else "") for stem, value in sources.items())))
 
     def found(self, identity: Identity, stem: str) -> Outcome[T | Path]:
-        """Returns stock preset or file of stem."""
+        """Resolve the effective preset from disk or the supplied defaults."""
         found: Option[T | Path] = option.of_optional(self.listed(identity).get(stem))
         return found.to_result_with(lambda: Fault.of(Reason.ABSENT, self.folder(identity), member=stem))
 
@@ -136,9 +130,6 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         return self.read(source).bind(partial(self.written, target))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def revision(path: Path, /) -> Option[Revision]:
     """File or directory identity and nanosecond metadata for read-through caches."""
     return catch(path.stat, exception=OSError)().to_option().map(lambda stat: (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
@@ -185,6 +176,4 @@ def skipped_paths(struct: Struct, incoming: tuple[Snapshot, ...] = ()) -> frozen
     return live.union(path for path in prefixes - live for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Preset", "named_stem", "skipped_paths"]
+__all__ = ["Preset"]

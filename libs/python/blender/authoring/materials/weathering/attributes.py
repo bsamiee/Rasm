@@ -26,6 +26,4 @@ def transport_inputs(prefix: str, /) -> dict[str, Expr]:
     return {port: geometry_mask(f"{prefix}_{field}") for port, field in fields.items()} | {"flow_direction": geometry_mask(f"{prefix}_direction").at("Vector", bpy.types.NodeSocketVector)}
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["geometry_mask", "transport_inputs"]

@@ -86,6 +86,10 @@ class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):
         """Applies a graph edit under the live canvas context with its current cursor and selection."""
         return self._in_editor(lambda at, _: self._capture(at).bind(apply))
 
+    def move_cursor(self, x: int, y: int, /) -> Outcome[Self]:
+        """Places the node cursor from main-region pixels under the live editor context."""
+        return self._in_editor(lambda at, space: attempt(space, space.cursor_location_from_region, x, y).bind(lambda _: self._capture(at)))
+
     @classmethod
     def _capture(cls, at: Located) -> Outcome[Self]:
         match at.area.spaces.active, at.region:

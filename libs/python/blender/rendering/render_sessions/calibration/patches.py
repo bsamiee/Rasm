@@ -40,8 +40,6 @@ from rasm.render_sessions.previews.revisions import REVISIONS
 from rasm.render_sessions.previews.scheduling import PreviewQueue
 from rasm.render_sessions.review.history import RenderHistory
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class Need(StrEnum):
     """Chart requirement, each value the report template of its fault over the subject lacking it."""
@@ -51,9 +49,6 @@ class Need(StrEnum):
     CHOSEN = "Requires {subject} image with sampled chart"
     MATCHED = "Requires target on source chart {subject}"
     LIT = "Requires lit neutral patch in {subject} and target"
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PlacedChart(msgspec.Struct, frozen=True, kw_only=True):
@@ -85,8 +80,6 @@ class ChartImage(bpy.types.PropertyGroup):
 PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Layer, Layer]]](
     made=lambda _identity: nullcontext(LRUCache(64)), renewed=Some(lambda held: LRUCache(held.maxsize))
 )
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class Charting(msgspec.Struct, frozen=True, kw_only=True):
@@ -216,6 +209,4 @@ def draw_patches(state: tuple[Layer, Layer], canvas: Canvas, /) -> None:
     canvas.clipped(canvas.extent, drawn)
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["ChartImage", "Charting", "Need", "PlacedChart"]
+__all__ = ["ChartImage", "Charting", "PlacedChart"]

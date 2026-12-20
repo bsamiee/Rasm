@@ -89,8 +89,7 @@ class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Magnifies image pixels under the cursor."""
         diameter = min(canvas.metrics.unit * 8.0, 0.75 * min(canvas.extent.width, canvas.extent.height))
         for x, y in canvas.pointer.filter(lambda point: diameter > 4.0 and canvas.extent.contains(*point)).to_list():
-            view = canvas.region.view2d.region_to_view(x, y)
-            u, v = float(view[0]), float(view[1])
+            u, v = canvas.region.view2d.region_to_view(x, y)
             if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
                 canvas.clipped(canvas.extent, partial(self.draw_sample, canvas, (x, y), (u, v), diameter))
 

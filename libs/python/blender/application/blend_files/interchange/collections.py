@@ -51,9 +51,6 @@ class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
             return retained(properties.bind(lambda _: edited(changes, item, {"filepath": self.path})), changes, option.of_optional(rollback))
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def operator_id(properties: Struct | None, /) -> str:
     return rna_definition(properties).identifier.replace("_OT_", ".").lower() if properties is not None else ""
 
@@ -183,7 +180,5 @@ def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, v
         lambda name: Ok(collection.exporters.find(name)).filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name)).bind(export)
     ).default_with(lambda: reduce(lambda result, index: result.bind(lambda _: export(index)), range(len(collection.exporters)), Ok(None)))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["CollectionFile", "exported", "exporters_configured", "exporters_run", "importer_configured", "usd_exported"]

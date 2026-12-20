@@ -15,7 +15,7 @@ from rasm.addons.lifecycle.events import runtime
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Handlers, scoped, Tier, timed
 from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.paths import rna_definition, Struct
 from rasm.datablocks.rna.properties import annotated, group_targets
 from rasm.records.faults import Outcome
 from rasm.records.trees import reached
@@ -28,12 +28,11 @@ class AppHandler(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     handlers: Handlers
 
     @abstractmethod
-    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
-        """Invokes the typed handler callback over host arguments."""
+    def _called(self, identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]: ...
 
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
-        """Joins the persistent dispatcher until scope exit."""
+        """Keep the handler attached for the registration lifetime."""
         called = reported_listener(identity, self, lambda *arguments: self._called(identity, arguments))
         with identity.listeners.joined(self.handlers, called):
             yield Ok(None)
@@ -63,6 +62,17 @@ class DepsgraphHandler(AppHandler, frozen=True, kw_only=True, eq=False):
                 return self.body(scene, depsgraph)
             case _:
                 return Ok(None)
+
+
+class DataHandler[T: bpy.types.ID](AppHandler, frozen=True, kw_only=True, eq=False):
+    """Receives a native data-block and the optional dependency graph reported by Blender."""
+
+    kind: type[T]
+    body: Callable[[T, bpy.types.Depsgraph | None], Outcome[None]]
+
+    @override
+    def _called(self, _identity: Identity, arguments: tuple[object, ...], /) -> Outcome[None]:
+        return _first(self.kind, arguments).map(lambda data: self.body(data, _first(bpy.types.Depsgraph, arguments[1:]).to_optional())).default_value(Ok(None))
 
 
 class FileHandlerHook(AppHandler, frozen=True, kw_only=True, eq=False):
@@ -115,26 +125,28 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
     owner: type[Struct]
     setting: bpy.types.Property
     body: Callable[[], Outcome[None]]
+    persistent: bool = False
 
     @classmethod
-    def on(cls, owner: type[Struct], *names: str, body: Callable[[], Outcome[None]]) -> tuple[Self, ...]:
-        """Binds the named settings to one callback on the registered RNA owner."""
+    def on(cls, owner: type[Struct], *names: str, body: Callable[[], Outcome[None]], persistent: bool = False) -> tuple[Self, ...]:
+        """Subscribe to each named RNA property on the owner."""
         properties = owner.bl_rna.properties
-        return tuple(cls(owner=owner, setting=properties[name], body=body) for name in names)
+        return tuple(cls(owner=owner, setting=properties[name], body=body, persistent=persistent) for name in names)
 
     @classmethod
-    def group(cls, form: type[bpy.types.PropertyGroup], body: Callable[[], Outcome[None]], /) -> tuple[Self, ...]:
+    def group(cls, form: type[bpy.types.PropertyGroup], body: Callable[[], Outcome[None]], /, *, persistent: bool = False) -> tuple[Self, ...]:
         """Observes each declared setting of the registered form and its nested groups once."""
-        return tuple(subscription for group in reached((form,), group_targets) for subscription in cls.on(group, *annotated(group), body=body))
+        return tuple(subscription for group in reached((form,), group_targets) for subscription in cls.on(group, *annotated(group), body=body, persistent=persistent))
 
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
-        """Holds the subscription under its own msgbus owner until scope exit."""
+        """Remove all message bus subscriptions when the owner leaves scope."""
         owner = object()
         notified = reported_listener(identity, self, self.body)
 
         def subscribed() -> object:
-            bpy.msgbus.subscribe_rna(key=(self.owner, self.setting.identifier), owner=owner, args=(), notify=notified)  # ty: ignore[invalid-argument-type]
+            registered = getattr(bpy.types, rna_definition(self.owner).identifier, self.owner)
+            bpy.msgbus.subscribe_rna(key=(registered, self.setting.identifier), owner=owner, args=(), notify=notified, options={"PERSISTENT"} if self.persistent else set())
             return owner
 
         def renewed(*_: object) -> None:
@@ -147,17 +159,23 @@ class Subscription(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Timer(msgspec.Struct, frozen=True, kw_only=True):
-    """Main-loop work returning next interval, Nothing to stop, idle in background mode."""
+    """Main-loop work returning its next interval or Nothing to stop."""
 
     tier: ClassVar[Tier] = Tier.TIMERS
     body: Callable[[], Outcome[Option[float]]]
     first_interval: float = 0.0
+    persistent: bool = True
 
     @contextmanager
     def held(self, identity: Identity, /) -> Generator[Outcome[None]]:
-        """Holds the persistent timer until it stops or scope exits."""
+        """Run the timer until completion or unregistration."""
+
+        def tick() -> float | None:
+            answer = attempt(type(self).__name__, self.body).bind(expression.identity)
+            return identity.telemetry.settled(answer).bind(expression.identity).to_optional()
+
         with ExitStack() as stack:
-            timed(stack, lambda: identity.telemetry.settled(attempt(type(self).__name__, self.body).bind(expression.identity)).bind(expression.identity).to_optional(), self.first_interval)
+            timed(stack, tick, self.first_interval, persistent=self.persistent)
             yield Ok(None)
 
 
@@ -174,10 +192,7 @@ class Startup(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             next(pending, None)
             return self.body()
 
-        def started() -> Outcome[Option[float]]:
-            return next((body() for body in pending), Ok(None)).map(lambda _: NOTHING)
-
-        return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=started)
+        return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=lambda: next((body() for body in pending), Ok(None)).map(lambda _: NOTHING))
 
 
 def reported_listener[**P](identity: Identity, subject: object, body: Callable[P, Outcome[None] | None], /) -> Callable[P, None]:
@@ -194,4 +209,4 @@ def _first[T](kind: type[T], arguments: tuple[object, ...], /) -> Option[T]:
     return Some(argument) if isinstance(argument, kind) else NOTHING
 
 
-__all__ = ["AppHandler", "DepsgraphHandler", "ExitHandler", "FileHandlerHook", "ImportHandler", "SceneHandler", "Startup", "Subscription", "Timer", "UnitHandler", "reported_listener"]
+__all__ = ["AppHandler", "DataHandler", "DepsgraphHandler", "ExitHandler", "FileHandlerHook", "ImportHandler", "SceneHandler", "Startup", "Subscription", "Timer", "UnitHandler"]

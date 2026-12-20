@@ -75,9 +75,6 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
     named: Option[Key]
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class Empty(bpy.types.PropertyGroup):
     """Form of operator without properties."""
 
@@ -105,7 +102,6 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 
     @override
     def __hash__(self) -> int:
-        """Hash of the kind and key."""
         return hash((type(self), self.key))
 
     # --- [TEXT]
@@ -134,12 +130,13 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 
     @abstractmethod
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Builds command registrations."""
+        """Provide the classes and resources the command registers."""
+        ...
 
     # --- [CLASS_MEMBERS]
 
     def namespace(self, name: str, /) -> dict[str, object]:
-        """Returns class members with native flags, `bl_undo_group`, `bl_cursor_pending`, and poll messages."""
+        """Derive the operator label, undo flags and polling behavior."""
         options = self.options | {"REGISTER"}
         grouped = self.undo_group.is_some() or "UNDO_GROUPED" in options
         return {
@@ -171,7 +168,7 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
 
     @staticmethod
     def of[U: bpy.types.PropertyGroup](form: type[U], /, **options: Unpack[Options[U]]) -> Callable[[Callable[[Call[U]], Outcome[Answer]]], "Operator[U]"]:
-        """Returns the decorator building the operator of a body over the form, every other field a keyword."""
+        """Declare an operator from its form and command function."""
         return lambda run: Operator(form=form, run=run, **options)
 
     # --- [TEXT]
@@ -204,8 +201,15 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
     @property
     def bl_property(self) -> Option[str]:
         """Primary property a search popup edits and an enum button's tooltip describes, the form's one enum while none is stated."""
-        enums = tuple(name for name, definition in annotated(self.form).items() if definition.function is bpy.props.EnumProperty)
-        return self.primary.or_else(Some(enums[0]) if len(enums) == 1 else NOTHING)
+
+        def inferred() -> Option[str]:
+            match tuple(name for name, definition in annotated(self.form).items() if definition.function is bpy.props.EnumProperty):
+                case (name,):
+                    return Some(name)
+                case _:
+                    return NOTHING
+
+        return self.primary.or_else_with(inferred)
 
     @override
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
@@ -213,8 +217,7 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
         name, body = identity.name(bpy.types.Operator, self.key), Body(command=self, identity=identity)
         execute = body.execute
         form = self.callbacks.map(lambda callbacks: rebound(self.form, **callbacks(identity))).default_value(self.form)
-        nested_groups, derived_form = declaring(identity, form, MappingProxyType({}), NOTHING, scope=f"op_{self.key}")
-        nested_only = nested_groups[:-1]
+        groups, derived_form = declaring(identity, form, MappingProxyType({}), NOTHING, scope=f"op_{self.key}")
         base: type[bpy.types.Operator] = type(
             name,
             (bpy.types.Operator,),
@@ -229,7 +232,7 @@ class Operator[T: bpy.types.PropertyGroup](Command, frozen=True, kw_only=True):
                 **self.seed.map(lambda _: {"invoke": body.invoking(lambda operator, context, _event: Ok(execute(operator, context)))}).default_value({}),
             },
         )
-        return (*nested_only, *self.invoke.map(lambda invoked: invoked.classed(body, base)).default_value((base,)))
+        return (*groups[:-1], *self.invoke.map(lambda invoked: invoked.classed(body, base)).default_value((base,)))
 
 
 class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -244,7 +247,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
     @staticmethod
     def properties(operator: bpy.types.Operator, /) -> T:
-        """Returns operator properties typed as the form group."""
+        """Read the form attached to the running operator."""
         properties: T = operator.properties  # ty: ignore[invalid-assignment]
         return properties
 
@@ -307,12 +310,8 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
     @property
     def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
-        """Class `execute` running the command and reporting its result."""
-
-        def execute(operator: bpy.types.Operator, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-            return self.finished(operator, self.performed(operator, context))
-
-        return execute
+        """Run the command and report its outcome to Blender."""
+        return lambda operator, context: self.finished(operator, self.performed(operator, context))
 
     def modal_finished(self, operator: bpy.types.Operator, context: bpy.types.Context, release: Callable[[Option[bpy.types.Context]], Outcome[None]], /) -> set["rna_enums.OperatorReturnItems"]:
         """Runs the command after a modal run, releasing the run kept on Done and rolled back otherwise."""

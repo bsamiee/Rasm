@@ -1,6 +1,7 @@
 """Native class registration, dependency order, and scoped property-group derivation."""
 
 from contextlib import ExitStack
+from functools import cache
 import graphlib
 from inspect import getattr_static
 from itertools import chain
@@ -12,11 +13,12 @@ from expression.extra.result import catch
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Acquisition, Classes, each
-from rasm.addons.registration.forms import hosted_annotations, needs_hosting, scoped_group_name
+from rasm.addons.registration.forms import hosted, scoped_group_name
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.operators import operator_type
 from rasm.datablocks.rna.properties import annotated, group_target, subclass
 from rasm.records.faults import Fault, Outcome
+from rasm.records.trees import reached
 
 type _RegistrableClass = type[
     bpy.types.Panel
@@ -49,39 +51,45 @@ def entered(
     groups = {} if scoped_groups is None else scoped_groups
     classes = dict.fromkeys(item for item in acquisitions if isinstance(item, type))
     panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
+    annotations = cache(annotated)
+    prefix = f"{identity.manifest.id.upper()}_"
 
-    def needs(cls: type) -> tuple[type, ...]:
+    @cache
+    def dependencies(cls: type) -> tuple[type, ...]:
         parent = panels.get(getattr_static(cls, "bl_parent_id", None))
-        return (*(pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) is not None and pointed in classes), *((parent,) if parent is not None else ()))
+        targets = (pointed for prop in annotations(cls).values() if (pointed := group_target(prop)) is not None and pointed not in groups and "bl_rna" not in vars(pointed))
+        return (*targets, *((parent,) if parent is not None else ()))
+
+    def register(cls: type) -> Outcome[None]:
+        if cls in groups:
+            return Ok(None)
+        name = cls.__name__
+        scoped = scoped_group_name(identity, cls) if issubclass(cls, bpy.types.PropertyGroup) and not name.startswith(prefix) else name
+        fields = {key: hosted(prop, remap=groups) for key, prop in annotations(cls).items()}
+        declared = vars(cls).get("__annotations__", {})
+        target = subclass(cls, scoped, fields) if scoped != name or any(declared.get(key) is not prop for key, prop in fields.items()) else cls
+        outcome = registered_class(stack, target, declaration=cls)
+        if outcome.is_ok() and issubclass(cls, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
+            groups.update({cls: target, target: target})
+            stack.callback(groups.pop, cls, None)
+            stack.callback(groups.pop, target, None)
+        return outcome
 
     def installed(item: Acquisition) -> Outcome[None]:
         match item:
             case type() as cls:
-                return _registered_class(identity, stack, groups, cls)
+                return register(cls)
             case Classes(build=build):
                 return build().bind(lambda built: entered(identity, stack, built, scoped_groups=groups))
             case manager:
                 return stack.enter_context(manager)
 
-    graph = graphlib.TopologicalSorter({cls: needs(cls) for cls in classes})
+    graph = graphlib.TopologicalSorter({cls: dependencies(cls) for cls in reached(classes, dependencies)})
     return (
         catch(tuple, exception=graphlib.CycleError)(graph.static_order())
         .map_error(lambda error: Fault.of(HostReason.UNREGISTERED, ", ".join(cls.__name__ for cls in classes), error))
         .bind(lambda order: each(installed, chain(order, (item for item in acquisitions if not isinstance(item, type)))))
     )
-
-
-def _registered_class(identity: Identity, stack: ExitStack, groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], cls: type, /) -> Outcome[None]:
-    name = cls.__name__
-    if cls in groups:
-        return Ok(None)
-    scoped = scoped_group_name(identity, cls) if issubclass(cls, bpy.types.PropertyGroup) and not name.startswith(f"{identity.manifest.id.upper()}_") else name
-    remapped = any(groups.get(pointed, pointed) is not pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) is not None)
-    target = subclass(cls, scoped, hosted_annotations(cls, remap=groups)) if scoped != name or remapped or (not issubclass(cls, bpy.types.PropertyGroup) and needs_hosting(cls)) else cls
-    result = registered_class(stack, target, declaration=cls)
-    if result.is_ok() and issubclass(cls, bpy.types.PropertyGroup) and issubclass(target, bpy.types.PropertyGroup):
-        groups.update({cls: target, target: target})
-    return result
 
 
 def registered_class(stack: ExitStack, target: type, /, *, declaration: type | None = None) -> Outcome[None]:

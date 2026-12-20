@@ -96,4 +96,4 @@ def effect_preview(key: Hashable, pixels: NDArray[numpy.float32], proxy: Proxy) 
             return Error(Fault.of(Reason.OUTSIDE, EffectPreview, shape, member=f"RGBA preview with source extent {proxy.data.shape}"))
 
 
-__all__ = ["EffectPreview", "Proxy", "effect_preview", "prepare_proxy"]
+__all__ = ["EffectPreview", "Proxy"]

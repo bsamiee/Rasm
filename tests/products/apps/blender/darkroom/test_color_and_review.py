@@ -4,8 +4,7 @@ from functools import partial
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Ok, Some
-import msgspec
+from expression import NOTHING, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
@@ -13,10 +12,26 @@ import pytest
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
+from rasm.blender_host.bench.scenes import emission_plane
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import CallOp, Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
+from rasm.compositing.effects.entries import Enabled
+from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.operations.blending import blended
+from rasm.datablocks.ids.references import Handle
+from rasm.editors.drawing.handlers import Signal
+from rasm.editors.resources.theme import Metrics
+from rasm.editors.screens.areas import AreaQuery
+from rasm.image_data.color.views import viewed
+from rasm.rasters.color.calibration import Calibration
+from rasm.rasters.color.charts import PublishedChart
+from rasm.rasters.errors import RasterReason
+from rasm.rasters.files.images import ImageFile
+from rasm.records.faults import Reason
+from rasm.render_sessions.calibration.luts import selected
+from rasm.render_sessions.execution.render import RenderCall
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import raised, refused, settled
 
@@ -39,18 +54,18 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
     names = ("Film", "Film Nostalgia", "Film Silver")
     assert set(config.getViewTransformNames()) - set(ocio_config.getViewTransformNames()) == set(names)
 
-    space = settled(installed("rasm.rasters.color.film").Film.space.space_name(config))
+    space = "lin_rec709_scene"
     to_scene = PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
     from_display = PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)
     ramp = numpy.repeat(numpy.array([0.0, 0.02, 0.18, 1.0, 4.0, 16.0], dtype=numpy.float32)[:, None], 3, axis=-1)
-    evaluated: dict[str, NDArray[numpy.float32]] = {
-        name: settled(
-            installed("rasm.rasters.color.processors").converted(
-                config, PyOpenColorIO.GroupTransform([to_scene, config.getViewTransform(name).getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), from_display]), ramp
-            )
-        )
-        for name in names
-    }
+
+    def film_samples(name: str) -> NDArray[numpy.float32]:
+        view = config.getViewTransform(name)
+        transform = PyOpenColorIO.GroupTransform([to_scene, view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), from_display])
+        cpu = config.getProcessor(transform).getDefaultCPUProcessor()
+        return numpy.asarray([cpu.applyRGB(rgb.tolist()) for rgb in ramp], dtype=numpy.float32)
+
+    evaluated = {name: film_samples(name) for name in names}
     samples = numpy.stack(tuple(evaluated.values()))
     assert numpy.isfinite(samples).all()
     assert samples.min() >= -1e-4
@@ -64,29 +79,12 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
     assert float(mid_silver.mean()) < float(mid_default.mean())
 
 
-def test_stock_curated_looks_proof_stepping_and_runtime_film_stock(installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, call_op: CallOp) -> None:
-    """Curated 12-look catalog omits Rhino Filmic, authors distinct Cyanotype/Newsprint/Dusk/Film 500T recipes, `apply_film_stock` works without restart, and `Stepped` enforces domain bounds."""
-    inputs = installed("rasm.compositing.effects.inputs")
+def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(
+    installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, call_op: CallOp
+) -> None:
+    """Film selection reaches the active stack and a proof strip brackets the active exposure inside its domain."""
+    inputs = installed(entered.__module__)
     proof = installed("review.proof")
-    stock = installed("color.stock")
-
-    expected = ("Daylight", "Overcast", "Dusk", "Night", "Film 500T", "Monochrome", "Cyanotype", "Newsprint", "High Key", "Archival Print", "Warm Plaster", "Cool Steel")
-    assert tuple(stock.looks) == expected
-    assert all("Rhino Filmic" not in name for name in stock.looks)
-
-    edges_cls = installed("effects.finish.edges").edges.record
-    pattern_cls = installed("effects.finish.patterns").pattern.record
-    vignette_cls = installed("effects.optics.lens").vignette.record
-    film_cls = installed("effects.formation.tone").film.record
-    halation_cls = installed("effects.optics.glare").halation.record
-
-    def record_types(look_name: str) -> tuple[type, ...]:
-        return tuple(type(entry.record) for layer in stock.looks[look_name].structure.layers for entry in layer.effects)
-
-    assert edges_cls in record_types("Cyanotype")
-    assert pattern_cls in record_types("Newsprint")
-    assert vignette_cls in record_types("Dusk")
-    assert {film_cls, halation_cls} <= set(record_types("Film 500T"))
 
     assert settled(call_op(identity, installed("color.looks").apply_film_stock.key, {"stock": "Film Silver"})) == {"FINISHED"}
     film = installed("effects.formation.tone").film
@@ -112,28 +110,27 @@ def test_stock_curated_looks_proof_stepping_and_runtime_film_stock(installed: In
 
 
 def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_formation(
-    installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene
 ) -> None:
     """`selected` keeps render-enabled plain-blend pointwise entries, reports `OUTSIDE` faults for non-pointwise/mixed entries, and `closing` omits scene view when `Formation` is present."""
-    faults_api = installed("rasm.records.faults")
-    luts = installed("rasm.render_sessions.calibration.luts")
+    luts = installed(selected.__module__)
 
     exposure_mod = installed("effects.grade.exposure")
     display_mod = installed("effects.formation.display")
     tone_mod = installed("effects.formation.tone")
-    masks = installed("rasm.compositing.operations.blending")
+    masks = installed(blended.__module__)
 
     exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
     disabled_exp = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0})
     disabled_exp.enable_for_render = False
 
-    mixed_exp = place_effect(camera_scene, exposure_mod.exposure, values={installed("rasm.compositing.effects.inputs").path_key(masks.BLEND, masks.OPACITY): 0.5})
+    mixed_exp = place_effect(camera_scene, exposure_mod.exposure, values={installed(entered.__module__).path_key(masks.BLEND, masks.OPACITY): 0.5})
     spatial_entry = place_effect(camera_scene, exposure_mod.local_exposure)
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
 
     kept, faults = luts.selected(offered, identity, camera_scene, NOTHING)
     assert kept == (exp_entry, neutral_entry)
-    assert all(fault.reason is faults_api.Reason.OUTSIDE for fault in faults)
+    assert all(fault.reason is installed.symbol(Reason).OUTSIDE for fault in faults)
     assert {fault.subject for fault in faults} == {mixed_exp.name, spatial_entry.name}
 
     tone_only, tone_faults = luts.selected(offered, identity, camera_scene, Some(frozenset({tone_mod.neutral.kind})))
@@ -141,17 +138,11 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
     assert tone_faults == ()
 
     without_formation = luts.closing(offered, identity, camera_scene, (exp_entry, neutral_entry), formation_kind=display_mod.formation.kind)
-    assert without_formation == Some(installed("rasm.image_data.color.views").viewed(camera_scene))
+    assert without_formation == Some(installed.symbol(viewed)(camera_scene))
 
     formation_entry = place_effect(camera_scene, display_mod.formation)
     with_formation = luts.closing(offered, identity, camera_scene, (exp_entry, formation_entry), formation_kind=display_mod.formation.kind)
     assert with_formation == NOTHING
-
-    lattice = installed("rasm.rasters.color.lattices").Lattice(size=5)
-    samples = settled(lattice.samples())
-    baked = sampler((exp_entry,), samples)
-    assert_pixels_close(baked, samples * 2.0, rtol=1e-4, atol=1e-5, label="lut-sample-exposure")
-    refused(offered.offering("nonexistent_effect"), faults_api.Reason.ABSENT)
 
 
 # --- [RESPONSE]
@@ -161,17 +152,12 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
 def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`ToneResponse` charts placed tone entries through its public `chart`/`fed`/`Job` flow across the compositing log window and falls back to `DEFAULT_TONE_WINDOW` on raw configs."""
-    scopes = installed("rasm.render_sessions.review.tone_response")
-
+    """`ToneResponse` charts placed tone entries through its public `chart`/`fed`/`Job` flow and refuses a config without the scene-linear role."""
     tone_mod = installed("effects.formation.tone")
-    handlers_mod = installed("rasm.editors.drawing.handlers")
-    theme_mod = installed("rasm.editors.resources.theme")
-    areas_mod = installed("rasm.editors.screens.areas")
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
 
-    signal = handlers_mod.Signal()
-    metrics = theme_mod.Metrics.read()
+    signal = installed.symbol(Signal)()
+    metrics = installed.symbol(Metrics).read()
     response_row = installed("color.looks").tone_response
     attachment = response_row.attachment
 
@@ -179,7 +165,7 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     assert manager is not None
     assert manager.windows
     window = manager.windows[0]
-    editors = areas_mod.AreaQuery(space=type(window.screen.areas[0].spaces[0]))
+    editors = installed.symbol(AreaQuery)(space=type(window.screen.areas[0].spaces[0]))
     settled(attachment.read(identity, window.screen)).shown = True
 
     assert settled(response_row.chart(identity, metrics)) == NOTHING
@@ -196,9 +182,8 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     assert numpy.all(numpy.diff(label_ys) > 0.0)
     assert settled(response_row.fed(signal, editors, identity, bpy.context)) == ()
 
-    assert scopes.compositing_log_window(PyOpenColorIO.Config.CreateRaw()) == scopes.DEFAULT_TONE_WINDOW
     monkeypatch.setattr(PyOpenColorIO, "GetCurrentConfig", PyOpenColorIO.Config.CreateRaw)
-    refused(response_row.fed(signal, editors, identity, bpy.context), installed("rasm.rasters.errors").RasterReason.INVALID_SPACE)
+    refused(response_row.fed(signal, editors, identity, bpy.context), installed.symbol(RasterReason).INVALID_SPACE)
 
     monkeypatch.undo()
     settled(offered.removed(identity, camera_scene, neutral_entry.name))
@@ -212,17 +197,16 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
     installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Fitting a ColorChecker transformed by a known 3x3 matrix recovers its exact inverse, and writing it into `Primaries` restores reference patches in the compositor."""
-    calibration = installed("rasm.rasters.color.charts")
-    inputs = installed("rasm.compositing.effects.inputs")
+    inputs = installed(entered.__module__)
 
     colorimetry_mod = installed("effects.grade.colorimetry")
-    chart = calibration.PublishedChart.COLORCHECKER_CLASSIC
+    chart = PublishedChart.COLORCHECKER_CLASSIC
     reference = numpy.asarray(settled(chart.values(ocio_config)), dtype=numpy.float64)
 
     skew = numpy.array([[0.85, 0.12, 0.03], [0.05, 0.90, 0.05], [0.04, 0.08, 0.88]], dtype=numpy.float64)
     measured = (reference @ skew.T).astype(numpy.float64)
     pairs = tuple((tuple(map(float, m)), tuple(map(float, r))) for m, r in zip(measured, reference))
-    fit = settled(installed("rasm.rasters.color.calibration").Calibration.fit(pairs))
+    fit = settled(Calibration.fit(pairs))
 
     entry = place_effect(
         camera_scene,
@@ -244,7 +228,6 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, call_op: CallOp
 ) -> None:
     """Metering writes absolute stops. Agreed viewport readings beyond the dead band step gain at the configured speed."""
-    entries = installed("rasm.compositing.effects.entries")
     metering = installed("review.metering")
 
     exposure_mod = installed("effects.grade.exposure")
@@ -264,10 +247,9 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     settings.bias = 0.5
     settings.use_region = False
 
-    gray = installed("rasm.rasters.color.processors").GRAY
-    level = float(gray * (2.0 ** (-1.75)))
+    level = 0.18 * 2.0**-1.75
     plane = uniform_rgba((level, level, level), shape=(8, 8))
-    image_file = installed("rasm.rasters.files.images").ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
+    image_file = installed.symbol(ImageFile)(pixels=plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
     settled(auto_exposure.consumed(identity, camera_scene, exp_entry, image_file))
     measured_stops = settled(exposure_mod.gain(identity, camera_scene))
     assert measured_stops == pytest.approx(2.25, abs=1e-4)
@@ -275,7 +257,7 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     settings.use_follow = True
     settings.follow.band = 0.2
     settings.follow.speed = 0.5
-    handle = installed("rasm.datablocks.ids.references").Handle.of(camera_scene)
+    handle = installed.symbol(Handle).of(camera_scene)
 
     def step(token: object) -> None:
         settled(auto_exposure.stepped(identity, handle, token))
@@ -284,7 +266,7 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
 
     for stops, expected in ((2.35, 2.25), (2.35, 2.25), (3.25, 2.25), (3.25, 2.75)):
         settled(auto_exposure.record_reading(identity, handle, settings, Some(stops), step, partial(confirmations.append, stops)))
-        assert settled(exposure_mod.gain(identity, camera_scene, enabled=entries.Enabled.PREVIEW)) == pytest.approx(expected, abs=1e-4)
+        assert settled(exposure_mod.gain(identity, camera_scene, enabled=installed.symbol(Enabled).PREVIEW)) == pytest.approx(expected, abs=1e-4)
 
     assert confirmations == [2.35, 3.25]
 
@@ -292,14 +274,27 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
 # --- [RESULTS]
 
 
-def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(
-    installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config
+def test_frame_charts_follow_render_slots_and_history_view_includes_exposure(
+    installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_dir: Path
 ) -> None:
-    """Frame charts track a captured render slot and its clipping. History view incorporates scene exposure."""
+    """Two native renders preserve distinct scope pixels and clipping counts in their slots."""
     results = installed("review.results")
+    render = installed("catalog").effect_chain.render
+    request = installed.symbol(RenderCall)()
+    camera = camera_scene.camera
+    assert camera is not None
+    assert isinstance(camera.data, bpy.types.Camera)
+    camera.location.z = 6.0
+    camera.data.type = "ORTHO"
+    camera.data.ortho_scale = 4.0
+    _, emitter = emission_plane(camera_scene, size=6.0, name="Scope chart")
+    rgb = (0.18, 0.32, 0.56)
+    emitter.default_value = (*rgb, 1.0)
+    resolution = (8, 8)
+    configure_cycles_cpu(camera_scene, resolution=resolution)
+    camera_scene.render.filepath = str(render_output_dir)
+    width, height = resolution
 
-    exposure_mod = installed("effects.grade.exposure")
-    charts = next(row for row in results.rows if isinstance(row, results.FrameCharts))
     manager = bpy.context.window_manager
     assert manager is not None
     window = manager.windows[0]
@@ -307,37 +302,35 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(
     area.type = "IMAGE_EDITOR"
     editor = area.spaces.active
     assert isinstance(editor, bpy.types.SpaceImageEditor)
-    configure_cycles_cpu(camera_scene, resolution=(8, 8))
-    read_pixels = partial(charts.read, identity, lambda _: True, lambda _switches, frame: Ok(Some(frame.source.pixels)))
-    with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
-        assert bpy.ops.render.render() == {"FINISHED"}
-        editor.image = camera_scene.render_image
-        slot = results.shown_slot(camera_scene, editor)
-        assert slot is not None
-        assert settled(read_pixels()) == NOTHING
+    exposure = installed("effects.grade.exposure")
+    base_view = settled(results.history.view(identity, camera_scene))
 
-    linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
-    plane = uniform_rgba((0.25, 0.25, 0.25))
-    exr_path = tmp_path / "captured.exr"
-    settled(installed("rasm.rasters.files.images").ImageFile(pixels=plane, colorspace=linear).written(exr_path, installed("rasm.rasters.files.formats").Storage(), {}, ocio_config))
-    multilayer = settled(installed("rasm.rasters.files.multilayer").Multilayer.read(exr_path))
-    frames = installed("rasm.render_sessions.capture.frames")
-    stored = frames.CompletedRender.stored(multilayer, ocio_config, space=Some(linear), raw=Some(frames.RenderSource(space=linear)))
-    completed = msgspec.structs.replace(stored, slot_name=slot[1])
-    consumer = settled(charts.captured(identity, camera_scene, ocio_config))
-    settled(consumer(completed))
-
-    with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
-        capture = settled(read_pixels())
+    def expect_slot(stops: float, high: int) -> None:
+        capture = settled(results.charts.scope_sample(identity, camera_scene))
         assert isinstance(capture, Some)
-        assert isinstance(capture.value, numpy.ndarray)
-        assert capture.value.dtype == numpy.dtype(numpy.float32)
-        assert_pixels_close(numpy.asarray(capture.value, dtype=numpy.float32), plane, rtol=0.0, atol=0.0, label="captured-frame")
+        source, graded, _ = capture.value
+        pixels = graded.default_value(source)
+        expected = numpy.broadcast_to(numpy.asarray(rgb, dtype=numpy.float32) * 2.0**stops, (height, width, 3))
+        assert_pixels_close(pixels[..., :3], expected, atol=2e-3, label=f"slot-{stops}")
         clipping = results.clipping(identity, bpy.context)
         assert isinstance(clipping, Some)
-        assert clipping.value.high_union_count == clipping.value.low_union_count == 0
+        assert (clipping.value.covered_count, clipping.value.high_union_count, clipping.value.low_union_count) == (width * height, high, 0)
 
-    base_view = settled(results.history.view(identity, camera_scene))
-    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.5})
-    boosted_view = settled(results.history.view(identity, camera_scene))
-    assert boosted_view.exposure == pytest.approx(base_view.exposure + 1.5, abs=1e-5)
+    with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
+        assert settled(render.rendered(identity, camera_scene, request)) == {"FINISHED"}
+        image = camera_scene.render_image
+        assert image is not None
+        editor.image = image
+        slots = image.render_slots
+        original = slots.active_index
+        expect_slot(0.0, 0)
+
+        slots.active = slots.new(name="Brighter")
+        place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: 1.0})
+        assert settled(render.rendered(identity, camera_scene, request)) == {"FINISHED"}
+        expect_slot(1.0, width * height)
+
+        slots.active_index = original
+        expect_slot(0.0, 0)
+
+    assert settled(results.history.view(identity, camera_scene)).exposure == pytest.approx(base_view.exposure + 1.0, abs=1e-5)

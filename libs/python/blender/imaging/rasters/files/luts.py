@@ -20,8 +20,6 @@ from rasm.rasters.files.images import emitted, ImageFile, read_file, Subimage
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import committed
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class LutLayout(IntEnum):
     """Arrangement of uniform cube nodes in an image."""
@@ -81,9 +79,6 @@ class LutLayout(IntEnum):
         options = OpenImageIO.ImageSpec()
         options.attribute("oiio:UnassociatedAlpha", 1)
         return read_file(path, config, colorspace=Some(PyOpenColorIO.ROLE_DATA), options=Some(options)).bind(decoded)
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class LutFormat(msgspec.Struct, frozen=True, kw_only=True):
@@ -165,16 +160,11 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated(starmap(encoded, sources.items())).bind(lambda texts: accumulated(committed(path, text.encode()) for path, text in texts))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def corrections(path: pathlib.Path) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
     """Reads every ASC correction of a CC, CCC, or CDL file in file order, each with its ID when named."""
     return called(PyOpenColorIO.CDLTransform.CreateGroupFromFile, path, str(path)).map(
         lambda group: tuple((Some(correction.getFormatMetadata().getID()).filter(bool), correction) for correction in group if isinstance(correction, PyOpenColorIO.CDLTransform))
     )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LutFormat", "LutLayout", "LutOutput", "corrections"]

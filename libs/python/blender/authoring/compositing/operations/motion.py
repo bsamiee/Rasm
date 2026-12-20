@@ -24,11 +24,9 @@ from rasm.nodes.interfaces.declarations import InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
-from rasm.rasters.sampling.tiles import SEED_BOUND
+from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.fields import Count, NonNegative
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 FPS_PROP: Final = Descriptor.of(bpy.types.RenderSettings, ("fps",), bpy.types.IntProperty).prop
 FPS_BASE_PROP: Final = Descriptor.of(bpy.types.RenderSettings, ("fps_base",), bpy.types.FloatProperty).prop
@@ -38,9 +36,6 @@ LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description
 OPENING: Final = Socket(key="opening", kind=bpy.types.NodeSocketFloat, description="Shutter opening relative to frame in shutter lengths", hide_in_modifier=True)
 SHUTTER: Final = (LENGTH, OPENING)
 OPENINGS: Final = MappingProxyType({"START": 0.0, "CENTER": -0.5, "END": -1.0})
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Clock(msgspec.Struct, frozen=True, kw_only=True):
@@ -131,9 +126,6 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         return joined(baked, lengths, InterfaceKeys.of_owner(entry, identity.manifest.id)) if self.sockets else lengths.map(lambda _: ())
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def rate(scene: bpy.types.Scene) -> float:
     """Returns the scene's frames per second, `fps` over `fps_base`."""
     return scene.render.fps / scene.render.fps_base
@@ -196,8 +188,6 @@ def trailed(image: Expr, source: Scalar, opened: Expr, stepped: Expr) -> Expr:
     return with_alpha(vector("DIVIDE", trail, coverage), trail["Alpha"] / coverage["Alpha"])
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 CLOCK: Final = InterfacePanel.of("clock", Clock())
 
 timing: Final = DerivedInputs(of=lambda _identity, scene, _entry: Ok({RATE.key: rate(scene)}), sockets=(RATE,), reads=((bpy.types.RenderSettings, FPS_PROP), (bpy.types.RenderSettings, FPS_BASE_PROP)))
@@ -207,7 +197,5 @@ shutter: Final = DerivedInputs(
     sockets=SHUTTER,
     reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("motion_blur_shutter", "motion_blur_position")),
 )
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["CLOCK", "LENGTH", "OPENING", "RATE", "SEED", "Clock", "Shutter", "ShutterPoses", "clock", "clocked", "hashed", "origin", "rate", "shutter", "timing", "trailed"]

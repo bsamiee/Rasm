@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
-from itertools import chain, count, groupby, starmap, takewhile
+from itertools import chain, count, groupby, takewhile
 from types import MappingProxyType
 from typing import Final
 
@@ -17,11 +17,9 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import RnaPath, subclass
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.sockets import DATA_TYPES, interface_of, socket_at
+from rasm.nodes.interfaces.sockets import DATA_TYPES, interface_sockets, socket_at
 from rasm.nodes.trees.editing import created, new_group
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-
-# --- [CONSTANTS] ----------------------------------------------------------------------------
 
 SOCKET_BY_TEMPLATE: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingProxyType({"VALUE": bpy.types.NodeSocketFloat, **{kind: socket for socket, kind in DATA_TYPES.items()}})
 
@@ -34,14 +32,12 @@ TREES: Final[Mapping[type[bpy.types.Node], type[bpy.types.NodeTree]]] = MappingP
     bpy.types.TextureNode: bpy.types.TextureNodeTree,
 })
 
-# --- [MODELS] -------------------------------------------------------------------------------
-
 
 class StockInput(msgspec.Struct, frozen=True, kw_only=True):
     """Input of a stock node class by identifier, whose host declaration a socket takes in place of a stated class."""
 
     node: type[bpy.types.Node]
-    input: str
+    input: str | int
     members: tuple[tuple[RnaPath, Value], ...] = ()
 
 
@@ -53,9 +49,6 @@ class StockSpec(msgspec.Struct, frozen=True, kw_only=True):
     min_value: float | None = None
     max_value: float | None = None
     default_value: Value = None
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 def resolve_stocks(requests: Iterable[StockInput], /, *, stocks: dict[StockInput, StockSpec] | None = None) -> Outcome[Mapping[StockInput, StockSpec]]:
@@ -86,42 +79,35 @@ def resolve_stocks(requests: Iterable[StockInput], /, *, stocks: dict[StockInput
 
 def stock_group(tree_kind: type[bpy.types.NodeTree], batch: tuple[StockInput, ...], /) -> Outcome[tuple[tuple[StockInput, StockSpec], ...]]:
     """Reads stock declarations via native links to Group Input's virtual socket."""
+
+    def read(tree: bpy.types.NodeTree, stock: StockInput, inlet: bpy.types.NodeGroupInput, node: bpy.types.Node, /) -> Outcome[tuple[StockInput, StockSpec]]:
+        def describe(link: bpy.types.NodeLink | None, /) -> Outcome[tuple[StockInput, StockSpec]]:
+            source = None if link is None else link.from_socket
+            socket = next((item for item in interface_sockets(tree) if source is not None and item.identifier == source.identifier), None)
+            if socket is None:
+                return Error(Fault.of(Reason.ABSENT, stock.node, member=stock.input))
+            return subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(lambda kind: (stock, read_spec(socket, kind)))
+
+        return socket_at(node.inputs, stock.input).bind(
+            lambda target: (
+                catch(tree.links.new, exception=RuntimeError)(inlet.outputs[-1], target, handle_dynamic_sockets=True)
+                .map_error(partial(Fault.of, HostReason.REFUSED, stock.node, member=stock.input))
+                .bind(describe)
+            )
+        )
+
     with ExitStack() as scratch:
 
-        def inspect_batch(tree: bpy.types.NodeTree) -> Outcome[tuple[tuple[StockInput, StockSpec], ...]]:
+        def inspect_batch(tree: bpy.types.NodeTree, /) -> Outcome[tuple[tuple[StockInput, StockSpec], ...]]:
             scratch.callback(bpy.data.node_groups.remove, tree)
-            interface = interface_of(tree)
-
-            def entered(
-                group_input: bpy.types.NodeGroupInput, nodes: Mapping[tuple[type[bpy.types.Node], tuple[tuple[RnaPath, Value], ...]], bpy.types.Node]
-            ) -> Outcome[tuple[tuple[StockInput, StockSpec], ...]]:
-                def read(stock: StockInput) -> Outcome[tuple[StockInput, StockSpec]]:
-                    def described(link: bpy.types.NodeLink | None) -> Outcome[tuple[StockInput, StockSpec]]:
-                        source = option.of_optional(link).bind(lambda held: option.of_optional(held.from_socket))
-                        match source.bind(lambda socket: catch(interface.items_tree.__getitem__, exception=KeyError)(socket.identifier).to_option()).to_optional():
-                            case bpy.types.NodeTreeInterfaceSocket() as socket:
-                                return subclass(bpy.types.NodeSocket, socket.bl_socket_idname).map(lambda kind: (stock, read_spec(socket, kind)))
-                            case _:
-                                return Error(Fault.of(Reason.ABSENT, stock.node, member=stock.input))
-
-                    return (
-                        socket_at(nodes[stock.node, stock.members].inputs, stock.input)
-                        .bind(
-                            lambda target: catch(tree.links.new, exception=RuntimeError)(group_input.outputs[-1], target, handle_dynamic_sockets=True).map_error(
-                                partial(Fault.of, HostReason.REFUSED, stock.node, member=stock.input)
-                            )
-                        )
-                        .bind(described)
-                    )
-
-                return accumulated(map(read, batch))
-
             configurations = tuple(dict.fromkeys((stock.node, stock.members) for stock in batch))
+            nodes = accumulated(created(tree, kind).bind(lambda node: assigned(node, dict(members)).map(lambda _: node)) for kind, members in configurations)
 
-            def configured(kind: type[bpy.types.Node], members: tuple[tuple[RnaPath, Value], ...]) -> Outcome[bpy.types.Node]:
-                return created(tree, kind).bind(lambda node: assigned(node, dict(members)).map(lambda _: node))
+            def entered(inlet: bpy.types.NodeGroupInput, values: tuple[bpy.types.Node, ...], /) -> Outcome[tuple[tuple[StockInput, StockSpec], ...]]:
+                by_config = dict(zip(configurations, values, strict=True))
+                return accumulated(read(tree, stock, inlet, by_config[stock.node, stock.members]) for stock in batch)
 
-            return joined(entered, created(tree, bpy.types.NodeGroupInput), accumulated(starmap(configured, configurations)).map(lambda nodes: dict(zip(configurations, nodes, strict=True))))
+            return joined(entered, created(tree, bpy.types.NodeGroupInput), nodes)
 
         return new_group(tree_kind, ".stock").bind(inspect_batch)
 
@@ -170,6 +156,4 @@ def static_kind(node: type[bpy.types.Node], address: str | int, /, *, output: bo
             return None
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["StockInput", "StockSpec", "resolve_stocks", "static_kind", "template_kind"]
+__all__ = ["StockInput", "StockSpec", "resolve_stocks"]

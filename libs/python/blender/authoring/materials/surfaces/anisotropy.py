@@ -7,9 +7,8 @@ from typing import Self
 import bpy
 import msgspec
 
-from rasm.materials.surfaces.closures import Bsdf, bsdf_inputs, bsdf_socket
-from rasm.materials.surfaces.factors import product, unit_factor
-from rasm.materials.surfaces.inputs import input_value, socket_name, value_or
+from rasm.materials.surfaces.closures import Bsdf, bsdf_inputs, bsdf_socket, input_value, socket_name
+from rasm.materials.surfaces.inputs import product, unit_factor, value_or
 from rasm.materials.surfaces.normals import tangent_normal, uv_frame
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 
@@ -104,6 +103,4 @@ def _oriented_axis(uv_map: str, tangent: Term, angle: Expr, geometry: Expr, /) -
     return mixed(vector("LENGTH", chart_tangent) > 0.0, rotated, chart)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["Orientation", "aspect_fit", "geometry_normal", "lobe_inputs"]
+__all__ = ["Orientation", "geometry_normal"]

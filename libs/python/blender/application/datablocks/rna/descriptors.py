@@ -8,7 +8,7 @@ import math
 from operator import length_hint
 import os
 from pathlib import Path
-from typing import Annotated, Final, overload, override, TypeIs
+from typing import Annotated, Final, overload, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, snd, Some, try_downcast
@@ -25,35 +25,20 @@ from rasm.datablocks.rna.values import assign, converted_value, DTYPES, scalar_v
 from rasm.records.faults import Fault, Outcome, Reason, typed
 
 SCRIPTS: Final = tuple(map(Path, bpy.utils.script_paths(use_user=False, user_pref=False, use_system_environment=False)))
+_UNSAVED = frozenset((*bpy.types.ID.bl_rna.properties.values(), bpy.types.ColorManagedViewSettings.bl_rna.properties["white_balance_whitepoint"]))
 
 
-class Descriptor[P: bpy.types.Property = bpy.types.Property]:
+class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, frozen=True, kw_only=True):
     """RNA address and property metadata independent of a live owner."""
 
-    # --- [STATE]
-
-    __slots__ = ("coordinates", "owner", "prop", "root")
-
-    def __init__(self, *, root: type[Native], prop: P, owner: RnaPath = (), coordinates: tuple[int, ...] = ()) -> None:
-        """Address a property or array element below the root RNA type."""
-        self.root: Final = root
-        self.prop: Final = prop
-        self.owner: Final = owner
-        self.coordinates: Final = coordinates
-
-    @override
-    def __hash__(self) -> int:
-        """Hash the RNA definition and its location."""
-        return hash((self.root, self.prop, self.owner, self.coordinates))
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        """Compare the RNA definition and its location."""
-        return isinstance(other, Descriptor) and (self.root, self.prop, self.owner, self.coordinates) == (other.root, other.prop, other.owner, other.coordinates)
+    root: type[Native]
+    prop: P
+    owner: RnaPath = ()
+    coordinates: tuple[int, ...] = ()
 
     def element(self, coordinates: tuple[int, ...], /) -> "Descriptor[P]":
         """Address an element of the same array property."""
-        return self if self.coordinates == coordinates else Descriptor(root=self.root, prop=self.prop, owner=self.owner, coordinates=coordinates)
+        return self if self.coordinates == coordinates else msgspec.structs.replace(self, coordinates=coordinates)
 
     # --- [RESOLUTION]
 
@@ -137,8 +122,9 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property]:
         """List enabled properties stored in the file, excluding identity, hidden and dynamically registered properties."""
         held, kind = rna_definition(root), root if is_definition(root) else type(root)
         live = None if is_definition(root) or is_collection(root) else root
-        base = frozenset(bpy.types.ID.bl_rna.properties.values())
-        inactive_names = frozenset(prop.identifier for prop in disabled(live)) if live is not None and not inactive else frozenset()
+        unavailable = {prop.identifier for prop in disabled(live)} if live is not None and not inactive else set()
+        if isinstance(live, bpy.types.ColorManagedViewSettings) and live.white_balance_temperature == 0.0:
+            unavailable.add("white_balance_temperature")
 
         def declared(prop: bpy.types.Property) -> bool:
             match getattr(kind, prop.identifier, None):
@@ -152,10 +138,10 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property]:
         return tuple(
             Descriptor(root=kind, prop=prop)
             for prop in held.properties
-            if not (prop.is_hidden or prop.is_skip_save or prop.is_deprecated or prop.is_registered or prop.is_registered_optional or prop == held.name_property or prop in base)
+            if not (prop.is_hidden or prop.is_skip_save or prop.is_deprecated or prop.is_registered or prop.is_registered_optional or prop == held.name_property or prop in _UNSAVED)
             and declared(prop)
             and not (live is not None and isinstance(prop, bpy.types.PointerProperty) and prop.is_runtime and not stored(live, prop.identifier))
-            and prop.identifier not in inactive_names
+            and prop.identifier not in unavailable
             and where(prop)
         )
 

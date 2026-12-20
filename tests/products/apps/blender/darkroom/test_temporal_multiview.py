@@ -1,4 +1,4 @@
-"""Sparse-vs-dense temporal parity across two active view layers and two native stereo views."""
+"""Sparse and dense temporal delivery across view layers and stereo views."""
 
 from collections.abc import Callable, Mapping
 from itertools import product, starmap
@@ -34,9 +34,9 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
-    succeeded = installed("rasm.render_jobs.queues.progress").Ending.SUCCEEDED
-    scope = installed("rasm.render_sessions.queues.plans").RenderScope.SCENE
-    machine = installed("rasm.render_jobs.workers.supervision").LocalMachine(retries=0, sampled=False)
+    succeeded = installed(Progress.__module__).Ending.SUCCEEDED
+    scope = RenderScope.SCENE
+    machine = installed.symbol(LocalMachine)(retries=0, sampled=False)
 
     configure_cycles_cpu(camera_scene, threads=2)
     quad, _ = motion_scene
@@ -89,15 +89,18 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     sparse_root, dense_root = starmap(verify_render, (("sparse", sparse), ("dense", dense)))
     middle = sparse[len(sparse) // 2]
 
-    def checked(name: str, suffix: str, frame: int) -> tuple[bool, bytes | None]:
+    def checked(name: str, suffix: str, frame: int) -> bytes | None:
         rel = Path(name, "beauty", f"{frame:04}{suffix}.exr")
         delivered = read_exr(sparse_root / "v002" / rel)
         reference = read_exr(dense_root / "v002" / rel)
-        base = read_exr(sparse_root / "v001" / rel)
         assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label=f"{name}-{suffix}-{frame}")
-        return not numpy.allclose(delivered, base, rtol=0.0, atol=0.004), (delivered[..., 3] > 0.5).tobytes() if frame == middle else None
+        match frame:
+            case value if value == middle:
+                base = read_exr(sparse_root / "v001" / rel)
+                assert float(numpy.max(numpy.abs(delivered[..., :3] - base[..., :3]))) > 0.004, rel
+                return (delivered[..., 3] > 0.5).tobytes()
+            case _:
+                return None
 
-    proofs = tuple(starmap(checked, product(layers, suffixes, sparse)))
-    assert any(changed for changed, _ in proofs), "Sparse temporal delivery matches every unblended frame"
-    footprints = {mask for _, mask in proofs if mask is not None}
+    footprints = {mask for mask in starmap(checked, product(layers, suffixes, sparse)) if mask is not None}
     assert len(footprints) == len(layers) * len(suffixes), f"Found {len(footprints)} distinct foreground masks at frame {middle}"

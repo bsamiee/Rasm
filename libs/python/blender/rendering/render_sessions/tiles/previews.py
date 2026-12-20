@@ -16,7 +16,10 @@ from rasm.compositing.effects.records import EffectScale
 from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.datablocks.evaluation.updates import updated
 from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.rna.paths import Struct
+from rasm.editors.layout.rows import RowDraw
 from rasm.editors.resources.previews import PreviewKey, PREVIEWS
+from rasm.editors.resources.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Raster, Region
@@ -39,7 +42,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
     def has_proxy(self, identity: Identity, scene: bpy.types.Scene, /) -> bool:
         """Whether the scene has a captured source render for picture previews."""
-        return option.of_optional(self.states[identity].get(Handle.of(scene))).bind(lambda state: state.proxy).is_some()
+        return self.proxy_key(identity, scene).is_some()
 
     def proxy_key(self, identity: Identity, scene: bpy.types.Scene, /, *, slot: int | None = None) -> Option[ContentHash]:
         """Identity of the captured source and framing, optionally restricted to its native render slot."""
@@ -88,6 +91,20 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
                 return PREVIEWS[identity].read((self.states, (source, slot)), key).bind(lambda found: found).map(lambda preview: preview.icon_id)
             case _:
                 return NOTHING
+
+    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+        """Draw the selected entry preview at panel width up to the native icon size."""
+
+        def shown(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+            match holder, context.region:
+                case bpy.types.SceneCompositorEffect(id_data=bpy.types.Scene() as scene, name=name), bpy.types.Region(width=width):
+                    metrics = Metrics.read()
+                    side = max(1, round(min(width - 2.0 * metrics.margin, metrics.preview)))
+                    seq.iter(lambda icon: layout.template_icon(icon_value=icon, scale=side / metrics.unit))(self.icon(identity, scene, f"entry {name}", name, Some(side)).to_list())
+                case _:
+                    pass
+
+        return Ok(shown)
 
     def jobs(self, identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns jobs for demanded picture and icon tiles."""
@@ -160,7 +177,5 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             SceneHandler(handlers=bpy.app.handlers.frame_change_post, body=invalidated),
         )
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["EffectTiles"]

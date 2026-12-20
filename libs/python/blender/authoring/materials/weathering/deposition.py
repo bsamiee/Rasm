@@ -40,6 +40,4 @@ def deposition(
     return layered(geometry, attribute, switched(visible, 0.0, received * mixed(incidence, 1.0, facing)))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["deposition"]

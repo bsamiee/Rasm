@@ -24,9 +24,10 @@ dev   = [
     "imaging-stubs",
     "materialx>=1.39.6",                                    # Host module for the generated MaterialX submodule stubs
     "scipy-stubs",
+    "types-defusedxml",
     "types-psutil",
 ]
-test  = ["rasm-testing"]
+test  = ["defusedxml", "rasm-testing"]
 bench = [{ include-group = "test" }, "rasm-testing[bench]"]
 
 # --- [UV] -------------------------------------------------------------------------------
@@ -85,7 +86,10 @@ members = [
     "scenes/*",
     "../../../products/apps/blender/*",
     "../../../tests/benchmarks/python/blender/*",
-    "../../../tests/libs/python/blender/*",
+    "../../../tests/libs/python/blender/extension",
+    "../../../tests/libs/python/blender/imaging/*",
+    "../../../tests/libs/python/blender/rendering/*",
+    "../../../tests/libs/python/blender/scenes/*",
     "../../../tests/libs/python/stubs/imaging-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",

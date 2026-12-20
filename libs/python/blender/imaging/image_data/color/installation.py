@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
@@ -22,8 +22,6 @@ from rasm.rasters.color.processors import called, color_space, WorkingSpace
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.stores import committed, files_copied, folder_made
 
-# --- [MODELS] --------------------------------------------------------------------------
-
 
 class ConfigView(msgspec.Struct, frozen=True, kw_only=True):
     """View transform an installation adds from its operation's process space."""
@@ -32,6 +30,7 @@ class ConfigView(msgspec.Struct, frozen=True, kw_only=True):
     description: str
     transform: Callable[[], Outcome[PyOpenColorIO.Transform]]
     space: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
+    display_space: str = PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY
 
     def view_transform(self, config: PyOpenColorIO.Config) -> Outcome[PyOpenColorIO.ViewTransform]:
         """Builds a scene-referred view around the operation's working space."""
@@ -43,7 +42,7 @@ class ConfigView(msgspec.Struct, frozen=True, kw_only=True):
                 fromReference=PyOpenColorIO.GroupTransform([
                     PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_INTERCHANGE_SCENE, dst=space),
                     transform,
-                    PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY),
+                    PyOpenColorIO.ColorSpaceTransform(src=space, dst=self.display_space),
                 ]),
             ),
             self.transform(),
@@ -56,39 +55,34 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     build: ConfigBuild = msgspec.field(default_factory=ConfigBuild)
     views: tuple[ConfigView, ...] = ()
+    destination: Path | None = None
 
     @property
     def folder(self) -> Path:
         """User configuration folder Blender reads on start in place of its bundled one."""
-        return Path(bpy.utils.user_resource("DATAFILES", path=COLOR_MANAGEMENT))
+        return self.destination or Path(bpy.utils.user_resource("DATAFILES", path=COLOR_MANAGEMENT))
 
     @property
     def merged(self) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
-        """Bundled base configuration and the application build with the views and prior installation's views kept."""
-        earlier = str(self.folder / CONFIG_FILE)
+        """Bundled configuration and the build with new and previously installed views."""
+        earlier = self.folder / CONFIG_FILE
 
-        def kept(config: PyOpenColorIO.Config, rows: tuple[PyOpenColorIO.ViewTransform, ...], prior: Option[PyOpenColorIO.Config]) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
-            build = msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *rows))
-            return prior.map(lambda installed: build.keeping(config, installed)).default_value(Ok(build)).map(lambda held: (config, held))
+        def merged(config: PyOpenColorIO.Config) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
+            def kept(rows: tuple[PyOpenColorIO.ViewTransform, ...], prior: PyOpenColorIO.Config | None) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
+                build = msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *rows))
+                return (build.keeping(config, prior) if prior is not None else Ok(build)).map(lambda held: (config, held))
 
-        return (
-            bundled_config()
-            .bind(lambda path: called(PyOpenColorIO.Config.CreateFromFile, path, str(path)))
-            .bind(
-                lambda config: joined(
-                    partial(kept, config),
-                    accumulated(view.view_transform(config) for view in self.views),
-                    Some(earlier).filter(lambda path: Path(path).is_file()).map(lambda path: called(PyOpenColorIO.Config.CreateFromFile, path, path).map(Some)).default_value(Ok(NOTHING)),
-                )
-            )
-        )
+            return joined(kept, accumulated(view.view_transform(config) for view in self.views), called(PyOpenColorIO.Config.CreateFromFile, earlier, str(earlier)) if earlier.is_file() else Ok(None))
+
+        return bundled_config().bind(lambda path: called(PyOpenColorIO.Config.CreateFromFile, path, str(path))).bind(merged)
 
     def written(self, identity: Identity) -> Outcome[Path]:
         """Installs the complete configuration Blender reads on restart."""
-        kept = self.folder / identity.manifest.id
+        folder = self.folder
+        kept = folder / identity.manifest.id
 
         def staged(stage: Path) -> Outcome[object]:
-            prior = kept if kept.is_dir() else self.folder
+            prior = kept if kept.is_dir() else folder
             return (
                 self.merged
                 .bind(lambda parts: parts[1].staged(parts[0], stage))
@@ -96,21 +90,18 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .bind(lambda _: files_copied(((prior, stage / identity.manifest.id),)) if prior.is_dir() else folder_made(stage / identity.manifest.id))
             )
 
-        return committed(self.folder, staged).map(lambda folder: folder / CONFIG_FILE)
+        return committed(folder, staged).map(lambda folder: folder / CONFIG_FILE)
 
     def restored(self, identity: Identity) -> Outcome[Path]:
         """Restores the folder content the first installation replaced."""
-        kept = self.folder / identity.manifest.id
+        folder = self.folder
+        kept = folder / identity.manifest.id
+        if not kept.is_dir():
+            return Error(Fault.of(Reason.ABSENT, folder, member=f"{identity.manifest.name} installation"))
         return (
-            Ok(kept)
-            .filter_with(Path.is_dir, lambda _: Fault.of(Reason.ABSENT, self.folder, member=f"{identity.manifest.name} installation"))
-            .bind(
-                lambda held: (
-                    committed(self.folder, lambda stage: files_copied(((held, stage),)))
-                    if any(held.iterdir())
-                    else catch(shutil.rmtree, exception=OSError)(self.folder).map(lambda _: self.folder).map_error(partial(Fault.of, Reason.UNWRITABLE, self.folder))
-                )
-            )
+            committed(folder, lambda stage: files_copied(((kept, stage),)))
+            if any(kept.iterdir())
+            else catch(shutil.rmtree, exception=OSError)(folder).map(lambda _: folder).map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
         )
 
     def install_config(self, call: Call[Empty]) -> Outcome[Done]:
@@ -135,7 +126,5 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns install and restore commands."""
         return (self.installing, self.removing)
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["ConfigInstall", "ConfigView"]

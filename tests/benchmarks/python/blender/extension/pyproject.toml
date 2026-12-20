@@ -5,17 +5,16 @@ name    = "rasm-bench-extension"
 version = "0.1.0"
 
 dependencies = [
-    "expression",           # Results and options the measured operations answer in
-    "numpy",                # Pixel planes, captured overlay planes, and their digests
-    "pytest",               # Benchmark discovery, parametrization, and fixtures
-    "rasm-addons",
+    "expression",
+    "msgspec",
+    "numpy",
+    "opencolorio",
+    "pytest",
+    "rasm-blender-host",
     "rasm-compositing",
-    "rasm-datablocks",
     "rasm-editors",
     "rasm-image-data",
-    "rasm-nodes",
     "rasm-render-outputs",
-    "rasm-blender-host",    # Scene builders, data-block counts, registration, and the UI pump inside Blender
-    "rasm-records",         # Content hashes of digests and the outcome type of effect graphs
-    "rasm-testing[arrays]", # Settled outcomes, array digests, and the counter pass
+    "rasm-render-sessions",
+    "rasm-testing[arrays]",
 ]

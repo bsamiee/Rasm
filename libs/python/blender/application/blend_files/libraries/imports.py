@@ -57,6 +57,4 @@ class Imported(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["ImportItem", "Imported"]

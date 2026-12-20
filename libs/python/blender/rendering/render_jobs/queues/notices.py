@@ -15,11 +15,7 @@ from tenacity import retry_if_result, RetryCallState, Retrying, stop_after_attem
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.queues.progress import Forecast
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Notice = Started | Estimated | Completed | Cancelled | Failed | Test
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
@@ -31,17 +27,14 @@ class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates an HTTP or HTTPS URL with a host and positive durations."""
-        match catch(httpx2.URL, exception=httpx2.InvalidURL)(self.url):
-            case Error(error):
-                raise ValueError(self.url) from error
-            case Ok(address):
-                match address.scheme in {"http", "https"} and bool(address.host), min(self.timeout, self.deadline) > datetime.timedelta():
-                    case False, _:
-                        raise ValueError(self.url)
-                    case True, False:
-                        raise ValueError(self.timeout, self.deadline)
-                    case True, True:
-                        pass
+        try:
+            address = httpx2.URL(self.url)
+        except httpx2.InvalidURL as error:
+            raise ValueError(self.url) from error
+        if address.scheme not in {"http", "https"} or not address.host:
+            raise ValueError(self.url)
+        if min(self.timeout, self.deadline) <= datetime.timedelta():
+            raise ValueError(self.timeout, self.deadline)
 
 
 class Listener(msgspec.Struct, frozen=True, kw_only=True):
@@ -120,9 +113,6 @@ class Test(Posted, frozen=True, kw_only=True):
     template = "Render queue notifications configured"
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def whole(span: datetime.timedelta) -> datetime.timedelta:
     """Truncates a duration down to whole seconds."""
     return span - span % datetime.timedelta(seconds=1)
@@ -130,7 +120,7 @@ def whole(span: datetime.timedelta) -> datetime.timedelta:
 
 def awaited(state: RetryCallState, /) -> float:
     """Returns the delay from Retry-After or the jittered exponential wait."""
-    stated = option.of_optional(state.outcome).map(lambda outcome: outcome.result().headers.get("retry-after", "")).default_value("")
+    stated = option.of_optional(state.outcome).map(lambda outcome: outcome.result().headers.get("retry-after", "").strip()).default_value("")
     return (
         float(stated)
         if stated.isdecimal()
@@ -165,7 +155,5 @@ def published(listener: Listener, notice: Notice, *, client: httpx2.Client | Non
         return Error(Fault.of(Reason.FAILED, str(error.request.url), error))
     return Ok(None)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "published"]

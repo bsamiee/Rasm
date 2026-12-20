@@ -8,26 +8,22 @@ from typing import Protocol
 
 import numpy
 from numpy.typing import NDArray
-import OpenImageIO
 
 from rasm.rasters.geometry.frames import Raster
-from rasm.textures.synthesis.exemplars import Captured, Category, FloatPlane, Indices, Observation, Phase, Pixels, Placement, Points
-
-# --- [TYPES] ----------------------------------------------------------------------------
+from rasm.textures.synthesis.exemplars import Captured, Category, FloatPlane, Indices, Phase, Placement
 
 
 class FieldSampler(Protocol):
     """Evaluates registered exemplar fields and observed coverage over target pixel coordinates."""
 
-    def __call__(self, place: Placement, pixels: Points, required: Phase, pitch: int = 1, *, identify: bool = False) -> Observation:
+    def __call__(
+        self, place: Placement, pixels: tuple[NDArray[numpy.intp | numpy.float64], NDArray[numpy.intp | numpy.float64]], required: Phase, pitch: int = 1, *, identify: bool = False
+    ) -> tuple[FloatPlane, FloatPlane, Phase]:
         """Samples fields, observed area mass and phase labels for `pixels` under `place`."""
         ...
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def unravel_2d(indices: Indices, shape: tuple[int, int]) -> Pixels:
+def unravel_2d(indices: Indices, shape: tuple[int, int]) -> tuple[Indices, Indices]:
     """Converts flat raster indices into row and column index arrays."""
     rows, columns = numpy.unravel_index(indices, shape)
     return rows, columns
@@ -57,14 +53,16 @@ def pixel_batches(indices: Indices, taps: int, channels: int = 1) -> Iterator[In
     return (indices[start : start + capacity] for start in range(0, len(indices), capacity))
 
 
-def pixel_grid(target: Raster, origin: tuple[int, int], shape: tuple[int, int]) -> Pixels:
+def pixel_grid(target: Raster, origin: tuple[int, int], shape: tuple[int, int]) -> tuple[Indices, Indices]:
     """Builds periodic row and column index grids for a patch window on a target raster."""
     rows = (origin[0] + numpy.arange(shape[0], dtype=numpy.intp)) % target.shape[0]
     columns = (origin[1] + numpy.arange(shape[1], dtype=numpy.intp)) % target.shape[1]
     return numpy.broadcast_to(rows[:, None], shape), numpy.broadcast_to(columns[None, :], shape)
 
 
-def pixel_coordinates(target: Raster, source: Raster, patch_shape: tuple[int, int], place: Placement, pixels: Points) -> NDArray[numpy.float64]:
+def pixel_coordinates(
+    target: Raster, source: Raster, patch_shape: tuple[int, int], place: Placement, pixels: tuple[NDArray[numpy.intp | numpy.float64], NDArray[numpy.intp | numpy.float64]]
+) -> NDArray[numpy.float64]:
     """Maps target raster pixel coordinates into donor raster index coordinates under a placement."""
     period = numpy.asarray(target.shape)
     shape = numpy.asarray(place.shape or patch_shape)
@@ -72,9 +70,10 @@ def pixel_coordinates(target: Raster, source: Raster, patch_shape: tuple[int, in
     local = (numpy.stack(pixels, axis=-1) - place.origin + margin) % period - margin
     step = target.step * (1.0, -1.0)
     corner = (target.bounds.left, target.bounds.top)
-    center = (numpy.asarray(place.origin[::-1]) + shape[::-1] / 2) * step + corner if place.target_center is None else numpy.asarray(place.target_center)
-    metric = (local[..., ::-1] + numpy.asarray(place.origin[::-1]) + 0.5) * step + corner
-    donor = ((metric - center) @ place.jacobian.T + (numpy.asarray(place.source_center) - (source.bounds.left, source.bounds.top))) / (source.step * (1.0, -1.0)) - 0.5
+    relative = (local[..., ::-1] + (1 - shape[::-1]) / 2) * step
+    if place.target_center is not None:
+        relative += (numpy.asarray(place.origin[::-1]) + shape[::-1] / 2) * step - (numpy.asarray(place.target_center) - corner)
+    donor = (relative @ place.jacobian.T + (numpy.asarray(place.source_center) - (source.bounds.left, source.bounds.top))) / (source.step * (1.0, -1.0)) - 0.5
     snapped = numpy.rint(donor)
     return numpy.where(abs(donor - snapped) <= 8 * numpy.spacing(float(max(source.shape))), snapped, donor)[..., ::-1]
 
@@ -105,7 +104,7 @@ def _footprint(basis: tuple[float, ...], shape: tuple[int, int], periodic: tuple
     return (factors[0], factors[1]), offsets, area
 
 
-def bilinear_stencil(point: NDArray[numpy.float64], offsets: NDArray[numpy.float64], shape: tuple[int, int], periodic: tuple[bool, bool]) -> tuple[Pixels, NDArray[numpy.float64]]:
+def bilinear_stencil(point: NDArray[numpy.float64], offsets: NDArray[numpy.float64], shape: tuple[int, int], periodic: tuple[bool, bool]) -> tuple[tuple[Indices, Indices], NDArray[numpy.float64]]:
     """Builds wrapped or clamped 2x2 bilinear sample taps and normalized tap weights around footprint offsets."""
     locations = point[:, None, :] + offsets
     base = numpy.floor(locations).astype(numpy.intp)
@@ -166,22 +165,13 @@ def field_sampler(target: Raster, patch_shape: tuple[int, int], captures: tuple[
         planes = numpy.concatenate(tuple(plane[window] for plane in channels[source]), axis=-1)
         present = filtered[..., None] & numpy.isfinite(planes)
         packed = numpy.concatenate((filtered[..., None], numpy.where(present, planes, 0.0), present), axis=-1)
-        rows, columns, fields = packed.shape
-        dy, dx = factors
-        moments = numpy.pad(packed, ((0, (-rows) % dy), (0, (-columns) % dx), (0, 0)))
-        height, width = (rows + dy - 1) // dy, (columns + dx - 1) // dx
-        if moments.dtype == numpy.float32:
-            roi = OpenImageIO.ROI(0, width, 0, height, 0, 1, 0, fields)
-            resized = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(moments), "box", 1.0, roi, 1)
-            match resized.get_pixels(OpenImageIO.FLOAT):
-                case None:
-                    raise RuntimeError(resized.geterror())
-                case values:
-                    return numpy.asarray(values, dtype=numpy.float32)
-        exact = numpy.mean(moments.reshape(height, dy, width, dx, fields), axis=(1, 3), dtype=numpy.float64, keepdims=True)
-        return exact.reshape(height, width, fields)
+        rows, columns = (numpy.arange(0, size, factor) for size, factor in zip(packed.shape[:2], factors, strict=True))
+        vertical = numpy.add.reduceat(packed, rows, axis=0, dtype=numpy.float64)
+        return numpy.add.reduceat(vertical, columns, axis=1) / math.prod(factors)
 
-    def sample(place: Placement, pixels: Points, required: Phase, pitch: int = 1, *, identify: bool = False) -> Observation:
+    def sample(
+        place: Placement, pixels: tuple[NDArray[numpy.intp | numpy.float64], NDArray[numpy.intp | numpy.float64]], required: Phase, pitch: int = 1, *, identify: bool = False
+    ) -> tuple[FloatPlane, FloatPlane, Phase]:
         source = place.source
         captured = captures[source]
         donor = captured.source.raster
@@ -237,20 +227,4 @@ def field_sampler(target: Raster, patch_shape: tuple[int, int], captures: tuple[
     return sample
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "FieldSampler",
-    "bilinear_stencil",
-    "field_sampler",
-    "footprint_kernel",
-    "owner_groups",
-    "periodic_repeats",
-    "pixel_batches",
-    "pixel_coordinates",
-    "pixel_grid",
-    "rotate_tangents",
-    "unravel_2d",
-    "weighted_mean",
-    "weighted_mode",
-]
+__all__ = ["FieldSampler", "bilinear_stencil", "field_sampler", "footprint_kernel", "weighted_mean", "weighted_mode"]

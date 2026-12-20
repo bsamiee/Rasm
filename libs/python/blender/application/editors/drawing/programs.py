@@ -52,10 +52,6 @@ class RoundedStorage:
                 self._held = staging, buffer
                 return buffer
 
-    def clear(self) -> None:
-        """Releases Python references to the storage buffer and staging array before GPU teardown."""
-        self._held = None
-
 
 def quad_info(interface: gpu.types.GPUStageInterfaceInfo, vertex: str, fragment: str, *, display: bool = True) -> gpu.types.GPUShaderCreateInfo:
     """Describes a unit-quad program with optional display RGB conversion."""
@@ -87,7 +83,7 @@ def quad_batch(info: gpu.types.GPUShaderCreateInfo) -> tuple[gpu.types.GPUShader
 
 
 @cache
-def rounded_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+def rounded_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch, RoundedStorage]:
     """Builds instanced rounded-frame shader backed by `GPUStorageBuf` and its unit quad."""
     vertex = "void main() { RoundedBox box = boxes[gpu_InstanceIndex]; local = pos * box.rect.zw; boxIndex = int(gpu_InstanceIndex); gl_Position = ModelViewProjectionMatrix * vec4(box.rect.xy + local, 0.0, 1.0); }"
     fragment = """
@@ -111,7 +107,7 @@ void main() {
     info = quad_info(interface, vertex, PIXEL_UNITS + fragment)
     info.typedef_source("struct RoundedBox { vec4 rect; vec4 fill; vec4 top; vec4 edge; vec4 widths; };")
     info.storage_buf(0, "RoundedBox", "boxes[]", qualifiers={"READ"})
-    return quad_batch(info)
+    return *quad_batch(info), RoundedStorage()
 
 
 @cache
@@ -191,8 +187,6 @@ def programs(*clears: Callable[[], None]) -> Resource[None]:
     return Resource[None](made=cleared)
 
 
-ROUNDED_STORAGE: Final = RoundedStorage()
+PROGRAMS: Final = programs(rounded_program.cache_clear, textured_quad.cache_clear, point_program.cache_clear, pattern_program.cache_clear)
 
-PROGRAMS: Final = programs(rounded_program.cache_clear, textured_quad.cache_clear, point_program.cache_clear, pattern_program.cache_clear, ROUNDED_STORAGE.clear)
-
-__all__ = ["PROGRAMS", "QUAD", "ROUNDED_STORAGE", "pattern", "pattern_program", "point_program", "programs", "quad_batch", "quad_info", "rounded_program", "textured_quad"]
+__all__ = ["pattern_program", "programs", "quad_batch", "quad_info"]

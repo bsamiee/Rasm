@@ -3,7 +3,7 @@
 import calendar
 import datetime
 from enum import auto, Enum
-import functools
+from functools import partial
 import math
 from typing import Annotated, Final, Self
 import zoneinfo
@@ -17,9 +17,7 @@ from pvlib import spa
 from rasm.lighting.errors import LightingReason
 from rasm.rasters.geometry.units import Bearing, Inclination
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Count, Frozen
-
-# --- [TYPES] ----------------------------------------------------------------------------
+from rasm.records.fields import Count, Finite, Frozen
 
 
 class Polar(Enum):
@@ -29,21 +27,19 @@ class Polar(Enum):
     NIGHT = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-DAY: Final = datetime.timedelta(days=1)
-DAY_SECONDS: Final = DAY.total_seconds()
-
-# --- [MODELS] ---------------------------------------------------------------------------
+_DAY: Final = datetime.timedelta(days=1)
+_DAY_SECONDS: Final = _DAY.total_seconds()
 
 
 class Site(msgspec.Struct, frozen=True, kw_only=True):
-    """Place on Earth with clock time zone."""
+    """Observer longitude and latitude in radians, altitude in meters, and terrestrial time minus UT1."""
 
     latitude: Inclination = 0.0
     longitude: Bearing = 0.0
     north: Bearing = 0.0
     zone: str = "UTC"
+    altitude: Finite = 0.0
+    delta_t: datetime.timedelta = datetime.timedelta()
 
     def __post_init__(self) -> None:
         """Validates zone as a key the time zone database holds."""
@@ -59,15 +55,11 @@ class Site(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
-    """True azimuth and geometric elevation in radians."""
-
-    # --- [STATE]
+    """True azimuth and elevation in radians, with clockwise scene rotation."""
 
     azimuth: NDArray[numpy.float64]
     elevation: NDArray[numpy.float64]
     north: float
-
-    # --- [COORDINATES]
 
     @property
     def rotation(self) -> NDArray[numpy.float64]:
@@ -86,33 +78,34 @@ class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
         return numpy.stack((numpy.sin(rotation) * horizontal, numpy.cos(rotation) * horizontal, numpy.sin(elevation)), axis=-1)
 
     @staticmethod
-    def equatorial(longitude: float, seconds: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
+    def equatorial(longitude: float, seconds: NDArray[numpy.float64], *, delta_t: datetime.timedelta = datetime.timedelta()) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
         """Returns NREL declination and hour angle in the input shape."""
-        positions = spa.solar_position(seconds.ravel(), 0.0, 0.0, 0.0, 0.0, 0.0, delta_t=0.0, atmos_refract=0.0, sst=True)
-        sidereal, ascension, declination = numpy.asarray(positions, dtype=numpy.float64)
+        sidereal, ascension, declination = spa.solar_position(seconds.ravel(), 0.0, 0.0, 0.0, 0.0, 0.0, delta_t=delta_t.total_seconds(), atmos_refract=0.0, sst=True)
         hour = spa.local_hour_angle(sidereal, math.degrees(longitude), ascension)
-        declination_rad, hour_rad = numpy.radians((declination, hour)).reshape(2, *seconds.shape)
-        return numpy.asarray(declination_rad), numpy.asarray(hour_rad)
+        return numpy.radians(declination).reshape(seconds.shape), numpy.radians(hour).reshape(seconds.shape)
 
     @classmethod
     def of(cls, site: Site, declination: NDArray[numpy.float64], hour: NDArray[numpy.float64]) -> Self:
         """Returns pole-safe positions, azimuth unwrapped along time axis."""
         east, north, up = _horizontal(site.latitude, declination, hour)
         azimuth = numpy.arctan2(east, north)
-        return cls(azimuth=numpy.unwrap(numpy.atleast_1d(azimuth), axis=-1).reshape(azimuth.shape), elevation=numpy.arctan2(up, numpy.hypot(east, north)), north=site.north)
+        return cls(azimuth=_unwrapped(azimuth), elevation=numpy.arctan2(up, numpy.hypot(east, north)), north=site.north)
 
     @classmethod
     def at(cls, site: Site, seconds: NDArray[numpy.float64]) -> Self:
-        """Returns positions shaped as POSIX seconds, time on last axis."""
-        return cls.of(site, *cls.equatorial(site.longitude, seconds))
+        """Returns topocentric positions shaped as POSIX seconds, with time on the last axis."""
+        _, _, _, elevation, azimuth, _ = spa.solar_position(
+            seconds.ravel(), math.degrees(site.latitude), math.degrees(site.longitude), site.altitude, pressure=0.0, temp=12.0, delta_t=site.delta_t.total_seconds(), atmos_refract=0.5667
+        )
+        bearing = numpy.where(azimuth < 180.0, azimuth, azimuth - 360.0)
+        return cls(azimuth=_unwrapped(numpy.radians(bearing).reshape(seconds.shape)), elevation=numpy.radians(elevation).reshape(seconds.shape), north=site.north)
 
-    # --- [REFRACTION]
-
-    def apparent(self) -> Self:
-        """Adds NREL standard-atmosphere refraction above the apparent horizon."""
+    def apparent(self, *, pressure: float = 1013.25, temperature: float = 12.0, refraction: float = 0.5667) -> Self:
+        """Applies atmospheric refraction given millibars, Celsius, and horizon refraction in degrees."""
         degrees = numpy.degrees(self.elevation)
-        correction = spa.atmospheric_refraction_correction(1013.25, 12.0, numpy.fmax(degrees, -1.0), atmos_refract=0.5667)
-        return msgspec.structs.replace(self, elevation=self.elevation + numpy.radians(correction))
+        visible = degrees >= -(0.26667 + refraction)
+        correction = spa.atmospheric_refraction_correction(pressure, temperature, numpy.where(visible, degrees, 0.0), atmos_refract=refraction)
+        return msgspec.structs.replace(self, elevation=self.elevation + numpy.radians(numpy.where(visible, correction, 0.0)))
 
 
 class Daylight(msgspec.Struct, frozen=True, kw_only=True):
@@ -129,7 +122,7 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
     light: Daylight | Polar
 
     @classmethod
-    def of(cls, site: Site, date: datetime.date) -> Outcome[Self]:
+    def of(cls, site: Site, date: datetime.date) -> Outcome["SolarDay"]:
         """Solves solar noon and horizon crossings, `FAILED` fault on overflow."""
         zone = site.clock
         epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
@@ -138,18 +131,18 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
             return (epoch + datetime.timedelta(seconds=seconds)).astimezone(zone)
 
         @catch(exception=OverflowError)
-        def solved(constructor: type[Self]) -> Self:
+        def solved() -> "SolarDay":
             middle = datetime.datetime.combine(date, datetime.time(12), tzinfo=zone).timestamp()
-            days = (math.floor(middle / DAY_SECONDS) + numpy.arange(1, -2, -1, dtype=numpy.float64)) * DAY_SECONDS
-            transit, sunrise, sunset = spa.transit_sunrise_sunset(days, math.degrees(site.latitude), math.degrees(site.longitude), delta_t=0.0, numthreads=1)
+            days = (math.floor(middle / _DAY_SECONDS) + numpy.arange(1, -2, -1, dtype=numpy.float64)) * _DAY_SECONDS
+            transit, sunrise, sunset = spa.transit_sunrise_sunset(days, math.degrees(site.latitude), math.degrees(site.longitude), delta_t=site.delta_t.total_seconds(), numthreads=1)
             index = int(numpy.abs(transit - middle).argmin())
             noon = local(float(transit[index]))
             if not math.isnan(sunrise[index]):
-                return constructor(noon=noon, light=Daylight(sunrise=local(float(sunrise[index])), sunset=local(float(sunset[index]))))
+                return cls(noon=noon, light=Daylight(sunrise=local(float(sunrise[index])), sunset=local(float(sunset[index]))))
             elevation = SunPosition.at(site, transit[index : index + 1]).elevation.item()
-            return constructor(noon=noon, light=Polar.DAY if elevation > math.radians(-0.8333) else Polar.NIGHT)
+            return cls(noon=noon, light=Polar.DAY if elevation > math.radians(-0.8333) else Polar.NIGHT)
 
-        return solved(cls).map_error(functools.partial(Fault.of, Reason.FAILED, date))
+        return solved().map_error(partial(Fault.of, Reason.FAILED, date))
 
 
 class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
@@ -170,10 +163,10 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
         seconds = (
             datetime.datetime(year, 1, 1, tzinfo=datetime.UTC).timestamp()
             + datetime.timedelta(hours=1).total_seconds() * numpy.arange(24, dtype=numpy.float64)[:, None]
-            + DAY_SECONDS * numpy.arange(365 + calendar.isleap(year), dtype=numpy.float64)
-            - site.longitude * DAY_SECONDS / math.tau
+            + _DAY_SECONDS * numpy.arange(365 + calendar.isleap(year), dtype=numpy.float64)
+            - site.longitude * _DAY_SECONDS / math.tau
         )
-        declination, hour = SunPosition.equatorial(site.longitude, seconds)
+        declination, hour = SunPosition.equatorial(site.longitude, seconds, delta_t=site.delta_t)
         low = max(float(declination.min()), site.latitude - math.pi / 2.0)
         high = min(float(declination.max()), site.latitude + math.pi / 2.0)
         rows = numpy.linspace(low, high, math.ceil((high - low) / spacing) + 1)[:, None]
@@ -186,7 +179,7 @@ class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
 
     @property
     def arcs(self) -> tuple[tuple[NDArray[numpy.float64], bool], ...]:
-        """Above-horizon runs of each analemma with their cyclic flag, a loop never setting whole and cyclic, else its open pieces of more than one point."""
+        """Above-horizon runs of at least two points with a flag for closed loops."""
 
         def split(loop: NDArray[numpy.float64]) -> tuple[tuple[NDArray[numpy.float64], bool], ...]:
             above = loop[:, 2] >= 0.0
@@ -212,10 +205,10 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
         @catch(exception=OverflowError)
         def stepped() -> tuple[datetime.datetime, ...]:
-            origin = first.astimezone(datetime.UTC) if self.step % DAY else first
+            origin = first.astimezone(datetime.UTC) if self.step % _DAY else first
             return tuple((origin + frame * self.step).astimezone(zone) for frame in range(self.frames))
 
-        return stepped().map_error(functools.partial(Fault.of, LightingReason.OVERFLOW, f"{first} + {self.frames} x {self.step}", member="datetime range"))
+        return stepped().map_error(partial(Fault.of, LightingReason.OVERFLOW, f"{first} + {self.frames} x {self.step}", member="datetime range"))
 
     def positions(self, site: Site, /, *, refraction: bool) -> Outcome[SunPosition]:
         """Returns the sun position at each study moment on the site clock, apparent with `refraction`, or `FAILED` fault."""
@@ -228,7 +221,8 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
         return self.moments(site.clock).map(positioned)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+def _unwrapped(azimuth: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+    return numpy.unwrap(numpy.atleast_1d(azimuth), axis=-1).reshape(azimuth.shape)
 
 
 def _horizontal(latitude: float, declination: NDArray[numpy.float64], hour: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
@@ -237,7 +231,5 @@ def _horizontal(latitude: float, declination: NDArray[numpy.float64], hour: NDAr
     meridian = cosine * numpy.cos(hour)
     return -cosine * numpy.sin(hour), latitude_cosine * sine - latitude_sine * meridian, latitude_sine * sine + latitude_cosine * meridian
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Daylight", "Polar", "Site", "SolarDay", "Study", "SunPaths", "SunPosition"]

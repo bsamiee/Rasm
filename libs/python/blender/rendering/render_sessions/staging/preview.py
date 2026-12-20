@@ -1,6 +1,5 @@
 """Captures an effect's entering image for compositor previews."""
 
-from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
@@ -9,6 +8,7 @@ from tempfile import TemporaryDirectory
 import bpy
 from expression.collections import seq
 import OpenImageIO
+import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import COLOR_INPUT
@@ -24,32 +24,31 @@ from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Outcome
 from rasm.render_outputs.files.nodes import FileItem, FileItems
-from rasm.render_sessions.capture.passes import capture_format
-from rasm.render_sessions.staging.graph import capture_members, StagedScene
+from rasm.render_sessions.capture.files import exr_format, file_output
+from rasm.render_sessions.staging.graph import StagedScene
 
 
-def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, original: bpy.types.NodeTree, space: str) -> Outcome[ImageFile]:
+def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
     """Renders the entry input of the original group through isolated groups into an owned EXR in its captured encoding."""
     with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
         seq.iter(lambda pair: temporary(selected, pair[1], enable_for_render=pair[1].enable_for_preview if pair[0] < selected_at else pair[1] == entry))(enumerate(entries))
         staging = StagedScene(identity, scene)
-        scope = selected.enter_context(staging.held(private=True))
         path = Path(directory, "entering.exr")
+        encoding = staging.config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
 
-        def captured_tree(copies: Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]) -> Outcome[None]:
+        def captured_tree(tree: bpy.types.NodeTree) -> Outcome[None]:
             def output(tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, target: bpy.types.Node) -> Outcome[None]:
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
                     .write(target, identity.manifest.id)
-                    .bind(lambda _: assigned(target, member_paths(capture_members(path.parent, "", capture_format(staging.config)))))
+                    .bind(lambda _: assigned(target, member_paths(file_output(path.parent, "", exr_format(encoding)))))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: linked_sockets(tree, socket, inlet))
                     .map(lambda _: None)
                 )
 
-            tree = copies[original]
             return (
                 OwnedNodes
                 .of(tree, identity.manifest.id)
@@ -61,7 +60,14 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
             image = OpenImageIO.ImageBuf(str(path))
             return pixels(image).map(lambda values: ImageFile(pixels=values, colorspace=space, header=image.spec()))
 
-        return staging.copied(scope, isolated=True).bind(captured_tree).bind(lambda _: called(bpy.ops.render.render, {})).bind(read)
+        return (
+            staging
+            .isolated(selected)
+            .bind(lambda _: staging.resolved(entry, (), scope=selected))
+            .bind(lambda found: captured_tree(found[1]))
+            .bind(lambda _: called(bpy.ops.render.render, {}))
+            .bind(read)
+        )
 
 
-__all__ = ["captured_input"]
+__all__ = ()

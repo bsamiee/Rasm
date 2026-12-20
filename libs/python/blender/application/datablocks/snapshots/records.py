@@ -153,29 +153,23 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
     def pasted(manager: bpy.types.WindowManager, owners: tuple[Struct, ...]) -> Outcome[tuple[Applied, ...]]:
         """Applies the clipboard snapshot to each owner of its struct over the values it holds now."""
         subject = f"{manager!r}.clipboard"
-        match Snapshot.parsed(subject, manager.clipboard):
-            case Error(faults):
-                return Error(faults)
-            case Ok(clip):
-                pass
 
-        def apply(owner: Struct) -> Outcome[Applied]:
-            match Snapshot.capture(owner):
-                case Error(faults):
-                    return Error(faults)
-                case Ok(target):
-                    report = copy.replace(clip, tree=merge(target.tree, transfer(target.tree, clip.tree))).apply(owner)
-                    return report.outcome.map(lambda _: report)
+        def paste(clip: Snapshot) -> Outcome[tuple[Applied, ...]]:
+            def apply(owner: Struct, target: Snapshot) -> Outcome[Applied]:
+                report = copy.replace(clip, tree=merge(target.tree, transfer(target.tree, clip.tree))).apply(owner)
+                return report.outcome.map(lambda _: report)
 
-        candidates = tuple((rna_definition(owner).identifier, owner) for owner in owners)
-        targets = tuple(owner for identifier, owner in candidates if identifier == clip.struct)
-        return accumulated(map(apply, targets)) if targets else Error(Fault.of(Reason.OUTSIDE, subject, clip.struct, member=", ".join(dict.fromkeys(identifier for identifier, _ in candidates))))
+            candidates = tuple((rna_definition(owner).identifier, owner) for owner in owners)
+            targets = tuple(owner for identifier, owner in candidates if identifier == clip.struct)
+            if not targets:
+                return Error(Fault.of(Reason.OUTSIDE, subject, clip.struct, member=", ".join(dict.fromkeys(identifier for identifier, _ in candidates))))
+            return accumulated(Snapshot.capture(owner).bind(partial(apply, owner)) for owner in targets)
+
+        return Snapshot.parsed(subject, manager.clipboard).bind(paste)
 
 
 # --- [CODECS] ---------------------------------------------------------------------------
 
 SNAPSHOT_DECODER: Final = msgspec.json.Decoder(Snapshot)
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["SNAPSHOT_DECODER", "Snapshot"]

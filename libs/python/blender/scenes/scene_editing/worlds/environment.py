@@ -92,7 +92,11 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns environment, world settings, and place and restore buttons."""
         return Section(
             key="environment",
-            rows=tuple(Property(target=Member(root=bpy.types.Context, path=("scene", "world", member))) for member in ("sun_threshold", "use_sun_shadow", "lightgroup")),
+            rows=tuple(
+                Property(target=Member(root=bpy.types.Context, path=("scene", "world", prop.identifier)))
+                for prop in bpy.types.World.bl_rna.properties
+                if prop.identifier.startswith(("sun_", "use_sun_")) or prop.identifier in {"lightgroup", "probe_resolution", "use_eevee_finite_volume"}
+            ),
             header=(*(OperatorButton(target=target) for target in self.commands), OperatorButton(target=cloud_place, keywords={"text": "Add Cloud Layer"})),
             store=Some(
                 Store(
@@ -105,9 +109,10 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
 
-def effective_worlds(scene: bpy.types.Scene, /) -> tuple[bpy.types.World, ...]:
-    """Returns distinct Worlds used by the scene's view layers."""
-    return tuple(dict.fromkeys(world for layer in scene.view_layers if (world := layer.world_override or scene.world) is not None))
+def effective_worlds(owner: bpy.types.Scene | bpy.types.ViewLayer, /) -> tuple[bpy.types.World, ...]:
+    """Returns distinct worlds used by the scene or view layer."""
+    scene, layers = (owner, owner.view_layers) if isinstance(owner, bpy.types.Scene) else (owner.id_data, (owner,))
+    return tuple(dict.fromkeys(world for layer in layers if (world := layer.world_override or scene.world) is not None)) if isinstance(scene, bpy.types.Scene) else ()
 
 
 def following_atmosphere(world: bpy.types.World, identity: Identity, /) -> Outcome[Option[Sky]]:
@@ -255,4 +260,4 @@ def _world_commands(synchronize: Option[WorldUpdate], /) -> tuple[Operator[Empty
 
 environment_place, environment_restore = _world_commands(NOTHING)
 
-__all__ = ["WorldEnvironment", "WorldUpdate", "effective_worlds", "environment_place", "environment_restore", "followers", "following_atmosphere", "reverted", "swapped"]
+__all__ = ["WorldEnvironment", "WorldUpdate", "effective_worlds", "followers"]

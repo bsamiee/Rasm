@@ -38,7 +38,7 @@ class AreaRef(msgspec.Struct, frozen=True, kw_only=True, weakref=True):
     @classmethod
     def of(cls, window: bpy.types.Window, area: bpy.types.Area, /) -> "Option[AreaRef]":
         """Captures identity from the owning window's live area collection."""
-        live = next((at.area for at in _locations(owner for owner in windows() if owner == window) if at.area == area), None)
+        live = next((candidate for owner in windows() if owner == window for candidate in _window_areas(owner) if candidate == area), None)
         if live is None or (active := live.spaces.active) is None:
             return NOTHING
         address, screen = window_screen(window)
@@ -66,20 +66,17 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def resolve(cls, ref: AreaRef, *, ui_type: Option[str] = NOTHING, region_address: int | None = None) -> Option[Self]:
         """Resolves a live area and, when supplied, the exact region in that area."""
-        matching = (window for window in windows() if window_screen(window) == (ref.window_address, ref.screen_uid))
-        candidates = (
-            (at.window, area)
-            for at in _locations(matching)
-            for area in (at.area,)
-            if area.as_pointer() == ref.address and area.ui_type == ui_type.default_value(area.ui_type) and _contains_space(area, ref.space_address)
+        return next(
+            (
+                Some(cls(window=window, area=area, region=option.of_optional(region)))
+                for window in windows()
+                if window_screen(window) == (ref.window_address, ref.screen_uid)
+                for area in _window_areas(window)
+                if area.as_pointer() == ref.address and area.ui_type == ui_type.default_value(area.ui_type) and _contains_space(area, ref.space_address)
+                for region in ((None,) if region_address is None else (candidate for candidate in area.regions if candidate.as_pointer() == region_address))
+            ),
+            NOTHING,
         )
-        match next(candidates, None), region_address:
-            case (window, area), None:
-                return Some(cls(window=window, area=area))
-            case (window, area), address:
-                return next((Some(cls(window=window, area=area, region=Some(region))) for region in area.regions if region.as_pointer() == address), NOTHING)
-            case _:
-                return NOTHING
 
     @property
     def ref(self) -> Option[AreaRef]:
@@ -88,12 +85,20 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
 
     def within(self, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[Self]:
         """Keeps the located region of the requested type or finds the first one."""
-        return self.region.filter(lambda region: region.type == kind).map(Ok).default_with(lambda: region_in(self.area, kind)).map(lambda region: msgspec.structs.replace(self, region=Some(region)))
+        return self.region_of(kind).map(lambda region: msgspec.structs.replace(self, region=Some(region)))
+
+    def region_of(self, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[bpy.types.Region]:
+        """Returns the located region of the requested type or the area's first match."""
+        return self.region.filter(lambda region: region.type == kind).map(Ok).default_with(lambda: region_in(self.area, kind))
 
     @property
     def override(self) -> bpy.types.ContextTempOverride:
         """Context override of window, area, and region when located."""
-        return bpy.context.temp_override(window=self.window, area=self.area, region=self.region.to_optional())
+        return self.override_region(self.region.to_optional())
+
+    def override_region(self, region: bpy.types.Region | None, /) -> bpy.types.ContextTempOverride:
+        """Overrides this window and area with the supplied region, or clears the region."""
+        return bpy.context.temp_override(window=self.window, area=self.area, region=region)
 
     def run(
         self,
@@ -126,9 +131,9 @@ class AreaQuery(msgspec.Struct, frozen=True, kw_only=True):
         """Returns matching areas, largest first, each matched under its own override."""
         return tuple(sorted(self._matching(windows), key=_area_size, reverse=True))
 
-    def first(self, windows: Iterable[bpy.types.Window]) -> Outcome[Located]:
-        """Returns largest matching area, or fault naming editor."""
-        return option.of_optional(max(self._matching(windows), key=_area_size, default=None)).to_result_with(
+    def first(self, windows: Iterable[bpy.types.Window], *, where: Callable[[Located], bool] | None = None) -> Outcome[Located]:
+        """Returns the largest area meeting an optional window and editor predicate."""
+        return option.of_optional(max(filter(where, self._matching(windows)), key=_area_size, default=None)).to_result_with(
             partial(Fault.of, Reason.ABSENT, "WindowManager.windows", member=self.ui_type.default_value(self.space.__name__))
         )
 
@@ -154,8 +159,12 @@ def _contains_space(area: bpy.types.Area, address: int) -> bool:
     return any(space.as_pointer() == address for space in area.spaces)
 
 
+def _window_areas(window: bpy.types.Window, /) -> Iterable[bpy.types.Area]:
+    return chain(window.screen.areas, window.global_areas)
+
+
 def _locations(windows: Iterable[bpy.types.Window]) -> Iterable[Located]:
-    return (Located(window=window, area=area) for window in windows for area in chain(window.screen.areas, window.global_areas))
+    return (Located(window=window, area=area) for window in windows for area in _window_areas(window))
 
 
 def _area_size(at: Located) -> int:
@@ -179,8 +188,8 @@ def reached[T](ref: Option[AreaRef], revert: Callable[[Located], Outcome[T]]) ->
 
 def retyped(kind: str, at: Located) -> Outcome[Option[Value | Struct]]:
     """Switches the area to the requested native editor type under its override."""
-    with at.override:
+    with at.override_region(None):
         return written(at.area, ("ui_type",), kind)
 
 
-__all__ = ["AreaQuery", "AreaRef", "Edge", "Located", "areas", "reached", "region_in", "retyped", "window_screen", "windows"]
+__all__ = ["AreaQuery", "AreaRef", "Edge", "Located", "areas", "reached", "region_in", "retyped", "windows"]

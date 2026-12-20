@@ -151,4 +151,4 @@ def cloud_place(call: Call[CloudLayer]) -> Outcome[Done]:
     return rooted(bpy.types.Scene, call.context).bind(lambda scene: placed_cloud(scene, call.properties, call.identity)).map(lambda _: Done())
 
 
-__all__ = ["CLOUD_MATERIAL", "CLOUD_MESH", "CLOUD_OBJECT", "CloudLayer", "cloud_density", "cloud_place", "placed_cloud"]
+__all__ = ["CloudLayer", "cloud_density", "placed_cloud"]

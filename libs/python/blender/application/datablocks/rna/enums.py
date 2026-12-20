@@ -12,13 +12,9 @@ import numpy
 
 from rasm.records.fields import label
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type EnumItem = tuple[str, str, str, str, int]
 type IconedItem = tuple[str, str, str, int, int]
 type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | IconedItem | None
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @overload
@@ -103,7 +99,5 @@ def enum_choices(kind: type[enum.Enum], /) -> tuple[EnumItem, ...]:
         else choices((member.name, label(member.name.lower()), "") for member in kind)
     )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["EnumItem", "EnumRow", "IconedItem", "case_choices", "choices", "enum_choices", "flagged", "offered", "titled"]

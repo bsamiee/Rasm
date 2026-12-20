@@ -22,11 +22,7 @@ from rasm.rasters.geometry.panoramas import PanoramaView
 from rasm.records.faults import Outcome
 from rasm.records.fields import Case, Frozen
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Finding = Reversed | Skewed | Wide | Clipped
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 COLORCHECKER_CLASSIC_ILLUMINANT: Final[tuple[float, float]] = (0.345702914918791, 0.358538596679933)
 
@@ -114,8 +110,6 @@ SPYDERCHECKR_24_PATCHES: Final[tuple[tuple[str, tuple[float, float, float]], ...
     ("E5 (Neutral 3.5)", (0.0807065939, 0.0838392766, 0.0677486804)),
     ("E6 (Black 2)", (0.0248551698, 0.0258980980, 0.0222499522)),
 )
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 # --- [CHARTS]
 
@@ -317,8 +311,6 @@ PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
         illuminant=D50_ILLUMINANT_XY,
     ),
 })
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "COLORCHECKER_CLASSIC_ILLUMINANT",

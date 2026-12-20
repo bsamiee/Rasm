@@ -36,4 +36,4 @@ def reconciled_items[T](size: int, matched: tuple[int | None, ...], removed: Cal
     return rows
 
 
-__all__ = ["matched_items", "ordered_items", "reconciled_items"]
+__all__ = ["ordered_items"]

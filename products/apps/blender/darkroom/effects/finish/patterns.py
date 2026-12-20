@@ -31,7 +31,7 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

@@ -242,7 +242,6 @@ __all__ = [
     "COMPOSITE_PART",
     "EFFECTS",
     "IMAGE_OUTPUT",
-    "LAYERS",
     "OWNERSHIP",
     "PINNED",
     "TITLE",
@@ -256,5 +255,4 @@ __all__ = [
     "StackLayer",
     "StackTarget",
     "StoredLayer",
-    "effects_lens",
 ]

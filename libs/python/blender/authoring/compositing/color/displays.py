@@ -24,12 +24,7 @@ from rasm.rasters.color.processors import hdr, pq
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Outcome
 
-# --- [CONSTANTS] -----------------------------------------------------------------------
-
 DISPLAY_NODE: Final[Key] = "display"
-
-
-# --- [MODELS] --------------------------------------------------------------------------
 
 
 class DisplayFollowing(msgspec.Struct, frozen=True, kw_only=True):
@@ -98,9 +93,6 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
         return f"frame formed for {'PQ' if self.absolute else 'HDR'} display in window with HDR color"
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def followed(scene: bpy.types.Scene, nodes: Iterable[bpy.types.CompositorNodeConvertToDisplay]) -> Outcome[tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]]:
     """Writes the scene display device to each display node showing another, returning each written node with the view Blender matched."""
     display = str(scene.display_settings.display_device)
@@ -136,7 +128,5 @@ def scene_view(
         case _:
             return reader(identity, scene).map(lambda found: found.default_with(lambda: viewed(scene)))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["DISPLAY_NODE", "DisplayFollowing", "HdrWindow", "display_nodes", "followed", "scene_view"]

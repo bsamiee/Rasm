@@ -22,16 +22,15 @@ from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.errors import rendered
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.edits import assigned
+from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.fields import label
 from rasm.render_outputs.framing.regions import Framing, RenderRegion
-from rasm.render_sessions.capture.frames import COMBINED
+from rasm.render_sessions.capture.frames import COMBINED, combined_channels
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class EnginePass(msgspec.Struct, frozen=True, kw_only=True):
@@ -66,23 +65,27 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         framing = framing or Framing.of(scene.render)
         (width, height), window = framing.bounds
         stamps = tuple((attribute.name, value) for part in islice(file.parts.values(), 1) for attribute in part.extra_attribs if isinstance(value := attribute.value, str))
-        channels = {held.name: tuple(held.chanid) for held in (Engine.combined, Engine.vector, Engine.uv)}
+        channels = {held.name: tuple(held.chanid) for held in (Engine.vector, Engine.uv)}
 
         def cropped(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
             bordered = isinstance(framing.extent, RenderRegion) and values.shape[:2] == (height, width)
             return numpy.ascontiguousarray(values[window.ybegin : window.yend, window.xbegin : window.xend] if bordered else values)
 
         selected = tuple(
-            (owner, views.get_string_attribute("view"), EnginePass(name=name, chanid="".join(known)), layer, known)
+            (owner, file.parts[layer.part].get_string_attribute("view"), pass_, layer, requested)
             for layer in file.layers
             for owner in option.of_optional(next((name for name in names if layer.name.startswith(f"{name}.")), None)).to_list()
             if layer_name is None or owner == layer_name
             for name in (layer.name[len(owner) + 1 :],)
-            for known, views in ((channels.get(name, layer.channels), file.parts[layer.part]),)
+            for requested in (combined_channels(layer.channels) if name == COMBINED else channels.get(name, layer.channels),)
+            for pass_ in (Engine.combined if name == COMBINED else EnginePass(name=name, chanid="".join(requested)),)
         )
 
         def grouped(planes: tuple[NDArray[numpy.float32], ...]) -> Mapping[str, tuple[Self, ...]]:
-            ordered = sorted(((owner, view, pass_, cropped(plane)) for (owner, view, pass_, _, _), plane in zip(selected, planes, strict=True)), key=lambda row: (row[0], row[1]))
+            ordered = sorted(
+                ((owner, view, pass_, rgba(cropped(plane)) if pass_ == Engine.combined else cropped(plane)) for (owner, view, pass_, _, _), plane in zip(selected, planes, strict=True)),
+                key=lambda row: (row[0], row[1]),
+            )
             return {
                 owner: tuple(
                     cls(x=0, y=0, planes=(entries[0], *entries[1:]), view=view, stamps=stamps)
@@ -223,9 +226,6 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
         return engine, (Tier.INTERFACE, self.joined(engine.bl_idname))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, layer: str, tile: Tile, /) -> Outcome[int]:
     rows, columns = tile.planes[0][1].shape[:2]
     x, y = max(tile.x, 0), max(tile.y, 0)
@@ -294,7 +294,5 @@ def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable
         restored = accumulated(assigned(render, {member: prior}) for render, prior in held)
     return paired(answer, restored).map(fst)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Engine", "EnginePass", "Tile", "engined"]

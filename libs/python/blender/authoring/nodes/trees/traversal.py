@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from functools import cache
 from types import MappingProxyType
 
 import bpy
@@ -11,7 +10,7 @@ from msgspec import Struct
 
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.editing import active_output, group_tree
-from rasm.nodes.trees.links import endpoints
+from rasm.nodes.trees.links import endpoints, links_of
 from rasm.records.trees import reached
 
 
@@ -40,39 +39,46 @@ def nested[T: bpy.types.NodeTree](roots: Iterable[T], *, muted: bool = True) -> 
 
 
 def feeds(trees: Iterable[bpy.types.NodeTree], /) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
-    """Returns the source node and socket of each valid unmuted link into each input socket, one pass over the links."""
-    fed: defaultdict[bpy.types.NodeSocket, list[tuple[bpy.types.Node, bpy.types.NodeSocket]]] = defaultdict(list)
-    seq.iter(lambda end: fed[end[3]].append((end[0], end[1])))(endpoints(link) for tree in trees for link in tree.links if link.is_valid and not link.is_muted)
-    return MappingProxyType({inlet: tuple(sources) for inlet, sources in fed.items()})
+    """Index sources of valid, unmuted links in native sibling order for a fixed topology."""
+    fed: defaultdict[bpy.types.NodeSocket, list[bpy.types.NodeLink]] = defaultdict(list)
+    seq.iter(lambda pair: fed[pair[0]].append(pair[1]))((target, link) for tree in trees for link in tree.links if link.is_valid and not link.is_muted and (target := link.to_socket) is not None)
+    return MappingProxyType({
+        target: tuple(
+            (node, socket)
+            for link in (sorted(links, key=lambda link: link.multi_input_sort_id, reverse=True) if target.is_multi_input else links)
+            if (node := link.from_node) is not None and (socket := link.from_socket) is not None
+        )
+        for target, links in fed.items()
+    })
 
 
-def upstream() -> Callable[[SocketOccurrence], tuple[SocketOccurrence, ...] | None]:
-    """Follows links, reroutes, mute bypasses and group instances, stopping at operation outputs or unlinked values."""
-    group_output = cache(active_output)
+def upstream(inputs: Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]] | None = None, /) -> Callable[[SocketOccurrence], tuple[SocketOccurrence, ...] | None]:
+    """Follow current links, reroutes, mute bypasses, and group instances. An optional feeds index serves a fixed topology."""
 
-    @cache
-    def incoming(owner: bpy.types.ID | None, /) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
-        return feeds((owner,)) if isinstance(owner, bpy.types.NodeTree) else {}
-
-    @cache
     def followed(occurrence: SocketOccurrence, /) -> tuple[SocketOccurrence, ...] | None:
         socket, groups = occurrence.socket, occurrence.groups
+        if not socket.is_output:
+            sources = (
+                (outlet for link in links_of(socket) if link.is_valid and not link.is_muted and (outlet := link.from_socket) is not None)
+                if inputs is None
+                else (outlet for _, outlet in inputs.get(socket, ()))
+            )
+            return tuple(SocketOccurrence(outlet, groups) for outlet in sources)
+
         node = occurrence.node
-        match socket.is_output, node:
-            case False, _:
-                return tuple(SocketOccurrence(outlet, groups) for _, outlet in incoming(socket.id_data).get(socket, ()))
-            case _, bpy.types.NodeReroute():
+        match node:
+            case bpy.types.NodeReroute():
                 return occurrence.inputs()
-            case _, bpy.types.Node(mute=True):
+            case bpy.types.Node(mute=True):
                 return tuple(SocketOccurrence(link.from_socket, groups) for link in node.internal_links if link.to_socket == socket and link.from_socket is not None)
-            case _, bpy.types.NodeGroupInput() if groups:
+            case bpy.types.NodeGroupInput() if groups:
                 return tuple(SocketOccurrence(inlet, groups[:-1]) for inlet in socket_at(groups[-1].inputs, socket.identifier).to_option().to_list())
             case _:
                 return (
                     group_tree(node)
                     .map(
                         lambda child: tuple(
-                            SocketOccurrence(inlet, (*groups, node)) for inlet in group_output(child).bind(lambda output: socket_at(output.inputs, socket.identifier)).to_option().to_list()
+                            SocketOccurrence(inlet, (*groups, node)) for inlet in active_output(child).bind(lambda output: socket_at(output.inputs, socket.identifier)).to_option().to_list()
                         )
                     )
                     .to_optional()

@@ -28,13 +28,9 @@ from rasm.records.faults import accumulated, Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 type Refresh = tuple[type[Struct] | Attachment[bpy.types.PropertyGroup], str] | HandlerRefresh | Signal
 type DrawCallback = Callable[[Option[tuple[int, int]]], None]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class HandlerRefresh(msgspec.Struct, frozen=True, kw_only=True):
@@ -104,9 +100,6 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
         return (*held, (Tier.DRAW_HANDLERS, native))
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
 class Signal:
     """Main-thread refresh source tagging only regions matching subscribed drawings or an optional `AreaQuery`."""
 
@@ -133,9 +126,6 @@ class Signal:
             return Ok(None)
         invalidate(self.area, self.region, refresh_popup=refresh_popup)
         return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def invalidate(area: Option[AreaQuery], region: "Option[rna_enums.RegionTypeItems]", *, refresh_popup: bool = False) -> None:
@@ -187,7 +177,5 @@ def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Ca
     attachments = tuple(source[0] for source in refreshes if isinstance(source, tuple) and isinstance(source[0], Attachment))
     return (*attachments, (Tier.DRAW_HANDLERS, opened()))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DrawCallback", "HandlerRefresh", "Overlay", "Refresh", "Signal", "draw_handler", "refreshing", "scrub_playhead"]

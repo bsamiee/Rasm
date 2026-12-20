@@ -96,6 +96,4 @@ def render_set_lock(members: Members, call: Call[Empty]) -> Outcome[Answer]:
     return members.form(context).bind(selected)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["propagated", "render_set_lock", "render_set_sync", "render_set_unsync"]
+__all__ = ["render_set_lock", "render_set_sync", "render_set_unsync"]

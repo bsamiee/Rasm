@@ -7,7 +7,7 @@ from functools import partial
 from typing import ClassVar, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, identity, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
@@ -112,8 +112,8 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 case run:
                     subject = operator.bl_idname
                     return accumulated((
-                        *(attempt(subject, run.restore, context, self.restore).bind(lambda result: result) for context in rollback.to_list()),
-                        *(attempt(subject, release, run.state).bind(lambda result: result) for release in self.release.to_list()),
+                        *(attempt(subject, run.restore, context, self.restore).bind(identity) for context in rollback.to_list()),
+                        *(attempt(subject, release, run.state).bind(identity) for release in self.release.to_list()),
                         attempt(subject, FEEDBACK[body.identity].release, operator),
                         *(attempt(subject, run.manager.event_timer_remove, timer) for _, timer in option.of_optional(run.timer).to_list()),
                         attempt(subject, redraw_status, run.window),
@@ -121,7 +121,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
 
         def guarded[**P, R](operator: bpy.types.Operator, context: bpy.types.Context, action: Callable[P, Outcome[R]], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
             attempted: Outcome[Outcome[R]] = attempt(operator.bl_idname, action, *args, **kwargs)
-            return attempted.bind(lambda result: result).map_error(lambda faults: (faults[0], *faults[1:], *ended(operator, Some(context)).swap().default_value(())))
+            return attempted.bind(identity).map_error(lambda faults: (faults[0], *faults[1:], *ended(operator, Some(context)).swap().default_value(())))
 
         def began(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             match context.window_manager, context.window, context.preferences:
@@ -144,40 +144,36 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
 
         def standard(run: _Run[S], context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
             previous, run.pressed = run.pressed, pressed_keys(run.pressed, event)
-            keys = tuple(bindings(context)) if event.type != "TIMER" else ()
-            action = next((name for name, item in keys if matches_event(item, event, previous)), None)
-            outcome: rna_enums.OperatorReturnItems = "RUNNING_MODAL"
+            action = next((name for name, item in bindings(context) if matches_event(item, event, previous)), None) if event.type not in motion else None
             match action:
                 case "CANCEL":
                     return Ok("CANCELLED")
-                case "APPLY":
-                    outcome = "FINISHED"
-                case "SNAP" | "SNAP_OFF":
-                    run.snapped = action == "SNAP" or any(item.type in run.pressed for name, item in keys if name == "SNAP")
-                case _:
-                    if event.type not in motion:
-                        return Ok("PASS_THROUGH")
+                case "SNAP":
+                    run.snapped = True
+                case "SNAP_OFF":
+                    run.snapped = any(item.type in run.pressed for name, item in bindings(context) if name == "SNAP")
+                case None if event.type not in motion:
+                    return Ok("PASS_THROUGH")
             travel = run.press.travel(event, snapped=run.snapped, precise=precise(context, event, run.pressed))
-            match self.preview(context, run.state, travel):
-                case Error(faults):
-                    return Error(faults)
-                case Ok(text):
-                    if text != run.text:
-                        run.text = text
-                        redraw_status(run.window)
-                    return Ok(outcome)
+
+            def presented(text: Option[str]) -> "rna_enums.OperatorReturnItems":
+                if text != run.text:
+                    run.text = text
+                    redraw_status(run.window)
+                return "FINISHED" if action == "APPLY" else "RUNNING_MODAL"
+
+            return self.preview(context, run.state, travel).map(presented)
 
         def custom(
             handler: Callable[[bpy.types.Context, S, bpy.types.Event], Outcome[tuple[S, "rna_enums.OperatorReturnItems"]]], run: _Run[S], context: bpy.types.Context, event: bpy.types.Event
         ) -> Outcome["rna_enums.OperatorReturnItems"]:
-            match handler(context, run.state, event):
-                case Error(faults):
-                    return Error(faults)
-                case Ok((state, outcome)):
-                    run.state = state
-                    if self.status.is_some():
-                        redraw_status(run.window)
-                    return Ok(outcome)
+            def presented(answer: tuple[S, "rna_enums.OperatorReturnItems"]) -> "rna_enums.OperatorReturnItems":
+                run.state, outcome = answer
+                if self.status.is_some():
+                    redraw_status(run.window)
+                return outcome
+
+            return handler(context, run.state, event).map(presented)
 
         consume = self.event.map(lambda handler: partial(custom, handler)).default_value(standard)
 
@@ -206,15 +202,15 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
         def stepped(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             run = runs.get(operator)
             result = handled(run, context, event) if run is not None and event.type != "WINDOW_DEACTIVATE" and run.presented(context, cursor_region=self.use_cursor_region) else Ok("CANCELLED")
-            match result:
-                case Error(faults):
-                    return Error(faults)
-                case Ok("FINISHED"):
+
+            def finished(outcome: "rna_enums.OperatorReturnItems") -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+                if outcome == "FINISHED":
                     return Ok(body.modal_finished(operator, context, partial(ended, operator)))
-                case Ok("CANCELLED"):
+                if outcome == "CANCELLED":
                     return ended(operator, Some(context)).map(lambda _: {"CANCELLED"})
-                case Ok(outcome):
-                    return Ok({outcome})
+                return Ok({outcome})
+
+            return result.bind(finished)
 
         def modal(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
             return body.reported(operator, guarded(operator, context, stepped, operator, context, event))

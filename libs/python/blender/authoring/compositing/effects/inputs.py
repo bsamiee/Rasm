@@ -1,6 +1,7 @@
 """Native entry input addressing, editing, and snapshots by declared socket key."""
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import ExitStack
 from functools import partial
 from itertools import groupby
 
@@ -10,11 +11,11 @@ import msgspec
 from typing_extensions import TypeForm
 
 from rasm.addons.lifecycle.identity import Identity
+from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import Native, rna, rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import converted_value, Value
-from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.declarations import InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys
@@ -22,6 +23,7 @@ from rasm.nodes.interfaces.menus import Choice, MenuItem
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.runtime import runtime_properties, runtime_socket
+from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.trees import Owner, Tree
 
@@ -197,7 +199,8 @@ def defaulted(identity: Identity, entry: CompositorOwner, prefix: Key = "", *, v
 
 
 def assigned(entry: CompositorOwner, keys: InterfaceKeys, values: Mapping[Key, Value], /) -> Outcome[bool]:
-    return accumulated(keys.bound(entry, key).bind(lambda owner: written(owner, ("value",), val)).map(lambda wrote: wrote.is_some()) for key, val in values.items()).map(any)
+    with ExitStack() as rollback:
+        return retained(accumulated(written_member(rollback, partial(keys.bound, entry, key), ("value",), value) for key, value in values.items()).map(any), rollback)
 
 
 def entered(identity: Identity, entry: CompositorOwner, values: Mapping[Key, Value]) -> Outcome[bool]:
@@ -211,7 +214,6 @@ __all__ = [
     "Step",
     "captured",
     "chosen",
-    "defaulted",
     "entered",
     "entry_input",
     "entry_value",
@@ -223,8 +225,6 @@ __all__ = [
     "path_key",
     "projected",
     "read_value",
-    "rebased",
-    "regrouped",
     "restored",
     "snapshot",
     "toggled",

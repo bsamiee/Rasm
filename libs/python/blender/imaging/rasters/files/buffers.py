@@ -19,8 +19,6 @@ import PyOpenColorIO
 
 from rasm.records.faults import Fault, Outcome, Reason
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Coded = numpy.uint8 | numpy.uint16 | numpy.float32
 type IntegerDepth = Literal[Depth.UINT8, Depth.UINT16]
 
@@ -127,8 +125,6 @@ class Depth(IntEnum):
             case Depth.HALF | Depth.FLOAT:
                 return Ok(plane)
 
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [DITHER]
 
@@ -325,8 +321,6 @@ def applied(
     return out
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
 __all__ = [
     "Coded",
     "Coding",
@@ -338,7 +332,6 @@ __all__ = [
     "checked",
     "fitted",
     "located",
-    "native_blue_noise",
     "pixels",
     "premultiplied",
     "rescaled",

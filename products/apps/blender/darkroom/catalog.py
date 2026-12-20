@@ -20,11 +20,10 @@ from rasm.editors.elements.panels import Beside, Panel, Sidebar
 from rasm.render_sessions.editors.effects import EntryEditor
 from rasm.render_sessions.editors.layer_stack import LayerStackEditor
 from rasm.render_sessions.previews.runtime import PreviewScene
-from rasm.render_sessions.setups.locks import ENTRY_LOCKS, EntryLocks, WHOLE
+from rasm.render_sessions.setups.locks import ENTRY_LOCKS, EntryLocks
 from rasm.render_sessions.staging.render import StagedRender
 from rasm.render_sessions.thumbnails.preview import NodePreview
 from rasm.render_sessions.tiles.previews import EffectTiles
-from rasm.render_sessions.tiles.rows import EntryTile
 
 from .color.stock import looks
 from .effects.finish.damage import damage
@@ -80,7 +79,7 @@ def composed(leading: tuple[Phase, ...], trailing: tuple[Phase, ...], closing: C
     render = StagedRender(rows=rows, stacks=stack_service)
     tiles = EffectTiles(rows=rows, closing=Some(closing), preview=PreviewScene(render=render), stacks=stack_service)
     stack_editor = LayerStackEditor(stacks=stacks, before=Some(closing), looks=looks, view=formed_view, tile=Some(tiles.icon))
-    editor = EntryEditor(rows=rows, header=(ENTRY_LOCKS.row(WHOLE),), leading=(EntryTile(tiles=tiles),), trailing=(EntryLocks(),))
+    editor = EntryEditor(rows=rows, header=(ENTRY_LOCKS.row(()),), leading=(tiles,), trailing=(EntryLocks(),))
     nodes = NodePreview()
     return EffectChain(
         rows=rows,

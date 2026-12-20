@@ -19,7 +19,7 @@ from rasm.render_jobs.queues.progress import FrameTime, Progress
 from rasm.render_jobs.workers import supervision
 from rasm.render_jobs.workers.commands import RunCommand
 from rasm.render_jobs.workers.supervision import Run
-from rasm.render_outputs.paths.templates import OutputPath, today
+from rasm.render_outputs.paths.templates import today
 from rasm.render_sessions.execution.engine import Tile
 from rasm.render_sessions.execution.render import RenderCall
 from rasm.render_sessions.queues.dispatcher import Dispatcher
@@ -120,17 +120,10 @@ def render_queue(dispatcher: Dispatcher, run: Run, queue: RenderQueue, preferenc
 
 
 def clear_render(dispatcher: Dispatcher, job: Job, scene: bpy.types.Scene, /) -> Outcome[None]:
-    return (
-        Ok(None)
-        if scene.render.is_movie_format or (not scene.render.use_compositing and (job.raw_frames or job.raw_source is not None))
-        else job_path(dispatcher, scene).bind(lambda path: path.removed(scene, job.frames.numbers))
-    )
-
-
-def job_path(dispatcher: Dispatcher, scene: bpy.types.Scene) -> Outcome[OutputPath]:
-    """Returns the output path a scene's job copy holds, absent fault for a scene no job wrote."""
-    scope = dispatcher.routing.pathed.stored
-    return scope.read(scene).bind(lambda found: found.to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=scope.name)))
+    if scene.render.is_movie_format or (not scene.render.use_compositing and (job.raw_frames or job.raw_source is not None)):
+        return Ok(None)
+    store = dispatcher.routing.pathed.stored
+    return store.read(scene).bind(lambda found: found.to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=store.name))).bind(lambda path: path.removed(scene, job.frames.numbers))
 
 
 def replay_source(dispatcher: Dispatcher, queue: RenderQueue, job: Job, /) -> Outcome[Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None]:
@@ -145,4 +138,4 @@ def replay_source(dispatcher: Dispatcher, queue: RenderQueue, job: Job, /) -> Ou
             )
 
 
-__all__ = ["commanded"]
+__all__ = ()

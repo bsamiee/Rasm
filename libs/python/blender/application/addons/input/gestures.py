@@ -74,11 +74,11 @@ class Press(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-MODIFIERS = (("SHIFT", "shift"), ("CTRL", "ctrl"), ("ALT", "alt"), ("OSKEY", "oskey"), ("HYPER", "hyper"))
+MODIFIERS = tuple((key, key.lower()) for key in ("SHIFT", "CTRL", "ALT", "OSKEY", "HYPER"))
 
 
 def active_items(context: bpy.types.Context, name: str, /) -> Iterator[bpy.types.KeyMapItem]:
-    """Read enabled items from the user's active keymap."""
+    """Read enabled bindings from the user keymap including overrides."""
     active = option.of_optional(context.window_manager).bind(lambda manager: option.of_optional(manager.keyconfigs.user))
     return (item for user in active.to_list() if (keymap := user.keymaps.get(name)) is not None for item in keymap.active().keymap_items if item.active)
 
@@ -117,4 +117,4 @@ def matches_event(item: bpy.types.KeyMapItem, event: bpy.types.Event, pressed: f
     )
 
 
-__all__ = ["Gesture", "Press", "Travel", "active_items", "matches_event", "precise", "precision_keys", "pressed_keys"]
+__all__ = ["Gesture", "Press", "Travel", "active_items", "matches_event", "precise"]

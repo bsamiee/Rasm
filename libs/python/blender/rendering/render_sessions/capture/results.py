@@ -340,4 +340,4 @@ RENDER_ORIGINS: Final = Resource[_Origins](made=_origins, renewed=Some(_Origins.
 rewrite: Final = Finish(run=rewrite_exr, formats=EXR, depths=frozenset({Depth.HALF, Depth.FLOAT}))
 
 
-__all__ = ["INTERMEDIATES", "RENDER_ORIGINS", "Finish", "Finishing", "ResultRead", "active_render_slot", "intermediate", "rewrite"]
+__all__ = ["INTERMEDIATES", "RENDER_ORIGINS", "Finish", "Finishing", "ResultRead", "active_render_slot", "rewrite"]

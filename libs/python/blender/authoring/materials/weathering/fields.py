@@ -155,6 +155,4 @@ def strongest(fields: Iterable[Scalar], /) -> Scalar:
     return reduce(lambda a, b: math("MAXIMUM", a, b), values, next(values, 0.0))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["MarkedSite", "PeriodicChart", "marked_sites", "metric_noise", "periodic_coordinates", "profile", "resolved", "strongest", "transition_above"]
+__all__ = ["MarkedSite", "PeriodicChart", "marked_sites", "metric_noise", "periodic_coordinates", "profile", "resolved"]

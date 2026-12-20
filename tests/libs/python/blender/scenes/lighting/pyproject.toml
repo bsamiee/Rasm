@@ -1,0 +1,17 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-lighting-tests"
+version = "0.1.0"
+
+dependencies = [
+    "expression",
+    "hypothesis",
+    "msgspec",
+    "numpy",
+    "opencolorio",
+    "pytest",
+    "rasm-lighting",
+    "rasm-rasters",
+    "rasm-testing[ocio]",
+]

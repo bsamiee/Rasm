@@ -1,6 +1,6 @@
 """Frame ranges, camera choices and job dependencies in a render queue."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from graphlib import TopologicalSorter
 import hashlib
 import math
@@ -15,12 +15,7 @@ from rasm.records.fields import Case, Count
 from rasm.records.stores import content_hash, ContentHash
 from rasm.render_jobs.outputs import Output
 
-# --- [TYPES] ---------------------------------------------------------------------------
-
 type JobCamera = MarkedCamera | FixedCamera
-
-
-# --- [MODELS] --------------------------------------------------------------------------
 
 
 class Frames(msgspec.Struct, frozen=True, kw_only=True):
@@ -124,17 +119,19 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates prerequisites as acyclic job indices."""
-        match {prerequisite for job in self.jobs for prerequisite in job.prerequisites}.difference(range(len(self.jobs))):
-            case unknown if unknown:
-                raise ValueError(unknown)
-            case _:
-                pass
-        TopologicalSorter({part: job.prerequisites for part, job in enumerate(self.jobs)}).prepare()
-        match tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames)):
-            case orphaned if orphaned:
-                raise ValueError("raw sources must be producer prerequisites", orphaned)
-            case _:
-                pass
+        graph = self.dependencies
+        unknown = {part for prerequisites in graph.values() for part in prerequisites} - graph.keys()
+        if unknown:
+            raise ValueError(unknown)
+        TopologicalSorter(graph).prepare()
+        orphaned = tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames))
+        if orphaned:
+            raise ValueError("raw sources must be producer prerequisites", orphaned)
+
+    @property
+    def dependencies(self) -> dict[int, tuple[int, ...]]:
+        """Job indices and the jobs each depends on."""
+        return {part: job.prerequisites for part, job in enumerate(self.jobs)}
 
     @property
     def key(self) -> ContentHash:
@@ -157,7 +154,16 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def steps(self) -> tuple[tuple[int, int], ...]:
         """Job index and frame of every render, in job order."""
-        return tuple((index, frame) for index, job in enumerate(self.jobs) for frame in job.frames.numbers)
+        return tuple(self)
+
+    def __iter__(self) -> Iterator[tuple[int, int]]:
+        """Yield job indices and frame numbers in render order."""
+        return ((part, frame) for part, job in enumerate(self.jobs) for frame in job.frames.numbers)
+
+    def __contains__(self, step: tuple[int, int], /) -> bool:
+        """Locate a frame within the specified job."""
+        part, frame = step
+        return 0 <= part < len(self.jobs) and frame in self.jobs[part].frames.numbers
 
     @property
     def frame_count(self) -> int:
@@ -170,14 +176,9 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
 RENDER_QUEUE_DECODER: Final = msgspec.json.Decoder(RenderQueue)
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def saved_key(stem: str) -> Option[ContentHash]:
     """Parses a hex queue stem as a `ContentHash` when round-tripping losslessly."""
     return catch(lambda: msgspec.convert(bytes.fromhex(stem), type=ContentHash), exception=ValueError)().to_option().filter(lambda key: key.hex() == stem)
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["RENDER_QUEUE_DECODER", "FixedCamera", "Frames", "Job", "JobCamera", "MarkedCamera", "Marker", "RenderFrames", "RenderQueue", "saved_key"]

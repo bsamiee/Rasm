@@ -1,8 +1,10 @@
 """Group ports declared by socket type, annotation, or stock input."""
 
+import builtins
 from collections.abc import Iterable, Mapping
-from enum import Enum
-from typing import Final, Self
+from enum import Enum, EnumType
+from types import UnionType
+from typing import Final, get_args, get_origin, Literal, Self, Union
 
 import bpy
 from expression import NOTHING, Option, option, Some, try_downcast
@@ -43,6 +45,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     attribute_domain: str | None = None
     default_attribute_name: str | None = None
     items: tuple[MenuItem, ...] = ()
+    settings: tuple[tuple[RnaPath, Value], ...] = ()
 
     @property
     def title(self) -> str:
@@ -104,8 +107,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         return {
             (name,): value
             for name, value in {"subtype": subtype, "dimensions": dimensions, **msgspec.structs.asdict(self), **overrides}.items()
-            if name not in {"key", "kind", "name", "description", "items"} and value is not None
-        }
+            if name not in {"key", "kind", "name", "description", "items", "settings"} and value is not None
+        } | dict(self.settings)
 
     @classmethod
     def of(cls, key: Key, annotation: object, default: Value | Enum = None, /, *, metadata: Iterable[object] = ()) -> Option[Self]:
@@ -121,34 +124,46 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         metas = tuple(held for held in reversed(settings) if isinstance(held, msgspec.Meta))
         description = next((text for meta in metas if (text := (meta.extra_json_schema or {}).get("description", meta.description)) is not None), "")
         ge, gt, le, lt = (next((value for value in values if value is not None), None) for values in zip(*((meta.ge, meta.gt, meta.le, meta.lt) for meta in metas), (None, None, None, None)))
-        stated = next((held for held in settings if isinstance(held, StockInput) or (isinstance(held, type) and issubclass(held, bpy.types.NodeSocket))), None)
+        stated = next((held for held in (*settings, declared.type) if isinstance(held, StockInput) or (isinstance(held, type) and issubclass(held, bpy.types.NodeSocket))), None)
 
         def socket(kind: type[bpy.types.NodeSocket] | StockInput, /, *, bounds: tuple[float | None, float | None] = (None, None), items: tuple[MenuItem, ...] = ()) -> Option[Self]:
             return Some(cls(key=key, kind=kind, description=description if isinstance(description, str) else "", default_value=value, min_value=bounds[0], max_value=bounds[1], items=items))
 
-        match msgspec.inspect.type_info(declared.type):
-            case msgspec.inspect.FloatType() if stated is None and ge == 0.0 and le == 1.0:
+        origin = get_origin(declared.type)
+        arguments = get_args(declared.type)
+        match declared.type:
+            case builtins.float if stated is None and ge == 0.0 and le == 1.0:
                 return socket(bpy.types.NodeSocketFloatFactor)
-            case (msgspec.inspect.FloatType() | msgspec.inspect.IntType()) as info:
-                inferred = bpy.types.NodeSocketInt if isinstance(info, msgspec.inspect.IntType) else bpy.types.NodeSocketFloat
-                return socket(stated or inferred, bounds=(bound(ge, gt), bound(le, lt)))
+            case builtins.float | builtins.int as scalar:
+                kind = bpy.types.NodeSocketInt if scalar is int else bpy.types.NodeSocketFloat
+                return socket(stated or kind, bounds=(bound(ge, gt), bound(le, lt)))
+            case EnumType() as choices if stated in {None, bpy.types.NodeSocketMenu}:
+                return socket(bpy.types.NodeSocketMenu, items=MenuItems.of(choices).items)
+            case _ if origin is Literal and stated in {None, bpy.types.NodeSocketMenu} and all(isinstance(held, str) for held in arguments):
+                return socket(bpy.types.NodeSocketMenu, items=tuple(MenuItem(name=held) for held in arguments))
             case _ if stated is not None:
                 return socket(stated)
-            case msgspec.inspect.BoolType():
+            case builtins.bool:
                 return socket(bpy.types.NodeSocketBool)
-            case msgspec.inspect.StrType():
+            case builtins.str:
                 return socket(bpy.types.NodeSocketString)
-            case msgspec.inspect.TupleType(item_types=parts) if parts:
-                vectors = {
-                    msgspec.inspect.FloatType: {2: bpy.types.NodeSocketVector2D, 3: bpy.types.NodeSocketVector, 4: bpy.types.NodeSocketVector4D},
-                    msgspec.inspect.IntType: {2: bpy.types.NodeSocketIntVector2D, 3: bpy.types.NodeSocketIntVector3D},
+            case _ if origin in {Union, UnionType}:
+                match tuple(port for kind in arguments for port in cls.of(key, kind, default, metadata=settings).to_list()):
+                    case (port,):
+                        return Some(port)
+                    case _:
+                        return cls.of(key, type(default), default, metadata=settings) if type(default) in arguments else NOTHING
+            case _ if origin is tuple:
+                parts = tuple(inspect_annotation(item, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager").type for item in arguments)
+                vector = {
+                    (float, 2): bpy.types.NodeSocketVector2D,
+                    (float, 3): bpy.types.NodeSocketVector,
+                    (float, 4): bpy.types.NodeSocketVector4D,
+                    (int, 2): bpy.types.NodeSocketIntVector2D,
+                    (int, 3): bpy.types.NodeSocketIntVector3D,
                 }
-                kind = vectors.get(type(parts[0]), {}).get(len(parts))
-                return socket(kind) if kind is not None and all(type(part) is type(parts[0]) for part in parts) else NOTHING
-            case msgspec.inspect.EnumType(cls=enum):
-                return socket(bpy.types.NodeSocketMenu, items=MenuItems.of(enum).items)
-            case msgspec.inspect.LiteralType(values=values) if all(isinstance(held, str) for held in values):
-                return socket(bpy.types.NodeSocketMenu, items=tuple(MenuItem(name=str(held)) for held in values))
+                vector_kind = vector.get((parts[0], len(parts))) if parts and all(part is parts[0] for part in parts) else None
+                return NOTHING if vector_kind is None else socket(vector_kind)
             case _:
                 return NOTHING
 

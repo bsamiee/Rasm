@@ -99,4 +99,4 @@ def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime
     return rooted(bpy.types.Scene, context).bind(reached).bind(lambda scopes: Ok(Plan(moment=moment, scopes=scopes)) if scopes else Error(Fault.of(Reason.ABSENT, context, member=dispatch.scope)))
 
 
-__all__ = ["PLAN_DECODER", "Dispatch", "JobScope", "Plan", "RenderScope", "cameras_of", "plan_scenes", "ranged", "scene_of"]
+__all__ = ["Dispatch", "JobScope", "Plan", "RenderScope", "plan_scenes", "ranged"]

@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Hashable, Iterable, Mapping
 from functools import cached_property
-from itertools import count
+from itertools import chain, count
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, override
@@ -23,14 +23,10 @@ from rasm.nodes.trees.editing import group_tree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.stores import content_hash
 
-# --- [TYPES] --------------------------------------------------------------------------------
-
 type GraphTree = bpy.types.CompositorNodeTree | bpy.types.GeometryNodeTree | bpy.types.ShaderNodeTree
 
 
 type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
-
-# --- [CONSTANTS] ----------------------------------------------------------------------------
 
 INPUTS: Final[Key] = "inputs"
 
@@ -39,8 +35,6 @@ OUTPUTS: Final[Key] = "outputs"
 
 
 RESULT: Final[Key] = "result"
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class ZonePair(msgspec.Struct, frozen=True, kw_only=True):
@@ -148,8 +142,17 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         return content_hash(Graph, encode((self.kind.__name__, ordered_members(self.paths), declarations, self.links, self.zones)))
 
     @classmethod
-    def merged(cls, kind: type[GraphTree], parts: Iterable["Graph"] = (), *, nodes: Iterable[tuple[Key, Node]] = (), links: Iterable[Link] = (), zones: Iterable[ZonePair] = ()) -> Outcome["Graph"]:
-        """Joins graph parts, keeping link occurrences in declaration order and coalescing shared occurrences across parts."""
+    def merged(
+        cls,
+        kind: type[GraphTree],
+        parts: Iterable["Graph"] = (),
+        *,
+        members: Members = MappingProxyType({}),
+        nodes: Iterable[tuple[Key, Node]] = (),
+        links: Iterable[Link] = (),
+        zones: Iterable[ZonePair] = (),
+    ) -> Outcome["Graph"]:
+        """Compose graph parts, preserving link occurrences and applying final tree member overrides."""
         held = tuple(parts)
         entries = (*(item for part in held for item in part.nodes.items()), *nodes)
         paired = tuple(dict.fromkeys((*(pair for part in held for pair in part.zones), *zones)))
@@ -160,28 +163,19 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         by_key = dict(entries)
         zone_inputs = tuple((zone.input_key, zone.output_key) for zone in paired)
         zone_outputs = tuple((output, entry) for entry, output in zone_inputs)
-        faults = (
-            *(fault for part in held if part.kind is not kind for fault in Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")),
-            *competing(entries, by_key, "distinct node keys"),
-            *competing(zone_inputs, dict(zone_inputs), "one output per zone input"),
-            *competing(zone_outputs, dict(zone_outputs), "one input per zone output"),
+        faults = chain(
+            (fault for part in held if part.kind is not kind for fault in Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")),
+            competing(entries, by_key, "distinct node keys"),
+            competing(zone_inputs, dict(zone_inputs), "one output per zone input"),
+            competing(zone_outputs, dict(zone_outputs), "one input per zone output"),
         )
-        match faults:
-            case (first, *rest):
-                return Error((first, *rest))
-            case _:
-                return Ok(
-                    cls(
-                        kind=kind,
-                        members={path: value for part in held for path, value in part.paths.items()},
-                        nodes=by_key,
-                        links=tuple(link for link, _ in dict.fromkeys(occurrence for part in (*(part.links for part in held), links) for occurrence in occurrences(part))),
-                        zones=paired,
-                    )
-                )
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
+        match next(faults, None):
+            case None:
+                paths = {path: value for part in held for path, value in part.paths.items()} | dict(member_paths(members))
+                unique = dict.fromkeys(occurrence for part in (*(part.links for part in held), links) for occurrence in occurrences(part))
+                return Ok(cls(kind=kind, members=paths, nodes=by_key, links=tuple(link for link, _ in unique), zones=paired))
+            case first:
+                return Error((first, *faults))
 
 
 def member_paths(members: Members) -> Mapping[RnaPath, Value]:
@@ -224,6 +218,4 @@ def occurrences(links: Iterable[Link], /) -> Iterable[tuple[Link, int]]:
     return ((link, next(indices[link])) for link in links)
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "GraphTree", "Link", "Membered", "Members", "Node", "NodeGroup", "ZonePair", "encode", "member_paths", "ordered_members"]
+__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "GraphTree", "Link", "Membered", "Members", "Node", "NodeGroup", "ZonePair", "member_paths"]

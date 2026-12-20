@@ -12,21 +12,13 @@ from scipy.fft import irfft, next_fast_len, rfft
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.fields import Count, NonNegative
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type FloatPlane = NDArray[numpy.float32 | numpy.float64]
-type Category = numpy.bool | numpy.int8 | numpy.int16 | numpy.int32 | numpy.int64 | numpy.uint8 | numpy.uint16 | numpy.uint32 | numpy.uint64 | numpy.str_ | numpy.bytes_
+type Category = numpy.bool | numpy.int8 | numpy.int16 | numpy.int32 | numpy.int64 | numpy.uint8 | numpy.uint16 | numpy.uint32 | numpy.uint64 | numpy.bytes_ | numpy.str_
 type Indices = NDArray[numpy.intp]
 type Mask = NDArray[numpy.bool]
 type Phase = NDArray[numpy.int32]
-type Pixels = tuple[Indices, Indices]
-type Points = tuple[NDArray[numpy.intp | numpy.float64], NDArray[numpy.intp | numpy.float64]]
 type Transfer = Callable[[FloatPlane, Placement], FloatPlane]
-type SeamContribution = tuple[int, Indices, NDArray[numpy.float32]]
-type Observation = tuple[FloatPlane, FloatPlane, Phase]
 type Window = slice[SupportsIndex | None, SupportsIndex | None, SupportsIndex | None]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Exemplar(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -74,9 +66,6 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     labels: tuple[int, ...]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def capture(source: Exemplar) -> Captured:
     """Normalizes an exemplar into registered planes, combined support mask and phase labels."""
     shape = source.raster.shape
@@ -109,7 +98,9 @@ def exemplar_extent(captured: Captured) -> NDArray[numpy.float64]:
         transform = next_fast_len(2 * size - 1, real=True)
 
         def autocorrelation(plane: FloatPlane | Mask) -> FloatPlane:
-            return irfft(numpy.sum(abs(rfft(plane, n=transform, axis=axis)) ** 2, axis=(1 - axis, 2)), n=transform)[:size]
+            spectrum = rfft(plane, n=transform, axis=axis)
+            power = numpy.square(spectrum.real) + numpy.square(spectrum.imag)
+            return irfft(power.sum(axis=(1 - axis, 2)), n=transform)[:size]
 
         pairs, energy = autocorrelation(finite), autocorrelation(normalized)
         crossing = numpy.flatnonzero((energy[1:] * pairs[0] <= energy[0] * pairs[1:] / math.e) & (pairs[1:] >= pairs[0] / 4))
@@ -137,24 +128,4 @@ def exemplar_scale(captures: tuple[Captured, ...]) -> NDArray[numpy.float64]:
     return numpy.maximum(scales, numpy.finfo(numpy.float32).eps)
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "Captured",
-    "Category",
-    "Exemplar",
-    "FloatPlane",
-    "Indices",
-    "Mask",
-    "Observation",
-    "Phase",
-    "Pixels",
-    "Placement",
-    "Points",
-    "SeamContribution",
-    "Transfer",
-    "Window",
-    "capture",
-    "exemplar_extent",
-    "exemplar_scale",
-]
+__all__ = ["Captured", "Category", "Exemplar", "FloatPlane", "Indices", "Mask", "Phase", "Placement", "Transfer", "Window", "capture", "exemplar_extent", "exemplar_scale"]

@@ -1,0 +1,18 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-render-jobs-tests"
+version = "0.1.0"
+
+dependencies = [
+    "anyio",
+    "expression",
+    "httpx2",
+    "hypothesis",
+    "msgspec",
+    "opentelemetry-sdk",
+    "pytest",
+    "rasm-records",
+    "rasm-render-jobs",
+    "rasm-testing[hosting]",
+]

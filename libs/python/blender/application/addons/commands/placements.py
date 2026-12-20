@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from enum import Enum
 from itertools import chain
 from types import MappingProxyType
-from typing import override, Self, TypeIs
+from typing import override, Self
 
 import bpy
 from expression import Ok, Option, option, try_downcast
@@ -22,11 +22,7 @@ from rasm.datablocks.rna.paths import rna, rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Pairs = tuple[tuple[str, Setting], ...]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PopupKind(Enum):
@@ -38,7 +34,7 @@ class PopupKind(Enum):
     SHELF = (bpy.types.AssetShelf, bpy.ops.wm.call_asset_shelf_popover, "template_asset_shelf_popover")
 
     def __init__(self, base: type[Struct], operator: Operation, button: str | None) -> None:
-        """Holds the host base, the call operator, and the `UILayout` function the button draws through."""
+        """Pair the popup class with its operator and layout control."""
         self.base, self.operator = base, operator
         self.button: Option[bpy.types.Function] = option.of_optional(button).map(rna_definition(bpy.types.UILayout).functions.__getitem__)
 
@@ -100,9 +96,6 @@ class Macro(Command, frozen=True, kw_only=True):
         return kind, (Tier.OPERATORS, defined())
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def idname(identity: Identity, target: Command | Operation | PopupTarget, /) -> str:
     """Resolves an extension key under its host name form, a class's RNA identifier, or a stock operator's `bpy.ops` path."""
     match target:
@@ -132,13 +125,7 @@ def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
 
 
 def expanded(pairs: Iterable[tuple[str, Setting]], prefix: RnaPath = (), /) -> Iterator[tuple[RnaPath, Value]]:
-    def nested(value: Setting) -> TypeIs[Mapping[str, Setting]]:
-        return isinstance(value, Mapping)
-
-    return chain.from_iterable(expanded(value.items(), path) if nested(value) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
+    return chain.from_iterable(expanded(value.items(), path) if isinstance(value, Mapping) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
 
 
 __all__ = ["Macro", "Pairs", "Placement", "PopupKind", "PopupTarget", "filled", "idname"]

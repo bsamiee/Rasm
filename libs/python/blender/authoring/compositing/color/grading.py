@@ -14,8 +14,6 @@ from rasm.nodes.expressions.terms import Expr, math, rgba, vector
 from rasm.nodes.graphs.groups import grouped
 from rasm.records.faults import Outcome
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Zone(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """One `GradingRGBMSW` zone of `GradingToneTransform` as node terms: channel adjustments, master adjustment, start, and width in stops."""
@@ -24,9 +22,6 @@ class Zone(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     master: Expr
     start: Expr
     width: Expr
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_segment"))
@@ -171,7 +166,5 @@ def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights
 
     return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color).bind(returned).map(lambda linear: switched(total > 0.0, linear, vector("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Zone", "tone"]

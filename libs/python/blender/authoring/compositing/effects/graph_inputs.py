@@ -1,6 +1,7 @@
 """Declared inputs and render passes available to effect graphs."""
 
 from collections.abc import Callable, Iterator, Mapping
+from functools import cached_property
 from types import MappingProxyType
 
 import bpy
@@ -12,6 +13,7 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.inputs import path_key, Step
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid
+from rasm.compositing.render_layers.nodes import OutputPorts
 from rasm.datablocks.ids.marks import Key
 from rasm.nodes.expressions.choices import menu
 from rasm.nodes.expressions.placement import group_input
@@ -31,7 +33,7 @@ class PreviewFrame(msgspec.Struct, frozen=True, kw_only=True):
     framing: Framing
 
 
-class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
+class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Graph builder's entry input color, render layer, and group sockets by item key, toggled panels reading as their toggles."""
 
     identity: Identity
@@ -40,20 +42,19 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
     render: Expr
     sockets: Mapping[Key, Socket]
     camera: Callable[[], Outcome[Raster]]
-    passes: Mapping[str, str] = MappingProxyType({})
+    output_ports: OutputPorts = MappingProxyType({})
     rasters: Option[tuple[Raster, Raster]] = NOTHING
     preview: Option[PreviewFrame] = NOTHING
 
     def input(self, *path: Step) -> Expr:
         """Reads the declared group input at a key path in its native socket shape."""
-        key = path_key(*path)
-        return socket_input(self.sockets[key], key)
+        return group_input(self.sockets[path_key(*path)])
 
-    def stock(self, *items: Interface | Socket) -> dict[str, Expr]:
+    def stock(self, *items: Interface | Socket) -> dict[str | int, Expr]:
         """Binds declared stock controls to their native node input identifiers."""
         return {stock.input: self.input(socket) for item in items for socket in (item.inputs if isinstance(item, Interface) else (item,)) for stock in socket.stock.to_list()}
 
-    @property
+    @cached_property
     def space(self) -> FrameSpace:
         """Camera frame of the entry input."""
 
@@ -76,15 +77,21 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.rasters.map(framed).default_with(lambda: FrameSpace.of(self.color, self.input(FRAME_ASPECT), self.input(FRAME_SCALE)))
 
-    def layer(self, socket: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
-        """Reads one Render Layers output of the effect's pass request layer, in the shape of a color unless stated."""
-        return self.render.at(self.passes.get(socket, socket), socket_type)
+    @cached_property
+    def passes(self) -> Mapping[str, str]:
+        """Native pass identifiers by output name."""
+        return MappingProxyType({name: identifier for name, (identifier, _) in self.output_ports.items()})
+
+    def layer(self, socket: str, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
+        """Select a pass by name or identifier, using its native socket type by default."""
+        identifier, kind = self.output_ports.get(socket) or next((port for port in self.output_ports.values() if port[0] == socket), (socket, bpy.types.NodeSocketColor))
+        return self.render.at(identifier, socket_type or kind)
 
     def menu(self, *path: Step, cases: Mapping[MenuItem, Term], socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
         """Switches between terms in the declared menu order."""
         key = path_key(*path)
         socket = self.sockets[key]
-        return menu(socket_input(socket, key), {item: cases[item] for item in socket.items}, socket_type=socket_type)
+        return menu(group_input(socket), {item: cases[item] for item in socket.items}, socket_type=socket_type)
 
 
 def declared_inputs(interface: Interface, /) -> Iterator[Socket | InterfacePanel]:
@@ -92,9 +99,4 @@ def declared_inputs(interface: Interface, /) -> Iterator[Socket | InterfacePanel
     return (item if isinstance(item, InterfacePanel) else item[0] for _, item, _, _ in interface.walked() if (item.toggle.is_some() if isinstance(item, InterfacePanel) else item[1] == "INPUT"))
 
 
-def socket_input(socket: Socket, key: Key = "") -> Expr:
-    """Reads the declared socket type at its key or a prefixed key."""
-    return group_input(key or socket.key, socket.base)
-
-
-__all__ = ["GraphInputs", "PreviewFrame", "declared_inputs", "socket_input"]
+__all__ = ["GraphInputs", "PreviewFrame"]

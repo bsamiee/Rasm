@@ -52,7 +52,7 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------

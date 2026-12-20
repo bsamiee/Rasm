@@ -1,7 +1,7 @@
 """Unlit physical fields from a common footprint."""
 
+from collections import defaultdict
 from collections.abc import Mapping
-from itertools import groupby
 import math
 from pathlib import Path
 from types import MappingProxyType
@@ -18,13 +18,9 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Layer, Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Plane = NDArray[numpy.float32]
 
 _BASE: Final = Pass(layer="BaseColor", channels=("R", "G", "B", "opacity"), role=PassRole.COLOR)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class MaterialMaps(msgspec.Struct, frozen=True, eq=False, rename="pascal"):
@@ -60,7 +56,9 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False, rename="pascal"):
                 spec = file.parts[layer.part]
                 return layer.name or spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
 
-            layers = {name: tuple(group) for name, group in groupby(sorted(file.layers, key=label), label)}
+            layers: defaultdict[str, list[Layer]] = defaultdict(list)
+            for layer in file.layers:
+                layers[label(layer)].append(layer)
 
             def plane(field: Pass, /) -> Outcome[tuple[tuple[int, str], ...]]:
                 match layers.get(field.layer, layers.get("", ()) if field.role is PassRole.COLOR else ()):
@@ -79,21 +77,24 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False, rename="pascal"):
 
         return Multilayer.read(path).bind(decoded)
 
-    def extended(self, texels: float = math.inf, /) -> Self:
-        """Fills uncovered texels within a distance from their nearest covered texel, retaining chart coverage."""
+    def extended(self, texels: float = math.inf, /, *, periodic: tuple[bool, bool] = (False, False)) -> Self:
+        """Extends covered texels by distance, with optional row and column wrapping."""
         covered = self.properties[..., 3] > 0.0
-        match texels:
-            case _ if texels <= 0 or covered.all() or not covered.any():
-                return self
-            case math.inf:
-                rows, columns = distance_transform_edt(~covered, return_distances=False, return_indices=True)
-            case _:
-                distance, nearest = distance_transform_edt(~covered, return_indices=True)
-                within = distance <= texels
-                rows, columns = (numpy.where(within, index, axis) for index, axis in zip(nearest, numpy.indices(covered.shape, dtype=nearest.dtype, sparse=True), strict=True))
-        filled = msgspec.structs.replace(self, **{name: plane[rows, columns] for name, plane in self.planes.items()})
-        filled.properties[..., 3] = self.properties[..., 3]
-        return filled
+        if texels <= 0 or covered.all() or not covered.any():
+            return self
+        padding = tuple(min(size // 2, math.ceil(texels)) if wrap and math.isfinite(texels) else size // 2 * wrap for size, wrap in zip(covered.shape, periodic, strict=True))
+        window = tuple(slice(pad, pad + size) for pad, size in zip(padding, covered.shape, strict=True))
+        outside = numpy.pad(~covered, tuple((pad, pad) for pad in padding), mode="wrap") if any(padding) else ~covered
+        nearest = distance_transform_edt(outside, return_distances=False, return_indices=True)
+        rows, columns = (indices[window] - pad for indices, pad in zip(nearest, padding, strict=True))
+        if texels != math.inf:
+            row, column = numpy.indices(covered.shape, dtype=nearest.dtype, sparse=True)
+            within = numpy.hypot(rows - row, columns - column) <= texels
+            rows, columns = numpy.where(within, rows, row), numpy.where(within, columns, column)
+        indices = rows % covered.shape[0], columns % covered.shape[1]
+        planes = {name: plane[indices] for name, plane in self.planes.items()}
+        planes["properties"][..., 3] = self.properties[..., 3]
+        return msgspec.structs.replace(self, **planes)
 
     def written(self, path: Path, /, *, metadata: Mapping[str, str] = MappingProxyType({})) -> Outcome[Path]:
         """Publishes a lossless multipart EXR, with no alpha association or display transform."""
@@ -111,7 +112,5 @@ _PASSES: Final = tuple(
     for field in msgspec.structs.fields(MaterialMaps)
     if field != _COAT
 )
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["MaterialMaps", "Plane"]

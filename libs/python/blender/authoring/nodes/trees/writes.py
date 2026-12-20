@@ -23,4 +23,4 @@ def written_member(rollback: ExitStack, holder: Callable[[], Outcome[Struct]], p
     return holder().bind(lambda live: written(live, path, value)).map(lambda previous: previous.map(retained).is_some())
 
 
-__all__ = ["applied_changes", "written_member"]
+__all__ = ["written_member"]

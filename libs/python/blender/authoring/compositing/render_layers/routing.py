@@ -23,13 +23,12 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Registrable
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.presets import Preset
-from rasm.compositing.render_layers.nodes import render_layers
+from rasm.compositing.render_layers.nodes import render_layer, render_layers
 from rasm.compositing.render_layers.pass_files import file_nodes, FileSocket, FileSplit, ROUTING, Routing, sources
 from rasm.compositing.render_layers.recombination import lobe_group
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.enums import choices, EnumItem, flagged
@@ -50,7 +49,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.sampling.tiles import rng
+from rasm.rasters.sampling.noise import rng
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 from rasm.records.fields import label, Retention
 from rasm.records.stores import content_hash
@@ -138,7 +137,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         def frame(layer: bpy.types.ViewLayer, source: bpy.types.CompositorNodeRLayers) -> Outcome[Graph]:
             prefix = keys[layer.name]
             key = f"{prefix}_render"
-            rendered = Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene), "layer": layer.name}, key=Some(key))
+            rendered = render_layer(scene, layer.name).keyed(key)
             routing, tag = self.routing.struct(layer), self.layers.struct(layer)
 
             def placed(found: tuple[FileSocket, ...]) -> Outcome[tuple[Expr, ...]]:
@@ -338,7 +337,7 @@ def unlisted(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Fi
         def from_tree(tree: bpy.types.NodeTree) -> Outcome[tuple[FileSocket, ...]]:
             source = next((node for node in owned(tree, identity.manifest.id).values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None)
             return (
-                routing.sources_for(scene, layer, Expr(kind=bpy.types.CompositorNodeRLayers), source, PassFlags.of()).map(lambda found: tuple(socket for socket in found if socket.name not in taken))
+                routing.sources_for(scene, layer, render_layer(scene, layer.name), source, PassFlags.of()).map(lambda found: tuple(socket for socket in found if socket.name not in taken))
                 if source is not None
                 else Ok(())
             )
@@ -390,7 +389,5 @@ def adding(package: str) -> Operator[bpy.types.PropertyGroup]:
     )
     return Operator(form=form, invoke=Some(Popup.search()), primary=Some("name"), run=pass_file_add)
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["PassRouting", "RoutingRow"]

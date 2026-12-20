@@ -2,10 +2,10 @@
 
 from collections.abc import Callable, Iterable
 from enum import StrEnum
-from functools import partial
 from typing import TYPE_CHECKING
 
 import bpy
+from expression import Ok
 from expression.extra.result import catch
 
 from rasm.records.faults import Fault, Outcome, Reason
@@ -27,12 +27,9 @@ class HostReason(StrEnum):
     LOCKED = "{subject} is locked"
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def attempt[R, **P](subject: object, action: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
     """Calls a host action and preserves its return value separately from raised faults."""
-    return catch(lambda: (action(*args, **kwargs),), exception=Exception)().map_error(partial(Fault.of, HostReason.REFUSED, subject)).map(lambda result: result[0])
+    return catch(lambda: Ok(action(*args, **kwargs)), exception=Exception)().map_error(lambda error: Fault.of(HostReason.REFUSED, subject, error))
 
 
 def report_level(fault: Fault, /) -> "rna_enums.WmReportItems":

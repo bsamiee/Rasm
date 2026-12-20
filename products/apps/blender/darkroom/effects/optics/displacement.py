@@ -38,7 +38,7 @@ from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.geometry.arithmetic import smoothstep
 from rasm.rasters.sampling.integration import placement, Population
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import combined, Outcome
 from rasm.render_sessions.editors.fields import FilePath
 

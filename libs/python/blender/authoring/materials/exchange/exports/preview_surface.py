@@ -10,7 +10,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.materials.exchange.bindings import COLORS, gf, sdf, sdr, shade, TYPES
-from rasm.materials.exchange.exports.fields import clip, componentwise, constant_field, Coordinates, expression, Field, mix, normalized, Sample, Texture
+from rasm.materials.exchange.exports.fields import componentwise, constant_field, Coordinates, expression, Field, mix, normalized, Sample, Texture
 from rasm.materials.exchange.exports.meshes import BoundMeshes
 from rasm.materials.exchange.exports.networks import connect, property_type, ShaderNetwork, supply
 from rasm.materials.exchange.exports.rasters import PREVIEW_ENCODINGS
@@ -18,8 +18,6 @@ from rasm.materials.exchange.exports.sampling import linear_color
 from rasm.materials.exchange.usd_shaders import color_space, input_value
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.records.faults import Fault, Outcome, Reason
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class PreviewFields(Struct, frozen=True):
@@ -50,9 +48,6 @@ class TextureNode(Struct, frozen=True):
     links: Mapping[str, str] = MappingProxyType({})
 
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
-
 def evaluated[T](name: str, calculate: Callable[[], T], /) -> Outcome[T]:
     """Runs the calculation of one input, describing a failure by the input's name."""
     try:
@@ -64,29 +59,25 @@ def evaluated[T](name: str, calculate: Callable[[], T], /) -> Outcome[T]:
 # --- [REFLECTANCE]
 
 
-def fresnel(operands: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
+def fresnel(ior: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     """Calculates dielectric reflectance at normal incidence."""
-    (ior,) = operands
     return numpy.asarray(numpy.square((ior - 1.0) / (ior + 1.0)), dtype=numpy.float32)
 
 
-def conductor_reflectance(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+def conductor_reflectance(ior: NDArray[numpy.float32], extinction: NDArray[numpy.float32], /) -> object:
     """Calculates conductor reflectance at normal incidence from its index and extinction."""
-    ior, extinction = operands
     absorbed = numpy.square(extinction)
     return (numpy.square(ior - 1.0) + absorbed) / (numpy.square(ior + 1.0) + absorbed)
 
 
-def coat_gain(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+def coat_gain(weight: NDArray[numpy.float32], substrate: NDArray[numpy.float32], coat: NDArray[numpy.float32], /) -> object:
     """Scales a coat weight so a clearcoat of the substrate's index reflects as much as the coat."""
-    weight, substrate, coat = operands
-    reflected, response = weight * fresnel((coat,)), fresnel((substrate,))
+    reflected, response = weight * fresnel(coat), fresnel(substrate)
     return numpy.clip(numpy.divide(reflected, response, out=(reflected > 0.0).astype(numpy.float32), where=response > 0.0), 0.0, 1.0)
 
 
-def visible_share(operands: tuple[NDArray[numpy.float32], ...], /) -> object:
+def visible_share(opacity: NDArray[numpy.float32], weight: NDArray[numpy.float32], total: NDArray[numpy.float32], /) -> object:
     """Calculates the part one side of a mix holds of the total opacity."""
-    opacity, weight, total = operands
     return numpy.divide(opacity * weight, total, out=numpy.zeros_like(total), where=total > 0.0)
 
 
@@ -173,7 +164,7 @@ def open_pbr_preview(shader: object, definition: object, sample: Callable[[objec
 
 def conductor_preview(ior: Field, extinction: Field, roughness: Field, normal: Field | None, /, *, approximated: tuple[str, ...]) -> PreviewFields:
     """Stands a metal of the conductor's reflectance at normal incidence in for a physical conductor."""
-    values: dict[str, Field] = {"diffuseColor": expression(conductor_reflectance, ior, extinction), "roughness": expression(clip, roughness, 0.0, 1.0), "metallic": 1.0}
+    values: dict[str, Field] = {"diffuseColor": expression(conductor_reflectance, ior, extinction), "roughness": expression(numpy.clip, roughness, 0.0, 1.0), "metallic": 1.0}
     return PreviewFields(values if normal is None else values | {"normal": normal}, approximated=("conductorFresnel", *approximated))
 
 
@@ -194,7 +185,7 @@ def area_mix(front: PreviewFields, back: PreviewFields, weight: Field, definitio
         if left == right:
             return left
         result = expression(mix, left, right, share)
-        return expression(lambda operands: normalized(operands[0]), result) if name == "normal" else result
+        return expression(normalized, result) if name == "normal" else result
 
     values = {name: blended(name) for name in over.keys() | under.keys() if name not in {"metallic", "useSpecularWorkflow", "opacity"}}
     return PreviewFields(
@@ -293,6 +284,4 @@ def author_preview(network: ShaderNetwork, values: Mapping[str, object], meshes:
         connect(material.CreateDisplacementOutput(), network.output(surface, "displacement"))
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["PreviewFields", "area_mix", "author_preview", "conductor_preview", "evaluated", "open_pbr_preview"]
+__all__ = ()

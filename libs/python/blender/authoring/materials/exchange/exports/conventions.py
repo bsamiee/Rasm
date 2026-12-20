@@ -5,18 +5,15 @@ from functools import cache
 from pathlib import PurePosixPath
 
 import bpy
+import numpy
 import PyOpenColorIO
 
 from rasm.materials.exchange.bindings import COLORS, gf, sdf, sdr, shade, TYPES, usd
-from rasm.materials.exchange.exports.fields import AFFINE_OPERATIONS
 from rasm.materials.exchange.exports.networks import connect, ShaderNetwork
 from rasm.materials.exchange.exports.sources import MaterialExport, socket_inputs
 from rasm.materials.exchange.usd_shaders import input_value, shader_output, value_producer
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
 
 # --- [TEXTURES]
 
@@ -39,16 +36,16 @@ def resolve_textures(owner: object, spaces: Mapping[PurePosixPath, str], charts:
 # --- [INPUTS]
 
 
-def transform_input(network: ShaderNetwork, shader: object, definition: object, name: str, operation: str, operand: float | tuple[float, ...], /) -> None:
+def transform_input(network: ShaderNetwork, shader: object, definition: object, name: str, operation: numpy.ufunc, operand: float | tuple[float, ...], /) -> None:
     """Applies an arithmetic operation to an input, through a node where it is connected and to its value otherwise."""
     value, attr = input_value(shader, definition, name)
     port = shade.Shader.GetInput(shader, name)
     kind, right = ("vector3", gf.Vec3f(*operand)) if isinstance(operand, tuple) else ("float", operand)
     if attr is not None and shade.Output(attr):
         siblings = ShaderNetwork(network.registry, shade.Shader.GetPrim(shader).GetParent())
-        connect(port, siblings.materialx(f"ND_{operation}_{kind}", shade.Output(attr), right))
+        connect(port, siblings.materialx(f"ND_{operation.__name__}_{kind}", shade.Output(attr), right))
     else:
-        result = AFFINE_OPERATIONS[operation](value, operand)
+        result = operation(value, operand)
         port.Set(gf.Vec3f(*result) if isinstance(operand, tuple) else float(result))
 
 
@@ -56,7 +53,7 @@ def scale_lengths(network: ShaderNetwork, shader: object, definition: object, me
     """Restates the authored lengths of an OpenPBR shader in centimeters."""
     for name in ("transmission_depth", "subsurface_radius"):
         if port := shade.Shader.GetInput(shader, name):
-            transform_input(network, shader, definition, name, "multiply", meters_per_unit * 100.0)
+            transform_input(network, shader, definition, name, numpy.multiply, meters_per_unit * 100.0)
             port.GetAttr().SetCustomDataByKey("unit", "centimeter")
 
 
@@ -75,7 +72,7 @@ def author_tangent_frame(network: ShaderNetwork, shader: object, names: tuple[st
     connect(shade.Shader.CreateInput(shader, "bitangent", TYPES.Float3), network.materialx("ND_multiply_vector3FA", cross, sign))
 
 
-def normal_recorder(export: MaterialExport, /) -> Callable[[object, object, Mapping[str, SocketOccurrence]], None]:
+def normal_recorder(export: MaterialExport, /, *, native: bool = True) -> Callable[[object, object, Mapping[str, SocketOccurrence]], None]:
     """Returns a function recording the Blender nodes behind a shader's linked inputs.
 
     The function takes a shader, its definition and the node output linked to each input. It completes a normal map or bump
@@ -105,8 +102,8 @@ def normal_recorder(export: MaterialExport, /) -> Callable[[object, object, Mapp
                 prim.SetCustomDataByKey("blender:normalBase", base)
                 if chart != charts.primary:
                     author_tangent_frame(ShaderNetwork(network.registry, prim.GetParent()), shader, export.meshes.tangent_frame(chart))
-                if convention == "DIRECTX":
-                    transform_input(network, shader, definition, "in", "add", (0.0, 1.0, 0.0))
+                if native and convention == "DIRECTX":
+                    transform_input(network, shader, definition, "in", numpy.add, (0.0, 1.0, 0.0))
             case _:
                 pass
 
@@ -124,6 +121,4 @@ def normal_recorder(export: MaterialExport, /) -> Callable[[object, object, Mapp
     return record
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["normal_recorder", "resolve_textures", "scale_lengths"]
+__all__ = ()

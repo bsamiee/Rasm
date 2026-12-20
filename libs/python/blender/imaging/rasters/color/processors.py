@@ -23,16 +23,10 @@ from rasm.rasters.files.buffers import applied
 from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.records.fields import Name
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Stops = Annotated[float, msgspec.Meta(ge=-float(numpy.finfo(numpy.float32).maxexp), le=float(numpy.finfo(numpy.float32).maxexp))]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 GRAY: Final = 0.18
 REC709_SCENE: Final = "lin_rec709_scene"
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True):
@@ -58,24 +52,26 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True):
         return self.resolved(config).map(PyOpenColorIO.ColorSpace.getName)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 # --- [RESOLUTION]
 
 
-def color_space(config: PyOpenColorIO.Config, space: WorkingSpace | str, /) -> Outcome[PyOpenColorIO.ColorSpace]:
+def color_space(config: PyOpenColorIO.Config, space: WorkingSpace | str, /, *, context: PyOpenColorIO.Context | None = None) -> Outcome[PyOpenColorIO.ColorSpace]:
     """Resolves a stored working space or an OCIO name, role, alias, or fallback interop ID."""
     match space:
         case WorkingSpace():
             return space.resolved(config)
         case str():
-            return named_space(config, space).to_result_with(lambda: Fault.of(RasterReason.INVALID_SPACE, config.getName() or config, member=space))
+            name = space if context is None else context.resolveStringVar(space)
+            return named_space(config, name).to_result_with(lambda: Fault.of(RasterReason.INVALID_SPACE, config.getName() or config, member=name))
 
 
-def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, /) -> Outcome[PyOpenColorIO.CPUProcessor]:
-    """Compiles a conversion between resolved OCIO color spaces."""
+def space_processor(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, /, *, context: PyOpenColorIO.Context | None = None) -> Outcome[PyOpenColorIO.CPUProcessor]:
+    """Compiles a conversion between colorspaces with the supplied context."""
+    active = config.getCurrentContext() if context is None else context
     return (
-        paired(color_space(config, source), color_space(config, target)).bind(lambda spaces: called(config.getProcessor, (source, target), *spaces)).map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
+        paired(color_space(config, source, context=active), color_space(config, target, context=active))
+        .bind(lambda spaces: called(config.getProcessor, (source, target), active, *spaces))
+        .map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
     )
 
 
@@ -131,20 +127,17 @@ def matrix(values: NDArray[numpy.float64]) -> PyOpenColorIO.MatrixTransform:
 def grading_lin_parameters() -> tuple[float, float]:
     """Derives `(lin_side_break, lin_shift)` directly from OCIO 2.5 `GradingStyle.GRADING_LIN`."""
     raw = PyOpenColorIO.Config.CreateRaw()
-    plus_one = PyOpenColorIO.GradingRGBCurveTransform(PyOpenColorIO.GradingStyle.GRADING_LIN)
-    plus_one.setValue(PyOpenColorIO.GradingRGBCurve(master=PyOpenColorIO.GradingBSplineCurve([-7.0, -6.0, 0.0, 1.0, 7.0, 8.0])))
-    probe_above = numpy.array([[0.005, 0.005, 0.005]], dtype=numpy.float32)
-    raw.getProcessor(plus_one).getDefaultCPUProcessor().applyRGB(probe_above)
-    shift = float(probe_above[0, 0]) - 2.0 * float(numpy.float32(0.005))
 
+    def probe(value: numpy.float32, stops: float) -> float:
+        curve = PyOpenColorIO.GradingBSplineCurve([coordinate for stop in (-7.0, 0.0, 7.0) for coordinate in (stop, stop + stops)])
+        transform = PyOpenColorIO.GradingRGBCurveTransform(PyOpenColorIO.GradingStyle.GRADING_LIN)
+        transform.setValue(PyOpenColorIO.GradingRGBCurve(master=curve))
+        return raw.getProcessor(transform).getDefaultCPUProcessor().applyRGB([float(value)] * 3)[0]
+
+    above = numpy.float32(0.005)
+    shift = probe(above, 1.0) - 2.0 * float(above)
     delta = 0.01
-    tiny_shift = PyOpenColorIO.GradingRGBCurveTransform(PyOpenColorIO.GradingStyle.GRADING_LIN)
-    tiny_shift.setValue(PyOpenColorIO.GradingRGBCurve(master=PyOpenColorIO.GradingBSplineCurve([-7.0, -7.0 + delta, 0.0, delta, 7.0, 7.0 + delta])))
-    probe_zero = numpy.array([[0.0, 0.0, 0.0]], dtype=numpy.float32)
-    raw.getProcessor(tiny_shift).getDefaultCPUProcessor().applyRGB(probe_zero)
-    linear_slope = delta / float(probe_zero[0, 0])
-    lin_break = 1.0 / (linear_slope * math.log(2.0)) - shift
-    return lin_break, shift
+    return probe(numpy.float32(0.0), delta) / (delta * math.log(2.0)) - shift, shift
 
 
 def lin_to_log() -> PyOpenColorIO.LogCameraTransform:
@@ -166,12 +159,12 @@ def called[**P, T](call: Callable[P, T], subject: object, *args: P.args, **kwarg
 
 
 def processor(
-    config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, *, direction: PyOpenColorIO.TransformDirection = PyOpenColorIO.TRANSFORM_DIR_FORWARD
+    config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, *, direction: PyOpenColorIO.TransformDirection = PyOpenColorIO.TRANSFORM_DIR_FORWARD, context: PyOpenColorIO.Context | None = None
 ) -> Outcome[PyOpenColorIO.Processor]:
     """Compiles inline LUTs on isolated configs. OCIO cache keys omit interior table samples."""
     embedded = any(isinstance(stage, PyOpenColorIO.Lut1DTransform | PyOpenColorIO.Lut3DTransform) for stage in _stages(transform))
     compiler = deepcopy(config) if embedded else config
-    return called(compiler.getProcessor, type(transform), transform, direction)
+    return called(compiler.getProcessor, type(transform), compiler.getCurrentContext() if context is None else context, transform, direction)
 
 
 def optimized_group(built: PyOpenColorIO.Processor) -> PyOpenColorIO.GroupTransform:
@@ -180,19 +173,24 @@ def optimized_group(built: PyOpenColorIO.Processor) -> PyOpenColorIO.GroupTransf
 
 
 def converted(
-    config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform | WorkingSpace, values: NDArray[numpy.float32], *, working: WorkingSpace | str | None = None
+    config: PyOpenColorIO.Config,
+    transform: PyOpenColorIO.Transform | WorkingSpace,
+    values: NDArray[numpy.float32],
+    *,
+    working: WorkingSpace | str | None = None,
+    context: PyOpenColorIO.Context | None = None,
 ) -> Outcome[NDArray[numpy.float32]]:
     """Applies `transform` (or converts from `working` to target `WorkingSpace`) on associated colors through its CPU processor."""
     match transform, working:
         case WorkingSpace(name=name), None:
             return Error(Fault.of(RasterReason.INVALID_SPACE, name, member="source working space"))
         case WorkingSpace() as target, source:
-            built = space_processor(config, source, target)
+            return space_processor(config, source, target, context=context).map(lambda cpu: applied(cpu, values))
         case operation, None:
-            built = processor(config, operation).map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
+            grounded = Ok(operation)
         case operation, source:
-            built = color_space(config, source).bind(lambda space: processor(config, grounded_transform(operation, space.getName()))).map(PyOpenColorIO.Processor.getDefaultCPUProcessor)
-    return built.map(lambda cpu: applied(cpu, values))
+            grounded = color_space(config, source, context=context).map(lambda space: grounded_transform(operation, space.getName()))
+    return grounded.bind(lambda operation: processor(config, operation, context=context)).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
 
 
 def grounded_transform(transform: PyOpenColorIO.Transform, space_name: str) -> PyOpenColorIO.Transform:
@@ -294,8 +292,6 @@ def staged[T: PyOpenColorIO.Transform](kind: type[T], transform: PyOpenColorIO.T
     """First stage of `kind` in a transform, read depth-first through nested group transforms."""
     return option.of_optional(next((stage for stage in _stages(transform) if isinstance(stage, kind)), None))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "GRAY",

@@ -12,11 +12,9 @@ from scipy.sparse import coo_array
 from scipy.sparse.csgraph import breadth_first_order, maximum_flow
 from scipy.sparse.linalg import lsmr
 
-from rasm.textures.synthesis.exemplars import Captured, FloatPlane, Indices, Mask, Phase, Placement, SeamContribution
+from rasm.textures.synthesis.exemplars import Captured, FloatPlane, Indices, Mask, Phase, Placement
 from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.sampling import FieldSampler, footprint_kernel, owner_groups, periodic_repeats, pixel_batches, pixel_grid, unravel_2d
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def cut(
@@ -61,16 +59,13 @@ def cut(
     end = numpy.concatenate((right, left, numpy.where(toward > 0.0, sink, nodes)))
     costs = numpy.concatenate((cost, cost, abs(toward)))
     present = costs > 0.0
-    costs = costs[present]
-    budget = numpy.iinfo(numpy.int32).max // 2 - len(costs)
-    capacity = numpy.maximum(1, numpy.rint(costs / costs.sum() * budget)).astype(numpy.int32)
+    positive = costs[present]
+    budget = numpy.iinfo(numpy.int32).max // 2 - len(positive)
+    capacity = numpy.maximum(1, numpy.rint(positive * (budget / (positive.sum() or 1)))).astype(numpy.int32)
     graph = coo_array((capacity, (start[present], end[present])), shape=(source + 2, source + 2), dtype=numpy.int32).tocsr()
     residual = graph - maximum_flow(graph, source, sink).flow
     residual.eliminate_zeros()
-    reached = breadth_first_order(residual, source, return_predecessors=False)
-    membership = numpy.zeros(source + 2, dtype=numpy.bool)
-    membership[reached] = True
-    return membership[index]
+    return numpy.isin(index, breadth_first_order(residual, source, return_predecessors=False))
 
 
 def level_heights(plan: PatchPlan, sample: FieldSampler, fixed: set[int]) -> tuple[Placement, ...]:
@@ -128,7 +123,7 @@ def feathered_plan(plan: PatchPlan, captures: tuple[Captured, ...], sample: Fiel
     indexed = tuple(owner_groups(ownership))
     mass = numpy.ones(ownership.size, dtype=numpy.float32)
 
-    def feathered(index: int, primary: Indices) -> SeamContribution:
+    def feathered(index: int, primary: Indices) -> tuple[int, Indices, NDArray[numpy.float32]]:
         place = plan.placements[index]
         period = numpy.asarray(target.shape)
         rim = numpy.minimum(period, numpy.ceil(feather / target.step[::-1])).astype(numpy.intp)
@@ -167,7 +162,5 @@ def feathered_plan(plan: PatchPlan, captures: tuple[Captured, ...], sample: Fiel
     phases.setflags(write=False)
     return msgspec.structs.replace(plan, _contributions=tuple((index, indices, weight / mass[indices]) for index, indices, weight in contributions))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["cut", "feathered_plan", "level_heights"]

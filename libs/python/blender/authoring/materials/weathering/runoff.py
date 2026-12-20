@@ -301,6 +301,4 @@ def runoff(
     return switched(scale > 0.0, geometry, switched(export_events, output, together(imported, events)))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["runoff"]

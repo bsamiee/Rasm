@@ -159,4 +159,4 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
     return (joined(lambda _erased, staged: scheduled(plans, staged), erased, lighting.prepared()) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
 
 
-__all__ = ["schedule_tiles"]
+__all__ = ()

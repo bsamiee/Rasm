@@ -9,8 +9,6 @@ from MaterialX.PyMaterialXCore import createDocument, Document, ValueElement
 from MaterialX.PyMaterialXFormat import FilePath, FileSearchPath, loadLibraries, readFromXmlFileBase, XmlReadOptions
 from MaterialX.PyMaterialXGenShader import getUdimCoordinates
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 
 def materialx_search(search: tuple[Path, ...] = (), /) -> FileSearchPath:
     """Searches supplied folders before the MaterialX data path."""
@@ -63,7 +61,5 @@ def materialx_filename(port: ValueElement, paths: FileSearchPath, /, *, tile: in
     found = local.find(FilePath(port.getResolvedValueString(resolver)))
     return str((folder / found.asString()).resolve())
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["materialx_document", "materialx_filename", "materialx_library", "materialx_search"]

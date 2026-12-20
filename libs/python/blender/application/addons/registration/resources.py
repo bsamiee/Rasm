@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 
 from rasm.addons.lifecycle.callbacks import reported_listener
 from rasm.addons.lifecycle.identity import Identity
@@ -32,7 +32,7 @@ class Resource[T]:
     # --- [VALUES]
 
     def __getitem__(self, identity: Identity, /) -> T:
-        """Returns the value held by this registration."""
+        """Return the current value or raise KeyError outside its lifetime."""
         match self.get(identity):
             case Some(value):
                 return value
@@ -41,7 +41,8 @@ class Resource[T]:
 
     def get(self, identity: Identity, /) -> Option[T]:
         """Returns the registration's value, Nothing outside its resource scope."""
-        return option.of_optional(self._readers.get(identity)).bind(lambda read: read())
+        read = self._readers.get(identity)
+        return read() if read is not None else NOTHING
 
     # --- [LIFECYCLE]
 
@@ -50,18 +51,13 @@ class Resource[T]:
         """Owns acquisition and release through disable or a native file transition."""
         value: Option[T] = NOTHING
 
-        def read() -> Option[T]:
-            if value.is_none():
-                reopening()
-            return value
-
         def releasing(*_: object) -> None:
             nonlocal value
             self._readers.pop(identity, None)
             value = NOTHING
             content.close()
 
-        def reopening(*_: object) -> None:
+        def acquire(*_: object) -> None:
             nonlocal value
             self._readers.pop(identity, None)
             try:
@@ -70,13 +66,18 @@ class Resource[T]:
             finally:
                 self._readers[identity] = read
 
+        def read() -> Option[T]:
+            if value.is_none():
+                acquire()
+            return value
+
         with ExitStack() as stack:
             content = stack.enter_context(ExitStack())
             stack.callback(self._readers.pop, identity, None)
-            reopening()
+            acquire()
             if self.file_scoped:
                 identity.listeners.attached(stack, reported_listener(identity, self, releasing), *FILE_CHANGING)
-                identity.listeners.attached(stack, reported_listener(identity, self, reopening), *FILE_CHANGED)
+                identity.listeners.attached(stack, reported_listener(identity, self, acquire), *FILE_CHANGED)
             elif isinstance(self.renewed, Some):
                 renew = self.renewed.value
 
@@ -88,7 +89,7 @@ class Resource[T]:
             yield Ok(None)
 
     def acquisitions(self, identity: Identity, /) -> "Acquisitions":
-        """Builds the resource scope."""
+        """Bind the resource lifetime to the owning registration."""
         return ((Tier.RESOURCES, self.held(identity)),)
 
 

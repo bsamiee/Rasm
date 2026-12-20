@@ -7,7 +7,7 @@ import bpy
 from expression import Error, Ok
 import msgspec
 
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.edits import assigned, values_of
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Faults, Outcome
 from rasm.render_outputs.errors import OutputReason
@@ -63,12 +63,12 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
 
         def restored(prior: Snapshot, faults: Faults) -> Outcome[None]:
             returned = prior.apply(settings).outcome
-            depth = assigned(image_settings, {("color_depth",): prior_depth}) if image_settings is not None and prior_depth else Ok(None)
-            return accumulated((Error(faults), returned, depth)).map(lambda _: None)
+            image = assigned(image_settings, image_values) if image_settings is not None else Ok(None)
+            return accumulated((Error(faults), returned, image)).map(lambda _: None)
 
         scene = settings.id_data
         image_settings = scene.render.image_settings if isinstance(scene, bpy.types.Scene) else None
-        prior_depth = image_settings.color_depth if image_settings is not None else None
+        image_values = values_of(image_settings, ("color_mode", "color_depth")) if image_settings is not None else {}
         paths = {path: value for path, value in self.members().items() if path != ("encoder",)}
         return Snapshot.capture(settings, inactive=True).bind(lambda prior: assigned(settings, paths).bind(encoded).or_else_with(partial(restored, prior)))
 
@@ -92,4 +92,4 @@ def validate_hdr_video(scene: bpy.types.Scene) -> Outcome[None]:
             return Ok(None)
 
 
-__all__ = ["HDR_VIDEO_CODECS", "HDR_VIDEO_DEPTHS", "VideoFormat", "validate_hdr_video"]
+__all__ = ["VideoFormat", "validate_hdr_video"]

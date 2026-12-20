@@ -96,6 +96,4 @@ def layered(geometry: Expr, attribute: Term, coverage: Expr, *, domain: "rna_enu
     return stored(geometry, attribute, mixed(unit(coverage), column(attribute), 1.0), domain=domain)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["closest", "layered", "located", "object_info", "optional_field", "placed", "raycast", "receiver_transform", "sampled", "total", "unit"]
+__all__ = ["closest", "layered", "located", "object_info", "placed", "raycast", "sampled", "total"]

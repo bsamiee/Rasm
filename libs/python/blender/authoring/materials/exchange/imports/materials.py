@@ -9,7 +9,7 @@ from typing import Literal
 import bpy
 from expression import Error, Ok, Some
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import Node
+from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
 
 from rasm.datablocks.errors import attempt
@@ -27,8 +27,6 @@ from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_document
 from rasm.textures.materialx.graph import graph_values
 
-# --- [MODELS] -------------------------------------------------------------------------------
-
 
 class MaterialPlan(Struct, frozen=True):
     """Terminals a material can show in Blender, with the faults of those it cannot."""
@@ -38,9 +36,6 @@ class MaterialPlan(Struct, frozen=True):
     volume: Expr | None = None
     method: Literal["BUMP", "DISPLACEMENT", "BOTH"] | None = None
     faults: Faults | None = None
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 def material_plan(path: str, read: Callable[[str], PortValue | None], /, *, method: object = None) -> Outcome[MaterialPlan]:
@@ -86,12 +81,6 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
 def import_material(path: Path, namespace: str, /, *, material_path: str | None = None) -> Outcome[bpy.types.Material]:
     """Create an editable Blender material from the selected MaterialX definition."""
 
-    def selected() -> tuple[Node, ...]:
-        document = materialx_document(path)
-        return tuple(
-            material for material in document.getMaterialNodes() if material_path is None or material_path.lstrip("/") in {material.getNamePath(), f"MaterialX/Materials/{material.getName()}"}
-        )
-
     def planned(material: Node, /) -> Outcome[MaterialPlan]:
         definitions = Definitions.of(bpy.context.scene, lambda file, tag: Loaded(path=file, tag=tag))
         resolve = graph_values(material.getDocument(), definitions.translate, definitions.port_value)
@@ -102,16 +91,17 @@ def import_material(path: Path, namespace: str, /, *, material_path: str | None 
             return Error(plan.faults)
         return kept_block(attempt(path, bpy.data.materials.new, material.getName()), lambda held: emptied(held).bind(lambda _: install_material(held, plan, namespace)))
 
-    def single(materials: tuple[Node, ...], /) -> Outcome[bpy.types.Material]:
+    def selected(document: Document, /) -> Outcome[bpy.types.Material]:
+        materials = tuple(
+            material for material in document.getMaterialNodes() if material_path is None or material_path.lstrip("/") in {material.getNamePath(), f"MaterialX/Materials/{material.getName()}"}
+        )
         match materials:
             case (material,):
                 return planned(material).bind(lambda plan: install(material, plan))
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, path, tuple(material.getNamePath() for material in materials), member=material_path or "one MaterialX material"))
 
-    return attempt(path, selected).bind(single)
+    return attempt(path, materialx_document, path).bind(selected)
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["MaterialPlan", "import_material", "install_material", "material_plan"]
+__all__ = ["import_material"]

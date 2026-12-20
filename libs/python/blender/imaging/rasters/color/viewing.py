@@ -20,8 +20,6 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, joined, Outcome, Reason
 from rasm.records.fields import Name, NonNegative
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Apply the curve, Bradford white balance, exposure, look, display view and gamma in Blender's viewing order."""
@@ -236,9 +234,6 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return color_space(config, working).bind(tagged)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def captured_scene_source(config: PyOpenColorIO.Config, space: str) -> Outcome[Option[PyOpenColorIO.Processor]]:
     """Returns captured source-to-scene-interchange processor, absence for data, or `FAILED` faults."""
 
@@ -261,7 +256,5 @@ def converted_image(config: PyOpenColorIO.Config, target: str, file: ImageFile, 
 
     return source.map(lambda captured: color_space(config, target).bind(partial(transformed, captured))).default_value(Ok(file))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["DisplayView", "captured_scene_source", "converted_image"]

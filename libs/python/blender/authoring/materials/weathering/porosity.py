@@ -7,8 +7,8 @@ import bpy
 import msgspec
 
 from rasm.materials.surfaces.anisotropy import Orientation
-from rasm.materials.surfaces.factors import unit_factor
 from rasm.materials.surfaces.fields import Coat, SurfaceFields
+from rasm.materials.surfaces.inputs import Color, Factor, Ior, unit_factor
 from rasm.materials.surfaces.normals import shading_vector
 from rasm.materials.weathering.fields import metric_noise
 from rasm.materials.weathering.meshes import positive
@@ -16,14 +16,6 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, Term, 
 from rasm.nodes.expressions.textures import Voronoi
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.stock import StockInput
-
-type Factor = Annotated[Scalar, bpy.types.NodeSocketFloatFactor]
-
-
-type Ior = Annotated[Scalar, msgspec.Meta(ge=1.0, le=3.0)]
-
-
-type Color = Annotated[Term, bpy.types.NodeSocketColor]
 
 
 def transmittance(loading_kg_m2: Scalar, extinction_m2_kg: Term, /) -> Expr:
@@ -244,6 +236,4 @@ def porous(
     }
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["Color", "Factor", "Ior", "porous", "transmittance"]
+__all__ = ["porous", "transmittance"]

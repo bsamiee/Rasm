@@ -1,0 +1,132 @@
+"""Encodings, color tags, channel selection and lossy storage."""
+
+from contextlib import closing
+import pathlib
+
+from expression import NOTHING, Ok, Some
+import numpy
+import OpenImageIO
+import PyOpenColorIO
+
+from rasm.rasters.color.processors import REC709_SCENE
+from rasm.rasters.files import formats, images
+from rasm.rasters.files.buffers import Coding, Depth
+from rasm.rasters.files.formats import Codec, Deflate, Format, Plain, Storage
+from rasm.rasters.files.images import ImageFile, read_codes, read_file
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
+
+
+def test_dwa_margin_piecewise_seam_at_50_and_storage_headroom_clipping() -> None:
+    """Dwa.margin follows the exact piecewise formula across level 50 and Storage clips HALF by margin."""
+    assert tuple(formats.Dwa(level=level).margin for level in (0, 45, 50, 51, 100)) == (2048, 3488, 3648, 3752, 10024)
+
+    extreme = numpy.array([[[-1e5, 0.5, 1e5, 1.0]]], dtype=numpy.float32)
+    half_plain = settled(Storage(depth=Depth.HALF).stored(extreme))
+    numpy.testing.assert_array_equal(half_plain, [[[-65504.0, 0.5, 65504.0, 1.0]]])
+
+    dwa50 = formats.Dwa(level=50)
+    half_dwa = settled(Storage(depth=Depth.HALF, compression=Some(dwa50)).stored(extreme))
+    bound = 65504.0 - dwa50.margin
+    numpy.testing.assert_array_equal(half_dwa, [[[-bound, 0.5, bound, 1.0]]])
+
+    assert settled(Storage(depth=Depth.FLOAT).stored(extreme)) is extreme
+
+
+def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.Path) -> None:
+    """Format resolves writable suffixes, refuses unsupported extensions and depths, and lists valid codecs."""
+    png = settled(Format.of(tmp_path / "shot.png"))
+    exr = settled(Format.of(tmp_path / "shot.exr"))
+    assert (png.name, exr.name) == ("png", "openexr")
+    assert (settled(png.stored(Depth.UINT8)), settled(exr.stored(Depth.HALF))) == (Depth.UINT8, Depth.HALF)
+    assert any(isinstance(c, Deflate) for c in png.compressions)
+    assert any(isinstance(c, formats.Dwa) for c in exr.compressions)
+    for codec, lossy in ((Codec.HTJ2K256, False), (Codec.ZSTD, False), (Codec.PIZ, False), (Codec.PXR24, True)):
+        assert Plain(codec=codec).lossy is lossy
+
+    refused(png.stored(Depth.FLOAT), Reason.OUTSIDE)
+    refused(Format.of(tmp_path / "shot.not_a_real_format"), Reason.OUTSIDE)
+
+
+# --- [IMAGE_FILE_IO]
+
+
+def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_and_codes(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
+    """ImageFile writes CICP/colorInteropID tags, falls back via UNTAGGED roles, slices channels, and reads native codes."""
+    plane = numpy.array([[[0.2, 0.4, 0.6, 1.0], [0.5, 0.25, 0.125, 0.5]], [[0.8, 0.2, 0.1, 0.0], [1.0, 0.5, 0.0, 1.0]]], dtype=numpy.float32)
+
+    png_path = tmp_path / "display.png"
+    display_img = ImageFile(pixels=plane, colorspace="sRGB - Display")
+    settled(display_img.written(png_path, Storage(depth=Depth.UINT8, coding=Coding.ROUNDED), {"Artist": "Rasm"}, ocio_config))
+
+    reloaded_png = settled(read_file(png_path, ocio_config))
+    assert reloaded_png.colorspace == "sRGB Encoded Rec.709 (sRGB)"
+    assert reloaded_png.header.get_string_attribute("Artist") == "Rasm"
+    assert tuple(reloaded_png.header.getattribute("CICP")) == (1, 13, 0, 1)
+
+    assert settled(read_file(png_path, ocio_config, channels=Some(()))).pixels.shape == (*plane.shape[:2], 0)
+    swapped = settled(read_file(png_path, ocio_config, channels=Some((2, 0)))).pixels
+    numpy.testing.assert_array_equal(swapped, reloaded_png.pixels[..., (2, 0)])
+    numpy.testing.assert_allclose(swapped[0, 0], plane[0, 0, (2, 0)], atol=1.0 / 255.0)
+
+    (codes,) = settled(read_codes(png_path)).to_list()
+    assert codes.dtype == numpy.uint8
+    numpy.testing.assert_array_equal(codes[1, 0], [204, 51, 26, 0])
+
+    exr_path = tmp_path / "scene.exr"
+    hdr_plane = numpy.full((3, 5, 3), (2.5, 0.18, 0.05), dtype=numpy.float32)
+    settled(ImageFile(pixels=hdr_plane, colorspace=REC709_SCENE).written(exr_path, Storage(depth=Depth.FLOAT, compression=Some(Deflate())), {}, ocio_config))
+    reloaded_exr = settled(read_file(exr_path, ocio_config))
+    assert reloaded_exr.header.get_string_attribute("colorInteropID")
+    numpy.testing.assert_allclose(reloaded_exr.pixels, hdr_plane, atol=1e-6)
+    assert settled(read_codes(exr_path)) is NOTHING
+    assert settled(ImageFile.layers(exr_path)) == ("",)
+
+    untagged_cfg = PyOpenColorIO.Config()
+    untagged_cfg.setVersion(2, 0)
+    for name in ("ByteSpace", "FloatSpace", "Fallback"):
+        untagged_cfg.addColorSpace(PyOpenColorIO.ColorSpace(name=name))
+    untagged_cfg.setRole("default_byte", "ByteSpace")
+    untagged_cfg.setRole("default_float", "FloatSpace")
+    rules = PyOpenColorIO.FileRules()
+    rules.setDefaultRuleColorSpace("Fallback")
+    untagged_cfg.setFileRules(rules)
+    assert settled(read_file(png_path, untagged_cfg)).colorspace == "ByteSpace"
+    assert settled(read_file(exr_path, untagged_cfg)).colorspace == "FloatSpace"
+
+    rec2020_cfg = PyOpenColorIO.Config()
+    rec2020_cfg.setVersion(2, 5)
+    rec2020_disp = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="Rec.2020", interopID="blender:g24_rec2020_display")
+    rec2020_cfg.addColorSpace(rec2020_disp)
+    rec2020_png = tmp_path / "rec2020.png"
+    rec2020 = ImageFile(pixels=numpy.full((2, 2, 3), 0.5, dtype=numpy.float32), colorspace=rec2020_disp.getName())
+    settled(rec2020.written(rec2020_png, Storage(depth=Depth.UINT8), {}, rec2020_cfg))
+    cicp = settled(images.opened(rec2020_png, lambda image: Ok(tuple(image.spec().getattribute("CICP")))))
+    assert cicp == (9, 14, 0, 1)
+
+
+def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:
+    """Zero JPEG generations returns input unchanged; repeated low-quality cycles preserve shape and introduce loss."""
+    rng = numpy.random.default_rng(12)
+    rgb = rng.integers(0, 256, size=(16, 16, 3), dtype=numpy.uint8)
+    numpy.testing.assert_array_equal(settled(formats.generations(rgb, quality=80, subsampling="4:4:4", count=0)), rgb)
+    degraded = settled(formats.generations(rgb, quality=15, subsampling="4:2:0", count=4))
+    assert degraded.shape == rgb.shape
+    assert degraded.dtype == numpy.uint8
+    assert not numpy.array_equal(degraded, rgb)
+
+
+def test_reads_native_texture_mip_and_channel_order(tmp_path: pathlib.Path, ocio_config: PyOpenColorIO.Config) -> None:
+    """Read the selected mip level in the requested channel order."""
+    path = tmp_path / "pyramid.tx"
+    row, col = numpy.mgrid[:8, :16].astype(numpy.float32)
+    source = numpy.stack((col / 16, (row + col) / 32, (8 - row) / 8), axis=-1)
+    assert OpenImageIO.ImageBufAlgo.make_texture(OpenImageIO.MakeTxTexture, OpenImageIO.ImageBuf(source), str(path))
+    with closing(OpenImageIO.ImageInput.open(str(path))) as native:
+        expected = native.read_image(0, 2, 0, 3, OpenImageIO.FLOAT)
+
+    mip = settled(read_file(path, ocio_config, miplevel=2, channels=Some((2, 0, 2))))
+    assert (mip.header.width, mip.header.height, mip.header.channelnames) == (4, 2, ("B", "R", "B"))
+    numpy.testing.assert_array_equal(mip.pixels, expected[..., (2, 0, 2)])
+    refused(read_file(path, ocio_config, miplevel=2, channels=Some((-1,))), Reason.OUTSIDE)
+    refused(read_file(path, ocio_config, miplevel=8), Reason.ABSENT)

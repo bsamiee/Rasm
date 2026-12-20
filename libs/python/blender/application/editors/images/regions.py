@@ -41,11 +41,7 @@ from rasm.records.faults import Fault, Outcome, paired, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 WINDOW: Final = Setting(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Picked(bpy.types.PropertyGroup):
@@ -168,9 +164,6 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
                 return fractions
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], taken: Callable[[Call[P], Region], Outcome[Answer]], shown: Option[Condition] = NOTHING) -> Operator[P]:
     """Returns an operator reading a pick in the main region while `shown` holds as the normalized `Region` `taken` edits."""
 
@@ -221,7 +214,5 @@ def cage_frame(pixels: NDArray[numpy.float64]) -> Matrix:
     center_x, center_y = pixels.mean(axis=0)
     return Matrix(((across_x, up_x, 0.0, center_x), (across_y, up_y, 0.0, center_y), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["FrameRegion", "Picked", "QuadEdit", "picking"]

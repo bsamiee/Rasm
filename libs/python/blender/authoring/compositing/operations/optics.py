@@ -18,11 +18,9 @@ from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.arithmetic import Namespace
-from rasm.rasters.geometry.lenses import Aperture
 from rasm.rasters.geometry.panoramas import ImagePoint
-
-# --- [TYPES] ----------------------------------------------------------------------------
 
 type PointMap = Callable[[ImagePoint[Expr], Namespace[Expr, Expr]], ImagePoint[Expr]]
 IRIS: Final = InterfacePanel.of(
@@ -43,9 +41,6 @@ IRIS: Final = InterfacePanel.of(
 )
 
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 class Sighted(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Frame fractions of a point or direction seen through the scene camera, whether it lies ahead of the camera, and its camera-space depth."""
 
@@ -61,9 +56,6 @@ class Sighted(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         local = to_camera_space(switched(direction, located - camera_object("Location", bpy.types.NodeSocketVector), axis))
         position = seen(local, camera_info("Projection Matrix"))
         return cls(position=position, ahead=position["Z"], depth=switched(direction, -local["Z"], camera_info("Clip End")))
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def active_camera() -> Expr:
@@ -146,7 +138,5 @@ def iris(read: Callable[[Socket], Scalar], shift: Scalar = 0.0) -> Expr:
     inputs = tuple((stock.input, read(socket)) for socket in IRIS.inputs for stock in socket.stock.to_list())
     return Expr(kind=bpy.types.CompositorNodeBokehImage, inputs=(*inputs, ("Color Shift", shift)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["IRIS", "PointMap", "Sighted", "camera_info", "chief_ray", "confusion", "iris", "radial", "reaimed", "seen", "to_camera_space"]

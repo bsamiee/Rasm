@@ -5,7 +5,7 @@ from functools import reduce
 from itertools import accumulate, starmap
 
 from rasm.materials.surfaces.closures import Bsdf, bsdf_socket, stock_default
-from rasm.materials.surfaces.factors import product
+from rasm.materials.surfaces.inputs import product
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
 
 
@@ -70,6 +70,4 @@ def _phase_mix(name: str, factors: tuple[Scalar, ...], terms: tuple[Term, ...], 
             return layered(mix_terms, factors, terms)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["layered", "mix_fields", "mix_terms", "phase_areas"]
+__all__ = ["layered", "mix_terms", "phase_areas"]

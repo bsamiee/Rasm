@@ -3,12 +3,12 @@
 from base64 import b32encode
 from collections.abc import Mapping
 from functools import partial
-import importlib.resources
+from importlib.resources import files
 from inspect import getfile
 from pathlib import Path
 import sys
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Final
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
@@ -23,8 +23,6 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.marks import identifier, Key, prefix
 from rasm.datablocks.rna.paths import addon_preferences, root_in, Struct
 from rasm.records.faults import combined, Fault, Outcome, Reason
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 FORMS: Final[Mapping[type[Struct], str]] = MappingProxyType({
     **{
@@ -44,8 +42,6 @@ FORMS: Final[Mapping[type[Struct], str]] = MappingProxyType({
     bpy.types.Operator: "{id}.{key}",
     bpy.types.PropertyGroup: "{ID}_{key}",
 })
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Manifest(msgspec.Struct, frozen=True, kw_only=True):
@@ -82,7 +78,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     # --- [NAMES]
 
     def name(self, base: type[Struct], key: Key, /) -> str:
-        """Returns the host class name under the extension key."""
+        """Derive the registered class name for a Blender type."""
         match base:
             case bpy.types.RenderEngine:
                 scope, stem = self.manifest.id.upper(), key.upper()
@@ -95,7 +91,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return FORMS[base].format(ID=self.manifest.id.upper(), id=self.manifest.id.lower(), key=key, BASE=base.__name__)
 
     def identifier(self, key: Key, /) -> str:
-        """Returns the property, record, or command identifier under the manifest ID."""
+        """Qualify the key with the extension identity."""
         return identifier(self.manifest.id, key)
 
     def owns(self, identifier: str, /) -> bool:
@@ -114,14 +110,12 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return root_in(bpy.types.Preferences, bpy.context).bind(lambda preferences: addon_preferences(preferences, self.package)).bind(lambda held: Some(held) if isinstance(held, kind) else NOTHING)
 
     @classmethod
-    def read(cls, package: str, /) -> Outcome[Self]:
+    def read(cls, package: str, /) -> Outcome["Identity"]:
         """Read the extension manifest and prepare its per-user directory."""
-        path = importlib.resources.files(package) / "blender_manifest.toml"
-        manifest: Outcome[Manifest]
         try:
-            manifest = Ok(msgspec.toml.decode(path.read_bytes(), type=Manifest))
-        except (OSError, msgspec.DecodeError) as error:
-            manifest = Error(Fault.of(Reason.UNREADABLE, path, error))
+            manifest: Outcome[Manifest] = Ok(msgspec.toml.decode((files(package) / "blender_manifest.toml").read_bytes(), type=Manifest))
+        except (ImportError, OSError, msgspec.DecodeError) as error:
+            manifest = Error(Fault.of(Reason.UNREADABLE, package, error, member="blender_manifest.toml"))
         folder = (
             catch(bpy.utils.extension_path_user, exception=ValueError)(package, create=True)
             .map_error(partial(Fault.of, HostReason.UNREGISTERED, package))
@@ -129,10 +123,10 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             .map(Path)
         )
 
-        def built(held: Manifest, directory: Path, kind: type[Self] = cls) -> Self:
+        def built(held: Manifest, directory: Path) -> "Identity":
             events = EventListeners()
             telemetry = Telemetry(package, directory, extension=held.id, version=held.version, events=events)
-            return kind(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged, events=events), listeners=events)
+            return cls(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged, events=events), listeners=events)
 
         return combined(built, manifest, folder)
 

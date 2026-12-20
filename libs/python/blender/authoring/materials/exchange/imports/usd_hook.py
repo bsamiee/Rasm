@@ -21,8 +21,6 @@ from rasm.nodes.controls.images import Loaded
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.textures.errors import MaterialXError
 
-# --- [TYPES] --------------------------------------------------------------------------------
-
 
 class MaterialImportContext(Protocol):
     """Blender context around one imported material."""
@@ -41,12 +39,7 @@ class SceneImportContext(Protocol):
         """Returns the data-blocks Blender created by prim path."""
 
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
 TEXTURE_IMPORT: Final[ContextVar[Callable[[str], tuple[str, bool]]]] = ContextVar("materialx_texture_import")
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class PackagedImage(Loaded, frozen=True, kw_only=True):
@@ -61,10 +54,7 @@ class PackagedImage(Loaded, frozen=True, kw_only=True):
         )
 
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
-
-def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[[str, Faults | None], None]) -> type[bpy.types.USDHook]:
+def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[[str, Faults | None], None], scene: bpy.types.Scene | None = None) -> type[bpy.types.USDHook]:
     """Install editable MaterialX shaders during USD import and report the fallback for each material."""
 
     def declared(path: str, tag: Tag, /) -> Loaded:
@@ -73,7 +63,13 @@ def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[
             raise MaterialXError("MaterialX image requires package texture import", path)
         return (PackagedImage if packaged else Loaded)(path=path, tag=tag)
 
-    planned = material_plans(Definitions.of(bpy.context.scene, declared))
+    @cache
+    def planner(target: bpy.types.Scene | None, /) -> Callable[[object], Outcome[MaterialPlan]]:
+        return material_plans(Definitions.of(target, declared))
+
+    def planned(source: object, /) -> Outcome[MaterialPlan]:
+        return planner(bpy.context.scene if scene is None else scene)(source)
+
     installed: dict[object, Outcome[MaterialPlan]] = {}
 
     def poll(_context: MaterialImportContext, material: object, /) -> bool:
@@ -121,7 +117,5 @@ def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[
         {"bl_idname": name, "bl_label": "MaterialX Surface", "material_import_poll": staticmethod(poll), "on_material_import": staticmethod(install), "on_import": staticmethod(completed)},
     )
 
-
-# --- [EXPORTS] ------------------------------------------------------------------------------
 
 __all__ = ["import_hook"]

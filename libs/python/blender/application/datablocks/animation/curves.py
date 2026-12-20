@@ -32,8 +32,6 @@ from rasm.records.fields import Case
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Keys(Case, frozen=True, kw_only=True):
     """Desired frame and value pairs. A merge keeps frames outside the supplied points."""
@@ -64,44 +62,38 @@ class Animation[S: Keys | Driven = Keys | Driven](msgspec.Struct, frozen=True, k
     modifiers: tuple[Modifier, ...] | None = None
     mute: bool | None = None
 
-    def apply(self, block: bpy.types.ID, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[bool]:
+    def apply(self, block: Struct, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[bool]:
         """Reconciles keys in the explicit or assigned slot, or drivers on the owning ID."""
+        return _animated(((block, self),), slot)
 
-        def edited(owner: bpy.types.ID, path: str, index: int, /) -> Outcome[bool]:
-            try:
-                with ExitStack() as rollback:
-                    curve, created = _editable_curve(rollback, owner, path, index, self.source, slot)
-                    return retained(_write(self, owner, curve).map(lambda changed: created | changed), rollback)
-            except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
-                return Error(Fault.of(HostReason.REFUSED, owner, error, member=path))
-
-        return _channel(block, self.path).bind(lambda addressed: edited(*addressed))
-
-    def clear(self, block: bpy.types.ID, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[None]:
+    def clear(self, block: Struct, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[None]:
         """Removes a curve from the explicit or assigned slot, or the ID's drivers."""
         return _channel(block, self.path).bind(lambda found: _cleared(found, slot, driven=isinstance(self.source, Driven)))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def keyed(channels: Iterable[tuple[Struct, Animation[Keys]]], /, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[bool]:
     """Edits keyed channels together, binding and indexing each Action channelbag once."""
+    return _animated(channels, slot)
 
-    def written_batch(edits: tuple[tuple[tuple[bpy.types.ID, str, int], Animation[Keys]], ...]) -> Outcome[bool]:
-        grouped: defaultdict[bpy.types.ID, list[tuple[str, int, Animation[Keys]]]] = defaultdict(list)
+
+def _animated[S: Keys | Driven](channels: Iterable[tuple[Struct, Animation[S]]], slot: bpy.types.ActionSlot | None, /) -> Outcome[bool]:
+    def written_batch(edits: tuple[tuple[tuple[bpy.types.ID, str, int], Animation[S]], ...]) -> Outcome[bool]:
+        grouped: defaultdict[tuple[bpy.types.ID, bool], list[tuple[str, int, Animation[S]]]] = defaultdict(list)
         for (owner, path, index), edit in edits:
-            grouped[owner].append((path, index, edit))
+            grouped[owner, isinstance(edit.source, Driven)].append((path, index, edit))
 
         with ExitStack() as rollback:
 
-            def edit_owner(owner: bpy.types.ID, rows: list[tuple[str, int, Animation[Keys]]]) -> Outcome[bool]:
+            def edit_owner(target: tuple[bpy.types.ID, bool], rows: list[tuple[str, int, Animation[S]]]) -> Outcome[bool]:
+                owner, driven = target
                 path, index, _ = rows[0]
+                if driven and slot is not None:
+                    return Error(Fault.of(HostReason.REFUSED, owner, TypeError(slot, Driven), member=path))
                 try:
-                    curves, created_first = key_curves(rollback, owner, path, index, slot)
-                    available = {(curve.data_path, curve.array_index): curve for curve in curves}
+                    curves, created_first = (animation_data(owner, rollback).drivers, False) if driven else key_curves(rollback, owner, path, index, slot)
+                    available = {(path, index): curves.find(path, index=index)} if len(rows) == 1 else {(curve.data_path, curve.array_index): curve for curve in curves}
 
-                    def write(name: str, component: int, edit: Animation[Keys]) -> Outcome[bool]:
+                    def write(name: str, component: int, edit: Animation[S]) -> Outcome[bool]:
                         address = name, component
                         current = available.get(address)
                         if current is not None:
@@ -123,21 +115,6 @@ def keyed(channels: Iterable[tuple[Struct, Animation[Keys]]], /, *, slot: bpy.ty
 def clear_keys(owner: Struct, paths: Iterable[RnaPath], /, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[None]:
     """Removes selected keyed channels by their RNA paths."""
     return accumulated(_channel(owner, path).bind(lambda found: _cleared(found, slot)) for path in paths).map(lambda _: None)
-
-
-def _editable_curve(rollback: ExitStack, owner: bpy.types.ID, path: str, index: int, source: Keys | Driven, slot: bpy.types.ActionSlot | None, /) -> tuple[bpy.types.FCurve, bool]:
-    match source:
-        case Keys():
-            curves, initialized = key_curves(rollback, owner, path, index, slot)
-        case Driven() if slot is None:
-            curves, initialized = animation_data(owner, rollback).drivers, False
-        case _:
-            raise TypeError(slot, source)
-    if (current := curves.find(path, index=index)) is not None:
-        return current, initialized
-    created = curves.new(path, index=index)
-    rollback.callback(lambda: curves.remove(created))
-    return created, True
 
 
 def _addressed(owner: Native, descriptor: Descriptor, /) -> Option[tuple[bpy.types.ID, str, int]]:
@@ -320,7 +297,5 @@ def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Opt
     except (ReferenceError, RuntimeError, TypeError) as error:
         return Error(Fault.of(HostReason.REFUSED, owner, error, member=rna(path)))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Animation", "Driven", "Keys", "Modifier", "clear_keys", "keyed", "numeric", "sampled"]

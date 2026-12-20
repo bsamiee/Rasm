@@ -1,14 +1,16 @@
 """Render pass requests, enabled sockets, and view layer AOVs."""
 
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 import enum
 import functools
+from itertools import chain
 from typing import Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import seq
 import msgspec
 
 from rasm.datablocks.errors import HostReason
@@ -20,12 +22,12 @@ from rasm.datablocks.rna.paths import rna, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.interfaces.sockets import socket_at
+from rasm.nodes.trees.links import links_of
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.fields import label
+from rasm.records.trees import reached
 from rasm.render_outputs.view_layers.selection import layer_of, used
-
-# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class PassFlag(enum.Flag):
@@ -105,17 +107,13 @@ class CryptomatteKind(PassFlag):
     @classmethod
     def named(cls, name: str) -> Option[Self]:
         """Returns kind with pass name `name`, `Nothing` for another."""
-        return Block.of_seq(cls).filter(lambda member: member.pass_name == name).try_head()
+        return option.of_optional(next((member for member in cls if member.pass_name == name), None))
 
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
 EMISSION, ENVIRONMENT, OCCLUSION, DEPTH = (
     Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
 )
 ENGINE: Final = Descriptor.of(bpy.types.Scene, ("render", "engine"), bpy.types.EnumProperty)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -152,10 +150,9 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @functools.cached_property
     def families(self) -> Mapping[Family, Mapping[LightSlot, frozenset[Descriptor]]]:
         """Direct, indirect, and color flags by family across RNA owners."""
-        return {
-            family: {slot: frozenset(flag for _, flag in self.every if flag.prop.identifier == identifier) for slot in LightSlot for identifier in (f"use_pass_{family.label.lower()}_{slot}",)}
-            for family in Family
-        }
+        grouped: defaultdict[str, list[Descriptor]] = defaultdict(list)
+        seq.iter(lambda row: grouped[row[1].prop.identifier].append(row[1]))(self.every)
+        return {family: {slot: frozenset(grouped[f"use_pass_{family.name.lower()}_{slot}"]) for slot in LightSlot} for family in Family}
 
     @functools.cached_property
     def lobes(self) -> frozenset[Descriptor]:
@@ -221,8 +218,6 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 # --- [PASSES]
 
 
@@ -263,28 +258,52 @@ def required(scene: bpy.types.Scene, context: bpy.types.Context, requests: tuple
     return accumulated(map(resolved, requests)).bind(enable)
 
 
-def synced(scene: bpy.types.Scene, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
-    """Adds AOVs and light groups to used layers under a shared rollback."""
+def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
+    paint = layer.material_override
+    branches = reached((layer.layer_collection,), lambda branch: (child for child in branch.children if not child.exclude and not child.collection.hide_render))
+
+    def children(block: bpy.types.Object | bpy.types.Collection) -> Iterable[bpy.types.Object | bpy.types.Collection]:
+        match block:
+            case bpy.types.Collection():
+                children: tuple[bpy.types.Object | bpy.types.Collection, ...] = (*block.children, *block.objects)
+                return (child for child in children if not child.hide_render)
+            case bpy.types.Object(instance_type="COLLECTION", instance_collection=bpy.types.Collection(hide_render=False) as collection):
+                return (collection,)
+            case _:
+                return ()
+
+    materials = (
+        (paint,)
+        if paint is not None
+        else dict.fromkeys(
+            slot.material
+            for block in reached(tuple(item for branch in branches for item in branch.collection.objects if not item.hide_render), children)
+            if isinstance(block, bpy.types.Object)
+            for slot in block.material_slots
+            if slot.material is not None
+        )
+    )
+    return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
+
+
+def synced(scene: bpy.types.Scene, *, layers: Iterable[bpy.types.ViewLayer] | None = None, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    """Register shader AOVs and light groups used in the selected render layers."""
 
     @functools.cache
-    def shader_passes(material: bpy.types.Material | None, world: bpy.types.World | None) -> Outcome[dict[str, str]]:
-        materials = (material,) if material is not None else tuple(dict.fromkeys(slot.material for item in scene.objects for slot in item.material_slots if slot.material is not None))
-        trees = (held.node_tree for held in (*materials, world) if held is not None and held.node_tree is not None)
-
-        def pass_of(node: bpy.types.ShaderNodeOutputAOV) -> Outcome[tuple[str, str]]:
-            return (
-                option
-                .of_optional(node.inputs)
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member="inputs"))
-                .bind(lambda sockets: socket_at(sockets, "Color"))
-                .map(lambda socket: (node.aov_name, "COLOR" if socket.is_linked else "VALUE"))
-            )
-
-        return accumulated(pass_of(node) for tree in nested(trees) for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputAOV)).map(dict[str, str])
+    def shader_passes(tree: bpy.types.ShaderNodeTree) -> Outcome[tuple[tuple[str, str], ...]]:
+        return accumulated(
+            option
+            .of_optional(node.inputs)
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member="inputs"))
+            .bind(lambda sockets: socket_at(sockets, "Color"))
+            .map(lambda socket: (node.aov_name, "COLOR" if any(link.is_valid and not link.is_muted for link in links_of(socket)) else "VALUE"))
+            for node in tree.nodes
+            if isinstance(node, bpy.types.ShaderNodeOutputAOV) and node.aov_name and not node.mute
+        )
 
     with ExitStack() as rollback:
 
-        def synced_aov(layer: bpy.types.ViewLayer, name: str, kind: str) -> Outcome[None]:
+        def register(layer: bpy.types.ViewLayer, name: str, kind: str) -> Outcome[None]:
             def added() -> bpy.types.AOV:
                 aov = layer.aovs.add()
                 rollback.callback(layer.aovs.remove, aov)
@@ -297,27 +316,27 @@ def synced(scene: bpy.types.Scene, *, scope: Option[ExitStack] = NOTHING) -> Out
                 .map(lambda _: None)
             )
 
-        def synced_groups(layer: bpy.types.ViewLayer) -> Outcome[object]:
-            held = frozenset(group.name for group in layer.lightgroups)
-            result = called(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(bpy.context.temp_override(scene=scene, view_layer=layer)))
-            for group in layer.lightgroups:
-                if group.name not in held:
-                    rollback.callback(layer.lightgroups.remove, group)
-            return result
+        def update(layer: bpy.types.ViewLayer) -> Outcome[None]:
+            def lightgroups(_: object) -> Outcome[None]:
+                prior = frozenset(group.name for group in layer.lightgroups)
+                result = called(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(bpy.context.temp_override(scene=scene, view_layer=layer)))
+                for group in layer.lightgroups:
+                    if group.name not in prior:
+                        rollback.callback(layer.lightgroups.remove, group)
+                return result.map(lambda _: None)
 
-        updates = accumulated(
-            shader_passes(layer.material_override, layer.world_override or scene.world).bind(
-                lambda names: paired(accumulated(synced_aov(layer, name, kind) for name, kind in names.items()), synced_groups(layer))
+            return (
+                accumulated(map(shader_passes, nested(_shader_trees(scene, layer), muted=False)))
+                .bind(lambda groups: accumulated(register(layer, name, kind) for name, kind in dict(chain.from_iterable(groups)).items()))
+                .bind(lightgroups)
             )
-            for layer in used(scene)
-        )
-        return retained(updates.map(lambda _: None), rollback, scope)
+
+        return retained(accumulated(map(update, used(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
 
 
 __all__ = [
     "DEPTH",
     "EMISSION",
-    "ENGINE",
     "ENVIRONMENT",
     "OCCLUSION",
     "CryptomatteKind",

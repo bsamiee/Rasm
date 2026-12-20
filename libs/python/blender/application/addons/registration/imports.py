@@ -70,4 +70,4 @@ def ownership_merge(ownership: MarkedIDs, identity: Identity, /) -> "Acquisition
     return MERGES, (Tier.APP_HANDLERS, held())
 
 
-__all__ = ["ownership_merge"]
+__all__ = ()

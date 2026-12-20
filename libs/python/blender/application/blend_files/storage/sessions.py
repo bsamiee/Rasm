@@ -87,14 +87,14 @@ class Pending[T]:
         return result if reported is None else reported
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+def opened(path: Path, /, **params: Setting) -> Outcome[BlendFile]:
+    """Opens a blend and reads the replacement session."""
+    return called(bpy.ops.wm.open_mainfile, {**params, "filepath": str(path)}).map(lambda _: BlendFile.read())
 
 
-def saved(path: Path, operator: Operation, /, **params: Setting) -> Outcome[Path]:
+def saved(path: Path, operator: Operation = bpy.ops.wm.save_as_mainfile, /, **params: Setting) -> Outcome[Path]:
     """Saves the session through a save operator and its keywords, returning the file written."""
     return folder_made(path.parent).bind(lambda _: called(operator, {**params, "filepath": str(path)})).map(lambda _: path if params.get("copy") is True else Path(bpy.data.filepath))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["BlendFile", "Pending", "saved"]
+__all__ = ["BlendFile", "Pending", "opened", "saved"]

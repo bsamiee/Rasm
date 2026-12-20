@@ -57,4 +57,4 @@ def sequenced[W](writes: Iterable[tuple[RnaPath, Native, Descriptor, W]]) -> tup
     return tuple(sorted(writes, key=order))
 
 
-__all__ = ["LEADING", "differing", "sequenced", "written"]
+__all__ = ["differing", "sequenced", "written"]

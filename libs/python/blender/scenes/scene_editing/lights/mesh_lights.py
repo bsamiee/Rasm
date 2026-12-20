@@ -43,13 +43,12 @@ from rasm.scene_editing.objects.creation import spawned
 from rasm.scene_editing.objects.geometry import shaped, VERTEX
 from rasm.scene_editing.objects.state import ObjectState
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class MeshLight(bpy.types.PropertyGroup):
-    """Emissive square a person edits as one light."""
+    """Rectangular mesh emitter with independent width and aspect."""
 
-    size: Annotated[float, bpy.props.FloatProperty(name="Size", description="Square edge length", subtype="DISTANCE", min=0.0, soft_min=0.05, soft_max=5.0, default=1.0)]
+    size: Annotated[float, bpy.props.FloatProperty(name="Width", description="Emitter width", subtype="DISTANCE", min=0.0, soft_min=0.05, soft_max=5.0, default=1.0)]
+    aspect: Annotated[float, bpy.props.FloatProperty(name="Aspect", description="Width divided by height", min=0.001, default=1.0)]
     strength: Annotated[float, bpy.props.FloatProperty(name="Strength", description="Emission strength", min=0.0, soft_max=100.0, default=1.0)]
     color: Annotated[Color, bpy.props.FloatVectorProperty(name="Color", description="Emission filter", subtype="COLOR", size=3, default=(1.0, 1.0, 1.0))]
     use_temperature: Annotated[bool, bpy.props.BoolProperty(name="Blackbody", description="Filter a blackbody color", default=True)]
@@ -84,11 +83,8 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
         return Section(key="mesh_light", store=Some(Store(attachment=MeshLights.attachment, host=Some(Member(root=bpy.types.LayerObjects, path=("active",))), retention=self.retention)))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcome[None]:
-    """Update the light's quad, material nodes, material slot and ray visibility together."""
+    """Reconciles emitter geometry, material, and ray visibility."""
     half, filtered = record.size / 2.0, (*record.color[:], 1.0)
     tint = (
         mixed(1.0, Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", record.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor), filtered, blend="MULTIPLY")
@@ -107,7 +103,7 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
         else emission
     )
     visibility = Snapshot.of(bpy.types.Object, {("visible_camera",): record.camera, ("visible_shadow",): False, ("show_wire",): True, ("show_all_edges",): True})
-    vertices = quantized_floats(VERTEX, half * numpy.array(((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0))))
+    vertices = quantized_floats(VERTEX, numpy.array((half, half / record.aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)))
 
     def built() -> Outcome[bpy.types.Material]:
         return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, HostReason.REFUSED, f"{item.name} material")), emptied)
@@ -116,7 +112,7 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
         typed(bpy.types.Mesh, f"{item!r}.data", item.data)
         .bind(
             lambda mesh: joined(
-                lambda lowered_graph, verts: shaped(mesh, verts, numpy.arange(4).reshape(1, 4)).map(lambda _: lowered_graph),
+                lambda lowered_graph, verts: shaped(mesh, verts, (range(len(verts)),)).map(lambda _: lowered_graph),
                 lower_expressions(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})),
                 vertices,
             )
@@ -140,12 +136,9 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
     )
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 @Operator.of(MeshLight)
 def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
-    """Adds an emissive square at the 3D cursor."""
+    """Adds a mesh emitter at the 3D cursor."""
     record, identity = call.properties, call.identity
 
     def configured(scene: bpy.types.Scene, item: bpy.types.Object) -> Outcome[bpy.types.Object]:
@@ -168,6 +161,4 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
     return joined(made, rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["MeshLight", "MeshLights", "mesh_light_add"]
+__all__ = ["MeshLight", "MeshLights"]

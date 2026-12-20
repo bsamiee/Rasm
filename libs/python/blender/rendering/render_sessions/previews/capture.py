@@ -31,12 +31,8 @@ from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.nodes import FileItem, FileItems
-from rasm.render_outputs.formats.images import Colorspace, OutputFormat
-from rasm.render_outputs.paths.templates import Pathed
-
-# --- [MODELS] ---------------------------------------------------------------------------
+from rasm.render_sessions.capture.files import exr_format, file_output
 
 
 class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -54,9 +50,6 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def formed(self, view: DisplayView, config: PyOpenColorIO.Config) -> Outcome[Self]:
         """Applies a display view to the captured pixels."""
         return view.image(config, self.plane, self.colorspace).map(lambda image: msgspec.structs.replace(self, plane=image.pixels, colorspace=image.colorspace))
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
@@ -77,13 +70,12 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
 
                 return tracked(release, aovs.remove, catch(aovs.add, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, scene, member=name))).map(named)
 
-            def attached(output: OutputFormat, passes: dict[str, Expr]) -> Outcome[bpy.types.SceneCompositorEffect]:
+            def attached(passes: dict[str, Expr]) -> Outcome[bpy.types.SceneCompositorEffect]:
                 sources = {"image": fitted, **passes}
-                fmt = msgspec.structs.replace(output, color_mode="RGBA", color_management="OVERRIDE", use_exr_interleave=False, linear_colorspace_settings=Colorspace(name=colorspace))
                 sink = Expr(
                     kind=bpy.types.CompositorNodeOutputFile,
                     inputs=tuple(sources.items()),
-                    members={Pathed.directory.path: directory, Pathed.file_name.path: "", **fmt.members(("format",))},
+                    members=file_output(Path(directory), "", exr_format(colorspace)),
                     content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
                 )
                 group = build_group("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
@@ -97,7 +89,7 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
                 samples = value.map(lambda _: combined(_covered, read("value", "R"), read("coverage", "R"))).default_with(lambda: Ok(NOTHING))
                 return combined(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values), read("image", "R", "G", "B", "A"), samples)
 
-            return OutputFormat.exr(Output.DATA, layered=False).bind(lambda output: value.map(added).default_value(Ok({})).bind(partial(attached, output))).bind(lambda _: render(scene)).bind(readback)
+            return value.map(added).default_value(Ok({})).bind(attached).bind(lambda _: render(scene)).bind(readback)
     except OSError as cause:
         return Error(Fault.of(Reason.FAILED, scene, cause))
 
@@ -107,7 +99,5 @@ def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], 
     mask = alpha > 0.5
     return Some(samples[..., 0][mask] / alpha[mask])
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Readback", "capture"]

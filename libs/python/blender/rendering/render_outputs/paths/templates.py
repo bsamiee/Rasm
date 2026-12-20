@@ -1,7 +1,7 @@
 """Scene output naming, roots, and take selection."""
 
 from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import datetime
 from functools import partial
 import os
@@ -25,12 +25,13 @@ from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.presets import Preset
 from rasm.blend_files.storage.sessions import BlendFile
 from rasm.datablocks.errors import HostReason
+from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import Handle
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.conditions import Condition, Setting
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.edits import assigned, edited
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import SNAPSHOT_DECODER
 from rasm.datablocks.snapshots.storage import Stored
@@ -133,10 +134,12 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
 
     def scene_output(self, scene: bpy.types.Scene, *, layer: Option[bpy.types.ViewLayer] = NOTHING) -> Outcome[str]:
         """Composes the requested layer's preview path, resolving native target-scene context when none was requested."""
-        with bpy.context.temp_override(scene=scene):
-            return (
-                layer.map(Ok).default_with(lambda: rooted(bpy.types.ViewLayer, bpy.context)).bind(lambda held: self.text(held.name, Output.PREVIEW)).map(lambda text: posixpath.join(self.root, text))
-            )
+
+        def active() -> Outcome[bpy.types.ViewLayer]:
+            with bpy.context.temp_override(scene=scene):
+                return rooted(bpy.types.ViewLayer, bpy.context)
+
+        return layer.map(Ok).default_with(active).bind(lambda held: self.text(held.name, Output.PREVIEW)).map(lambda text: posixpath.join(self.root, text))
 
     def literal(self, layer: str, output: Output, item: Option[str], frame: int, *, suffix: Option[str] = NOTHING) -> Outcome[Path]:
         """Composes a frame's literal filename and suffix under its output root."""
@@ -199,7 +202,12 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
     def placed(self, scene: bpy.types.Scene, path: OutputPath) -> Outcome[OutputPath]:
         """Stores the path and writes it to the scene's render settings."""
-        return self.stored.write(scene, path).bind(lambda _: path.scene_output(scene)).bind(lambda text: self.filepath.write(scene.render, text)).map(lambda _: path)
+
+        def place(text: str) -> Outcome[OutputPath]:
+            with ExitStack() as rollback:
+                return retained(edited(rollback, scene.render, {self.filepath.prop.identifier: text}).bind(lambda _: self.stored.write(scene, path)).map(lambda _: path), rollback)
+
+        return path.scene_output(scene).bind(place)
 
     def refreshed(self, identity: Identity, day: datetime.date, saving: Option[Path] = NOTHING) -> Outcome[None]:
         """Recomposes stored scenes at `day` except owned runtime scenes."""

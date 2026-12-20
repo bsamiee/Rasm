@@ -33,10 +33,11 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record
 from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
+from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.frames import Region
-from rasm.rasters.geometry.lenses import Aperture, fringed
+from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.integration import Estimate, Population, Precision
-from rasm.rasters.sampling.tiles import Seed, stream, uniforms
+from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash

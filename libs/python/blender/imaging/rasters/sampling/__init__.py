@@ -1,1 +1,1 @@
-"""Scrambled Sobol integration, pixel footprints, seeded draws, noise tiles, and lens kernels."""
+"""Scrambled Sobol integration, pixel footprints and seeded noise."""

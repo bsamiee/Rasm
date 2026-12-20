@@ -3,7 +3,6 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import cache, partial, reduce
-import os
 from pathlib import Path
 from typing import Self, TYPE_CHECKING
 
@@ -33,7 +32,7 @@ from rasm.datablocks.snapshots.restoration import temporary
 from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.expressions.terms import Expr, rgba, vector
 from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import INPUTS, Members
+from rasm.nodes.graphs.topology import INPUTS
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.sockets import socket_at
@@ -45,9 +44,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 from rasm.records.trees import reached
 from rasm.render_outputs.files.nodes import FileItem, FileItems
-from rasm.render_outputs.formats.images import OutputFormat
-from rasm.render_outputs.paths.templates import Pathed
-from rasm.render_sessions.capture.passes import capture_format
+from rasm.render_sessions.capture.files import exr_format, file_output
 from rasm.render_sessions.capture.results import intermediate
 from rasm.render_sessions.execution.render import reads_render
 
@@ -103,36 +100,37 @@ class StagedScene:
 
         self.sources = tuple(reached((scene,), inputs))
 
-    def copied(
-        self, scope: ExitStack, selected: frozenset[bpy.types.SceneCompositorEffect] | None = None, *, isolated: bool = False
-    ) -> Outcome[Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]]:
-        """Swaps render-enabled groups for native copies, muting file and Viewer outputs during private captures."""
+    def isolated(self, scope: ExitStack) -> Outcome[None]:
+        """Copies render-enabled graphs and suppresses authored File Output and Viewer nodes."""
         entries = tuple(
-            (entry, tree)
-            for source in self.sources
-            for entry in source.compositor_effects
-            if entry.enable_for_render and (selected is None or entry in selected) and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
+            (entry, tree) for source in self.sources for entry in source.compositor_effects if entry.enable_for_render and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
         )
 
-        def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[Mapping[bpy.types.NodeTree, bpy.types.CompositorNodeTree]]:
+        def private(scene: bpy.types.Scene) -> None:
+            executing(scope, self.identity, scene)
+            scope.enter_context(intermediate(self.identity, scene))
+            temporary(scope, scene.render, use_render_cache=False, use_lock_interface=True)
+
+        def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[None]:
             copies = dict(pairs)
-            seq.iter(lambda live: setattr(live, "mute", True))(
-                live for tree in copies.values() for live in tree.nodes if isolated and isinstance(live, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer)
-            )
 
             def swapped(authored: Authored, group: bpy.types.CompositorNodeTree) -> Outcome[None]:
-                if isolated:
-                    scope.callback(self.identity.telemetry.reported(authored.assigned))
+                scope.callback(self.identity.telemetry.reported(authored.assigned))
                 return msgspec.structs.replace(authored, group=group).assigned()
 
             return (
                 accumulated(
-                    group_set(live, clone) for tree in copies.values() for live in tree.nodes for child in group_tree(live).to_list() for clone in option.of_optional(copies.get(child)).to_list()
+                    written(live, ("mute",), value=True).map(lambda _: None)
+                    if isinstance(live, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer)
+                    else group_tree(live).bind(lambda child: option.of_optional(copies.get(child))).map(lambda copy: group_set(live, copy)).default_value(Ok(None))
+                    for tree in copies.values()
+                    for live in tree.nodes
                 )
                 .bind(lambda _: accumulated(Authored.of(entry).bind(lambda authored: swapped(authored, copies[tree])) for entry, tree in entries))
-                .map(lambda _: copies)
+                .map(lambda _: None)
             )
 
+        seq.iter(private)(self.sources)
         return accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries)).bind(applied)
 
     def output(self, name: str, raster: Expr, directory: Path, frame: CameraFrame) -> tuple[Expr, ...]:
@@ -154,25 +152,28 @@ class StagedScene:
                 maximum[1] + (location["Y"] + 0.5) * pitch["Y"],
             ),
         }
-        output = capture_format(self.config, layered=True, role=PyOpenColorIO.ROLE_DATA)
+        linear, data = (self.config.getColorSpace(role).getName() for role in (PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_DATA))
         return (
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=(("image", neutral),),
-                members=capture_members(directory, "", capture_format(self.config)),
+                members=file_output(directory, "", exr_format(linear)),
                 content=Some(FileItems(items={"image": FileItem(name=name, socket_type="RGBA")})),
             ).keyed("capture_file"),
             Expr(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=tuple(terms.items()),
-                members=capture_members(directory, f"{name}_geometry", output),
+                members=file_output(directory, f"{name}_geometry", exr_format(data, layered=True)),
                 content=Some(FileItems(items={key: FileItem(name=key, socket_type="RGBA") for key in terms})),
             ).keyed("capture_file_geometry"),
         )
 
     @staticmethod
-    def resolved(entry: bpy.types.SceneCompositorEffect, path: tuple[bpy.types.CompositorNodeGroup, ...]) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
-        """Resolves an instance path against the entry's current job-owned copies."""
+    def resolved(entry: bpy.types.SceneCompositorEffect, path: tuple[bpy.types.CompositorNodeGroup, ...], *, scope: ExitStack | None = None) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
+        """Resolves an instance path, optionally copying each group on that path for mutation."""
+
+        def reached_tree(owners: tuple[Owner, ...], tree: bpy.types.NodeTree) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
+            return Ok((owners, tree)) if scope is None else copied_group(scope, tree).bind(lambda copy: repointed(owners[-1], copy).map(lambda _: (owners, copy)))
 
         def step(done: Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]], original: bpy.types.CompositorNodeGroup) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
             def entered(found: tuple[tuple[Owner, ...], bpy.types.NodeTree]) -> Outcome[tuple[tuple[Owner, ...], bpy.types.NodeTree]]:
@@ -181,12 +182,12 @@ class StagedScene:
                     option
                     .of_optional(try_downcast(bpy.types.CompositorNodeGroup, tree.nodes.get(original.name)))
                     .to_result_with(partial(Fault.of, Reason.ABSENT, tree, member=original.name))
-                    .bind(lambda node: group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node, member="node_tree")).map(lambda inner: ((*owners, node), inner)))
+                    .bind(lambda node: group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node, member="node_tree")).bind(partial(reached_tree, (*owners, node))))
                 )
 
             return done.bind(entered)
 
-        return reduce(step, path, grouped(entry).map(lambda tree: ((entry,), tree)))
+        return reduce(step, path, grouped(entry).bind(partial(reached_tree, (entry,))))
 
     def active(self, staged: tuple[Preparation, ...]) -> Outcome[tuple[Preparation, ...]]:
         """Selects the targets whose parent execution controls and preparation gate hold in evaluated native inputs."""
@@ -250,20 +251,11 @@ class StagedScene:
                 ).map(dict[Key, Value])
 
     @contextmanager
-    def held(self, *, private: bool = False) -> Generator[ExitStack]:
+    def held(self) -> Generator[ExitStack]:
         """Retains execution flags and temporary native data across all contributing scenes."""
         with self.scope as scope:
-
-            def locked(scene: bpy.types.Scene) -> None:
-                executing(scope, self.identity, scene)
-                temporary(scope, scene.render, use_lock_interface=True)
-                match private:
-                    case True:
-                        scope.enter_context(intermediate(self.identity, scene))
-                    case False:
-                        pass
-
-            seq.iter(locked)(self.sources)
+            seq.iter(lambda scene: executing(scope, self.identity, scene))(self.sources)
+            seq.iter(lambda scene: temporary(scope, scene.render, use_lock_interface=True))(self.sources)
             yield scope
 
     def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
@@ -272,14 +264,13 @@ class StagedScene:
         with ExitStack() as scope, bpy.context.temp_override(scene=self.scene):
             entries = tuple(self.scene.compositor_effects)
             seq.iter(lambda later: temporary(scope, later, enable_for_render=False))(entries[entries.index(entry) + 1 :])
-            seq.iter(lambda source: scope.enter_context(intermediate(self.identity, source)))(self.sources)
-            seq.iter(lambda source: temporary(scope, source.render, use_render_cache=False, use_lock_interface=True))(self.sources)
-
-            def attach(found: tuple[tuple[Owner, ...], bpy.types.NodeTree]) -> Outcome[None]:
-                owners, tree = found
-                return copied_group(scope, tree).bind(lambda private: repointed(owners[-1], private).bind(lambda _: self.capture_link(scope, private, path, camera)))
-
-            return self.copied(scope, isolated=True).bind(lambda _: self.resolved(entry, nodes)).bind(attach).bind(lambda _: called(bpy.ops.render.render, {}))
+            return (
+                self
+                .isolated(scope)
+                .bind(lambda _: self.resolved(entry, nodes, scope=scope))
+                .bind(lambda found: self.capture_link(scope, found[1], path, camera))
+                .bind(lambda _: called(bpy.ops.render.render, {}))
+            )
 
     def capture_link(self, scope: ExitStack, tree: bpy.types.NodeTree, path: Path, camera: CameraFrame, /) -> Outcome[None]:
         """Inserts the capture into existing links while preserving native multi-input ordering."""
@@ -347,10 +338,4 @@ def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]
     return tracked(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
 
 
-def capture_members(directory: Path, name: str, output_format: OutputFormat) -> Members:
-    """Native File Output properties for one literal capture destination and format."""
-    folder, stem = (os.fsdecode(bpy.path.template_escape(text)) for text in (os.fspath(directory), name))
-    return {Pathed.directory.path: folder, Pathed.file_name.path: stem, **output_format.members(("format",))}
-
-
-__all__ = ["Authored", "Owner", "Preparation", "StagedScene", "capture_members"]
+__all__ = ["Preparation"]

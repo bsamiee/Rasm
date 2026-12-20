@@ -5,7 +5,7 @@ import datetime
 from enum import auto, Enum, IntEnum
 from fractions import Fraction
 from functools import partial
-from itertools import groupby
+from itertools import filterfalse, groupby
 import math
 from operator import add
 from pathlib import Path
@@ -22,8 +22,6 @@ from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.control import ControlAddress, Request
 from rasm.render_jobs.queues.inventory import Job, RenderQueue
 
-# --- [TYPES] ---------------------------------------------------------------------------
-
 
 class Liveness(Enum):
     """State of unfinished run."""
@@ -38,9 +36,6 @@ class Ending(IntEnum):
     SUCCEEDED = auto()
     FAILED = auto()
     CANCELLED = auto()
-
-
-# --- [MODELS] --------------------------------------------------------------------------
 
 
 class FrameTime(msgspec.Struct, frozen=True, kw_only=True):
@@ -72,13 +67,20 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
         """Resumes the same unfinished queue, discarding incomplete whole-output receipts when its inventory is supplied."""
         match found:
             case Some((held, _)) if held.queue == key and held.ending is not Ending.SUCCEEDED:
-                whole = {part: job.frames.numbers for part, job in enumerate(queue.jobs) if job.whole_output} if queue is not None else {}
-                finished = Counter(part for part, frame in held.marked if part in whole and frame in whole[part]) if whole else Counter()
-                partial_outputs = {part for part, count in finished.items() if count < len(whole[part])}
-                marks = tuple(mark for mark in held.marks if mark.job not in partial_outputs) if partial_outputs else held.marks
-                return msgspec.structs.replace(held, control=control, ending=None, marks=marks)
+                progress = held.recovered(queue) if queue is not None else held
+                return msgspec.structs.replace(progress, control=control, ending=None)
             case _:
                 return cls(queue=key, control=control)
+
+    def recovered(self, queue: RenderQueue, /, *, part: int | None = None) -> Self:
+        """Discards partial receipts for whole outputs across the queue or in one job."""
+        jobs = enumerate(queue.jobs) if part is None else ((part, queue.jobs[part]),)
+        whole = {index: job.frames.numbers for index, job in jobs if job.whole_output}
+        if not whole:
+            return self
+        completed = {(mark.job, mark.frame) for mark in self.marks if (frames := whole.get(mark.job)) is not None and mark.frame in frames}
+        incomplete = {index for index, count in Counter(index for index, _ in completed).items() if count < len(whole[index])}
+        return msgspec.structs.replace(self, marks=tuple(mark for mark in self.marks if mark.job not in incomplete)) if incomplete else self
 
     @property
     def elapsed(self) -> datetime.timedelta:
@@ -92,13 +94,12 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
 
     def remaining(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
         """Returns renders no mark covers."""
-        marked = self.marked
-        return tuple((part, frame) for part, job in enumerate(queue.jobs) for frame in job.frames.numbers if (part, frame) not in marked)
+        return tuple(filterfalse(self.marked.__contains__, queue))
 
     def awaiting(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
         """Returns the assigned frames a worker still owes, excluding stale frames from resumed progress."""
         marked = self.marked
-        return tuple(step for step in self.pending if 0 <= step[0] < len(queue.jobs) and step[1] in queue.jobs[step[0]].frames.numbers and step not in marked)
+        return tuple(step for step in self.pending if step in queue and step not in marked)
 
     def unfinished(self, job: Job, part: int) -> bool:
         """Reports whether any frame of the given job still needs a receipt."""
@@ -120,7 +121,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[Forecast]:
         """Forecasts renders left at each job's measured seconds per weight, the mean rate for unmeasured jobs, `NOTHING` before any mark or past the longest duration."""
         finished = self._finished(queue)
-        measured = sorted((mark for mark in self.marks if mark.job in finished and mark.frame in queue.jobs[mark.job].frames.numbers), key=lambda mark: mark.job)
+        measured = sorted((mark for mark in self.marks if (mark.job, mark.frame) in queue), key=lambda mark: mark.job)
         rates = {
             part: fmean(times[1:] or times) / queue.jobs[part].weight for part, marks in groupby(measured, key=lambda mark: mark.job) for times in ([mark.elapsed.total_seconds() for mark in marks],)
         }
@@ -133,14 +134,12 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def _finished(self, queue: RenderQueue) -> Counter[int]:
-        return Counter(part for part, frame in self.marked if 0 <= part < len(queue.jobs) and frame in queue.jobs[part].frames.numbers)
+        return Counter(step[0] for step in self.marked if step in queue)
 
 
 # --- [CODECS] --------------------------------------------------------------------------
 
 PROGRESS_DECODER: Final = msgspec.json.Decoder(Progress)
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def observed(path: Path) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
@@ -153,7 +152,5 @@ def observed(path: Path) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
 
     return RecordFile(path=path, decoder=PROGRESS_DECODER).found().bind(lambda found: found.map(beaten).default_value(Ok(NOTHING)))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["PROGRESS_DECODER", "Ending", "Forecast", "FrameTime", "Liveness", "Progress", "observed"]

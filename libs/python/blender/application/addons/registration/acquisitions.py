@@ -14,8 +14,6 @@ from expression.collections import seq
 from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome
 
-# --- [MODELS]
-
 
 class Tier(Enum):
     """Acquisition order, with resources released in reverse."""
@@ -50,10 +48,12 @@ class Handlers(Protocol):
     """Native callback list."""
 
     def append(self, listener: Listener, /) -> None:
-        """Registers a native listener."""
+        """Add a listener to the handler list."""
+        ...
 
     def remove(self, listener: Listener, /) -> None:
-        """Releases the registered listener."""
+        """Detach a listener from the handler list."""
+        ...
 
 
 @dataclass(slots=True)
@@ -88,7 +88,7 @@ class EventListeners:
                 handlers.remove(native)
 
     def attached(self, stack: ExitStack, called: Listener, /, *events: Handlers) -> None:
-        """Holds one callback in each event until the supplied scope exits."""
+        """Keep the listener on each event until the stack closes."""
         seq.iter(lambda event: stack.enter_context(self.joined(event, called)))(events)
 
 
@@ -109,10 +109,10 @@ def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, bpy.types.Context
     return partial(remove, draw)
 
 
-def timed(stack: ExitStack, tick: Callable[[], float | None], first_interval: float, /) -> None:
-    """Registers a persistent native timer, removing it at scope exit if still active."""
+def timed(stack: ExitStack, tick: Callable[[], float | None], first_interval: float, /, *, persistent: bool = True) -> None:
+    """Registers a Blender timer until it stops or the scope exits."""
     timers = bpy.app.timers
-    timers.register(tick, first_interval=first_interval, persistent=True)
+    timers.register(tick, first_interval=first_interval, persistent=persistent)
 
     stack.callback(lambda: timers.unregister(tick) if timers.is_registered(tick) else None)
 
@@ -136,4 +136,4 @@ def each[T](step: Callable[[T], Outcome[None]], items: Iterable[T], /) -> Outcom
     return next((result for item in items if (result := step(item)).is_error()), Ok(None))
 
 
-__all__ = ["FILE_CHANGED", "FILE_CHANGING", "Acquisition", "Classes", "EventListeners", "Handlers", "Listener", "Tier", "each", "hook_draw", "scoped", "timed"]
+__all__ = ["Acquisition", "Classes", "EventListeners", "Handlers", "Listener", "Tier", "each", "hook_draw", "scoped"]

@@ -12,12 +12,8 @@ from rasm.records.fields import Retention
 from rasm.telemetry.otlp import Collector
 from rasm.telemetry.settings import LogSettings
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 LOG_DEFAULTS = LogSettings()
 RETENTION_DEFAULTS = Retention()
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class LogPreferences(bpy.types.PropertyGroup):
@@ -47,7 +43,7 @@ class LogPreferences(bpy.types.PropertyGroup):
 
     @property
     def settings(self) -> LogSettings:
-        """Log settings record of the level, size, age, and count."""
+        """Build the log settings selected in preferences."""
         return LogSettings(level=self.level, size=self.size << 20, age=datetime.timedelta(days=self.age), files=self.files)
 
     @property
@@ -69,10 +65,8 @@ class RetentionSettings(bpy.types.PropertyGroup):
 
     @property
     def retention(self) -> Retention:
-        """Retention record of the settings."""
+        """Read the configured retention policy."""
         return Retention(capacity=self.capacity, interval=datetime.timedelta(seconds=self.interval))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["LogPreferences", "RetentionSettings"]

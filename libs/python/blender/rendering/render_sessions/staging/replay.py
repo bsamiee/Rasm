@@ -67,4 +67,4 @@ class Replay:
         )
 
 
-__all__ = ["Replay"]
+__all__ = ()

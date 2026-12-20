@@ -1,4 +1,4 @@
-"""End-to-end sparse temporal queue preparation, mid-run cancellation, corrupted-receipt auto-repair, and resumed scene-linear delivery."""
+"""Sparse temporal delivery across cancellation, receipt repair, and offline resume."""
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
@@ -19,8 +19,10 @@ from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
 from rasm.blender_host.plugin import Installed
 from rasm.records.stores import RecordFile
+from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
+from rasm.render_jobs.workers.commands import RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
 from rasm.render_jobs.workers.supervision import LocalMachine
 from rasm.render_sessions.queues.plans import RenderScope
@@ -51,11 +53,11 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
     assert layer is not None
-    ending = installed("rasm.render_jobs.queues.progress").Ending
-    scope = installed("rasm.render_sessions.queues.plans").RenderScope.LAYER
-    request = installed("rasm.render_jobs.queues.control").Request.STOP
-    command_kind = installed("rasm.render_jobs.workers.commands").RunCommand.RENDER
-    machine = installed("rasm.render_jobs.workers.supervision").LocalMachine(retries=0)
+    ending = installed(Progress.__module__).Ending
+    scope = RenderScope.LAYER
+    request = installed.symbol(Request).STOP
+    command_kind = RunCommand.RENDER
+    machine = installed.symbol(LocalMachine)(retries=0)
 
     _, samples = motion_scene
     frames = range(min(samples), max(samples) + 1, 2)
@@ -77,11 +79,12 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
     queue, command, progress = prepare_queue(source, scope, machine)
+    assert "--offline-mode" in command
     assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
 
     base, temporal = queue.jobs
     assert temporal.prerequisites == (0,)
-    assert tuple(base.frames.numbers) == tuple(temporal.frames.numbers) == delivery
+    assert (tuple(base.frames.numbers), tuple(temporal.frames.numbers)) == (delivery, delivery)
     assert base.raw_frames == (1, 2, 3, 4, 5, 6, 7, 9, 10)
     assert temporal.raw_source == 0
 
@@ -93,9 +96,10 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
             with anyio.fail_after(60.0):
                 while supervisor.poll() is None:
                     current = settled(progress.found()).to_optional()
-                    if current is not None and tuple((mark.job, mark.frame) for mark in current.marks) == expected_marks:
-                        settled(current.requested(request))
-                        return
+                    match current:
+                        case candidate if candidate is not None and tuple((mark.job, mark.frame) for mark in candidate.marks) == expected_marks:
+                            settled(candidate.requested(request))
+                            return
                     await anyio.sleep(0.01)
             pytest.fail(f"Supervisor exited before cancellation at {progress.path}: {progress.found()}\n{interrupted.read_text(encoding='utf-8')}")
 
@@ -140,6 +144,9 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
         assert (blender_artifacts / source.stem / f"v{version:03}").is_dir()
         for path, frame, expected in zip(outputs, delivery, values, strict=True):
             x, y, _ = samples[frame]
-            actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
+            assert f"{frame:04}" in path.stem, (path, frame)
+            output = read_exr(path)
+            actual = numpy.asarray(pixel_at(output, x, y), dtype=numpy.float32)
             wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
-            assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=blender_artifacts, label=f"v{version}-frame-{frame}")
+            assert_pixels_close(actual, wanted, atol=0.004, artifacts=blender_artifacts, label=f"v{version}-frame-{frame}")
+            numpy.testing.assert_allclose(pixel_at(output, 2, 2), (0.0, 0.0, 0.0, 0.0), atol=1e-5, err_msg=str(path))

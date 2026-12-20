@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from contextlib import ExitStack
-from functools import reduce
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
 
@@ -19,27 +18,21 @@ from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.edits import edited
 from rasm.datablocks.rna.enums import choices
 from rasm.datablocks.rna.paths import root_in, rooted, struct_at
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import realized, RowDraw
 from rasm.editors.layout.widgets import LightLinking
-from rasm.records.faults import Outcome
+from rasm.records.faults import completed, Outcome
 from rasm.scene_editing.objects.collections import collection_entries, created, relinked
 from rasm.scene_editing.objects.selection import active_object
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 LINK_STATE: Final = Descriptor.of(bpy.types.CollectionLightLinking, ("link_state",), bpy.types.EnumProperty)
 RECEIVERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["receiver_collection"])
-LINKERS: Final = MappingProxyType({
-    RECEIVERS: bpy.ops.object.light_linking_receivers_link,
-    Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["blocker_collection"]): bpy.ops.object.light_linking_blockers_link,
-})
-NAMED: Final = MappingProxyType({link.prop.identifier: link for link in LINKERS})
-
-# --- [MODELS] ---------------------------------------------------------------------------
+BLOCKERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["blocker_collection"])
+LINKERS: Final = MappingProxyType({RECEIVERS: bpy.ops.object.light_linking_receivers_link, BLOCKERS: bpy.ops.object.light_linking_blockers_link})
 
 
 class Unlinking(bpy.types.PropertyGroup):
@@ -83,13 +76,10 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def linked(
     emitter: bpy.types.Object,
     link: Descriptor,
-    members: tuple[bpy.types.Object | bpy.types.Collection, ...],
+    members: tuple[bpy.types.Object | bpy.types.Collection, ...] | Mapping[bpy.types.Object | bpy.types.Collection, str],
     owner: bpy.types.Object,
     identity: Identity,
     /,
@@ -98,26 +88,24 @@ def linked(
     replace: bool = False,
     scope: Option[ExitStack] = NOTHING,
 ) -> Outcome[bpy.types.Collection]:
-    """Writes object or collection link states without requiring an editor or selection."""
+    """Writes one default state or independent states for members of a native linking collection."""
     slot, ownership = emitter.light_linking, LightLinks.sets[link]
-    origin, wanted = Some(owner), dict.fromkeys(members)
-
-    def write(descriptor: Descriptor, target: bpy.types.ObjectLightLinking | bpy.types.CollectionLightLinking, value: str | bpy.types.Collection, /) -> Outcome[None]:
-        return descriptor.write(target, value).map(lambda prior: prior.map(lambda before: rollback.callback(setattr, target, descriptor.prop.identifier, before))).map(lambda _: None)
+    origin = Some(owner)
+    wanted = dict(members) if isinstance(members, Mapping) else dict.fromkeys(members, state)
 
     def configured(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
         replace_owned = replace and ownership.marked(identity.manifest.id, collection).filter(lambda mark: mark.of == origin).is_some()
         stale = tuple(item for item in collection_entries(collection) if item not in wanted) if replace_owned else ()
 
-        def set_states(_: tuple[bpy.types.Object | bpy.types.Collection, ...]) -> Outcome[None]:
+        def set_states(_: tuple[bpy.types.Object | bpy.types.Collection, ...]) -> Outcome[tuple[None, ...]]:
             entries = collection_entries(collection)
-            return reduce(lambda done, item: done.bind(lambda _: write(LINK_STATE, entries[item].light_linking, state)), wanted, Ok(None))
+            return completed(edited(rollback, entries[item].light_linking, {LINK_STATE.prop.identifier: membership}) for item, membership in wanted.items())
 
         return (
             relinked(collection, stale, linked=False, scope=Some(rollback))
             .bind(lambda _: relinked(collection, tuple(wanted), linked=True, scope=Some(rollback)))
             .bind(set_states)
-            .bind(lambda _: write(link, slot, collection))
+            .bind(lambda _: edited(rollback, slot, {link.prop.identifier: collection}))
             .map(lambda _: collection)
         )
 
@@ -130,15 +118,12 @@ def linked(
         return retained(collection.bind(configured), rollback, scope)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 @Operator.of(Unlinking)
 def light_linking_unlink(call: Call[Unlinking]) -> Outcome[Answer]:
     """Unlinks selected objects other than the active emitter from its light or shadow linking set."""
 
     def unlinked(layer: bpy.types.ViewLayer, emitter: bpy.types.Object) -> Outcome[Answer]:
-        link = NAMED[call.properties.collection]
+        link = next(link for link in LINKERS if link.prop.identifier == call.properties.collection)
         return (
             struct_at(emitter.light_linking, link.path, bpy.types.Collection)
             .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Done() if changes else Unchanged(reason=f"No selected object is in {collection.name}")))
@@ -150,6 +135,4 @@ def light_linking_unlink(call: Call[Unlinking]) -> Outcome[Answer]:
     return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: active_object(layer).bind(lambda emitter: unlinked(layer, emitter)))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["LINK_STATE", "RECEIVERS", "LightLinks", "Unlinking", "light_linking_unlink", "linked"]
+__all__ = ["BLOCKERS", "LINK_STATE", "RECEIVERS", "LightLinks", "linked"]

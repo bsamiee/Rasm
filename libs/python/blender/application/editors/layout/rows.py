@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from types import MappingProxyType
-from typing import Concatenate, Final, Literal, Protocol, runtime_checkable
+from typing import Concatenate, Final, Literal, Protocol, runtime_checkable, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
@@ -16,6 +16,9 @@ from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.paths import rna_definition, Struct
 from rasm.datablocks.rna.values import Scalar
 from rasm.records.faults import accumulated, Outcome
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 type RowDraw = Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]
 
@@ -31,15 +34,22 @@ type ContextMember = Callable[[Struct, bpy.types.Context], Option[Struct | str]]
 
 
 class LayoutStyle(TypedDict, closed=True, total=False):
-    """Native dimensions, emphasis, and activation defaults for a layout."""
+    """Writable presentation and interaction properties of a native layout."""
 
-    ui_units_x: float
-    ui_units_y: float
+    activate_init: bool
+    active: bool
+    active_default: bool
+    alert: bool
+    alignment: Literal["EXPAND", "LEFT", "CENTER", "RIGHT"]
+    emboss: Literal["NORMAL", "NONE", "PULLDOWN_MENU", "PIE_MENU", "NONE_OR_STATUS"]
+    enabled: bool
+    operator_context: "rna_enums.OperatorContextItems"
     scale_x: float
     scale_y: float
-    active_default: bool
-    activate_init: bool
-    emboss: Literal["NORMAL", "NONE", "PULLDOWN_MENU", "PIE_MENU", "NONE_OR_STATUS"]
+    ui_units_x: float
+    ui_units_y: float
+    use_property_decorate: bool
+    use_property_split: bool
 
 
 @runtime_checkable
@@ -92,8 +102,9 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Realizes the rows once into the container draw."""
-        container = self.container.to_optional()
         style = tuple((self.style or {}).items())
+        scoped: Option[LayoutContainer] = Some(lambda layout: (layout.row if layout.direction == "HORIZONTAL" else layout.column)()) if style or self.published else NOTHING
+        container = self.container.or_else(scoped).to_optional()
 
         def opened(draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
             if satisfied(self.visible, context, Some(holder)):
@@ -163,21 +174,4 @@ def joined_draws(draws: Iterable[RowDraw], layout: bpy.types.UILayout, holder: S
         draw(layout, holder, context)
 
 
-__all__ = [
-    "FUNCTIONS",
-    "ConditionalRow",
-    "ContextMember",
-    "Keywords",
-    "Layout",
-    "LayoutContainer",
-    "LayoutOwner",
-    "LayoutStyle",
-    "Row",
-    "RowContent",
-    "RowDraw",
-    "joined_draws",
-    "layout_method",
-    "native_row",
-    "publish_context",
-    "realized",
-]
+__all__ = ["FUNCTIONS", "ConditionalRow", "ContextMember", "Keywords", "Layout", "LayoutContainer", "LayoutStyle", "Row", "RowContent", "RowDraw", "native_row", "realized"]

@@ -37,7 +37,6 @@ from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.sockets import socket_at
-from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.links import endpoints, links_of
 from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.rasters.color.processors import called
@@ -333,9 +332,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 nodes={**group.graph.nodes, **({VIEWER: Node(kind=bpy.types.CompositorNodeViewer)} if viewers else {})},
                 links=(*group.graph.links, *(link for viewer in viewers for socket in socket_at(viewer.inputs, "Image").to_option().to_list() for link in fed(socket))),
             )
-            return reconcile_tree(msgspec.structs.replace(group, graph=graph), live, identity.manifest.id, scope=scope, stocks=stocks).bind(
-                lambda changed: (arrange_tree(live, identity.manifest.id) if changed else Ok(False)).map(lambda _: (live, changed))
-            )
+            return reconcile_tree(msgspec.structs.replace(group, graph=graph), live, identity.manifest.id, scope=scope, stocks=stocks).map(lambda changed: (live, changed))
 
         origin = Some(scene)
         codec = self.stored(identity, type(record.record))
@@ -362,9 +359,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 can_refresh = marked_origin and preview.is_none() and rasters.is_none() and (own.single or target.users <= 1)
                 return codec.read(target).bind(lambda current: refresh(target) if current == Some(record) else copied()) if can_refresh else copied()
 
-            return live.map(adopted).default_with(
-                lambda: install_group(group, identity.manifest.id, of=origin, scope=scope, stocks=stocks).bind(lambda made: arrange_tree(made, identity.manifest.id).map(lambda _: (made, True)))
-            )
+            return live.map(adopted).default_with(lambda: install_group(group, identity.manifest.id, of=origin, scope=scope, stocks=stocks).map(lambda made: (made, True)))
 
         definition = called(PyOpenColorIO.GetCurrentConfig, scene).bind(
             lambda config: self.grouped(identity, scene, record, config, entry=entry, source=source, preview=preview, rasters=rasters, scope=scope)
@@ -395,9 +390,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return native
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def precise(layer: str) -> Outcome[PassRequest]:
     """Requests full compositor precision with no render pass."""
     return Ok(PassRequest(layer=layer, precise=True))
@@ -406,9 +398,6 @@ def precise(layer: str) -> Outcome[PassRequest]:
 def depth_precise(layer: str) -> Outcome[PassRequest]:
     """Requests the Depth pass at full compositor precision."""
     return Ok(PassRequest.depth(layer, precise=True))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 
 __all__ = ["VIEWER", "CompositorEffect", "FromFile", "depth_precise", "precise"]

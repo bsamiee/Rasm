@@ -17,11 +17,11 @@ from uniseg.graphemecluster import grapheme_cluster_boundaries
 
 from rasm.editors.drawing.controls import Control, RoundedRect
 from rasm.editors.drawing.fonts import Align, FontStyle, typeset
-from rasm.editors.drawing.framebuffer import captured
+from rasm.editors.drawing.framebuffer import captured, captured_depth
 from rasm.editors.drawing.image_transfer import ColorTransfer, image_transfer
-from rasm.editors.drawing.programs import pattern, point_program, rounded_program, ROUNDED_STORAGE, textured_quad
+from rasm.editors.drawing.programs import pattern, point_program, rounded_program, textured_quad
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import Blend, blended, mapped, matrices, Polyline, Program, UNCLIPPED
+from rasm.editors.drawing.state import Blend, blended, draw_batch, matrices, Polyline, Program, UNCLIPPED
 from rasm.editors.resources.theme import Checker, Color, Metrics, overlaps, shaded_color, Theme, widget_colors
 from rasm.records.faults import Outcome
 
@@ -83,10 +83,6 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Live theme roles for the region drawn in."""
         return Theme(space=self.space.type, region=self.region.type, preferences=self.metrics.preferences)
 
-    @property
-    def _framebuffer_origin(self) -> tuple[int, int]:
-        return self.pointer.map(lambda _: (self.region.x, self.region.y)).default_with(lambda: gpu.state.viewport_get()[:2])
-
     # --- [SCOPES]
 
     @contextmanager
@@ -112,7 +108,8 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the drawing result when the region rectangle overlaps the active scissor."""
         x, y, width, height = prior = gpu.state.scissor_get()
         current = Rect(x=x, y=y, width=width, height=height)
-        clipped = view.map(lambda held: self.projected(rect, view=held)).default_value(rect).intersection(self.extent).translated(*self._framebuffer_origin).intersection(current).pixels
+        local = view.map(lambda held: self.projected(rect, view=held)).default_value(rect)
+        clipped = self._framebuffer_rect(local).intersection(current).pixels
         if min(clipped[2:]) > 0:
             try:
                 gpu.state.scissor_set(*clipped)
@@ -170,13 +167,19 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         shader.storage_block("samples", data)
         quad.draw_instanced(shader, instance_count=count)
 
-    def read(self, rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
-        """Reads top-first RGBA from a region-local rectangle in the active framebuffer viewport."""
+    def _framebuffer_rect(self, rect: Rect) -> Rect:
         x, y, width, height = gpu.state.viewport_get()
         viewport = Rect(x=x, y=y, width=width, height=height)
         origin = (self.region.x, self.region.y) if self.pointer.is_some() else (x, y)
-        visible = rect.intersection(self.extent).translated(*origin).intersection(viewport)
-        return captured(visible, data=data)
+        return rect.intersection(self.extent).translated(*origin).intersection(viewport)
+
+    def read(self, rect: Rect, *, data: gpu.types.Buffer | None = None, slot: int = 0, channels: int = 4) -> Outcome[NDArray[numpy.float32]]:
+        """Reads top-first color from a region-local rectangle."""
+        return captured(self._framebuffer_rect(rect), data=data, slot=slot, channels=channels)
+
+    def read_depth(self, rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
+        """Reads top-first depth from a region-local rectangle."""
+        return captured_depth(self._framebuffer_rect(rect), data=data)
 
     # --- [TEXT]
 
@@ -212,7 +215,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Batches shape and widget fills before drawing widget captions in the live interface font."""
         if not items:
             return
-        shader, quad = rounded_program()
+        shader, quad, storage = rounded_program()
 
         def prepared(item: RoundedRect | Control) -> tuple[RoundedRect, tuple[str, Color] | None]:
             match item:
@@ -244,7 +247,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
             dtype=numpy.float32,
         )
-        ssbo = ROUNDED_STORAGE.upload(packed)
+        ssbo = storage.upload(packed)
         with blended("ALPHA_PREMULT"):
             UNCLIPPED()
             shader.bind()
@@ -272,19 +275,14 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     ) -> None:
         """Draws a texture or image under an explicit `ColorTransfer` (derived from `is_data` and `bpy.data.colorspace.working_space` when omitted)."""
         texture, resolved = (gpu.texture.from_image(source), transfer or image_transfer(source)) if isinstance(source, bpy.types.Image) else (source, transfer or ColorTransfer.RAW)
-        with mapped(rect), blended(blend):
-            match resolved, custom_shader:
-                case ColorTransfer.CUSTOM_OCIO, Some((shader, setup)):
-                    pass
-                case ColorTransfer.CUSTOM_OCIO, _:
-                    raise ValueError("Image color transfer requires an OCIO shader")
-                case _:
-                    shader = gpu.shader.from_builtin("IMAGE_COLOR_SCENE_LINEAR_TO_REC709_SRGB" if resolved is ColorTransfer.LINEAR_TO_SRGB else "IMAGE_COLOR")
-                    shader.uniform_float("color", color)
-                    setup = UNCLIPPED
-            shader.uniform_sampler("image", texture)
-            setup()
-            textured_quad().draw(shader)
+        match resolved, custom_shader:
+            case ColorTransfer.CUSTOM_OCIO, Some(program):
+                draw_batch(textured_quad(), program, rect=rect, blend=blend, image=texture)
+            case ColorTransfer.CUSTOM_OCIO, _:
+                raise ValueError("Image color transfer requires an OCIO shader")
+            case _:
+                shader = gpu.shader.from_builtin("IMAGE_COLOR_SCENE_LINEAR_TO_REC709_SRGB" if resolved is ColorTransfer.LINEAR_TO_SRGB else "IMAGE_COLOR")
+                draw_batch(textured_quad(), shader, rect=rect, blend=blend, image=texture, color=color)
 
     @staticmethod
     def checkered(rect: Rect, checker: Checker | None = None) -> None:

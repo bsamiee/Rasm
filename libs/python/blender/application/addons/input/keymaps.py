@@ -29,8 +29,6 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Location = tuple[str, rna_enums.SpaceTypeItems, rna_enums.RegionTypeItems]
 type _HierarchyNode = tuple[str, rna_enums.SpaceTypeItems, rna_enums.RegionTypeItems, list[_HierarchyNode]]
 type Bindings = tuple[tuple[Chord, Placement], ...]
@@ -101,9 +99,6 @@ class Chord(_Modifiers, total=False):
     value: "rna_enums.EventValueItems"
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
 class Keymap:
     """Add-on keymap items held during registration, supporting native `find_match`, `match_event`, and shortcut editors."""
 
@@ -112,7 +107,7 @@ class Keymap:
     def __init__(self, *, keymap: str | Location, bindings: Bindings) -> None:
         """Declares bindings by a known keymap name or an explicit name, space and region."""
         self.keymap, self.bindings = keymap, bindings
-        self._items: tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...] = ()
+        self._items: dict[Identity, tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...]] = {}
 
     # --- [REGISTRATION]
 
@@ -127,17 +122,15 @@ class Keymap:
         @contextmanager
         def held(locations: tuple[Location, ...], rows: tuple[Row, ...]) -> Generator[Outcome[None]]:
             with ExitStack() as stack:
-                stack.callback(setattr, self, "_items", ())
-                made = tuple(
-                    ((keymap, item), outcome)
+                stack.callback(self._items.pop, identity, None)
+                made = accumulated(
+                    _added(keymap, row, stack)
                     for addon in _configuration(bpy.context, lambda configs: configs.addon).to_list()
                     for name, space, region in locations
                     for keymap in (addon.keymaps.new(name, space_type=space, region_type=region),)
                     for row in rows
-                    for item, outcome in (_added(keymap, row, stack),)
                 )
-                self._items = tuple(pair for pair, _ in made)
-                yield accumulated(outcome for _, outcome in made).map(lambda _: None)
+                yield made.map(lambda items: self._items.update({identity: items}))
 
         locations = nesting(self.keymap) if isinstance(self.keymap, str) else Ok((self.keymap,))
         return combined(lambda nest, bindings: ((Tier.KEYMAP_ITEMS, held(nest, bindings)),), locations, resolved(identity, self.bindings))
@@ -152,7 +145,7 @@ class Keymap:
             return tuple(
                 (keymap, item)
                 for user in option.of_optional(manager.keyconfigs.user).to_list()
-                for original, mine in self._items
+                for original, mine in chain.from_iterable(self._items.values())
                 if (keymap := user.keymaps.find_match(original)) is not None and (item := keymap.keymap_items.find_match(original, mine)) is not None
             )
 
@@ -161,10 +154,11 @@ class Keymap:
     def match_event(self, context: bpy.types.Context, event: bpy.types.Event, /, *, keymap: bpy.types.KeyMap | None = None) -> Option[bpy.types.KeyMapItem]:
         """Matches the native winner in each owned map or one concrete active map."""
         active = keymap.active() if keymap is not None else None
-        pairs = tuple((held, item) for held, item in self.counterparts(context) if active is None or held == active)
-        owned = frozenset((keymap, item.id) for keymap, item in pairs)
-        matched = (found for keymap in dict.fromkeys(keymap for keymap, _ in pairs) if (found := keymap.keymap_items.match_event(event)) is not None and (keymap, found.id) in owned)
-        return option.of_optional(next(matched, None))
+        pairs = tuple((held, item.id) for held, item in self.counterparts(context) if active is None or held == active)
+        owned = frozenset(pairs)
+        return option.of_optional(
+            next((found for held in dict.fromkeys(keymap for keymap, _ in pairs) if (found := held.keymap_items.match_event(event)) is not None and (held, found.id) in owned), None)
+        )
 
     # --- [DRAWING]
 
@@ -180,19 +174,16 @@ class Keymap:
         seq.iter(editor)((user, keymap, item) for user in _configuration(context, lambda configs: configs.user).to_list() for keymap, item in self.counterparts(context))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _configuration(context: bpy.types.Context, select: Callable[[bpy.types.KeyConfigurations], bpy.types.KeyConfig | None], /) -> Option[bpy.types.KeyConfig]:
     return root_in(bpy.types.WindowManager, context).bind(lambda manager: option.of_optional(select(manager.keyconfigs)))
 
 
-def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> tuple[bpy.types.KeyMapItem, Outcome[None]]:
+def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> Outcome[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]]:
     operator, event, properties = row
     item = keymap.keymap_items.new(operator, **event)
     if owned is not None:
         owned.callback(keymap.keymap_items.remove, item)
-    return item, filled((operator, tuple(properties["properties"])), item.properties)
+    return filled((operator, tuple(properties["properties"])), item.properties).map(lambda _: (keymap, item))
 
 
 @contextmanager
@@ -217,7 +208,7 @@ def tool_keymap(name: str, space: "rna_enums.SpaceTypeItems", rows: tuple[Row, .
                     if any(config.keymaps.get(name) is not None for config in configs_used):
                         return Error(Fault.of(Reason.UNMET, name, member="available tool keymap name"))
                     keymap = tuple(map(made, configs_used))[-1]
-                    return accumulated(_added(keymap, row)[1] for row in rows).map(lambda _: name)
+                    return accumulated(_added(keymap, row) for row in rows).map(lambda _: name)
                 case _:
                     return Ok(None)
 

@@ -2,10 +2,11 @@
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
+from functools import partial
 from typing import TYPE_CHECKING, TypeGuard
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, fst, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 
@@ -13,7 +14,7 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.datablocks.evaluation.depsgraph import SceneSample
 from rasm.datablocks.operators import called, Setting
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, paired, Reason
 from rasm.render_jobs.queues.inventory import Frames
 from rasm.render_outputs.files.receipts import animation_files, still_files
 from rasm.render_outputs.view_layers.selection import layer_of, solo_uses, used
@@ -40,7 +41,7 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
 
     def native_parameters(self) -> dict[str, Setting | Option[Setting]]:
         """Returns only settings accepted by the native render operators."""
-        return {"animation": self.animation, "write_still": self.write_still, "layer": self.layer, "frame_start": self.frame_start, "frame_end": self.frame_end}
+        return {"animation": self.animation, "write_still": self.write_still, "layer": self.layer.filter(lambda _: not self.animation), "frame_start": self.frame_start, "frame_end": self.frame_end}
 
     def frames(self, scene: bpy.types.Scene, /) -> Outcome[range]:
         """Resolves the native inclusive animation range or the current still frame."""
@@ -71,13 +72,13 @@ def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> 
 
 def native(identity: Identity, scene: bpy.types.Scene, call: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Renders under the native interface lock and collects written output receipts."""
-    receipts = Some(animation_files) if call.animation and scene.render.save_output else Some(still_files) if not call.animation and call.write_still else NOTHING
+    receipts = (Some(animation_files) if scene.render.save_output else NOTHING) if call.animation else Some(still_files).filter(lambda _: call.write_still)
 
     def rendered_layer(layer: Option[bpy.types.ViewLayer]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         origin = identity.scheduler.origin()
         with render_scope(scene, layer), ExitStack() as scope, RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review, origin=origin) as request:
-            seq.iter(lambda owner: SceneSample.preserve(scope, owner))(Some(scene).filter(lambda _: call.animation).to_list())
-            return combined(lambda status, _: status, called(bpy.ops.render.render, call.native_parameters()), request.outcome)
+            seq.iter(partial(SceneSample.preserve, scope))(Some(scene).filter(lambda _: call.animation).to_list())
+            return paired(called(bpy.ops.render.render, call.native_parameters()), request.outcome).map(fst)
 
     return call.selected_layer(scene).bind(rendered_layer)
 
@@ -91,4 +92,4 @@ def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLay
             return False
 
 
-__all__ = ["Render", "RenderCall", "native", "reads_render", "render_scope"]
+__all__ = ["Render", "RenderCall", "native", "render_scope"]

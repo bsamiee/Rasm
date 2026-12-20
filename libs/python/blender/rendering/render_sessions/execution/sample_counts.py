@@ -43,4 +43,4 @@ def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
     )
 
 
-__all__ = ["ENGINE_SAMPLES", "samples"]
+__all__ = ["samples"]

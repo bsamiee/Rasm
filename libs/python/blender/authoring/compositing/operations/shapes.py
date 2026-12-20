@@ -25,9 +25,6 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 
-# --- [ENUMS] ----------------------------------------------------------------------------
-
-
 class Join(Enum):
     """Smooth boolean of two regions, valued by signs and width Math operation."""
 
@@ -37,17 +34,12 @@ class Join(Enum):
     INTERSECTION = (-1.0, -1.0, "MINIMUM")
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 WAVE_PROFILE: Final = Descriptor.of(bpy.types.ShaderNodeTexWave, ("wave_profile",), bpy.types.EnumProperty).prop
 PROFILE_SOCKET: Final = Socket(
     key="profile", kind=bpy.types.NodeSocketMenu, description="Periodic profile of each cycle", default_value=WAVE_PROFILE.enum_items[WAVE_PROFILE.default].name, items=MenuItems.of(WAVE_PROFILE).items
 )
 STEPS_SOCKET: Final = Socket(key="steps", kind=bpy.types.NodeSocketInt, description="Levels each cycle holds past its first, continuous at 0 and a square wave at 1 over Saw", min_value=0)
 PROFILE: Final = Interface(inputs=(PROFILE_SOCKET, STEPS_SOCKET))
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -87,9 +79,6 @@ class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Band inside the boundary `thickness` times a quarter of the narrowest width deep."""
         half = self.width * thickness * 0.25
         return type(self)(distance=abs(self.distance + half) - half, width=half * 2.0)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def rotated(direction: Expr, angle: Scalar, *, axis: Literal["X_AXIS", "Y_AXIS", "Z_AXIS"] = "Z_AXIS", inverted: bool = False) -> Expr:
@@ -253,8 +242,6 @@ def profiled(read: Callable[[Socket], Expr], cycles: tuple[Expr, *tuple[Expr, ..
     waves = menus(read(PROFILE_SOCKET), {items[profile]: tuple(periodic(profile, cycle, EXPRESSIONS) for cycle in cycles) for profile in get_args(WaveProfile.__value__)})
     return tuple(switched(steps, wave, math("MINIMUM", math("FLOOR", wave * (steps + 1.0)) / steps, 1.0)) for wave in waves)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "PROFILE",

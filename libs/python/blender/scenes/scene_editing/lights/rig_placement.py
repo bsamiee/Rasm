@@ -20,8 +20,6 @@ from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.scene_editing.objects.geometry import bound_corners
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class RigFocus(Enum):
     """Rig center, valued by its label and description."""
@@ -49,10 +47,8 @@ class RigSetup(bpy.types.PropertyGroup):
     axes: Annotated[str, bpy.props.EnumProperty(name="Axes", description="Azimuth and elevation axes", items=choices((axes.name, *axes.value) for axes in RigAxes), default=RigAxes.CAMERA.name)]
     linked: Annotated[bool, bpy.props.BoolProperty(name="Target Alone", description="Lights reach target and descendants alone")]
     reference: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Reference", description="Image a matched rig reads")]
-    size: Annotated[int, bpy.props.IntProperty(name="Reference Size", description="Side of the rendered reference image", min=1, default=256)]
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
+    size: Annotated[int, bpy.props.IntProperty(name="Reference Width", min=1, default=256)]
+    height: Annotated[int, bpy.props.IntProperty(name="Reference Height", description="Height in pixels, zero uses the width", min=0)]
 
 
 def rig_frame(
@@ -136,7 +132,5 @@ def rig_frame(
 
     return evaluated_depsgraph(layer).bind(ready)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RigSetup", "rig_frame"]

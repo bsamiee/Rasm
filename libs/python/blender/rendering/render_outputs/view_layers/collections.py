@@ -8,7 +8,6 @@ from typing import Annotated, Final
 
 import bpy
 from expression import Ok, Option, option, Some
-from expression.collections import Block
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -61,32 +60,36 @@ class Splitting(bpy.types.PropertyGroup):
     others: Annotated[str, bpy.props.EnumProperty(name="Others", description="Restriction other top-level collections take in a new layer", items=FLAGS, default="indirect_only")]
 
 
+def restricted(layer: bpy.types.ViewLayer, target: bpy.types.LayerCollection, flag: Descriptor[bpy.types.BoolProperty], *, value: bool, extent: Extent = Extent.ONE) -> Outcome[int]:
+    """Set a restriction on one collection occurrence, its subtree, or all branches in its layer."""
+    root = layer.layer_collection
+    writes: tuple[tuple[bpy.types.LayerCollection, bool], ...]
+    match extent:
+        case Extent.ONE:
+            writes = ((target, value),)
+        case Extent.CHILDREN:
+            writes = tuple((node, value) for node, _ in walked(target))
+        case Extent.ISOLATE:
+            branches = tuple(walked(root))
+            ancestors = next((ancestors for node, ancestors in branches if node == target), ())
+            lineage = frozenset((*ancestors, target))
+            writes = tuple((node, value == (node in lineage or target in parents)) for node, parents in branches)
+    return accumulated(flag.write(node, state) for node, state in writes if node != root).map(lambda prior: sum(each.is_some() for each in prior))
+
+
 def applied_restriction(scene: bpy.types.Scene, *, layer: str, collection: int, flag: Descriptor[bpy.types.BoolProperty], value: bool, extent: Extent) -> Outcome[int]:
-    """Writes a restriction value onto the collection with session identifier in the named layer, returning changed layer collection count."""
+    """Resolve a collection address submitted by the restriction grid."""
 
-    def wrote(held: bpy.types.ViewLayer, target: bpy.types.LayerCollection, ancestors: tuple[bpy.types.LayerCollection, ...]) -> Outcome[int]:
-        root = held.layer_collection
-        writes: tuple[tuple[bpy.types.LayerCollection, bool], ...]
-        match extent:
-            case Extent.ONE:
-                writes = ((target, value),)
-            case Extent.CHILDREN:
-                writes = tuple((node, value) for node, _ in walked(target))
-            case Extent.ISOLATE:
-                lineage = frozenset((*ancestors, target))
-                writes = tuple((node, value == (node in lineage or target in parents)) for node, parents in walked(root) if parents)
-        return accumulated(flag.write(node, state) for node, state in writes if node != root).map(lambda prior: sum(each.is_some() for each in prior))
-
-    def located(held: bpy.types.ViewLayer) -> Outcome[int]:
+    def apply(found: bpy.types.ViewLayer) -> Outcome[int]:
+        root = found.layer_collection
         return (
-            Block
-            .of_seq((node, ancestors) for node, ancestors in walked(held.layer_collection) if node.collection.session_uid == collection)
-            .try_head()
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, held.layer_collection, member=collection))
-            .bind(lambda path: wrote(held, *path))
+            option
+            .of_optional(next((node for node, _ in walked(root) if node.collection.session_uid == collection), None))
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=collection))
+            .bind(lambda target: restricted(found, target, flag, value=value, extent=extent))
         )
 
-    return layer_of(scene, layer).bind(located)
+    return layer_of(scene, layer).bind(apply)
 
 
 def collection_grid(context: bpy.types.Context) -> tuple[tuple[str, ...], tuple[tuple[int, bpy.types.Collection, tuple[Option[bpy.types.LayerCollection], ...]], ...]]:
@@ -134,7 +137,14 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
 
             def made(collection: bpy.types.Collection) -> Outcome[str]:
                 def configure(layer: bpy.types.ViewLayer) -> Outcome[str]:
-                    return applied_restriction(scene, layer=layer.name, collection=collection.session_uid, flag=flag, value=False, extent=Extent.ISOLATE).map(lambda _: layer.name)
+                    branch = next((child for child in layer.layer_collection.children if child.collection == collection), None)
+                    return (
+                        option
+                        .of_optional(branch)
+                        .to_result_with(lambda: Fault.of(Reason.ABSENT, layer, member=collection.name))
+                        .bind(lambda target: restricted(layer, target, flag, value=False, extent=Extent.ISOLATE))
+                        .map(lambda _: layer.name)
+                    )
 
                 return tracked(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configure)
 
@@ -176,6 +186,7 @@ __all__ = [
     "applied_restriction",
     "collection_grid",
     "collection_state",
+    "restricted",
     "restriction_rows",
     "seeded_extent",
     "view_layer_split",

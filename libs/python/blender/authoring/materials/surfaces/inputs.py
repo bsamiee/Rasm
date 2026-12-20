@@ -1,16 +1,19 @@
-"""Resolve authored shader sockets and fallback values."""
+"""Shader socket types, fallback values and multiplication of literal or connected factors."""
 
-from collections.abc import Mapping
+from typing import Annotated, overload
 
-from expression import option
+import bpy
+import msgspec
 
-from rasm.materials.surfaces.closures import Bsdf, bsdf_socket, stock_default
-from rasm.nodes.expressions.terms import Term
+from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
+
+type Factor = Annotated[Scalar, bpy.types.NodeSocketFloatFactor]
 
 
-def socket_name(kind: Bsdf, role: str, /) -> str:
-    """Resolve a shader role to its native socket name."""
-    return bsdf_socket(kind, role) or role
+type Ior = Annotated[Scalar, msgspec.Meta(ge=1.0, le=3.0)]
+
+
+type Color = Annotated[Term, bpy.types.NodeSocketColor]
 
 
 def value_or[T](value: T | None, default: T, /) -> T:
@@ -18,12 +21,28 @@ def value_or[T](value: T | None, default: T, /) -> T:
     return default if value is None else value
 
 
-def input_value(kind: Bsdf, role: str, native: Mapping[str, Term], /) -> Term:
-    """Read a shader input or the node's default for the selected BSDF."""
-    socket = socket_name(kind, role)
-    return option.of_optional(native.get(socket)).default_with(lambda: stock_default(kind, socket))
+def product(first: Term, second: Term, /) -> Term:
+    """Multiplies scalar terms and folds literal identities."""
+    match first, second:
+        case (0.0, _) | (_, 0.0 | None):
+            return 0.0
+        case 1.0, _:
+            return second
+        case _, 1.0:
+            return first
+        case ((int() | float()), (int() | float())):
+            return first * second
+        case _:
+            return math("MULTIPLY", first, second)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
+@overload
+def unit_factor(value: Expr, /) -> Expr: ...
+@overload
+def unit_factor(value: Term, /) -> Expr | float: ...
+def unit_factor(value: Term, /) -> Expr | float:
+    """Restricts a factor to its physical interval."""
+    return min(1.0, max(0.0, value)) if isinstance(value, int | float) else math("MULTIPLY", value, 1.0, clamp=True)
 
-__all__ = ["input_value", "socket_name", "value_or"]
+
+__all__ = ["Color", "Factor", "Ior", "product", "unit_factor"]

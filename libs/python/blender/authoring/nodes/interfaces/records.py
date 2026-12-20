@@ -92,4 +92,4 @@ def nested_record(value: object, /) -> TypeGuard[msgspec.Struct]:
     return isinstance(value, msgspec.Struct) and not isinstance(value, Content)
 
 
-__all__ = ["Socketed", "decoded", "item_key", "nested_record", "record_fields"]
+__all__ = ["decoded", "item_key"]

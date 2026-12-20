@@ -15,14 +15,14 @@ import msgspec
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.ids.marks import identifier, Key
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.edits import assigned, restored
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import converted_value, Value
 from rasm.datablocks.rna.writes import differing
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.graphs.content import ItemContent
 from rasm.nodes.interfaces.collections import ordered_items
-from rasm.nodes.trees.links import links_of
+from rasm.nodes.trees.links import links_of, reconcile_links, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.formats.images import OutputFormat, Settings
@@ -73,12 +73,17 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
     @staticmethod
     def read(live: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]]:
         """Reads a producing node's labels and native items in socket order."""
-        layered = live.format.file_format == "OPEN_EXR_MULTILAYER"
-        outputs = tuple((socket.identifier, item) for item, socket in zip(live.file_output_items, _inputs(live)) if layered or any(link.is_valid and not link.is_muted for link in links_of(socket)))
+        if live.mute:
+            return Ok((None, ()))
+        inputs = tuple(zip(live.file_output_items, _inputs(live)))
+        connected = tuple((item, socket) for item, socket in inputs if socket.enabled and any(link.is_valid and not link.is_muted for link in links_of(socket)))
+        if not connected:
+            return Ok((None, ()))
+        outputs = inputs if live.format.file_format == "OPEN_EXR_MULTILAYER" else connected
 
         def named(saved: Mapping[str, ItemBinding]) -> tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]:
             by_id = {row["identifier"]: row["label"] for row in saved.values() if "label" in row}
-            return tuple((item, by_id.get(identifier, item.name)) for identifier, item in outputs)
+            return tuple((item, by_id.get(socket.identifier, item.name)) for item, socket in outputs)
 
         return paired(_read_labels(live, namespace), _bindings(live, namespace).map(named))
 
@@ -114,32 +119,37 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
         initial = tuple(_socket_items(output))
         positions = {identifier: index for index, identifier in enumerate(initial)}
         tree = output.id_data
-        incoming = tuple(
-            (target.identifier, source, link.is_muted)
-            for link in (tree.links if isinstance(tree, bpy.types.NodeTree) else ())
-            if link.to_node == output and (source := link.from_socket) is not None and (target := link.to_socket) is not None
-        )
         matched = {key: positions[row["identifier"]] for key, row in saved.items() if row["identifier"] in positions}
+        if not isinstance(tree, bpy.types.NodeTree):
+            return Error(Fault.of(Reason.ABSENT, output, member="id_data"))
+
+        items = output.file_output_items
+
+        def relink() -> Outcome[None]:
+            wanted = tuple((source, target, muted) for out, inlet, muted in before for source in out.socket().to_option().to_list() for target in inlet.socket().to_option().to_list())
+            candidates = tuple(link for link in top_first(tree) if link.to_node == output)
+            return reconcile_links(tree, wanted, candidates, lambda _: False, restore=True).map(lambda _: None)
 
         try:
             with ExitStack() as rollback:
-                rollback.callback(_relinked, output, incoming)
+                before = tuple(
+                    (SocketAddress.of(source), SocketAddress.of(target), link.is_muted)
+                    for link in top_first(tree)
+                    if link.to_node == output and (source := link.from_socket) is not None and (target := link.to_socket) is not None
+                )
+                rollback.callback(lambda: restored(relink()))
                 staged = accumulated(_prepared(output, rollback, matched.get(key), item) for key, item in self.items.items())
-                bindings = staged.map(lambda identifiers: dict(zip(self.items, identifiers, strict=True)))
-                return retained(bindings.map(partial(self._commit, output, namespace, saved, incoming, initial, rollback)), rollback)
+                return retained(
+                    staged
+                    .map(lambda identifiers: self._commit(output, namespace, saved, initial, rollback, dict(zip(self.items, identifiers, strict=True))))
+                    .bind(lambda _: relink())
+                    .map(lambda _: seq.iter(lambda index: items.remove(items[index]))(range(len(items) - 1, len(self.items) - 1, -1))),
+                    rollback,
+                )
         except (KeyError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
             return Error(Fault.of(HostReason.REFUSED, output, error))
 
-    def _commit(
-        self,
-        output: bpy.types.CompositorNodeOutputFile,
-        namespace: str,
-        saved: Mapping[str, ItemBinding],
-        incoming: tuple[tuple[str, bpy.types.NodeSocket, bool], ...],
-        initial: tuple[str, ...],
-        rollback: ExitStack,
-        staged: Mapping[str, str],
-    ) -> None:
+    def _commit(self, output: bpy.types.CompositorNodeOutputFile, namespace: str, saved: Mapping[str, ItemBinding], initial: tuple[str, ...], rollback: ExitStack, staged: Mapping[str, str]) -> None:
         items = output.file_output_items
         desired = tuple(staged.values())
         obsolete = tuple(identifier for identifier in initial if identifier not in desired)
@@ -158,8 +168,6 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
             key = identifier(namespace, field)
             rollback.callback(_set_property, output, key, _builtins(output.get(key)))
             _set_property(output, key, value)
-        _relinked(output, incoming)
-        seq.iter(lambda position: items.remove(items[position]))(range(len(items) - 1, len(desired) - 1, -1))
 
 
 # --- [NATIVE ITEMS] ----------------------------------------------------------------------
@@ -192,7 +200,8 @@ def _prepared(output: bpy.types.CompositorNodeOutputFile, rollback: ExitStack, p
         case None:
             index = len(items)
             item = items.new(wanted.socket_type, wanted.name)
-            rollback.callback(lambda: items.remove(items[index]))
+            identifier = _inputs(output)[index].identifier
+            rollback.callback(lambda: items.remove(_socket_items(output)[identifier]))
             result = assigned(item, paths)
         case index:
             item = items[index]
@@ -202,20 +211,6 @@ def _prepared(output: bpy.types.CompositorNodeOutputFile, rollback: ExitStack, p
                 else Ok(None)
             )
     return result.map(lambda _: _inputs(output)[index].identifier)
-
-
-def _relinked(output: bpy.types.CompositorNodeOutputFile, incoming: tuple[tuple[str, bpy.types.NodeSocket, bool], ...]) -> None:
-    tree = output.id_data
-    if not isinstance(tree, bpy.types.NodeTree):
-        return
-    sockets = {socket.identifier: socket for socket in _inputs(output)}
-    restored = (
-        (link, muted)
-        for identifier, source, muted in incoming
-        if (socket := sockets.get(identifier)) is not None and all(found.from_socket != source for found in links_of(socket))
-        if (link := tree.links.new(source, socket, verify_limits=False)) is not None
-    )
-    seq.iter(lambda row: setattr(row[0], "is_muted", row[1]))(restored)
 
 
 def _builtins(value: object, /) -> object:

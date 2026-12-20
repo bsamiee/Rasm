@@ -1,28 +1,34 @@
 """Read composed USD shader connections, definitions and authored color spaces."""
 
+from collections.abc import Callable
+from types import MappingProxyType
+
+from MaterialX.PyMaterialXCore import Document, NodeDef
 import PyOpenColorIO
 
 from rasm.materials.exchange.bindings import CONTEXT, sdf, sdr, shade, usd
 from rasm.textures.errors import MaterialXError
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
+MATERIAL_TERMINALS = MappingProxyType({
+    shade.Tokens.surface: shade.Material.GetSurfaceOutput,
+    shade.Tokens.displacement: shade.Material.GetDisplacementOutput,
+    shade.Tokens.volume: shade.Material.GetVolumeOutput,
+})
 
 
-# --- [CONNECTIONS]
-
-
-def value_producer(port: object, /) -> object | None:
-    """Resolves the one attribute supplying a port through its connections, absent for an unauthored port."""
+def value_producer(port: object, /, *, terminal: bool = False) -> object | None:
+    """Read a single composed producer, including a static input opinion for nonterminal ports."""
     if not port:
         return None
-    attr = shade.Input.GetAttr(port)
-    values: tuple[object, ...] = tuple(shade.Input.GetValueProducingAttributes(port))
+    kind = shade.Output if terminal else shade.Input
+    attr = kind.GetAttr(port)
+    values: tuple[object, ...] = tuple(kind.GetValueProducingAttributes(port, shaderOutputsOnly=terminal))
     match values:
-        case (value,) if usd.Attribute.GetTypeName(value) == attr.GetTypeName():
-            if not shade.Output(value) and usd.Attribute.GetNumTimeSamples(value):
-                raise MaterialXError(usd.Attribute.GetPath(value), "time-varying shader input")
+        case (value,) if not shade.Output(value) and usd.Attribute.GetNumTimeSamples(value):
+            raise MaterialXError(usd.Attribute.GetPath(value), "time-varying shader input")
+        case (value,) if terminal or usd.Attribute.GetTypeName(value) == attr.GetTypeName():
             return value
-        case () if not attr.GetConnections() and not attr.HasAuthoredValueOpinion():
+        case () if not attr.GetConnections() and (terminal or not attr.HasAuthoredValueOpinion()):
             return None
         case _:
             raise MaterialXError(attr.GetPath(), "missing, multiple, or incompatible shader producers")
@@ -30,9 +36,23 @@ def value_producer(port: object, /) -> object | None:
 
 def shader_definition(registry: object, shader: object, /) -> object:
     """Resolves a composed shader's MaterialX definition by its source or its registered identifier."""
-    definition = shade.Shader.GetShaderNodeForSourceType(shader, CONTEXT)
-    identifier = shade.Shader.GetIdAttr(shader).Get() if shade.Shader.GetImplementationSourceAttr(shader).Get() == shade.Tokens.id else None
-    return definition or (sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT) if identifier else None)
+    if identifier := shade.Shader.GetShaderId(shader):
+        return sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT)
+    return shade.Shader.GetShaderNodeForSourceType(shader, CONTEXT)
+
+
+def materialx_declaration(shader: object, definition: object, library: Document, read: Callable[[str], Document], /) -> NodeDef:
+    """Read a shader's definition from its resolved source asset or the standard library."""
+    asset = shade.Shader.GetSourceAsset(shader, CONTEXT)
+    if asset:
+        identifier = shade.Shader.GetSourceAssetSubIdentifier(shader, CONTEXT)
+        scope = read(asset.resolvedPath) if asset.resolvedPath else None
+    else:
+        identifier = sdr.ShaderNode.GetIdentifier(definition) if definition else shade.Shader.GetShaderId(shader)
+        scope = library
+    if scope is not None and identifier and (declaration := scope.getNodeDef(identifier)) is not None:
+        return declaration
+    raise MaterialXError(shade.Shader.GetPath(shader), "unresolved MaterialX definition", identifier, asset)
 
 
 def shader_output(registry: object, attr: object, /) -> tuple[object, object, str]:
@@ -43,7 +63,7 @@ def shader_output(registry: object, attr: object, /) -> tuple[object, object, st
         raise MaterialXError(usd.Attribute.GetPath(attr), "unregistered MaterialX shader")
     output = shade.Output(attr).GetBaseName()
     outputs = tuple(sdr.ShaderNode.GetShaderOutputNames(definition))
-    if output in {shade.Tokens.surface, shade.Tokens.displacement, shade.Tokens.volume} and output not in outputs and len(outputs) == 1:
+    if output in MATERIAL_TERMINALS and output not in outputs and len(outputs) == 1:
         (output,) = outputs
     port = sdr.ShaderNode.GetShaderOutput(definition, output)
     if not port or port.GetTypeAsSdfType().GetSdfType() != usd.Attribute.GetTypeName(attr):
@@ -68,9 +88,6 @@ def input_value(shader: object, definition: object, name: str, /) -> tuple[objec
     return value, attr
 
 
-# --- [LAYERS]
-
-
 def authored_layer(attr: object, /) -> object:
     """Finds the layer authoring an attribute's static value, which anchors its relative asset paths."""
     root = usd.Attribute.GetPrim(attr).GetStage().GetRootLayer()
@@ -82,9 +99,6 @@ def authored_layer(attr: object, /) -> object:
 def written_by_blender(layer: object, /) -> bool:
     """Identifies a layer Blender's USD exporter wrote."""
     return str(sdf.Layer.documentation.__get__(layer)).startswith("Blender v")
-
-
-# --- [COLOR_SPACES]
 
 
 def color_space_name(token: object, /) -> str:
@@ -104,6 +118,4 @@ def color_space(attr: object, /, *, explicit: str = "", inherit: bool = True) ->
     return color_space_name(explicit) or color_space_name(usd.Attribute.GetColorSpace(attr) or inherited)
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["authored_layer", "color_space", "color_space_name", "input_value", "shader_definition", "shader_output", "value_producer", "written_by_blender"]
+__all__ = ()

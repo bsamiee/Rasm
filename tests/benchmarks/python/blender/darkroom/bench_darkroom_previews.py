@@ -1,45 +1,53 @@
-"""Darkroom effect tiles rendered at Blender's preview size over the preview surface, one effect per tile ranked across the optics, grade, formation, and finish phases."""
+"""Schedule missing icon previews when reopening the Darkroom look browser."""
 
-from itertools import islice, zip_longest
+from functools import partial
 
 import bpy
-from numpy import float32
-from numpy.typing import NDArray
-import pytest
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Installed
-from rasm.blender_host.telemetry import no_datablock_leaks
-from rasm.compositing.effects.registration import SceneEffects
-from rasm.render_sessions.tiles.previews import EffectTiles
-from rasm.testing.arrays import digest_array
+from rasm.blender_host.sampling import preview_sampler
+from rasm.datablocks.ids.references import Handle
+from rasm.editors.resources.previews import PreviewKey
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
-TILES = (pytest.param(4, id="tiles=4"), pytest.param(16, id="tiles=16"))
+def test_cached_look_browser_opened(benchmark: BenchmarkFixture, installed: Installed, identity: Identity, camera_scene: bpy.types.Scene) -> None:
+    """Measure one live look-catalog feed after a few previews have finished."""
+    catalog = installed("catalog").effect_chain
+    tiles = catalog.tiles
+    looks = catalog.stack_editor.looks
+    handle = installed.symbol(Handle).of(camera_scene)
+    previews = installed(PreviewKey.__module__)
+    native = previews.PREVIEWS[identity]
+    size = bpy.app.render_preview_size
+    request = partial(tiles.icon, identity, camera_scene)
+    pending = partial(tiles.jobs, identity, bpy.context)
+    camera_scene.render.engine = "CYCLES"
+    camera_scene.render.threads_mode = "FIXED"
+    camera_scene.render.threads = 1
+    camera_scene.cycles.preview_samples = 4
 
-# --- [BENCHMARKS] -----------------------------------------------------------------------
+    try:
+        with preview_sampler(identity, camera_scene, preview=tiles.preview):
+            for name, look in looks.items():
+                request(name, look)
+            warm = settled(pending())[:2]
+            for job in warm:
+                settled(job.run())
+            existing = set(looks).intersection(job.place[2] for job in warm)
+            assert len(existing) == 2
+            assert all(request(name, looks[name]).is_some() for name in existing)
 
-
-@pytest.mark.usefixtures("sampler")
-@pytest.mark.parametrize("count", TILES)
-def test_preview_tiles(benchmark: BenchmarkFixture, installed: Installed, identity: Identity, camera_scene: bpy.types.Scene, offered: SceneEffects, tiles: EffectTiles, count: int) -> None:
-    """Measure a batch of warm thumbnail renders at Blender's native preview size."""
-    effects = tuple(islice((rank[0] for row in zip_longest(*(phase.ranked for phase in offered.phases)) for rank in row if rank), count))
-    assert len(effects) == count
-    recipes = installed("rasm.compositing.effects.recipes")
-    entry = installed("rasm.compositing.effects.records").Entry
-    records = tuple(recipes.Valued(entry(settled(effect.seeded(camera_scene)))) for effect in effects)
-    side = bpy.app.render_preview_size
-
-    def batch() -> tuple[NDArray[float32], ...]:
-        return tuple(settled(tiles.rendered(identity, record, side, camera_scene)) for record in records)
-
-    batch()
-    with no_datablock_leaks(label=f"preview-tiles-{count}"):
-        rendered = benchmark(batch)
-    fingerprints = tuple(map(digest_array, rendered))
-    assert len(set(fingerprints)) >= 2
-    benchmark.extra_info["digest"] = digest_bytes("".join(fingerprints).encode())
+            jobs = settled(benchmark(pending))
+            expected = set(looks) - existing
+            assert len(jobs) == len(expected)
+            assert {(job.place[0], job.place[2]) for job in jobs} == {(handle, name) for name in expected}
+            assert len({job.key for job in jobs}) == len(expected)
+            assert all(isinstance(job.key, previews.PreviewKey) and job.key.side == size for job in jobs)
+            benchmark.extra_info["digest"] = digest_bytes(repr((size, sorted(expected))).encode())
+    finally:
+        tiles.states[identity].pop(handle, None)
+        for name in looks:
+            settled(native.dropped((tiles.states, (handle, name))))

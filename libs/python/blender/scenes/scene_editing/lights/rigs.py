@@ -38,8 +38,6 @@ from rasm.scene_editing.objects.state import ObjectState, StackEntry
 from rasm.scene_editing.worlds.backdrops import BackdropSource
 from rasm.scene_editing.worlds.environment import reverted, swapped
 
-# --- [MODELS] --------------------------------------------------------------------------
-
 LIGHT_TYPE: Final = Descriptor(root=bpy.types.Light, prop=bpy.types.Light.bl_rna.properties["type"])
 
 
@@ -215,6 +213,4 @@ def place_lights(
     return accumulated(installed(slot, placement, power) for slot, (placement, power) in enumerate(lights)).bind(backed)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["LIGHT_DATA", "REFERENCE_IMAGE", "RIG_COLLECTION", "RIG_EMPTY", "RIG_LIGHTS", "RIG_SETTINGS", "RIG_WORLD", "RigState", "active_rig", "place_rig", "refresh_rig", "rig_state", "rig_target"]
+__all__ = ["RigState", "active_rig", "place_rig", "refresh_rig", "rig_state"]

@@ -118,4 +118,4 @@ SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
 )
 
 
-__all__ = ["CAMERAS", "CAMERA_OBJECT", "SUN_OBJECT", "SURFACE_OBJECTS", "CameraPose", "PreviewMesh"]
+__all__ = ["CameraPose", "PreviewMesh"]

@@ -45,8 +45,6 @@ from rasm.records.trees import Owner
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import IconItems, OperatorTypeFlagItems
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Catalog[T] = tuple[tuple[EnumItem, Outcome[T], bool], ...]
 type CatalogState[T] = tuple[TypeForm[T], Callable[[], Catalog[T]], Catalog[T]]
 
@@ -85,14 +83,10 @@ class StoreCommand(Enum):
         return Operator(icon=Some(self.icon), options=frozenset((*self.options, "INTERNAL")), form=form, run=run, invoke=invoke, seed=seed, named=Some(f"{self.name.lower()}_{stem}"))
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 NAME: Final = AddPresetBase.__annotations__["name"]
 CATALOGS: Final = Resource[dict[tuple[Key, object], CatalogState[msgspec.Struct]]](
     made=lambda _: nullcontext({}), renewed=Some(lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()})
 )
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 # --- [FORMS]
 
@@ -339,9 +333,6 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True):
         return self.scope.owners(context).map(lambda owners: tuple(map(stored.apply, owners))).bind(finished)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def catalog_for[T: msgspec.Struct](entry: CatalogState[msgspec.Struct], kind: TypeForm[T], /) -> TypeIs[CatalogState[T]]:
     """Identifies the snapshot with entries from the declared decoder type."""
     return entry[0] == kind
@@ -421,6 +412,4 @@ def user_preset[T: msgspec.Struct](preset: Preset[T], identity: Identity, stem: 
     )
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Captured", "Listing", "Offset", "StoreCommand", "menu_key", "snapshot_matches", "steps"]
+__all__ = ["Captured", "Listing", "Offset", "StoreCommand", "menu_key"]

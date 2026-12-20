@@ -126,4 +126,4 @@ def is_operator_context(value: str, /) -> "TypeIs[rna_enums.OperatorContextItems
             return False
 
 
-__all__ = ["Opens", "OperatorButton", "draw_button", "is_invoked", "operator_button", "operator_context"]
+__all__ = ["Opens", "OperatorButton", "is_invoked", "operator_button"]

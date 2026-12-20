@@ -17,9 +17,6 @@ from rasm.datablocks.snapshots.storage import Stored
 from rasm.records.faults import Outcome
 from rasm.scene_editing.cameras import settings
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
 type Held = Snapshot | tuple[Snapshot, Snapshot, int]
 
 
@@ -32,9 +29,6 @@ class Holds(msgspec.Struct, frozen=True, kw_only=True):
     def held(self, scene: bpy.types.Scene, /) -> Outcome[Snapshot]:
         """Returns the scene values held over `scene`, stated or derived."""
         return Ok(self.scene) if isinstance(self.scene, Snapshot) else self.scene(scene)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def holding(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Stored[dict[Key, Held]], Option[dict[Key, Held]]]]:
@@ -113,7 +107,4 @@ def release(identity: Identity, scene: bpy.types.Scene, key: Key, /, *, scope: O
     return holding(identity, scene).bind(lambda pair: pair[1].map(lambda receipts: removed(pair[0], receipts, receipts[key]) if key in receipts else Ok(None)).default_value(Ok(None)))
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-
-__all__ = ["Holds", "hold", "holding", "release"]
+__all__ = ["Holds"]

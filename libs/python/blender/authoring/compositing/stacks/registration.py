@@ -88,4 +88,4 @@ class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
 
-__all__ = ["VIEW", "LayerStacks"]
+__all__ = ["LayerStacks"]

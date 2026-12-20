@@ -13,20 +13,16 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.rasters.geometry.frames import Raster
-from rasm.rasters.sampling.tiles import rng, Seed
+from rasm.rasters.sampling.noise import rng, Seed
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
-from rasm.textures.synthesis.exemplars import capture, Captured, Exemplar, exemplar_extent, exemplar_scale, FloatPlane, Indices, Mask, Observation, Phase, Pixels, Placement, Points
+from rasm.textures.synthesis.exemplars import capture, Exemplar, exemplar_extent, exemplar_scale, FloatPlane, Indices, Mask, Phase, Placement
 from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.sampling import field_sampler, footprint_kernel, periodic_repeats, pixel_batches, pixel_coordinates, pixel_grid, rotate_tangents, weighted_mean, weighted_mode
 from rasm.textures.synthesis.seams import cut, feathered_plan, level_heights
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type _Match = tuple[tuple[bool, int, float], Placement, Mask, FloatPlane, FloatPlane, Phase, FloatPlane]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
@@ -82,13 +78,14 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         sample = field_sampler(target, shape, captures, tuple(item.fields for item in captures))
         scale = exemplar_scale(captures)
 
-        def observe(place: Placement, pixels: Points, wanted: Phase, pitch: int = 1, *, identify: bool = False) -> Observation:
+        def observe(
+            place: Placement, pixels: tuple[NDArray[numpy.intp | numpy.float64], NDArray[numpy.intp | numpy.float64]], wanted: Phase, pitch: int = 1, *, identify: bool = False
+        ) -> tuple[FloatPlane, FloatPlane, Phase]:
             source = exemplars[place.source]
             capacity = len(footprint_kernel(target, source.raster, place, pitch, source.periodic)[1])
-            chunks = tuple(sample(place, (pixels[0][part], pixels[1][part]), wanted[part], pitch, identify=identify) for part in pixel_batches(numpy.arange(len(wanted)), capacity, channels + 3))
-            values = numpy.concatenate(tuple(chunk[0] for chunk in chunks))
-            covered = numpy.concatenate(tuple(chunk[1] for chunk in chunks))
-            labels = numpy.concatenate(tuple(chunk[2] for chunk in chunks))
+            chunks = (sample(place, (pixels[0][part], pixels[1][part]), wanted[part], pitch, identify=identify) for part in pixel_batches(numpy.arange(len(wanted)), capacity, channels + 3))
+            fields, masks, phases = zip(*chunks, strict=True)
+            values, covered, labels = numpy.concatenate(fields), numpy.concatenate(masks), numpy.concatenate(phases)
             values[:, -3] += place.datum
             values[:, -2:] = rotate_tangents(values[:, -2:], place)
             if source.feature_transform is not None:
@@ -104,7 +101,7 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             x, y = numpy.floor(position / (numpy.asarray(shape[::-1]) * target.step / 2))
             return place.source, int(x), int(y)
 
-        def write(place: Placement, pixels: Pixels, label: Phase, values: FloatPlane) -> None:
+        def write(place: Placement, pixels: tuple[Indices, Indices], label: Phase, values: FloatPlane) -> None:
             stock[pixels] = values
             ownership[pixels] = len(placements)
             identities[pixels] = label
@@ -116,7 +113,7 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             rows, columns = visible.nonzero()
             if not len(rows):
                 return True
-            pixels: Pixels = (rows, columns)
+            pixels: tuple[Indices, Indices] = (rows, columns)
             fields, mass, labels = observe(place, pixels, requested[pixels], identify=True)
             if (mass <= 0.0).any():
                 return False
@@ -133,28 +130,26 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             pinned[pixels] = True
             return True
 
-        def rectangle(place: Placement) -> Mask:
+        def lock(place: Placement) -> bool:
             region = numpy.zeros_like(pinned)
             region[pixel_grid(target, place.origin, place.shape or shape)] = True
-            return region
+            return pin(place, region)
 
-        authored = (*anchors, *((place, rectangle(place)) for _, place in sorted((locks or {}).items())))
-        if not all(starmap(pin, authored)):
+        ordered = (place for _, place in sorted((locks or {}).items()))
+        if not (all(starmap(pin, anchors)) and all(map(lock, ordered))):
             return Error(Fault.of(Reason.UNMET, Synthesis, member="observed periodic donor support for authored placement"))
         fixed = set(range(len(placements)))
 
         @cache
         def sites(label: int) -> tuple[tuple[int, float, Indices, float], ...]:
-            def entries(index: int, item: Captured) -> Iterator[tuple[int, float, Indices, float]]:
-                source = item.source
-                measured = item.support if label < 0 else (item.support & (item.phase == label))
-                points = numpy.flatnonzero(measured)
-                angles = tuple(dict.fromkeys(source.orientations))
-                for angle in angles:
-                    if len(points) and source.weight > 0.0:
-                        yield index, angle, points, len(points) * float(numpy.prod(source.raster.step)) * source.weight / len(angles)
-
-            return tuple(entry for index, item in enumerate(captures) for entry in entries(index, item))
+            return tuple(
+                (index, angle, points, area / len(angles))
+                for index, item in enumerate(captures)
+                if (angles := tuple(dict.fromkeys(item.source.orientations)))
+                and len(points := numpy.flatnonzero(item.support & ((label < 0) | (item.phase == label))))
+                and (area := len(points) * float(numpy.prod(item.source.raster.step)) * item.source.weight) > 0.0
+                for angle in angles
+            )
 
         def proposals(origin: tuple[int, int], generator: numpy.random.Generator, focus: tuple[int, int] | None = None, count: int = 1) -> Iterator[Placement]:
             label = -1 if focus is None else int(requested[focus])
@@ -198,7 +193,7 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             def shortlist(candidates: tuple[Placement, ...], pitch: int, limit: int) -> list[_Match]:
                 occupied, eligible = (_block_tiles(plane, pitch).any(axis=1) for plane in (held, live))
                 tiled_labels = _block_tiles(required, pitch)
-                at: Points
+                at: tuple[NDArray[numpy.intp | numpy.float64], NDArray[numpy.intp | numpy.float64]]
                 if pitch == 1:
                     at = (pixels[0].ravel(), pixels[1].ravel())
                     compare, goal = old.reshape((-1, channels + 3)), target_fields.reshape((-1, channels + 2))
@@ -322,9 +317,6 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         return Ok(feathered_plan(result, captures, relief, requested, pinned | retained, self.feather))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _patch_origins(target: Raster, patch_shape: tuple[int, int], overlap: float, generator: numpy.random.Generator) -> Iterator[tuple[int, int]]:
     shape, patch = numpy.asarray(target.shape), numpy.asarray(patch_shape)
     counts = numpy.ceil(shape / numpy.maximum(1.0, patch * (1.0 - overlap))).astype(numpy.intp)
@@ -346,7 +338,5 @@ def _block_tiles[T: numpy.float32 | numpy.float64 | numpy.int32 | numpy.bool](pl
     padded = numpy.pad(plane, ((0, (-rows) % size), (0, (-columns) % size), *((0, 0),) * len(channels)))
     return padded.reshape(padded.shape[0] // size, size, padded.shape[1] // size, size, *channels).swapaxes(1, 2).reshape(-1, size**2, *channels)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Synthesis"]

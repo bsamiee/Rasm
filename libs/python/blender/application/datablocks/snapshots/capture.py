@@ -206,4 +206,4 @@ class Capture[W]:
         return Tree(roots=tuple(dict.fromkeys(key for key in roots if key not in nested)), rows=tuple(self.owners.items()))
 
 
-__all__ = ["MAX_DEPTH", "Capture"]
+__all__ = ["Capture"]

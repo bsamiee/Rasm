@@ -22,8 +22,6 @@ from rasm.rasters.geometry.units import Percent
 from rasm.records.faults import Outcome
 from rasm.records.fields import AtLeastOne, Count, Frozen, NonNegative, Positive, Unit
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class LightingMood(Enum):
     """Lighting class from mean luminance, contrast, and split."""
@@ -31,9 +29,6 @@ class LightingMood(Enum):
     HIGH_KEY = auto()
     NEUTRAL = auto()
     LOW_KEY = auto()
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class PaletteEntry(Frozen, frozen=True, kw_only=True, eq=False):
@@ -222,9 +217,6 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
         return fitted(plane, (self.grid, self.grid), filtername="triangle").bind(lambda values: Samples.of(config, values, working=working)).map(measured)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _rank_slice(size: int, share: tuple[float, float], /) -> "slice[int, int, None]":
     start = math.floor(size * share[0])
     return slice(start, max(math.ceil(size * share[1]), start + 1))
@@ -241,7 +233,5 @@ def _merged_shares(distances: NDArray[numpy.float64], shares: NDArray[numpy.floa
     numpy.add.at(merged, list(owners), shares)
     return merged
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Lighting", "LightingMood", "LightingReading", "PaletteEntry"]

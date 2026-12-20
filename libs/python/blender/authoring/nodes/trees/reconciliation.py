@@ -1,6 +1,5 @@
 """Reconcile graphs and install groups in one native edit scope."""
 
-from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import cache, cached_property, partial
@@ -30,8 +29,9 @@ from rasm.nodes.interfaces.stock import StockInput, StockSpec
 from rasm.nodes.interfaces.zones import ZONE_INPUTS, ZoneInput
 from rasm.nodes.trees.editing import created, group_set, group_tree, new_group, tree_of
 from rasm.nodes.trees.layout import arrange_tree
-from rasm.nodes.trees.links import endpoints, reconcile_links, restore_links, SocketAddress, top_first
+from rasm.nodes.trees.links import endpoints, preserve_links, reconcile_links, SocketAddress, top_first
 from rasm.nodes.trees.ownership import owned, OwnedNodes
+from rasm.nodes.trees.traversal import predecessors
 from rasm.nodes.trees.writes import applied_changes, written_member
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.trees import reached
@@ -96,17 +96,15 @@ def valued(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mappin
         ).map(lambda _: None)
 
 
-def _write(holder: Struct, path: RnaPath, value: Value | Struct, rollback: ExitStack, /) -> Outcome[bool]:
-    return written_member(rollback, partial(Ok, holder), path, value)
-
-
 def _assign(holder: Struct, wanted: Mapping[RnaPath, Value], rollback: ExitStack, /) -> Outcome[bool]:
     resolved = {path: Descriptor.located(holder, path) for path in wanted}
     order = sequenced((descriptor.owner, owner, descriptor, path) for path, result in resolved.items() for owner, descriptor in result.to_option().to_list())
     if not order:
         return accumulated(resolved.values()).map(lambda _: False)
     remaining = {path: wanted[path] for path, result in resolved.items() if result.is_error()}
-    return applied_changes(chain((_write(holder, path, wanted[path], rollback) for _, _, _, path in order), (_assign(holder, pending, rollback) for pending in (remaining,) if pending)))
+    return applied_changes(
+        chain((written_member(rollback, partial(Ok, holder), path, wanted[path]) for _, _, _, path in order), (_assign(holder, pending, rollback) for pending in (remaining,) if pending))
+    )
 
 
 def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], scope: Option[ExitStack], stocks: dict[StockInput, StockSpec] | None, /) -> Outcome[T]:
@@ -212,8 +210,7 @@ class _Reconciliation:
     def _watch(self, tree: bpy.types.NodeTree, /) -> None:
         if tree not in self.watched:
             self.watched.add(tree)
-            before = tuple((SocketAddress.of(source), SocketAddress.of(target), link.is_muted) for link in top_first(tree) for _, source, _, target in (endpoints(link),))
-            self.links.callback(restore_links, tree, before)
+            preserve_links(tree, self.links)
 
     def graph(self, graph: Graph, tree: bpy.types.NodeTree, interface: Interface | None = None, /) -> Outcome[bool]:
         self._watch(tree)
@@ -257,7 +254,7 @@ class _Reconciliation:
                 yield _assign(node, spec.paths, self.rollback)
                 if spec.parent is not None or node.parent in managed:
                     parent = live.node(spec.parent) if spec.parent is not None else Ok(None)
-                    yield parent.bind(lambda frame: _write(node, ("parent",), frame, self.rollback))
+                    yield parent.bind(lambda frame: written_member(self.rollback, partial(Ok, node), ("parent",), frame))
             for key, content in contents.items():
                 node = selected[key]
                 yield self.place(content, node) if isinstance(content, NodeGroup) else content.reconcile(node, self.namespace, scope=Some(self.resources), rollback=self.rollback)
@@ -280,17 +277,9 @@ class _Reconciliation:
         retiring = original - selected
         if not retiring:
             return False
-        roots = retiring & artist
+        incoming = predecessors(tree)
         frames = {parent for node in tree.nodes if node not in original and node not in selected and (parent := node.parent) is not None and parent in retiring}
-        parents: defaultdict[bpy.types.Node, list[bpy.types.Node]] = defaultdict(list)
-        for link in tree.links:
-            if (source := link.from_node) is not None and (target := link.to_node) is not None and source in retiring and target in retiring:
-                parents[target].append(source)
-
-        def needed(node: bpy.types.Node) -> tuple[bpy.types.Node, ...]:
-            return (*parents[node], *(parent for parent in option.of_optional(node.parent).to_list() if parent in retiring))
-
-        preserved = frozenset(reached(roots | frames, needed))
+        preserved = frozenset(reached((retiring & artist) | frames, lambda node: tuple(source for source in (*incoming[node], node.parent) if source is not None and source in retiring)))
         gone = retiring - preserved
         self.detached.update(child for node in gone for child in group_tree(node).to_list())
         self.retired.extend(partial(node.__delitem__, self.namespace) for node in tree.nodes if node in preserved)

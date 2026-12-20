@@ -31,11 +31,7 @@ from rasm.editors.layout.rows import ConditionalRow, Keywords, Layout, realized,
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 from rasm.records.fields import Retention
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Replacement = Callable[[Member], RowContent]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Lock(bpy.types.PropertyGroup):
@@ -245,9 +241,6 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         return self.listing(identity).map(lambda listing: (*self.commands.values(), *listing.to_list()))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def hosted(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context) -> Outcome[Host]:
     """Returns the host of the attachment's owner type a layout's context pointer names, absent fault when unset."""
     return option.of_optional(try_downcast(attached.owner, getattr(context, attached.name, None))).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=attached.name))
@@ -257,7 +250,5 @@ def concluded[V](change: Option[V]) -> Answer:
     """Done for a history move, unchanged past either end."""
     return change.map(lambda _: Done()).default_value(Unchanged(reason="No history entry at offset"))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Replacement", "Store"]

@@ -100,6 +100,4 @@ def render_set_remove(members: Members, call: Call[Empty]) -> Outcome[Answer]:
     return members.source(call.context).bind(remove_active)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["added", "dropped", "removed", "render_set_add", "render_set_adopt", "render_set_remove", "render_set_restore", "shown"]
+__all__ = ["render_set_add", "render_set_adopt", "render_set_remove", "render_set_restore"]

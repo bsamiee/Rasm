@@ -17,8 +17,6 @@ from rasm.materials.exchange.exports.sources import MaterialExport, socket_input
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
 
 def closure_author(
     export: MaterialExport, operand: Callable[[SocketOccurrence, str], object], sample: Callable[[object], Field], /, *, universal: bool
@@ -35,14 +33,16 @@ def closure_author(
     """
     network, sockets = export.network, export.source.sockets
     native, _, _ = shade.Material(network.owner).ComputeSurfaceSource(CONTEXT)
-    scalar, read, record = partial(scalar_operation, network), partial(operand_field, sample), normal_recorder(export)
+    scalar, read = partial(scalar_operation, network), partial(operand_field, sample)
+    record, record_native = normal_recorder(export, native=False), normal_recorder(export)
 
     def open_pbr(occurrence: SocketOccurrence, /) -> tuple[object, PreviewFields]:
         identifier = "ND_open_pbr_surface_surfaceshader"
         definition = network.definition(identifier)
         ports = {name.lower().replace(" ", "_"): port for name, port in socket_inputs(occurrence).items()}
         linked = {name: held for name, port in ports.items() if name != "weight" for held in sockets.outputs(port)}
-        if occurrence == export.source.surface and native and native.GetIdAttr().Get() == identifier:
+        reused = bool(occurrence == export.source.surface and native and native.GetIdAttr().Get() == identifier)
+        if reused:
             shader, output = native, network.output(native)
         else:
             inputs = {
@@ -52,7 +52,7 @@ def closure_author(
             }
             output = network.materialx(identifier, **inputs)
             shader = shade.Shader(shade.Output.GetPrim(output))
-        record(shader, definition, linked)
+        (record_native if reused else record)(shader, definition, linked)
         scale_lengths(network, shader, definition, export.meters_per_unit)
         return output, open_pbr_preview(shader, definition, sample) if universal else PreviewFields()
 
@@ -139,6 +139,4 @@ def author_displacement(export: MaterialExport, root: SocketOccurrence, operand:
     return scalar("multiply", offset, scalar("multiply", gain, stage_scale if world else export.meshes.world_scale())) if universal else None
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["author_displacement", "closure_author"]
+__all__ = ()

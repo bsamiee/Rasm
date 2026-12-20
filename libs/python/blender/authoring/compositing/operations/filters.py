@@ -20,29 +20,20 @@ from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type GlareType = Literal["Bloom", "Ghosts", "Streaks", "Fog Glow", "Simple Star", "Sun Beams", "Kernel"]
-
-type GlareQuality = Literal["High", "Medium", "Low"]
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 
 def glare(
     image: Term,
-    kind: GlareType = "Fog Glow",
+    kind: Term = "Fog Glow",
     /,
     *,
-    quality: GlareQuality = "High",
+    quality: Term = "High",
     threshold: Term = 0.0,
     smoothness: Term = 0.0,
-    inputs: Mapping[str, Term] = MappingProxyType({}),
+    inputs: Mapping[str | int, Term] | Mapping[str, Term] = MappingProxyType({}),
     output: Literal["Image", "Glare", "Highlights"] = "Glare",
 ) -> Expr:
     """Builds glare from the selected optical effect, highlights, and kernel inputs."""
-    merged: dict[str, Term] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
+    merged: dict[str | int, Term] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
     return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
 
 
@@ -55,13 +46,8 @@ HIGHLIGHTS: Final = Interface(
 
 
 def highlight(source: Scalar, threshold: Scalar, smoothness: Scalar) -> Expr:
-    """Unclamped scene-linear highlights of a source at full quality, read at the Glare node's `Highlights`."""
-    return Expr(
-        kind=bpy.types.CompositorNodeGlare,
-        inputs=(("Image", source), ("Highlights Threshold", threshold), ("Highlights Smoothness", smoothness), ("Quality", "High")),
-        socket="Highlights",
-        socket_type=bpy.types.NodeSocketColor,
-    )
+    """Read unclamped highlights at full quality."""
+    return glare(source, threshold=threshold, smoothness=smoothness, output="Highlights")
 
 
 def ranked(source: Expr, offsets: tuple[tuple[float, float], ...], rank: int) -> tuple[Expr, Expr]:
@@ -137,14 +123,18 @@ def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[nump
     return rgba(red, green, blue, alpha)
 
 
-def blurred(image: Term, size: Term, *, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
-    """Blurs an image through the exact Gaussian over a pixel size per axis, its result read in `socket_type`."""
-    return Expr(kind=bpy.types.CompositorNodeBlur, inputs=(("Image", image), ("Size", size), ("Type", "Gaussian")), socket="Image", socket_type=socket_type)
+def blurred(
+    image: Term, size: Term, *, kind: Term = "Gaussian", extend_bounds: Term | None = None, separable: Term | None = None, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor
+) -> Expr:
+    """Blur over a pixel size per axis using the native kernel and bounds controls."""
+    controls = (("Extend Bounds", extend_bounds), ("Separable", separable))
+    inputs = (("Image", image), ("Size", size), ("Type", kind), *((key, value) for key, value in controls if value is not None))
+    return Expr(kind=bpy.types.CompositorNodeBlur, inputs=inputs, socket="Image", socket_type=socket_type)
 
 
-def filtered(image: Term, kind: str) -> Expr:
-    """Filters an image through the Filter node's kernel of `kind`, a `Type` menu item (`Laplace`, `Sobel`, `Soften`)."""
-    return Expr(kind=bpy.types.CompositorNodeFilter, inputs=(("Image", image), ("Type", kind)), socket="Image", socket_type=bpy.types.NodeSocketColor)
+def filtered(image: Term, kind: Term, *, factor: Term = 1.0) -> Expr:
+    """Apply a native filter kernel at the supplied factor."""
+    return Expr(kind=bpy.types.CompositorNodeFilter, inputs=(("Image", image), ("Fac", factor), ("Type", kind)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 def denoised(image: Term, /, *, albedo: Term | None = None, normal: Term | None = None, hdr: Term | None = None, prefilter: Term | None = None, quality: Term | None = None) -> Expr:
@@ -225,7 +215,5 @@ def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
     averaged = pass_1d(pass_1d(source, "X"), "Y")
     return switched(math("GREATER_THAN", length, 0.0), source, averaged)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["HIGHLIGHTS", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "denoised", "filtered", "glare", "highlight", "ranked", "tiled"]

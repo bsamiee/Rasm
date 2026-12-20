@@ -21,7 +21,7 @@ from rasm.nodes.interfaces.sockets import interface_of
 from rasm.nodes.trees.writes import applied_changes, written_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
-_SHAPE: tuple[RnaPath, ...] = (("dimensions",), ("subtype",), ("structure_type",))
+_SHAPE: tuple[RnaPath, ...] = (("dimensions",), ("subtype",), ("structure_type",), ("closure_type",))
 
 
 class InterfaceEdit:
@@ -62,13 +62,13 @@ class InterfaceEdit:
         return (item.parent, item.position) != previous
 
     def _shape(self, item: InterfaceItem, members: Mapping[RnaPath, Value], /) -> Outcome[bool]:
-        paths = (*_SHAPE, ("min_value",), ("max_value",), ("default_value",))
         live = item.type_recast()
         if not differing(live, members):
             return Ok(False)
-        if item in self.keys.resolved.values():
+        if item.identifier in self.keys.stored.values():
             self.watch_users()
-        previous = {path: descriptor.read(owner) for path in paths for owner, descriptor in Descriptor.located(live, path).to_option().to_list()}
+        paths = (*_SHAPE, ("min_value",), ("max_value",), ("default_input",), ("default_value",))
+        previous = {path: descriptor.live(owner) for path in paths for owner, descriptor in Descriptor.located(live, path).to_option().to_list()}
 
         self.rollback.callback(lambda: accumulated(written(item.type_recast(), path, value) for path, value in previous.items()))
         return self._write(item, members)
@@ -169,4 +169,4 @@ def _rank(item: bpy.types.NodeTreeInterfaceItem, /) -> int:
     return 3
 
 
-__all__ = ["InterfaceEdit"]
+__all__ = ()

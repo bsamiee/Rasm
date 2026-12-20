@@ -11,10 +11,10 @@ from expression.extra.result import catch
 
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.references import embedded_tree
-from rasm.datablocks.rna.paths import id_data, rna_definition, struct_at
+from rasm.datablocks.rna.paths import rna_definition, struct_at
 from rasm.datablocks.rna.values import converted_value
 from rasm.datablocks.rna.writes import written
-from rasm.records.faults import Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 
 type Holder = bpy.types.NodeTree | bpy.types.Material | bpy.types.World | bpy.types.Light
 
@@ -92,12 +92,17 @@ def removed(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink,
 
 
 def group_set(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[None]:
-    """Points group node at group, `refused` fault for group containing node's tree."""
-    match id_data(bpy.types.NodeTree, node).filter(group.contains_tree):
-        case Some(host):
-            return Error(Fault.of(HostReason.REFUSED, f"{node!r}.node_tree", ValueError(f"{group.name} contains {host.name}")))
-        case _:
-            return written(node, ("node_tree",), group).map(lambda _: None)
+    """Attach a native group definition and preserve any prior attachment on refusal."""
+    previous = group_tree(node)
+
+    def attached(_: object, /) -> Outcome[None]:
+        actual = group_tree(node)
+        if actual == Some(group):
+            return Ok(None)
+        refused = Error(Fault.of(HostReason.REFUSED, node, member=("node_tree", group.name)))
+        return refused if actual == previous else accumulated((refused, written(node, ("node_tree",), previous.to_optional()))).map(lambda _: None)
+
+    return written(node, ("node_tree",), group).bind(attached)
 
 
 def group_tree(node: bpy.types.Node, /) -> Option[bpy.types.NodeTree]:

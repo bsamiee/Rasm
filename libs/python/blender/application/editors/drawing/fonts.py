@@ -1,7 +1,7 @@
 """Set Blender font size, anchoring, and styling for region-pixel text."""
 
 from collections.abc import Generator
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 from enum import Enum
 from functools import partial
 from types import MappingProxyType
@@ -44,8 +44,8 @@ class Shadow(msgspec.Struct, frozen=True, kw_only=True):
             case 0:
                 return NOTHING
             case level:
-                offset = ui.text_shadow_offset
-                return Some(cls(level=level, color=display_color(ui.text_shadow_color), offset=(int(metrics.scaled(int(offset[0]))), int(metrics.scaled(int(offset[1]))))))
+                dx, dy = ui.text_shadow_offset
+                return Some(cls(level=level, color=display_color(ui.text_shadow_color), offset=(int(metrics.scaled(dx)), int(metrics.scaled(dy)))))
 
 
 class FontStyle(msgspec.Struct, frozen=True, kw_only=True):
@@ -58,11 +58,13 @@ class FontStyle(msgspec.Struct, frozen=True, kw_only=True):
     wrap: Option[float] = NOTHING
     clip: Option[Rect] = NOTHING
     rotation: float = 0.0
+    monochrome: bool = False
+    fallback: bool = True
 
 
 @contextmanager
 def typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
-    """Sets font size, a theme font style's at interface scale, and enables the shadow, wrap, clip, and rotation given, disabling each at scope exit."""
+    """Sets font size and enables the requested text options for the drawing scope."""
     font, size, wrap, clip, rotation = style.font, style.size, style.wrap, style.clip, style.rotation
     match size:
         case bpy.types.ThemeFontStyle():
@@ -70,23 +72,30 @@ def typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
         case _:
             height, shadow = size, style.shadow.default_value(NOTHING)
     blf.size(font, height)
-    with ExitStack() as stack:
 
-        def shaded(shade: Shadow) -> None:
-            blf.shadow(font, shade.level, *shade.color)
-            blf.shadow_offset(font, round(shade.offset[0]), round(shade.offset[1]))
+    def shaded(shade: Shadow) -> None:
+        blf.shadow(font, shade.level, *shade.color)
+        x, y = shade.offset
+        blf.shadow_offset(font, round(x), round(y))
 
-        def enabled(flag: int) -> None:
-            blf.enable(font, flag)
-            stack.callback(blf.disable, font, flag)
-
-        seq.iter(shaded)(shadow.to_list())
-        seq.iter(lambda width: blf.word_wrap(font, round(width)))(wrap.to_list())
-        seq.iter(lambda bounds: blf.clipping(font, bounds.x, bounds.y, bounds.right, bounds.top))(clip.to_list())
-        blf.rotation(font, rotation)
-        flags = ((blf.SHADOW, shadow.is_some()), (blf.WORD_WRAP, wrap.is_some()), (blf.CLIPPING, clip.is_some()), (blf.ROTATION, rotation != 0.0))
-        seq.iter(enabled)(flag for flag, active in flags if active)
+    seq.iter(shaded)(shadow.to_list())
+    seq.iter(lambda width: blf.word_wrap(font, round(width)))(wrap.to_list())
+    seq.iter(lambda bounds: blf.clipping(font, bounds.x, bounds.y, bounds.right, bounds.top))(clip.to_list())
+    blf.rotation(font, rotation)
+    options = (
+        (blf.SHADOW, shadow.is_some()),
+        (blf.WORD_WRAP, wrap.is_some()),
+        (blf.CLIPPING, clip.is_some()),
+        (blf.ROTATION, rotation != 0.0),
+        (blf.MONOCHROME, style.monochrome),
+        (blf.NO_FALLBACK, not style.fallback),
+    )
+    flags = sum(flag for flag, enabled in options if enabled)
+    blf.enable(font, flags)
+    try:
         yield
+    finally:
+        blf.disable(font, flags)
 
 
-__all__ = ["Align", "FontStyle", "Shadow", "typeset"]
+__all__ = ["Align", "FontStyle", "Shadow"]

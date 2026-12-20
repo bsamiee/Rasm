@@ -7,9 +7,9 @@ import bpy
 import msgspec
 
 from rasm.materials.surfaces.fields import SurfaceFields
+from rasm.materials.surfaces.inputs import Color, Factor
 from rasm.materials.weathering.fields import marked_sites, metric_noise, profile
 from rasm.materials.weathering.geology import bedding
-from rasm.materials.weathering.porosity import Color, Factor
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped

@@ -132,6 +132,4 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
     return Textured.from_paths(call.paths).bind(lambda found: assigned(*found))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["ACTIVE", "IMAGE_EXTENSIONS", "TextureImport", "import_texture_set"]

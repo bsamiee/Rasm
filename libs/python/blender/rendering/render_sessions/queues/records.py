@@ -89,4 +89,4 @@ def no_trailing(command: str, trailing: tuple[str, ...]) -> Outcome[None]:
     return Error(Fault.of(Reason.OUTSIDE, command, trailing, member="no trailing arguments")) if trailing else Ok(None)
 
 
-__all__ = ["REFUSED_DECODER", "SENT_DECODER", "PrepareArguments", "Refused", "Sent", "no_trailing"]
+__all__ = ["PrepareArguments", "Refused", "Sent"]

@@ -67,4 +67,4 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
             )
 
 
-__all__ = ["supervised"]
+__all__ = ()

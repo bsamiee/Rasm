@@ -1,42 +1,50 @@
 """Read and draw native framebuffers in device pixels."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from functools import partial
+from math import prod
 
-from expression import Error, Ok
+from expression import Error
 import gpu
 from mathutils import Matrix
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import attempt
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import matrices
 from rasm.records.faults import Fault, Outcome, Reason
 
 
-def captured(rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
-    """Reads top-first float32 RGBA from the active framebuffer, optionally into a reusable pre-allocated `gpu.types.Buffer`."""
+def captured(rect: Rect, *, data: gpu.types.Buffer | None = None, slot: int = 0, channels: int = 4) -> Outcome[NDArray[numpy.float32]]:
+    """Reads independent top-first float32 pixels from a color attachment."""
+    return _read_pixels(rect, lambda buffer, x, y, width, height: buffer.read_color(x, y, width, height, channels, slot, "FLOAT", data=data), (channels,))
+
+
+def captured_depth(rect: Rect, *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
+    """Reads independent top-first float32 depth from the active framebuffer."""
+    return _read_pixels(rect, partial(gpu.types.GPUFrameBuffer.read_depth, data=data), ())
+
+
+def _read_pixels(rect: Rect, read: Callable[[gpu.types.GPUFrameBuffer, int, int, int, int], gpu.types.Buffer], channels: tuple[int, ...]) -> Outcome[NDArray[numpy.float32]]:
     x, y, width, height = rect.pixels
-    if width <= 0 or height <= 0:
-        return Error(Fault.of(Reason.OUTSIDE, "Framebuffer capture", rect, member="non-empty pixel rectangle"))
-    read_color = gpu.state.active_framebuffer_get().read_color
-    try:
-        read = read_color(x, y, width, height, 4, 0, "FLOAT", data=data)
-        pixels = numpy.asarray(read, dtype=numpy.float32).reshape(-1)[: height * width * 4].reshape(height, width, 4)
-        return Ok(pixels[::-1].copy())
-    except (AttributeError, BufferError, ValueError, RuntimeError) as error:
-        return Error(Fault.of(HostReason.REFUSED, read_color, error))
+    if min(width, height) <= 0:
+        return Error(Fault.of(Reason.OUTSIDE, gpu.types.GPUFrameBuffer, rect, member="non-empty pixel rectangle"))
+
+    def copied() -> NDArray[numpy.float32]:
+        shape = height, width, *channels
+        pixels = numpy.asarray(read(gpu.state.active_framebuffer_get(), x, y, width, height), dtype=numpy.float32)
+        return pixels.ravel()[: prod(shape)].reshape(shape)[::-1].copy()
+
+    return attempt(gpu.types.GPUFrameBuffer, copied)
 
 
 @contextmanager
 def bound_offscreen(target: gpu.types.GPUOffScreen, /) -> Generator[None]:
     """Make the offscreen current and restore the previous framebuffer on exit."""
-    target.bind()
-    try:
+    with target.bind():
         yield
-    finally:
-        target.unbind()
 
 
 @contextmanager
@@ -53,4 +61,4 @@ def pixel_frame(target: gpu.types.GPUOffScreen, *, clip: bool = True) -> Generat
         yield framebuffer
 
 
-__all__ = ["bound_offscreen", "captured", "pixel_frame"]
+__all__ = ["bound_offscreen", "captured", "captured_depth", "pixel_frame"]

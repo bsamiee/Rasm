@@ -6,10 +6,9 @@ from typing import Annotated
 import bpy
 from msgspec import Meta
 
-from rasm.materials.surfaces.factors import unit_factor
 from rasm.materials.surfaces.fields import Coat, relief, SurfaceFields
+from rasm.materials.surfaces.inputs import Color, Factor, Ior, unit_factor
 from rasm.materials.weathering.fields import marked_sites, metric_noise, profile, strongest
-from rasm.materials.weathering.porosity import Color, Factor, Ior
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Noise, Voronoi, WhiteNoise
@@ -295,3 +294,6 @@ def fired_glaze(
         "abrasion": scuff,
         "scratches": glaze * scratch,
     }
+
+
+__all__ = ["fired_glaze", "glaze_traces"]

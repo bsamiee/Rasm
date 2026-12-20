@@ -32,8 +32,6 @@ from rasm.editors.layout.stores import Replacement, Store
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import label
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Holders = Callable[[Struct, bpy.types.Context], tuple[Struct, ...]]
 type StoreDraws = tuple[RowDraw, Callable[[RowDraw], RowDraw]]
 
@@ -57,11 +55,7 @@ class Container(Protocol):
         ...
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 DEFAULT_CONTEXT: Final = msgspec.convert(bpy.app.translations.contexts.default, str)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Items(msgspec.Struct, frozen=True, kw_only=True):
@@ -230,9 +224,6 @@ class SectionDraws:
     present: Callable[[bpy.types.Context], bool]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def draw_holders(reach: Holders, draw: RowDraw, absent: RowDraw | None, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
     """Draws over the reached holders or draws the absence content over the original holder."""
     match reach(holder, context):
@@ -327,6 +318,4 @@ def held_structs[P: bpy.types.Property](bound: ResolvedMember[P], holder: Struct
     return tuple(found) if is_collection(found) else () if found is None else (found,)
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Items", "Section", "SectionDraws", "Selection", "field_rows", "sections_in"]
+__all__ = ["Items", "Section", "SectionDraws", "Selection", "field_rows"]

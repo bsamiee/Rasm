@@ -40,8 +40,6 @@ if TYPE_CHECKING:
 
     type StockLayout = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | _bpy_types.Panel | _bpy_types.Menu | _bpy_types.Header
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Dropdown(msgspec.Struct, frozen=True, kw_only=True):
     """Menu rows and their optional draw-time order and keyboard search."""
@@ -283,9 +281,6 @@ class Append(msgspec.Struct, frozen=True, kw_only=True):
             yield combined(installed, target(), realized(self.rows, identity), pointing())
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _pie_slot(slot: Option[RowContent]) -> RowContent:
     match slot:
         case Some(OperatorButton() | Opens() as row):
@@ -295,7 +290,5 @@ def _pie_slot(slot: Option[RowContent]) -> RowContent:
         case _:
             return native_row(lambda layout: layout.separator())
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Append", "ContextMenu", "Dropdown", "Header", "Menu", "Pie", "PresetMenu", "Submenus"]

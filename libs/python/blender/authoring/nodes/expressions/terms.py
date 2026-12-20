@@ -231,7 +231,7 @@ def vector(operation: "rna_enums.NodeVecMathItems", /, *operands: Term) -> Expr:
     )
 
 
-def mixed(factor: Scalar, a: Term, b: Term, /, *, blend: "rna_enums.RampBlendItems" = "MIX") -> Expr:
+def mixed(factor: Term, a: Term, b: Term, /, *, blend: "rna_enums.RampBlendItems" = "MIX") -> Expr:
     """Builds Mix node of the operands' shape, `a` at factor 0 and `b` at factor 1."""
     return typed_mix(widest(a, b), factor, a, b, blend=blend)
 
@@ -274,10 +274,24 @@ def widest(*terms: Term) -> type[bpy.types.NodeSocket]:
     )
 
 
-def typed_mix(socket_type: type[bpy.types.NodeSocket], factor: Term, a: Term, b: Term, *, blend: str) -> Expr:
-    """Builds typed `ShaderNodeMix` over `factor`, `a`, and `b`."""
-    shape = bpy.types.NodeSocketFloat if socket_type in SCALAR_SOCKETS else socket_type
-    return Expr.of(bpy.types.ShaderNodeMix, factor, broadcast_term(a, shape), broadcast_term(b, shape), members={"data_type": DATA_TYPES[shape], "blend_type": blend}, socket_type=shape)
+def typed_mix(
+    socket_type: type[bpy.types.NodeSocket],
+    factor: Term,
+    a: Term,
+    b: Term,
+    *,
+    blend: str,
+    factor_mode: Literal["UNIFORM", "NON_UNIFORM"] | None = None,
+    clamp_factor: bool | None = None,
+    clamp_result: bool | None = None,
+) -> Expr:
+    """Mix typed values with a scalar or per-component factor and optional clamping."""
+    carrier = base_socket(socket_type)
+    shape = bpy.types.NodeSocketFloat if carrier in SCALAR_SOCKETS else carrier
+    mode = "NON_UNIFORM" if factor_mode is None and shape is bpy.types.NodeSocketVector and widest(factor) is shape else factor_mode
+    weights = broadcast_term(factor, shape) if mode == "NON_UNIFORM" else factor
+    settings = {name: value for name, value in (("factor_mode", mode), ("clamp_factor", clamp_factor), ("clamp_result", clamp_result)) if value is not None}
+    return Expr.of(bpy.types.ShaderNodeMix, weights, broadcast_term(a, shape), broadcast_term(b, shape), members={"data_type": DATA_TYPES[shape], "blend_type": blend, **settings}, socket_type=shape)
 
 
 def combined_op(operation: str, a: Term, b: Term) -> Expr:

@@ -102,4 +102,4 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-__all__ = ["NodeThumbnails"]
+__all__ = ()

@@ -1,7 +1,7 @@
-"""Region reads from Blender image buffers."""
+"""Scoped access to native image buffers."""
 
-from collections.abc import Buffer
-from contextlib import AbstractContextManager, ExitStack
+from collections.abc import Buffer, Callable
+from contextlib import ExitStack
 from functools import partial
 import os
 from pathlib import Path
@@ -17,32 +17,35 @@ from rasm.records.faults import Fault, Outcome, Reason
 type Region = tuple[tuple[int, int], tuple[int, int]]
 
 
-def load_imbuf(source: Path | Buffer, region: Region | None = None) -> Outcome[NDArray[numpy.float32]]:
-    """Decodes a file or encoded buffer into a bottom-up float32 array, optionally over a pixel region."""
+def with_imbuf[T](source: Path | Buffer, use: Callable[[imbuf.types.ImBuf], Outcome[T]], /) -> Outcome[T]:
+    """Decodes a source and releases its native buffer after use."""
     match source:
         case Path() if not source.is_absolute():
-            return Error(Fault.of(Reason.INVALID, source, "path must be resolved and absolute"))
+            return Error(Fault.of(Reason.INVALID, source, member="absolute image path"))
         case Path() if not source.is_file():
             return Error(Fault.of(Reason.ABSENT, source.parent, member=source.name))
         case Path():
-            subject, acquire = source, partial(imbuf.load, os.fsdecode(source))
+            acquire = partial(imbuf.load, os.fspath(source))
         case _:
-            subject, acquire = imbuf.load_from_buffer, partial(imbuf.load_from_buffer, source)
+            acquire = partial(imbuf.load_from_buffer, source)
     try:
         with ExitStack() as lifetime:
-            ibuf = acquire()
-            lifetime.callback(ibuf.free)
-            ibuf.convert_buffer_type("FLOAT")
-            match ibuf.with_buffer(region=region):
-                case AbstractContextManager() as buffer:
-                    view = lifetime.enter_context(buffer)
-                    return Ok(numpy.array(view, dtype=numpy.float32, copy=True))
-                case _:
-                    return Error(Fault.of(HostReason.REFUSED, subject, member=imbuf.types.ImBuf.with_buffer))
+            image = acquire()
+            lifetime.callback(image.free)
+            return use(image)
     except (BufferError, OSError, RuntimeError, TypeError, ValueError) as error:
-        return Error(Fault.of(HostReason.REFUSED, subject, error))
+        return Error(Fault.of(HostReason.REFUSED, source, error))
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
+def load_imbuf(source: Path | Buffer, region: Region | None = None) -> Outcome[NDArray[numpy.float32]]:
+    """Copies float32 pixels in native row order from a file or encoded buffer."""
 
-__all__ = ["Region", "load_imbuf"]
+    def copied(image: imbuf.types.ImBuf) -> Outcome[NDArray[numpy.float32]]:
+        image.convert_buffer_type("FLOAT")
+        with image.with_buffer(region=region) as data:
+            return Ok(numpy.array(data, dtype=numpy.float32, copy=True))
+
+    return with_imbuf(source, copied)
+
+
+__all__ = ["Region", "load_imbuf", "with_imbuf"]

@@ -15,8 +15,6 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Frozen
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Histogram(Frozen, frozen=True, kw_only=True, eq=False):
     """Covered luminance and channel counts, linear to one, then four log stops, with union and per-channel clipping summaries."""
@@ -81,20 +79,26 @@ class StopHistogram(Frozen, frozen=True, kw_only=True, eq=False):
         graded: NDArray[numpy.float32] | None = None,
         bins: int = 112,
         clip: tuple[float, float] = (0.0, 1.0),
+        stop_range: tuple[float, float] | None = None,
     ) -> Outcome["StopHistogram"]:
-        """Computes signed-stop histograms on `[-8.0, +6.0]` around `GRAY = 0.18` with union and per-channel clipping over covered samples."""
-        edges = numpy.linspace(cls.low_stop, cls.high_stop, bins + 1, dtype=numpy.float64)
+        """Counts luminance and channel stops, retaining outliers in the outer bins."""
+        low, high = (cls.low_stop, cls.high_stop) if stop_range is None else stop_range
+        edges = numpy.linspace(low, high, bins + 1, dtype=numpy.float64)
 
-        def bin_stops(samples: Samples) -> NDArray[numpy.intp]:
-            stops = numpy.clip(cls.stop_of(samples.luminance[samples.finite]), cls.low_stop, cls.high_stop)
-            return numpy.histogram(stops, bins=edges)[0]
+        def counts(values: NDArray[numpy.float64]) -> NDArray[numpy.intp]:
+            return numpy.histogram(cls.stop_of(values).clip(low, high), bins=edges)[0]
 
         def built(matrix: NDArray[numpy.float64]) -> StopHistogram:
-            ungraded_samples = Samples.in_basis(plane, matrix)
-            color = ungraded_samples.color[ungraded_samples.covered]
-            channel_hists = numpy.stack(tuple(numpy.histogram(numpy.clip(cls.stop_of(channel.astype(numpy.float64)), cls.low_stop, cls.high_stop), bins=edges)[0] for channel in color.T))
-            graded_counts = Some(bin_stops(Samples.in_basis(graded, matrix))) if graded is not None else NOTHING
-            return cls(edges=edges, ungraded=bin_stops(ungraded_samples), graded=graded_counts, channels=channel_hists, clipped=ClippedCounts.of(color, *clip))
+            samples = Samples.in_basis(plane, matrix)
+            color = samples.color[samples.covered]
+            reference = Samples.in_basis(graded, matrix) if graded is not None else None
+            return cls(
+                edges=edges,
+                ungraded=counts(samples.luminance[samples.finite]),
+                graded=NOTHING if reference is None else Some(counts(reference.luminance[reference.finite])),
+                channels=numpy.stack(tuple(map(counts, color.astype(numpy.float64).T))),
+                clipped=ClippedCounts.of(color, *clip),
+            )
 
         return basis(config, working).map(built)
 
@@ -226,9 +230,6 @@ class Chromaticity(Frozen, frozen=True, kw_only=True, eq=False):
         return combined(built, xyz(config, working).bind(lambda transform: converted(config, transform, covered)), chromaticities(config, working), shown)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
     """Returns occupied bin centers in unit coordinates and normalized log-count weights."""
     indices = numpy.nonzero(density > 0.0)
@@ -237,7 +238,5 @@ def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float3
     peak = weights.max(initial=0.0)
     return centers.astype(numpy.float32), (weights / (peak or 1.0)).astype(numpy.float32)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "StopHistogram", "Vectorscope", "density_trace"]

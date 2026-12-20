@@ -3,13 +3,12 @@
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from enum import Enum
-from functools import partial
 import inspect
 from itertools import chain, islice
 from typing import ClassVar, get_args, override, Self, TypeAliasType
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, try_downcast
+from expression import Error, NOTHING, Option, option, try_downcast
 import msgspec.structs
 
 from rasm.datablocks.errors import HostReason
@@ -93,47 +92,42 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
             entries = tuple(inventory)
             matched = matched_items(((bindings[identifier]["request"], index) for index, identifier in enumerate(entries) if identifier in bindings), (item.name for item in self.items))
             retained_positions = {old: current for current, old in enumerate(sorted(position for position in matched if position is not None))}
-            refused = partial(Fault.of, HostReason.REFUSED, switch)
+            items = switch.enum_items
 
-            def place(index: int, retained: int | None, /) -> tuple[str, dict[str, str], Outcome[object]]:
+            def place(index: int, retained: int | None, /) -> str:
                 wanted = self.items[index]
                 match retained:
                     case None:
-                        item = switch.enum_items.new(wanted.name)
-                        identifier = outputs[len(switch.enum_items)].identifier
+                        items.new(wanted.name)
+                        return outputs[len(items)].identifier
                     case position:
                         identifier = entries[position]
-                        item = switch.enum_items[retained_positions[position]]
+                        item = items[retained_positions[position]]
                         if item.name != bindings[identifier]["name"]:
                             item.name = wanted.name
-                return identifier, {"request": wanted.name, "name": item.name}, written(item, ("description",), wanted.description)
+                        return identifier
 
-            def reordered() -> Outcome[tuple[dict[str, dict[str, str]], tuple[Outcome[object], ...]]]:
-                try:
-                    items = switch.enum_items
-                    rows = reconciled_items(len(entries), matched, lambda index: items.remove(items[index]), place, items.move)
-                    kept = {identifier: row for identifier, row, _ in rows}
-                    target = inputs["Menu"]
-                    match self.selected:
-                        case MenuItem() as selected:
-                            chosen = next((row["name"] for (_, row, _), wanted in zip(rows, self.items, strict=True) if wanted == selected), selected.name)
-                        case None if all(differing(target, {("default_value",): item.name}) for item in items):
-                            chosen = next((item.name for item in items), None)
-                        case None:
-                            chosen = None
-                    writes = (*(status for _, _, status in rows), *(written(target, ("default_value",), name) for name in option.of_optional(chosen).to_list()))
-                    return Ok((kept, writes))
-                except (RuntimeError, TypeError, ValueError) as error:
-                    return Error(refused(error))
-
-            def stored(kept: dict[str, dict[str, str]], writes: tuple[Outcome[object], ...]) -> Outcome[None]:
-                try:
-                    switch[identifier(namespace, self.slot)] = kept
-                except (KeyError, TypeError, ValueError) as error:
-                    return accumulated((*writes, Error(refused(error)))).map(lambda _: None)
-                return accumulated(writes).map(lambda _: None)
-
-            return reordered().bind(lambda pair: stored(*pair))
+            try:
+                allocated = reconciled_items(len(entries), matched, lambda index: items.remove(items[index]), place, items.move)
+                names = tuple(item.name for item in items)
+                target = inputs["Menu"]
+                match self.selected:
+                    case MenuItem() as selected:
+                        chosen = next((name for name, item in zip(names, self.items, strict=True) if item == selected), selected.name)
+                    case None if getattr(target, "default_value", None) not in names:
+                        chosen = next(iter(names), None)
+                    case None:
+                        chosen = None
+                writes = accumulated(
+                    chain(
+                        (written(item, ("description",), wanted.description) for item, wanted in zip(items, self.items, strict=True)),
+                        (written(target, ("default_value",), name) for name in option.of_optional(chosen).to_list()),
+                    )
+                )
+                kept = {socket: {"request": item.name, "name": name} for socket, item, name in zip(allocated, self.items, names, strict=True)}
+                return writes.map(lambda _: switch.__setitem__(identifier(namespace, self.slot), kept))
+            except (KeyError, RuntimeError, TypeError, ValueError) as error:
+                return Error(Fault.of(HostReason.REFUSED, switch, error))
 
         return menu_switch(live).bind(written_switch)
 

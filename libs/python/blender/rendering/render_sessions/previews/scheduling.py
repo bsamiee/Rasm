@@ -68,8 +68,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
     def forced(cls, identity: Identity, places: Iterable[Hashable], *, feed: Feed) -> None:
         """Allows failed demands at the given locations to run again."""
         backlog, dropped = PENDING[identity], frozenset(places)
-        owner = backlog.feed_ids.get(feed)
-        backlog.failed = {place: key for place, key in backlog.failed.items() if place[0] != owner or place[1] not in dropped}
+        backlog.failed = {place: key for place, key in backlog.failed.items() if place[0] != feed or place[1] not in dropped}
         cls.invalidate(identity, feed=feed)
 
     def ticked(self, identity: Identity) -> float | None:
@@ -77,14 +76,14 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
         context, backlog, settle = bpy.context, PENDING[identity], identity.telemetry.settled
         match context.window_manager:
             case bpy.types.WindowManager(is_interface_locked=False) as manager:
-                reads = tuple((feed, (owner, backlog.generations[owner])) for feed, owner in backlog.feed_ids.items() if owner in backlog.dirty)
+                reads = tuple((feed, (feed, generation)) for feed, generation in backlog.generations.items() if feed in backlog.dirty)
                 refreshed = tuple((feed, token, settle(feed(identity, context)).default_value(())) for feed, token in reads if backlog.is_current(token))
                 backlog.merged(tuple((feed, jobs) for feed, token, jobs in refreshed if backlog.is_current(token)))
                 playing = any(window.screen.is_animation_playing for window in manager.windows)
                 start = perf_counter()
                 budget = settle(self.preference.read(identity))
 
-                def executed(row: tuple[tuple[int, Hashable], PreviewJob] | None) -> None:
+                def executed(row: tuple[tuple[Feed, Hashable], PreviewJob] | None) -> None:
                     if row is None:
                         return
                     place, job = row
@@ -103,7 +102,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
                         ),
                     )
                 )
-                return self.debounce if backlog.dirty or (backlog.jobs and budget.is_some()) else None
+                return self.debounce if backlog.dirty or (budget.is_some() and next(backlog.runnable(playing=playing), None) is not None) else None
             case bpy.types.WindowManager():
                 return self.debounce if backlog.dirty or backlog.jobs else None
             case _:
@@ -135,7 +134,13 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
             DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), on_scene)),
             *(
                 SceneHandler(handlers=handlers, body=on_scene)
-                for handlers in (bpy.app.handlers.render_complete, bpy.app.handlers.render_cancel, bpy.app.handlers.render_post, bpy.app.handlers.frame_change_post)
+                for handlers in (
+                    bpy.app.handlers.render_complete,
+                    bpy.app.handlers.render_cancel,
+                    bpy.app.handlers.render_post,
+                    bpy.app.handlers.frame_change_post,
+                    bpy.app.handlers.animation_playback_post,
+                )
             ),
             *(UnitHandler(handlers=handlers, body=on_global_event) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
             *Subscription.on(editor, "image", "render_scene", "render_slot", "render_stage", "render_display_compositor", body=on_view),
@@ -162,7 +167,5 @@ class PreviewFeed(msgspec.Struct, frozen=True, kw_only=True):
             PreviewQueue.arm(identity, backlog)
             yield ()
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["PreviewBudget", "PreviewFeed", "PreviewQueue"]

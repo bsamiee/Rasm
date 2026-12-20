@@ -142,6 +142,4 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
     return box
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["DisplacementMap", "TextureProjection", "Textured"]

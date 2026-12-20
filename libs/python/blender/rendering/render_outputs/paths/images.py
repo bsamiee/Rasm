@@ -17,13 +17,13 @@ from rasm.datablocks.errors import HostReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.render_jobs.outputs import TextKey
-from rasm.render_outputs.formats.images import extension
+from rasm.render_outputs.formats.images import extension, file_format_owner
 from rasm.scene_editing.cameras.views import render_views
 
 PROJECT_ROOT: Final = "project_root"
 NATIVE: Final = MappingProxyType({TextKey.SCENE: "scene_name", TextKey.CAMERA: "camera_name", TextKey.FILE: "blend_name"})
 CAPACITY: Final = Descriptor.of(bpy.types.RenderSettings, ("filepath",), bpy.types.StringProperty).prop.length_max
-IMAGE_EXTENSIONS: Final[frozenset[str]] = frozenset(bpy.path.__dict__.get("extensions_image", ()))
+IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(bpy.path.__dict__["extensions_image"])
 
 
 def frame_views(render: bpy.types.RenderSettings, *, individual: bool | None = None) -> tuple[Option[bpy.types.SceneRenderView], ...]:
@@ -46,11 +46,9 @@ def _path_bytes(text: str, reserve: int = 0) -> str:
 
 
 def _path_frame(text: str, frame: int, digits: int) -> str:
-    name = ntpath.basename(text)
-    match re.search(r"#+(?=[^#]*$)", name):
+    match re.search(r"#+(?=[^#/\\]*$)", text):
         case re.Match() as hashes:
-            offset = len(text) - len(name)
-            start, end = (offset + index for index in hashes.span())
+            start, end = hashes.span()
             width = len(hashes[0])
             return _path_bytes(f"{text[:start]}{frame:0{width + (frame < 0)}d}{text[end:]}")
         case _ if digits and len(os.fsencode(text)) + digits < CAPACITY:
@@ -87,15 +85,13 @@ def _project_path_value(variable: bpy.types.ProjectVariable) -> Option[str]:
 
 def project_path_variable(project: bpy.types.BlenderProject, name: str) -> Option[str]:
     """Returns the native path spelling of a project directory variable."""
-    if name == PROJECT_ROOT:
-        return Some(project.root_path)
-    return next((Some(value) for item in project.variables if item.name == name for value in _project_path_value(item).to_list()), NOTHING)
+    return Some(project.root_path) if name == PROJECT_ROOT else catch(project.variables.__getitem__, exception=KeyError)(name).to_option().bind(_project_path_value)
 
 
 def _template_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:
     match _project_path_value(variable), variable:
-        case Some(path), _:
-            return Some(_path_bytes(path))
+        case Some(value), _:
+            return Some(_path_bytes(value))
         case _, bpy.types.ProjectVariableString(value=value):
             return Some(_sanitize_filename(value))
         case _, bpy.types.ProjectVariableInteger(value=value) | bpy.types.ProjectVariableFloat(value=value):
@@ -196,25 +192,23 @@ def image_path(
 
     try:
         absolute = _absolute_path(_path_bytes(re.sub(r"\{\{|\}\}|\{([^{}:]*)(?::([^{}]*))?\}|[{}]", replaced, _path_bytes(base, 10))))
-        named = (
-            _path_frame(absolute, animation_frame, 4)
-            if animation_frame is not None
-            else path_suffix(absolute, bpy.app.translations.pgettext_data("Untitled"))
-            if absolute.endswith(os.sep)
-            else absolute
-        )
-        actual = path_suffix(named, view.map(lambda held: held.file_suffix).default_value("")) if scene.render.use_multiview else named
-        stem, previous = ntpath.splitext(actual)
+        match animation_frame, absolute.endswith(os.sep):
+            case int(frame), _:
+                named = _path_frame(absolute, frame, 4)
+            case None, True:
+                named = path_suffix(absolute, bpy.app.translations.pgettext_data("Untitled"))
+            case _:
+                named = absolute
+        suffix = view.map(lambda held: held.file_suffix).default_value("") if scene.render.use_multiview else ""
+        actual = path_suffix(named, suffix)
         accepted = {".jpg": (".jpg", ".jpeg"), ".tif": (".tif", ".tiff")}.get(extension, (extension,))
-        match use_extension, previous.lower():
-            case False, _:
-                return Ok(actual)
-            case _, suffix if suffix in accepted:
-                return Ok(actual)
-            case _, suffix:
-                known = suffix in IMAGE_EXTENSIONS
-                target = stem if known else actual.rstrip(".")
-                return Ok(f"{target}{extension}" if len(os.fsencode(target)) + len(os.fsencode(extension)) < CAPACITY else actual if known else target)
+        lower = actual.lower()
+        if not use_extension or lower.endswith(accepted):
+            return Ok(actual)
+        replace = lower.endswith(IMAGE_EXTENSIONS)
+        target = ntpath.splitext(actual)[0] if replace else actual.rstrip(".")
+        suffixed = f"{target}{extension}"
+        return Ok(suffixed if len(os.fsencode(suffixed)) < CAPACITY else actual if replace else target)
     except (KeyError, OverflowError, ValueError) as error:
         return Error(Fault.of(Reason.INVALID, base, error))
 
@@ -222,7 +216,6 @@ def image_path(
 def file_output_path(
     scene: bpy.types.Scene,
     node: bpy.types.CompositorNodeOutputFile,
-    settings: bpy.types.ImageFormatSettings,
     frame: int,
     *,
     animation: Option[bool],
@@ -231,7 +224,7 @@ def file_output_path(
 ) -> Outcome[Path]:
     """Resolves the producing node's native paths for the requested render mode and view."""
     directory = node.directory
-    separator = os.sep if directory and not directory.endswith(("/", "\\")) else ""
+    separator = "" if directory.endswith((os.sep, os.altsep or os.sep)) else os.sep
     base = _path_bytes(f"{directory}{separator}{node.file_name}{item.map(lambda held: held.name).default_value('')}")
 
     def predicted(suffix: str, *, animated: bool) -> Outcome[Path]:
@@ -249,7 +242,9 @@ def file_output_path(
                     predicted(suffix, animated=True),
                 )
 
-    return extension(settings).to_result_with(lambda: Fault.of(Reason.OUTSIDE, settings, settings.file_format, member="still image extension")).bind(chosen)
+    settings = file_format_owner(node, item.to_optional()).format
+    suffix = extension(settings) if node.use_file_extension else Some("")
+    return suffix.to_result_with(lambda: Fault.of(Reason.OUTSIDE, settings, settings.file_format, member="still image extension")).bind(chosen)
 
 
-__all__ = ["NATIVE", "file_output_path", "frame_file", "frame_views", "image_path", "path_suffix", "project_path_variable"]
+__all__ = ["NATIVE", "file_output_path", "frame_file", "frame_views", "image_path", "project_path_variable"]

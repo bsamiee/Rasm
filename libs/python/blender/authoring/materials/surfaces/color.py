@@ -19,6 +19,4 @@ def color_matrix(color: ColorExpr, red: VectorExpr, green: VectorExpr, blue: Vec
     return vector("SCALE", xyz(*(vector("DOT_PRODUCT", color, row) for row in (red, green, blue))), gain)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["ColorExpr", "VectorExpr", "color_matrix"]

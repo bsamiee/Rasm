@@ -80,14 +80,11 @@ class PreparedStages:
 
     def stage(self, target: Preparation, path: Path, camera: Raster) -> Outcome[Authored]:
         """Runs the entry's CPU step per view over the captured pixels, its evaluated input values, and its camera frame."""
-        with bpy.context.temp_override(scene=self.staging.scene):
-            evaluated = self.staging.scene.evaluated_get(bpy.context.evaluated_depsgraph_get())
         entry, (nodes, _, record, _) = target
-        reading = evaluated.compositor_effects[entry.name]
         key = content_hash(Stage, entry.name, tuple(node.name for node in nodes)).hex()
         prepared_path = path.with_stem(f"{path.stem}_{key}_prepared")
 
-        def views(file: Multilayer, geometry: Multilayer, owners: tuple[Owner, ...], values: Mapping[Key, Value]) -> Outcome[Authored]:
+        def views(evaluated: bpy.types.Scene, owners: tuple[Owner, ...], values: Mapping[Key, Value], file: Multilayer, geometry: Multilayer) -> Outcome[Authored]:
             by_view = {geometry.parts[layer.part].get_string_attribute("view"): layer for layer in geometry.layers if layer.name == "bounds"}
 
             def view(layer: Layer) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
@@ -122,11 +119,13 @@ class PreparedStages:
 
         def ready(found: tuple[tuple[Owner, ...], bpy.types.NodeTree]) -> Outcome[Authored]:
             owners, tree = found
-            return self.staging.values(owners, reading, tree).bind(
-                lambda values: joined(lambda frame, geometry: views(frame, geometry, owners, values), Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry")))
+            with bpy.context.temp_override(scene=self.staging.scene):
+                evaluated = self.staging.scene.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            return self.staging.values(owners, evaluated.compositor_effects[entry.name], tree).bind(
+                lambda values: joined(partial(views, evaluated, owners, values), Multilayer.read(path), Multilayer.read(path.with_stem(f"{path.stem}_geometry")))
             )
 
-        return self.staging.resolved(target[0], target[1][0]).bind(ready)
+        return self.staging.resolved(entry, nodes, scope=self.staging.scope if nodes else None).bind(ready)
 
     def published(self, path: Path, target: Preparation, owner: Owner, views: tuple[tuple[str, Option[Prepared], tuple[Raster, Raster]], ...]) -> Outcome[Authored]:
         """Enters measured values into the entry, or builds and assigns its job-owned group over the prepared image, answering the group and inputs each frame assigns."""
@@ -200,4 +199,4 @@ class PreparedStages:
         return Ok(None)
 
 
-__all__ = ["PreparedStages"]
+__all__ = ()

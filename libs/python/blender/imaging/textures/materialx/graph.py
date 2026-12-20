@@ -1,15 +1,12 @@
 """Evaluate MaterialX node graphs through their typed connections."""
 
 from collections.abc import Callable
-from functools import cache
 
 from expression import Error, Ok, option, Some
-from MaterialX.PyMaterialXCore import Document, GraphElement, Input, InterfaceElement, Node, NodeDef, NodeGraph, Output, PortElement
+from MaterialX.PyMaterialXCore import Document, Input, InterfaceElement, Node, NodeDef, NodeGraph, Output, PortElement
 
 from rasm.records.faults import Outcome
 from rasm.textures.errors import MaterialXError
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def unwrap[T](subject: object, outcome: Outcome[T], /) -> T:
@@ -60,46 +57,46 @@ def graph_values[T](
         literal: Reads a value authored on an unconnected port.
         interface: Reads an input of the placed node that `scope` implements.
     """
-    document = scope.getDocument()
+    values: dict[tuple[str, str], T] = {}
 
-    @cache
-    def ordered(path: str, /) -> frozenset[str]:
-        graph = document.getDescendant(path) if path else document
-        return frozenset(element.getName() for element in graph.topologicalSort()) if isinstance(graph, GraphElement) else frozenset()
+    def evaluated(node: Node, output: str, ancestors: frozenset[str], /) -> T:
+        path = node.getNamePath()
+        definition = node.getNodeDef()
+        if definition is None:
+            raise MaterialXError(path, "missing MaterialX node definition")
+        selected = selected_output(definition, output)
+        key = path, selected.getName()
+        if key not in values:
+            values[key] = operation(definition, selected, lambda port: resolve(node.getActiveInput(port.getName()) or port, ancestors))
+        return values[key]
 
-    @cache
-    def evaluated(path: str, name: str, /) -> T:
-        match document.getDescendant(path):
-            case Node() as node if (declaration := node.getNodeDef()) is not None and node.getName() in ordered(node.getParent().getNamePath()):
-                return operation(declaration, selected_output(declaration, name), lambda port: resolve(node.getInput(port.getName()) or port))
+    def resolve(port: PortElement, ancestors: frozenset[str] = frozenset(), /) -> T:
+        path = port.getNamePath()
+        if path in ancestors:
+            raise MaterialXError(path, "cyclic MaterialX connection")
+        lineage = ancestors | {path}
+        match port:
+            case Input() if name := port.getInterfaceName():
+                owner = port.getParent()
+                parent = owner.getParent() if isinstance(owner, Node) else owner
+                if interface is not None and parent == scope:
+                    return interface(name)
+                if isinstance(binding := option.of_optional(port.getInterfaceInput()), Some):
+                    return resolve(binding.value, lineage)
+                raise MaterialXError(path, "unbound MaterialX interface", name)
+            case _ if port.getNodeName() and (node := port.getConnectedNode()):
+                return evaluated(node, port.getOutputString(), lineage)
+            case _ if port.hasNodeGraphString() or port.hasOutputString():
+                if connected := port.getConnectedOutput():
+                    graph = connected.getParent()
+                    selected = selected_output(graph, "") if port.hasNodeGraphString() and not port.hasOutputString() and isinstance(graph, InterfaceElement) else connected
+                    return resolve(selected, lineage)
             case _:
-                raise MaterialXError(path, "missing definition or cyclic MaterialX connection")
-
-    def resolve(port: PortElement, /) -> T:
-        if isinstance(port, Input) and (name := port.getInterfaceName()):
-            owner = port.getParent()
-            parent = owner.getParent() if isinstance(owner, Node) else owner
-            if interface is not None and parent == scope:
-                return interface(name)
-            match option.of_optional(port.getInterfaceInput()):
-                case Some(binding):
-                    return resolve(binding)
-                case _:
-                    raise MaterialXError(port.getNamePath(), "unbound MaterialX interface", name)
-        if port.getNodeName():
-            if node := port.getConnectedNode():
-                return evaluated(node.getNamePath(), port.getOutputString())
-        elif port.hasNodeGraphString() or port.hasOutputString():
-            if (connected := port.getConnectedOutput()) and connected != port:
-                graph = connected.getParent()
-                return resolve(selected_output(graph, "") if port.hasNodeGraphString() and not port.hasOutputString() and isinstance(graph, InterfaceElement) else connected)
-        else:
-            return literal(port)
-        raise MaterialXError(port.getNamePath(), "unresolved MaterialX connection")
+                if not port.getNodeName():
+                    return literal(port)
+        raise MaterialXError(path, "unresolved MaterialX connection")
 
     return resolve
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["component_count", "component_index", "graph_values", "selected_output", "unwrap"]

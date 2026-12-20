@@ -13,7 +13,7 @@ from typing import override
 from expression import Error, Ok
 from expression.collections import seq
 from MaterialX import PyMaterialXCore
-from MaterialX.PyMaterialXCore import createValidName, ExceptionFoundCycle, FILENAME_TYPE_STRING, LinearUnitConverter, Matrix44, Output, TypedValue_float, UnitConverterRegistry, Vector2
+from MaterialX.PyMaterialXCore import createValidName, Document, ExceptionFoundCycle, FILENAME_TYPE_STRING, LinearUnitConverter, Matrix44, Output, TypedValue_float, UnitConverterRegistry, Vector2
 from MaterialX.PyMaterialXFormat import ExceptionFileMissing, ExceptionParseError, FilePath
 from MaterialX.PyMaterialXGenMsl import MslShaderGenerator
 from MaterialX.PyMaterialXGenShader import DefaultColorManagementSystem, GenContext, HW_PUBLIC_UNIFORMS, PIXEL_STAGE, UnitSystem
@@ -33,8 +33,6 @@ from rasm.textures.materialx.preparation import bind_texture_node, expand_graph,
 
 if sys.platform == "darwin":
     from MaterialX.PyMaterialXRenderMsl import MslRenderer
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class _Textures(ImageLoader):
@@ -58,9 +56,6 @@ class _Textures(ImageLoader):
         name = f"{len(self.images)}.{self.EXR_EXTENSION}"
         self.images[name] = image
         return name
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _pixels(image: Image, /) -> NDArray[numpy.float32]:
@@ -130,7 +125,7 @@ def _capture(
 
 
 def baked(
-    document: Path,
+    document: Path | Document,
     destination: Path,
     outputs: Mapping[Pass, str],
     /,
@@ -145,7 +140,7 @@ def baked(
     storage: Storage | None = None,
     config: PyOpenColorIO.Config | None = None,
 ) -> Outcome[Path]:
-    """Samples named MaterialX outputs on a planar UV chart and writes their OpenEXR parts.
+    """Samples MaterialX outputs from a file or document on a planar UV chart and writes their OpenEXR parts.
 
     A tile selects filenames through UDIM or UVTILE substitution. The chart sets the
     coordinates used by the shader. Color texels enter scene-linear space before
@@ -157,10 +152,20 @@ def baked(
     """
     if sys.platform != "darwin":
         return Error(Fault.of(Reason.OUTSIDE, sys.platform, member="Metal"))
+
+    def copied(held: Document) -> Document:
+        document = held.copy()
+        if library := held.getDataLibrary():
+            document.setDataLibrary(copied(library))
+        return document
+
     try:
         with import_module("objc").autorelease_pool():
-            paths, library = materialx_search((document.parent, *search)), materialx_library().copy()
-            source = materialx_document(document, search=search, library=library)
+            source = document.copy() if isinstance(document, Document) else materialx_document(document, search=search)
+            library = copied(source.getDataLibrary() or materialx_library())
+            source.setDataLibrary(library)
+            folder = Path(source.getSourceUri()).parent
+            paths = materialx_search((folder, *search))
             color_config = config or PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
             authored = source.getActiveColorSpace()
             working = (
@@ -235,7 +240,5 @@ def baked(
     ) as error:
         return Error(Fault.of(Reason.FAILED, document, error.with_traceback(None)))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["baked"]

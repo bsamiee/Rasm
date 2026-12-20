@@ -169,9 +169,9 @@ class SliceComparison[K: Hashable]:
         self.presentation = None
         if tuple(picture.key for picture in self.visible) != tuple(picture.key for picture in previous):
             self.focus = next((index for index, picture in enumerate(self.visible) if self.focus is not None and picture.key == focused), None)
-            self.pointed = None
-            self.motion = Emphasis(target=(1.0,) * len(self.visible))
-        self.redraw()
+            self.set_page(self.page)
+        else:
+            self.redraw()
         return Ok(None)
 
     def emphasized(self, context: bpy.types.Context, hovered: int | None, now: float) -> None:
@@ -187,7 +187,7 @@ class SliceComparison[K: Hashable]:
         match canvas.space, canvas.region.data:
             case bpy.types.SpaceImageEditor(), _:
                 return framed(canvas.region)
-            case bpy.types.SpaceView3D() as space, bpy.types.RegionView3D() as view:
+            case bpy.types.SpaceView3D() as space, bpy.types.RegionView3D(view_perspective="CAMERA") as view:
                 return camera_frame(self.scene, canvas.region, view, canvas.extent, space=space).default_value(canvas.extent)
             case _:
                 return canvas.extent
@@ -262,10 +262,9 @@ class SliceComparison[K: Hashable]:
         visible = self.visible
 
         def retained(rows: tuple[tuple[K, gpu.types.GPUTexture], ...]) -> tuple[gpu.types.GPUTexture, ...]:
-            self.textures.update(rows)
-            if len(self.textures) != len(visible):
-                self.textures = {picture.key: self.textures[picture.key] for picture in visible}
-            return tuple(self.textures[picture.key] for picture in visible)
+            held = self.textures | dict(rows)
+            self.textures = {picture.key: held[picture.key] for picture in visible}
+            return tuple(self.textures.values())
 
         def upload(picture: SlicePicture[K]) -> Outcome[tuple[K, gpu.types.GPUTexture]]:
             return uploaded(picture.pixels).map(lambda texture: (picture.key, texture))
@@ -368,6 +367,4 @@ def selected_image(space: bpy.types.Space | None, /) -> tuple[Hashable, ...]:
             return ()
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["DIGIT_KEYS", "Emphasis", "SliceComparison", "SliceLayout", "SlicePicture", "StripControl", "partition", "picture_token", "selected_image"]
+__all__ = ["SliceComparison", "SliceLayout", "SlicePicture"]

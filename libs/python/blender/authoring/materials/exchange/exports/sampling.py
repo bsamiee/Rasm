@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 from functools import cache
 from math import cos, radians, sin
 from pathlib import PurePosixPath
-from types import MappingProxyType
 from typing import Final
 
 from MaterialX.PyMaterialXCore import Input, NodeDef, NodeGraph, Output, PortElement
@@ -14,7 +13,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.image_data.color.views import working_space
-from rasm.materials.exchange.bindings import CONTEXT, sdf, sdr, shade, usd
+from rasm.materials.exchange.bindings import sdf, sdr, shade, usd
 from rasm.materials.exchange.exports.fields import (
     combined,
     componentwise,
@@ -32,25 +31,18 @@ from rasm.materials.exchange.exports.fields import (
     Texture,
 )
 from rasm.materials.exchange.exports.meshes import UvCharts
-from rasm.materials.exchange.usd_shaders import authored_layer, color_space, input_value, shader_output, value_producer
+from rasm.materials.exchange.usd_shaders import authored_layer, color_space, input_value, materialx_declaration, shader_output, value_producer
+from rasm.materials.texture_maps.sampling import ADDRESS_MODES
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_document, materialx_filename, materialx_library, materialx_search
 from rasm.textures.materialx.graph import component_count, component_index, graph_values, selected_output, unwrap
 
-# --- [TYPES] --------------------------------------------------------------------------------
-
 type Operand = Field | ImageAsset | str
 
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
-WRAP_MODES: Final[Mapping[str, str]] = MappingProxyType({"periodic": "repeat", "clamp": "clamp", "mirror": "mirror", "constant": "black"})
 IMAGE_INPUTS: Final = frozenset(("file", "texcoord", "uaddressmode", "vaddressmode", "filtertype", "default", "sourceColorSpace"))
 FLAT_NORMAL: Final = (0.0, 0.0, 1.0)
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class ImageAsset(Struct, frozen=True):
@@ -58,9 +50,6 @@ class ImageAsset(Struct, frozen=True):
 
     path: str
     space: str = ""
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 # --- [NORMALS]
@@ -74,8 +63,7 @@ def height_normal(height: Field, strength: Field, reference: Coordinates, /) -> 
     if any(image.coordinates.chart != reference.chart for image in textures):
         raise MaterialXError(reference.chart, "height and normal use different charts")
 
-    def encoded(operands: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
-        values, gain, basis = operands
+    def encoded(values: NDArray[numpy.float32], gain: NDArray[numpy.float32], basis: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
         if values.ndim < 3:
             return numpy.array((0.5, 0.5, 1.0), dtype=numpy.float32)
         v, u = numpy.gradient(values, -1.0 / values.shape[0], 1.0 / values.shape[1], axis=(0, 1))
@@ -85,12 +73,11 @@ def height_normal(height: Field, strength: Field, reference: Coordinates, /) -> 
     return expression(encoded, height, strength, reference)
 
 
-def layered_normal(operands: tuple[NDArray[numpy.float32], ...], /) -> NDArray[numpy.float32]:
+def layered_normal(surface: NDArray[numpy.float32], detail: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     """Reorients a detail normal around a base normal."""
-    surface, detail = operands
     tangent = numpy.add(surface, FLAT_NORMAL)
     flipped = detail * (-1.0, -1.0, 1.0)
-    return normalized(tangent * dot((tangent, flipped)) - flipped * tangent[..., 2:3])
+    return normalized(tangent * dot(tangent, flipped) - flipped * tangent[..., 2:3])
 
 
 def decoded_normal(image: Field, strength: Field, base: Field, /, *, axes: int) -> Field:
@@ -158,7 +145,7 @@ def image_sample(kind: str, read: Callable[[str], Operand], fallback: Field, coo
     color, width = kind.startswith("color"), component_count(kind)
     border = (*float_values(fallback), 0.0, 0.0, 1.0)
     fill = (*border[:width], *((0.0,) * (3 - width)), 1.0)[:4]
-    u, v = (WRAP_MODES[str(read(key))] for key in ("uaddressmode", "vaddressmode"))
+    u, v = (ADDRESS_MODES[str(read(key))][1] for key in ("uaddressmode", "vaddressmode"))
     texture = Texture(asset.path, uv, asset.space if color else PyOpenColorIO.ROLE_DATA, (u, v), fill, str(read("filtertype")), color)
     return Sample(texture, tuple(range(width)))
 
@@ -251,23 +238,13 @@ def operand_field(sample: Callable[[object], Field], value: object, /) -> Field:
 
 
 def shader_fields(registry: object, charts: UvCharts, spaces: Mapping[PurePosixPath, str], /) -> Callable[[object], Field]:
-    """Returns a reader of composed shader outputs that evaluates each output once.
-
-    Args:
-        registry: Shader registry holding the MaterialX definitions.
-        charts: UV charts of the material's meshes.
-        spaces: Color space of each exported texture by its authored path.
-    """
+    """Evaluate each composed shader output and source document once."""
+    document = cache(materialx_document)
 
     @cache
     def sampled(attr: object, /) -> Field:
         node, definition, output = shader_output(registry, attr)
-        identifier = str(sdr.ShaderNode.GetIdentifier(definition))
-        declaration = materialx_library().getNodeDef(identifier)
-        if declaration is None and (asset := shade.Shader.GetSourceAsset(node, CONTEXT)) and asset.resolvedPath:
-            declaration = materialx_document(asset.resolvedPath).getNodeDef(shade.Shader.GetSourceAssetSubIdentifier(node, CONTEXT))
-        if declaration is None:
-            raise MaterialXError(identifier, "MaterialX declaration unavailable")
+        declaration = materialx_declaration(node, definition, materialx_library(), document)
         ports = {port.getName(): port for port in declaration.getActiveInputs()}
 
         def constant(name: str, /) -> object:
@@ -315,6 +292,4 @@ def shader_fields(registry: object, charts: UvCharts, spaces: Mapping[PurePosixP
     return sampled
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["linear_color", "operand_field", "shader_fields"]
+__all__ = ()

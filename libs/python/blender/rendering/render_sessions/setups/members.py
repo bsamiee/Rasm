@@ -27,8 +27,6 @@ from rasm.records.fields import label
 from rasm.records.trees import Reparametrized, transfer
 from rasm.render_outputs.view_layers.selection import layer_of
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Owner = bpy.types.Scene | bpy.types.ViewLayer
 
 
@@ -39,13 +37,8 @@ class Form(Enum):
     COPIES = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 KEY: Final[Key] = "render_sets"
 OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", saved=Saved.ALWAYS, single=False)
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Sets(bpy.types.PropertyGroup):
@@ -83,9 +76,6 @@ class Category(msgspec.Struct, frozen=True, kw_only=True):
     def preset(self) -> Preset[Snapshot]:
         """Preset of the category's settings."""
         return Preset(key=self.key, decoder=SNAPSHOT_DECODER)
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class Members(msgspec.Struct, frozen=True, kw_only=True):
@@ -217,6 +207,4 @@ class MemberScope(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["KEY", "OWNERSHIP", "Category", "Form", "MemberScope", "Members", "Membership", "Owner", "SceneMembership", "Sets"]
+__all__ = ["KEY", "Category", "Form", "Members", "Membership", "Owner", "SceneMembership", "Sets"]

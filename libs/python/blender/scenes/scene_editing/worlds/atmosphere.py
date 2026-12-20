@@ -43,4 +43,4 @@ def angular_sky(model: str, /) -> bool:
     return "sun_disc" in SKY_FIELDS.get(model, ())
 
 
-__all__ = ["SKY", "SKY_DEFAULT", "SKY_FIELDS", "SKY_TYPE", "SOLAR_ANGLES", "SUN_SIZE", "Sky", "angular_sky"]
+__all__ = ["SKY", "SKY_FIELDS", "SKY_TYPE", "SOLAR_ANGLES", "SUN_SIZE", "Sky", "angular_sky"]

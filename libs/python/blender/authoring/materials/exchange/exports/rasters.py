@@ -16,7 +16,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.materials.exchange.bindings import COLORS, sdf, shade, TYPES, usd
-from rasm.materials.exchange.exports.fields import clip, constant_field, Coordinates, Expression, Field, field_textures, float_values, Sample, Texture
+from rasm.materials.exchange.exports.fields import constant_field, Coordinates, Expression, Field, field_textures, float_values, Sample, Texture
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
@@ -24,16 +24,11 @@ from rasm.rasters.files.images import ImageFile, opened, read_file
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import unwrap
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
 PREVIEW_ENCODINGS: Final[Mapping[str, str]] = MappingProxyType({
     "": "auto",
     **dict.fromkeys(("srgb_texture", "srgb_rec709_scene", "srgb_rec709_display", "sRGB"), "sRGB"),
     **dict.fromkeys(("lin_rec709", REC709_SCENE, PyOpenColorIO.ROLE_DATA), "raw"),
 })
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class TextureFiles(Struct, frozen=True):
@@ -48,9 +43,6 @@ class TextureFiles(Struct, frozen=True):
     tiles: Callable[[str], Mapping[str, str]]
     layout: Callable[[str], tuple[int, int]]
     pixels: Callable[[str, Texture], NDArray[numpy.float32]]
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 # --- [FILES]
@@ -119,8 +111,8 @@ def native_sample(field: Sample, width: int, files: TextureFiles, /) -> Sample |
 
 def unclipped(field: Field, files: TextureFiles, /) -> Field:
     """Drops a clip to constant bounds that no texel or border of its sample crosses."""
-    match field:
-        case Expression(calculate=calculate, operands=(Sample() as original, float(low), float(high))) if calculate is clip:
+    match Expression.arguments(field, numpy.clip):
+        case Sample() as original, float(low), float(high):
             image, channels = original.texture, list(original.components)
             gain, bias = original.coefficients()
             planes = (files.pixels(path, image) for path in files.tiles(image.asset).values() if Path(path).is_file())
@@ -172,7 +164,7 @@ def rendered(field: Field, planes: Mapping[Texture, NDArray[numpy.float32]], fra
                 gain, bias = row.coefficients()
                 return numpy.asarray(planes[image][..., components] * gain + bias, dtype=numpy.float32)
             case Expression(calculate=calculate, operands=operands):
-                return numpy.asarray(calculate(tuple(map(visit, operands))), dtype=numpy.float32)
+                return numpy.asarray(calculate(*map(visit, operands)), dtype=numpy.float32)
             case Coordinates(chart=chart, matrix=matrix) if chart == frame.chart:
                 return numpy.asarray(numpy.reshape(matrix, (2, 2)) @ numpy.linalg.pinv(numpy.reshape(frame.matrix, (2, 2))), dtype=numpy.float32)
             case _:
@@ -198,15 +190,13 @@ def sample_grid(rows: tuple[tuple[NDArray[numpy.float64], NDArray[numpy.float32]
     return numpy.stack((u, v), axis=-1)
 
 
-# --- [COMPOSITION] --------------------------------------------------------------------------
-
-
-def field_rasterizer(stage: object, config: PyOpenColorIO.Config, /) -> Callable[[Field, object, Callable[[str], Coordinates]], Field]:
+def field_rasterizer(stage: object, /, *, config: PyOpenColorIO.Config | None = None) -> Callable[[Field, object, Callable[[str], Coordinates]], Field]:
     """Returns a function reducing a field to a constant or to one texture sample Preview Surface can read.
 
     The function takes a field, the USD type of its input, and the frame covering a UV chart's range. It renders a field no
     file holds to `textures/preview_<n>.exr` beside the stage's root layer, one file per UDIM tile.
     """
+    config = PyOpenColorIO.GetCurrentConfig() if config is None else config
     layer = usd.Stage.GetRootLayer(stage)
     directory, names = Path(layer.realPath).parent, count()
     storage = Storage(compression=Some(Deflate()))
@@ -262,6 +252,4 @@ def field_rasterizer(stage: object, config: PyOpenColorIO.Config, /) -> Callable
     return rasterize
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["PREVIEW_ENCODINGS", "field_rasterizer"]
+__all__ = ()

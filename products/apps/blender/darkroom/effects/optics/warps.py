@@ -34,7 +34,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.rasters.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
 from rasm.scene_editing.cameras.settings import camera_type
 

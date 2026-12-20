@@ -50,9 +50,6 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 
-# --- [MODELS] --------------------------------------------------------------------------
-
-
 class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render set storage, registered commands, menus and settings panels."""
 
@@ -252,7 +249,5 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
             yield self.controls[identity].map(lambda built: acquired(*built))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["RenderSet"]

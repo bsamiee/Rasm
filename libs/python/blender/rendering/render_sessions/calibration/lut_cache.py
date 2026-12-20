@@ -81,4 +81,4 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
     return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).bind(held)
 
 
-__all__ = ["STAMPS", "reloaded"]
+__all__ = ["reloaded"]

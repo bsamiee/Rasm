@@ -52,17 +52,12 @@ from rasm.render_sessions.review.history import RenderHistory
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class Mirror(Enum):
     """Patch order mirror axis, valued by its corner permutation in `Quad` corner order."""
 
     HORIZONTAL = (1, 0, 3, 2)
     VERTICAL = (3, 2, 1, 0)
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class ChartFraming(bpy.types.PropertyGroup):
@@ -75,9 +70,6 @@ class Flipping(bpy.types.PropertyGroup):
     """Flip axis."""
 
     mirror: Annotated[str, bpy.props.EnumProperty(name="Mirror", description="Patch order mirror axis", items=enum_choices(Mirror))]
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -382,7 +374,5 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda context: Ok(Some(context)), gizmos=flips, condition=Some(imaged)),
         )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ChartEditing", "ChartFraming", "Flipping", "Mirror"]

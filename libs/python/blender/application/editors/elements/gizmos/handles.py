@@ -78,4 +78,4 @@ def transform_handles[S](frame: Callable[[S], Outcome[Option[mathutils.Matrix]]]
     )
 
 
-__all__ = ["point_handle", "transform_handles"]
+__all__ = ["transform_handles"]

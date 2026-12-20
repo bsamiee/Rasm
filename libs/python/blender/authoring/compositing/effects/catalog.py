@@ -36,17 +36,12 @@ from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Rea
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.scene_editing.cameras import settings
 
-# --- [MODELS] --------------------------------------------------------------------------
-
 
 class Owned(msgspec.Struct, frozen=True, kw_only=True):
     """Entry whose group holds the ownership mark of an offered effect."""
 
     entry: bpy.types.SceneCompositorEffect
     row: CompositorEffect
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -318,7 +313,5 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
         )
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["EffectCatalog", "Owned"]

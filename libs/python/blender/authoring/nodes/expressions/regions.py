@@ -132,4 +132,4 @@ def carry_region(
     return project_sockets(output, section, ports)
 
 
-__all__ = ["ClosureSignature", "bind_sockets", "carry_region", "closure_zone", "evaluate_closure", "project_sockets", "region_input", "region_output", "repeat_zone", "wire_sockets"]
+__all__ = ["ClosureSignature", "closure_zone", "evaluate_closure", "repeat_zone"]

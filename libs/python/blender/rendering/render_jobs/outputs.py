@@ -16,8 +16,6 @@ import msgspec
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Case
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Field = TextField | NumberField
 type Part = Text | Field
 
@@ -53,13 +51,9 @@ class Output(StrEnum):
     PREVIEW = auto()
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 BRACES: Final = re.compile(r"[{}\x00]")
 SEPARATOR: Final = re.compile(r"[\W_]")
 VERSION: Final = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Text(Case, frozen=True, kw_only=True):
@@ -142,7 +136,8 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @functools.cached_property
     def _patterns(self) -> dict[Field, re.Pattern[str]]:
         """Value patterns keyed by field with template separators excluded."""
-        excluded = re.escape("".join(dict.fromkeys((*[char for part in self.parts if isinstance(part, Text) for char in part.text if not char.isalnum()], "/", "\\"))))
+        separators = (char for part in self.parts if isinstance(part, Text) for char in part.text if not char.isalnum())
+        excluded = re.escape("".join(dict.fromkeys(chain(separators, "/\\"))))
 
         def pattern(part: Field) -> re.Pattern[str]:
             match part:
@@ -230,8 +225,8 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def spellings(file: Path) -> set[str]:
             relative = file.relative_to(root)
-            stem = relative.with_suffix("").as_posix()
-            return {stem, *(text.removesuffix(suffix) for text in (stem, relative.as_posix()) for suffix in stem_suffixes if suffix and text.endswith(suffix))}
+            names = {relative.with_suffix("").as_posix(), relative.as_posix()}
+            return names.union(text.removesuffix(suffix) for text in names for suffix in stem_suffixes)
 
         return 1 + max(
             (
@@ -244,9 +239,6 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
             default=0,
         )
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _padded(width: int, count: int) -> str:
@@ -263,7 +255,5 @@ def stepped(text: str, offset: int) -> Option[str]:
         .map(lambda last: VERSION.sub(lambda found: found[0].removesuffix(found[1]) + _padded(len(found[1]), last + offset) if int(found[1]) == last else found[0], text))
     )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Field", "Fields", "NumberField", "NumberKey", "Output", "OutputName", "Text", "TextField", "TextKey", "stepped"]

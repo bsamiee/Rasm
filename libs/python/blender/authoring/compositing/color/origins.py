@@ -10,20 +10,14 @@ import PyOpenColorIO
 
 from rasm.datablocks.rna.paths import id_data
 from rasm.image_data.color.views import bare_view
-from rasm.nodes.interfaces.keys import interface_sockets
-from rasm.nodes.interfaces.sockets import socket_at
+from rasm.nodes.interfaces.sockets import interface_sockets, socket_at
 from rasm.nodes.trees.editing import active_output
 from rasm.nodes.trees.traversal import feeds
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.viewing import DisplayView
 
-# --- [TYPES] ---------------------------------------------------------------------------
-
 type ColorOrigin = str | DisplayView
 type TraceState = tuple[bpy.types.NodeSocket, tuple[bpy.types.CompositorNodeGroup, ...]]
-
-
-# --- [OPERATIONS] ----------------------------------------------------------------------
 
 
 def entering_space(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect, identifier: str) -> Option[str]:
@@ -146,7 +140,5 @@ def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneComposit
 
     return reduce(lambda held, entry: held.bind(lambda origin: exited(entry, origin)), entries, Some(entering))
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["ColorOrigin", "entering_space", "flow", "linear_space", "origin_space", "trace_origin", "traced"]

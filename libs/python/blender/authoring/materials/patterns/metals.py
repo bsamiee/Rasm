@@ -10,13 +10,13 @@ import msgspec
 
 from rasm.materials.surfaces.anisotropy import Orientation
 from rasm.materials.surfaces.closures import ThinFilm
-from rasm.materials.surfaces.factors import unit_factor
 from rasm.materials.surfaces.fields import Coat, SurfaceFields
+from rasm.materials.surfaces.inputs import Color, Factor, Ior, unit_factor
 from rasm.materials.surfaces.normals import shading_vector
 from rasm.materials.weathering.fields import marked_sites, MarkedSite, metric_noise, profile, resolved
 from rasm.materials.weathering.meshes import positive
-from rasm.materials.weathering.porosity import Color, Factor, Ior
 from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.graphs.groups import grouped
 
 
@@ -92,7 +92,7 @@ def _tool_marks(
     radius = vector("LENGTH", plane)
     radial = vector("NORMALIZE", plane)
     center = math("DIVIDE", radius, pitch_m, clamp=True)
-    taper = mixed(axial_feed, center * center * (3.0 - 2.0 * center), 1.0)
+    taper = mixed(axial_feed, MapRange(interpolation_type="SMOOTHSTEP").node(center), 1.0)
     taper_gradient = radial * (6.0 * center * (1.0 - center) * math("SUBTRACT", 1.0, axial_feed) / pitch_m)
     turned = mixed(axial_feed, radial, spindle)
     spacing, horizontal, vertical = footprint

@@ -36,4 +36,4 @@ def scheduled[K: int | AreaRef, R](
     return signal.fired(changed=changed).map(lambda _: () if value.is_some() else (PreviewJob(place=slot, key=token, rank=PreviewPriority.SHOWN, run=partial(run, token)),))
 
 
-__all__ = ["scheduled", "visible_editors"]
+__all__ = ()

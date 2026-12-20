@@ -17,8 +17,6 @@ from rasm.rasters.files.luts import LutFormat
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.stores import committed, content_hash, files_copied
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
     """View transform, display, look, and file-rule rows and source config files merged into an OCIO 2.5 config, base roles and colorspaces preferred by default."""
@@ -189,9 +187,6 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
         return committed(folder, lambda stage: self.staged(base, stage).bind(lambda config: committed(stage / name, config.serialize().encode()))).map(lambda installed: installed / name)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def copy_metadata(source: PyOpenColorIO.FormatMetadata, target: PyOpenColorIO.FormatMetadata) -> None:
     def copied(child: PyOpenColorIO.FormatMetadata) -> None:
         index = len(target.getChildElements())
@@ -247,7 +242,5 @@ def absorbed_source(merge: PyOpenColorIO.ConfigMergingParameters, base: PyOpenCo
     seq.iter(merged.addSearchPath)(str(folder / path) for path in source.getSearchPaths())
     return merged
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ConfigBuild"]

@@ -2,8 +2,6 @@
 
 from enum import StrEnum
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 
 class RasterReason(StrEnum):
     """Refusal kinds specific to imaging science, color spaces, image containers, and calibration."""
@@ -13,7 +11,5 @@ class RasterReason(StrEnum):
     RANK_DEFICIENT = "{subject} requires a well-conditioned full-rank fit"
     SHAPE_MISMATCH = "{subject} expects shape {member}, not {cause}"
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["RasterReason"]

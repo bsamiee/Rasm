@@ -22,11 +22,7 @@ from rasm.records.faults import Outcome
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 TEMPERATURE = redeclared(Descriptor.of(bpy.types.Light, ("temperature",), bpy.types.FloatProperty).prop)
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def emitted(placement: PlacedLight, power: float) -> tuple["rna_enums.LightTypeItems", dict[RnaPath, Value]]:
@@ -66,7 +62,5 @@ def ies_reconciled(light: bpy.types.Light, profile: str | None, identity: Identi
     tree = light.node_tree
     return configured(tree, 1.0) if tree is not None and owned(tree, identity.manifest.id) else Ok(None)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TEMPERATURE", "emitted", "ies_reconciled"]

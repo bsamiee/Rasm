@@ -4,7 +4,7 @@ from functools import partial
 from typing import Literal, override, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from mathutils import Color
 import msgspec
 
@@ -49,7 +49,7 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
 
     @classmethod
     @override
-    def read(cls, live: bpy.types.Node, /) -> Outcome[Self]:
+    def read(cls, live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[Self]:
         """Captures native interpolation and point coordinates for each channel."""
 
         def captured(mapping: bpy.types.CurveMapping) -> Outcome[Self]:
@@ -73,7 +73,7 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
         return _mapping(live).bind(captured)
 
     @override
-    def applied_to(self, live: bpy.types.Node, /) -> Outcome[None]:
+    def applied_to(self, live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[None]:
         return _mapping(live).bind(self._apply)
 
     def _apply(self, mapping: bpy.types.CurveMapping, /) -> Outcome[None]:
@@ -106,8 +106,16 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
         return Ok(None)
 
 
-def _mapping(live: bpy.types.Node, /) -> Outcome[bpy.types.CurveMapping]:
-    return struct_at(live, ("mapping",), bpy.types.CurveMapping).to_result_with(partial(Fault.of, Reason.ABSENT, live, member="mapping"))
+def _mapping(live: bpy.types.Node | bpy.types.CurveMapping | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[bpy.types.CurveMapping]:
+    match live:
+        case bpy.types.CurveMapping():
+            return Ok(live)
+        case bpy.types.NodeSocketClosure() | bpy.types.NodeTreeInterfaceSocketClosure():
+            return option.of_optional(live.curve_mapping if live.closure_type in {"FLOAT_CURVE", "VECTOR_CURVES", "RGB_CURVES"} else None).to_result_with(
+                partial(Fault.of, Reason.ABSENT, live, member="curve_mapping")
+            )
+        case _:
+            return struct_at(live, ("mapping",), bpy.types.CurveMapping).to_result_with(partial(Fault.of, Reason.ABSENT, live, member="mapping"))
 
 
 __all__ = ["CurveAxes", "CurvePoints", "Handle", "Points"]

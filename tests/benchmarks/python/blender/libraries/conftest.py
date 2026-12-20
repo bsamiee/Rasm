@@ -1,45 +1,27 @@
-"""Plate shapes across the L2, shared-cache, and DRAM tiers, with the scene-linear plates and pixel-center frame positions the imaging suites read."""
+"""Shared scene-linear render inputs."""
 
 import numpy
 from numpy.typing import NDArray
-import PyOpenColorIO
 import pytest
 
-from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Raster, Region
 from rasm.testing.arrays import synthetic_hdr_grid
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
-
-@pytest.fixture(params=tuple(pytest.param((rows, columns), id=f"size={columns}x{rows}") for rows, columns in ((256, 256), (1080, 1920), (2160, 3840))))
-def shape(request: pytest.FixtureRequest) -> tuple[int, int]:
-    """Plate rows and columns whose float32 RGBA working set sits inside L2, around the shared cache, and in DRAM."""
-    dimensions: tuple[int, int] = request.param
-    return dimensions
-
-
-@pytest.fixture
-def plate(shape: tuple[int, int]) -> NDArray[numpy.float32]:
-    """Scene-linear RGBA plate of `shape`, covered inside a centered disc and transparent past it."""
-    return synthetic_hdr_grid(*shape, channels=4, edge_alpha=0.0, seed=42)
+@pytest.fixture(params=((720, 1280), (1080, 1920), (2160, 3840)), ids=lambda shape: f"size={shape[1]}x{shape[0]}")
+def render_size(request: pytest.FixtureRequest) -> tuple[int, int]:
+    """Frame dimensions from preview HD through UHD."""
+    size: tuple[int, int] = request.param
+    return size
 
 
 @pytest.fixture
-def frame_raster(shape: tuple[int, int]) -> Raster:
-    """Samples square pixels across a frame whose longer side is one unit."""
-    height, width = shape
-    return Raster(bounds=Region(right=width / max(shape), top=height / max(shape)), shape=shape)
-
-
-@pytest.fixture
-def positions(shape: tuple[int, int]) -> NDArray[numpy.float64]:
-    """Pixel-center frame positions of `shape` from the bottom left with unit coverage, `(rows, columns, 3)` with rows top first."""
-    return numpy.pad(Raster(bounds=Region(), shape=shape).centers, ((0, 0), (0, 0), (0, 1)), constant_values=1.0)
-
-
-@pytest.fixture
-def display_view(ocio_config: PyOpenColorIO.Config) -> DisplayView:
-    """Resolve the display and view the session's color config selects."""
-    display = ocio_config.getDefaultDisplay()
-    return DisplayView(display=display, view=ocio_config.getDefaultView(display))
+def render_plate(render_size: tuple[int, int]) -> NDArray[numpy.float32]:
+    """Associated HDR color with a transparent surround and subpixel coverage."""
+    height, width = render_size
+    plate = synthetic_hdr_grid(height, width, channels=4, seed=42)
+    x = (2 * numpy.arange(width, dtype=numpy.float32) + 1 - width) / width
+    y = (2 * numpy.arange(height, dtype=numpy.float32) + 1 - height) / height
+    coverage = numpy.clip((0.84 - numpy.hypot(x[None, :], y[:, None])) * height / 2 + 0.5, 0.0, 1.0)
+    plate[..., 3] = coverage
+    plate[..., :3] *= coverage[..., None]
+    return plate

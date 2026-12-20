@@ -9,6 +9,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.compositing.color.transforms import with_alpha
+from rasm.compositing.render_layers.nodes import OutputPorts
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.placement import group_input, place_group
@@ -115,16 +116,17 @@ class Recombined(Case, frozen=True, kw_only=True):
                 return self
 
     def recombined(
-        self, outer: Callable[[Key], Expr], render: Expr, scene: bpy.types.Scene, offered: Mapping[str, str], flags: PassFlags, lobe: NodeGroup, filtered: Option[TermFilter] = NOTHING
+        self, outer: Callable[[Key], Expr], render: Expr, scene: bpy.types.Scene, offered: OutputPorts, flags: PassFlags, lobe: NodeGroup, filtered: Option[TermFilter] = NOTHING
     ) -> Outcome[Expr]:
         """Recombine the passes with the layer's original alpha, filtering each term before gain and omitting the environment for transparent film."""
-        sockets = {name: render.at(identifier, bpy.types.NodeSocketColor) for name, identifier in offered.items()}
+        sockets = {name: render.at(*port) for name, port in offered.items()}
+        identifiers = {name: identifier for name, (identifier, _) in offered.items()}
 
         def socket(name: str) -> Outcome[Expr]:
             return option.of_optional(sockets.get(name)).to_result_with(functools.partial(Fault.of, Reason.ABSENT, tuple(offered), member=name))
 
         def guided(key: Key, source: Expr, family: Option[Family] = NOTHING) -> Expr:
-            return filtered.map(lambda term: term(key, source, family, render, offered)).default_value(source)
+            return filtered.map(lambda term: term(key, source, family, render, identifiers)).default_value(source)
 
         def gained(key: Key, source: Expr) -> Expr:
             return source * (math("POWER", 2.0, outer(item_key(key, GAIN.key))) * outer(key))
@@ -188,6 +190,4 @@ def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str
     return Some(place_group(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter", "lobe_group", "lobed"]
+__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter", "lobed"]

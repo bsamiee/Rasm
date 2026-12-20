@@ -33,7 +33,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.files.images import read_file
 from rasm.rasters.geometry.arithmetic import gaussian
-from rasm.rasters.sampling.tiles import blue_noise_tile, correlated, normal_scores, stream
+from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, stream
 from rasm.records.faults import combined, Outcome
 from rasm.records.stores import content_hash, ContentHash
 from rasm.render_sessions.editors.fields import FilePath

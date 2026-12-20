@@ -192,4 +192,4 @@ def schedule_thumbnails(identity: Identity, context: bpy.types.Context, preview:
     )
 
 
-__all__ = ["schedule_thumbnails"]
+__all__ = ()

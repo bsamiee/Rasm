@@ -22,13 +22,9 @@ from rasm.records.fields import Case, NonNegative
 
 type Extents = Whole | RenderRegion
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, ("resolution_x",), bpy.types.IntProperty).prop
 INTERACTIVE_GPU_LIMIT: Final = 8192
 EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", "border_max_x"), ("top", "border_max_y"))
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Whole(Case, frozen=True, kw_only=True):

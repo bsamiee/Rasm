@@ -67,6 +67,4 @@ def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = Mapp
             return NOTHING
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["DATA_TAG", "MapKind", "map_kind"]
+__all__ = ["MapKind", "map_kind"]

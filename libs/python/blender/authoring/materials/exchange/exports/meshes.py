@@ -16,22 +16,11 @@ from rasm.materials.exchange.bindings import geom, sdf, shade, TYPES, usd
 from rasm.materials.exchange.exports.fields import Coordinates, float_values
 from rasm.textures.errors import MaterialXError
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
 tf, vt = map(import_module, ("pxr.Tf", "pxr.Vt"))
 
 
-# --- [MODELS] -------------------------------------------------------------------------------
-
-
 class MeshCharts(Struct, frozen=True):
-    """UV charts of one mesh prim.
-
-    Attributes:
-        path: Path of the mesh.
-        names: Blender UV map name with its primvar, each remaining primvar under its own name.
-        primary: Primvars the active render UV map can be, an empty name where none is identifiable.
-    """
+    """Named UV primvars and active render chart candidates on one USD mesh."""
 
     path: object
     names: frozenset[tuple[str, str]]
@@ -39,27 +28,14 @@ class MeshCharts(Struct, frozen=True):
 
 
 class UvCharts(Struct, frozen=True):
-    """UV charts every mesh of a material shares.
-
-    Attributes:
-        names: Primvar by Blender UV map name.
-        primary: Primvar of the active render UV map, empty where the meshes disagree.
-    """
+    """Shared chart names and the active render primvar when the meshes agree."""
 
     names: Mapping[str, str] = MappingProxyType({})
     primary: str = ""
 
 
 class BoundMeshes(Struct, frozen=True):
-    """Meshes bound to one material, whole or through a face subset.
-
-    Attributes:
-        stage: Stage holding the meshes.
-        material: Path of the material.
-        tangents: Authors a UV chart's tangent frame on a mesh prim once, returning its two primvar names.
-        paths: Path of each mesh.
-        charts: UV charts the meshes share.
-    """
+    """Meshes bound to one material directly or through a face subset."""
 
     stage: object
     material: object
@@ -126,9 +102,6 @@ class BoundMeshes(Struct, frozen=True):
         return name
 
 
-# --- [OPERATIONS] ---------------------------------------------------------------------------
-
-
 # --- [CHARTS]
 
 
@@ -152,22 +125,24 @@ def mesh_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed_
 
 
 def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]], /, *, renamed_uv: bool) -> Callable[[object], BoundMeshes]:
-    """Returns a reader of the meshes bound to a material by its path.
-
-    Args:
-        stage: Exported stage.
-        prim_map: Data-blocks behind each prim path.
-        renamed_uv: Whether the exporter writes the active render UV map as `st`.
-    """
+    """Associate each material with the UV charts of its bound meshes."""
     bindings: defaultdict[object, list[MeshCharts]] = defaultdict(list)
-    for prim in usd.PrimRange.Stage(stage, usd.TraverseInstanceProxies()):
-        if prim.IsA(geom.Mesh):
-            blocks = (block.data if isinstance(block, bpy.types.Object) else block for block in prim_map.get(prim.GetPath(), ()))
-            charts = mesh_charts(prim, tuple(block for block in blocks if isinstance(block, bpy.types.Mesh)), renamed_uv=renamed_uv)
-            for bound in (prim, *(subset.GetPrim() for subset in shade.MaterialBindingAPI(prim).GetMaterialBindSubsets())):
-                material, _ = shade.MaterialBindingAPI(bound).ComputeBoundMaterial()
-                if material:
-                    bindings[material.GetPath()].append(charts)
+    sites = {
+        bound: prim
+        for prim in usd.PrimRange.Stage(stage, usd.TraverseInstanceProxies())
+        if prim.IsA(geom.Mesh)
+        for bound in (prim, *(subset.GetPrim() for subset in shade.MaterialBindingAPI(prim).GetMaterialBindSubsets()))
+    }
+    materials, _ = shade.MaterialBindingAPI.ComputeBoundMaterials(list(sites))
+
+    @cache
+    def charts_at(prim: object, /) -> MeshCharts:
+        blocks = (block.data if isinstance(block, bpy.types.Object) else block for block in prim_map.get(usd.Prim.GetPath(prim), ()))
+        return mesh_charts(prim, tuple(block for block in blocks if isinstance(block, bpy.types.Mesh)), renamed_uv=renamed_uv)
+
+    for prim, material in zip(sites.values(), materials, strict=True):
+        if material:
+            bindings[material.GetPath()].append(charts_at(prim))
 
     tangents = cache(author_tangents)
 
@@ -228,8 +203,8 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
     def author(time: object, /) -> None:
         corners, counts, points, normals = (attribute.Get(time) for attribute in attributes)
         faces = tuple(tuple(corners[start:end]) for start, end in pairwise(accumulate(counts, initial=0)))
-        native = bpy.data.meshes.new(chart)
-        try:
+        with bpy.data.temp_data() as data:
+            native = data.meshes.new(chart)
             native.from_pydata(tuple(map(tuple, points)), (), faces, shade_flat=False)
             layer = native.uv_layers.new(name=chart)
             if layer is None:
@@ -242,8 +217,6 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
                 vectors = numpy.empty((len(corners), 3), dtype=numpy.float32)
                 native.loops.foreach_get(field, vectors.ravel())
                 port.Set(vt.Vec3fArray.FromNumpy(vectors), time)
-        finally:
-            bpy.data.meshes.remove(native)
 
     times = sorted({time for attribute in (*attributes, uv) for time in attribute.GetTimeSamples()})
     for time in map(usd.TimeCode, times) if times else (usd.TimeCode.Default(),):
@@ -251,6 +224,4 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
     return names
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["BoundMeshes", "UvCharts", "bound_meshes"]
+__all__ = ()

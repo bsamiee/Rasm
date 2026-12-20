@@ -36,8 +36,9 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
-from rasm.rasters.geometry.lenses import Aperture, fringed
-from rasm.rasters.sampling.tiles import stream
+from rasm.rasters.geometry.apertures import Aperture
+from rasm.rasters.geometry.lenses import fringed
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Outcome, paired
 from rasm.render_outputs.view_layers.passes import PassRequest
 from rasm.scene_editing.cameras.settings import camera_type

@@ -7,10 +7,9 @@ from typing import Annotated, Literal
 import bpy
 import msgspec
 
-from rasm.materials.surfaces.factors import unit_factor
 from rasm.materials.surfaces.fields import SurfaceFields
+from rasm.materials.surfaces.inputs import Color, Factor, unit_factor
 from rasm.materials.weathering.fields import metric_noise, profile, transition_above
-from rasm.materials.weathering.porosity import Color, Factor
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped

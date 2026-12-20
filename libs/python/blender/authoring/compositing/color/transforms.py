@@ -27,8 +27,6 @@ from rasm.rasters.color.processors import GRAY, lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type ColorBalanceType = Literal["Lift/Gamma/Gain", "Offset/Power/Slope (ASC-CDL)", "White Point"]
 COLOR_INPUT: Final = Socket(key="image", kind=bpy.types.NodeSocketColor)
 COLOR_RESULT: Final = Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor)
@@ -38,9 +36,6 @@ MATRIX: Final = tuple(
     for key, description in (("red", "First matrix row"), ("green", "Second matrix row"), ("blue", "Third matrix row"), ("offset", "Matrix offset"))
 )
 SATURATION_LUMA: Final = tuple(PyOpenColorIO.CDLTransform().getSatLumaCoefs())
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def space_item(config: PyOpenColorIO.Config, name: str) -> Outcome[str]:
@@ -87,9 +82,9 @@ def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = Fals
     return directed(formed, gamma(formed, view.inverse_gamma) if graded else formed, scaled(formed, -view.exposure) if exposed else formed)
 
 
-def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Term = 1.0, inputs: Mapping[str, Term] = MappingProxyType({})) -> Expr:
+def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Term = 1.0, inputs: Mapping[str | int, Term] | Mapping[str, Term] = MappingProxyType({})) -> Expr:
     """Applies the selected color balance method with the supplied input controls."""
-    merged: dict[str, Term] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
+    merged: dict[str | int, Term] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
@@ -374,8 +369,6 @@ def eetf(codes: Expr, *, source: Scalar, target: Scalar, black: Scalar = 0.0, kn
     lifted = rolled * gain + ((1.0 - rolled) ** exponent * lift + (floor - lift))
     return vector("SCALE", vector("MINIMUM", vector("MAXIMUM", lifted, floor), peak), reference)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "AXES",

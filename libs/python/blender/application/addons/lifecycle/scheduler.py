@@ -48,19 +48,18 @@ class Origin:
     @classmethod
     def capture(cls, context: bpy.types.Context, /) -> Self | None:
         """Remember the active window, editor and region without retaining native pointers to their data."""
-        match getattr(context, "window", None):
-            case bpy.types.Window() as window:
-                area, region = context.area, context.region
-                return cls(
-                    window.as_pointer(),
-                    window.screen.session_uid,
-                    window.scene.session_uid,
-                    window.view_layer.as_pointer(),
-                    (area.as_pointer(), (area.spaces.active or area).as_pointer()) if area else None,
-                    region.as_pointer() if area and region else None,
-                )
-            case _:
-                return None
+        window = getattr(context, "window", None)
+        if not isinstance(window, bpy.types.Window):
+            return None
+        area, region = context.area, context.region
+        return cls(
+            window.as_pointer(),
+            window.screen.session_uid,
+            window.scene.session_uid,
+            window.view_layer.as_pointer(),
+            (area.as_pointer(), (area.spaces.active or area).as_pointer()) if area else None,
+            region.as_pointer() if area and region else None,
+        )
 
     def override(self) -> "bpy.types.ContextTempOverride | None":
         """Reopen the captured context while its scene, editor and region still match."""
@@ -100,9 +99,6 @@ class _Write:
                             return answer.map(lambda _: NOTHING)
 
 
-# --- [OPERATIONS]
-
-
 def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER_PREVIEW"), /) -> bool:
     """Whether Blender locks its interface or is running any of the given jobs."""
     manager = bpy.context.window_manager
@@ -118,7 +114,7 @@ def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
 
 
 def _advanced(request: WorkStep, /) -> Outcome[Option[WorkStep]]:
-    return attempt(type(request).__name__, request.advanced).bind(identity).map_error(lambda faults: (faults[0], *faults[1:], *_discarded((request,))))
+    return attempt(type(request).__name__, request.advanced).bind(identity).map_error(lambda faults: (*faults, *_discarded((request,))))
 
 
 def _refused(request: WorkStep, cause: HostReason, member: str, /) -> Error[Faults]:
@@ -195,10 +191,10 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
         continued = tuple(work for index, request in enumerate(requests) if requests.index(request) == index for work in advance(request).to_list())
         with self._lock:
-            retained = self._queue is queue
-            if retained:
+            if self._queue is queue:
                 queue[:0] = continued
-        self._discard(() if retained else continued)
+                return self._min_interval
+        self._discard(continued)
         return self._min_interval
 
     def queued(self, request: WorkStep, /) -> Outcome[None]:

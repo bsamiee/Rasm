@@ -4,7 +4,7 @@ from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from functools import partial
 from itertools import chain
-from typing import Protocol, runtime_checkable, TypeIs
+from typing import Protocol, runtime_checkable
 
 import bpy
 from expression import Error, Ok, option
@@ -31,7 +31,8 @@ class Registrable(Protocol):
     """Row building its acquisitions under extension identity."""
 
     def acquisitions(self, identity: Identity, /) -> _Answer:
-        """Builds acquisitions under the extension identity, directly or yielded by a construction scope."""
+        """Declare the registrations required by this extension member."""
+        ...
 
 
 @runtime_checkable
@@ -40,7 +41,8 @@ class Dependent(Protocol):
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Declarations built before dependent rows build."""
+        """List declarations that must be registered first."""
+        ...
 
 
 @runtime_checkable
@@ -81,7 +83,7 @@ class Registration:
     __slots__ = ("_held", "package", "rows")
 
     def __init__(self, package: str, rows: tuple[RegistrationRow, ...], /) -> None:
-        """Holds the package `Identity.read` reads and the rows, with nothing registered."""
+        """Collect the declarations owned by the extension package."""
         self.package, self.rows, self._held = package, rows, ExitStack()
 
     def unregister(self) -> None:
@@ -108,11 +110,7 @@ class Registration:
             yield result
 
     def _installed(self, stack: ExitStack, identity: Identity, /) -> Outcome[None]:
-        def merged() -> None:
-            for manager in root_in(bpy.types.WindowManager, bpy.context).to_list():
-                manager.keyconfigs.update(keep_properties=True)
-
-        stack.callback(merged)
+        stack.callback(lambda: root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
         scopes = {band: stack.enter_context(ExitStack()) for band in Tier}
         pending: dict[Tier, list[Acquisition]] = {band: [] for band in Tier}
         installed = dict.fromkeys(Tier, 0)
@@ -134,7 +132,7 @@ class Registration:
             return Ok(None)
 
         def built(row: RegistrationRow) -> Outcome[None]:
-            if _tiered(row):
+            if isinstance(row, tuple):
                 return queued(*row)
             match row:
                 case type() as cls:
@@ -163,7 +161,7 @@ class Registration:
                     answer = registrable.acquisitions(identity)
 
             declared.append(row)
-            held = stack.enter_context(answer) if _managed(answer) else answer
+            held = stack.enter_context(answer) if isinstance(answer, AbstractContextManager) else answer
             rows: Outcome[Acquisitions] = Ok(held) if isinstance(held, tuple) else held
             return rows.bind(prepared)
 
@@ -183,8 +181,6 @@ class Registration:
                     self._held.push(stack.pop_all())
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
 # --- [ROWS]
 
 
@@ -202,12 +198,4 @@ def prerequisites_of(row: object, /) -> tuple[Declaration, ...]:
     return row.prerequisites if isinstance(row, Dependent) else ()
 
 
-def _tiered(row: RegistrationRow, /) -> TypeIs[tuple[Tier, Acquisition]]:
-    return isinstance(row, tuple)
-
-
-def _managed(answer: _Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
-    return isinstance(answer, AbstractContextManager)
-
-
-__all__ = ["Acquisitions", "Declaration", "Dependent", "Gathering", "Registrable", "Registration", "RegistrationRow", "acquired_rows", "prerequisites_of"]
+__all__ = ["Acquisitions", "Declaration", "Dependent", "Gathering", "Registrable", "Registration", "RegistrationRow", "acquired_rows"]

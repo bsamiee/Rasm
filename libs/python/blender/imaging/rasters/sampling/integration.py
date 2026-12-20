@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import partial, reduce
+from itertools import chain, groupby
 import math
 import sys
 from typing import Annotated
 
-from expression import Error, Ok
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -16,16 +17,12 @@ from scipy.stats import qmc
 
 from rasm.rasters.geometry.arithmetic import Arithmetic, smoothstep
 from rasm.rasters.geometry.frames import Raster, Region
-from rasm.rasters.sampling.tiles import rng, Seed, uniforms
+from rasm.rasters.sampling.noise import rng, Seed, uniforms
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type _Moments = tuple[int, NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Precision(msgspec.Struct, frozen=True, kw_only=True):
@@ -53,7 +50,7 @@ class Estimate[T](msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @staticmethod
     def streamed(observations: Iterable[NDArray[numpy.float64]], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
         """Update the mean and standard error across replicates using Welford's algorithm."""
-        return _estimate(_moments(observations), precision)
+        return _estimate(reduce(_updated, observations, None), precision)
 
     @staticmethod
     def of(replicates: NDArray[numpy.float64], precision: Precision) -> "Estimate[NDArray[numpy.float64]]":
@@ -158,56 +155,33 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.column_stack((across, up)), radii, gains
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _moments(observations: Iterable[NDArray[numpy.float64]]) -> _Moments | None:
-    """Accumulates Welford moments in coordinates centered on the first observation."""
-    samples = iter(observations)
-    first = next(samples, None)
-    if first is None:
-        return None
-    origin = numpy.array(first, dtype=numpy.float64, copy=True)
-
-    def updated(state: _Moments, sample: NDArray[numpy.float64]) -> _Moments:
-        count, anchor, mean, squared = state
-        delta = numpy.asarray(sample, dtype=numpy.float64) - anchor - mean
-        change = delta / (count + 1)
-        return count + 1, anchor, mean + change, squared + (delta * (count / (count + 1))) * delta
-
-    zero = numpy.zeros_like(origin)
-    return reduce(updated, samples, (1, origin, zero, zero))
+def _updated(state: _Moments | None, sample: NDArray[numpy.float64]) -> _Moments:
+    if state is None:
+        origin = numpy.array(sample, dtype=numpy.float64, copy=True)
+        zero = numpy.zeros_like(origin)
+        return 1, origin, zero, zero
+    count, origin, mean, squared = state
+    delta = numpy.asarray(sample, dtype=numpy.float64) - origin - mean
+    change = delta / (count + 1)
+    return count + 1, origin, mean + change, squared + (delta * (count / (count + 1))) * delta
 
 
 def _estimate(state: _Moments | None, precision: Precision) -> Estimate[NDArray[numpy.float64]]:
-    """Returns replicate standard error from a sample variance."""
-    if state is None:
-        raise ValueError("Expected at least two observations, received 0")
-    count, origin, mean, squared = state
-    if count < 2:
-        raise ValueError(f"Expected at least two observations, received {count}")
-    return Estimate(value=numpy.asarray(origin + mean), standard_error=numpy.asarray(numpy.sqrt(squared / ((count - 1) * count))), precision=precision)
+    match state:
+        case (count, origin, mean, squared) if count > 1:
+            return Estimate(value=numpy.asarray(origin + mean), standard_error=numpy.asarray(numpy.sqrt(squared / ((count - 1) * count))), precision=precision)
+        case _:
+            raise ValueError("at least two observations required")
 
 
 def stream_outcomes(observations: Iterable[Outcome[NDArray[numpy.float64]]], precision: Precision) -> Outcome[Estimate[NDArray[numpy.float64]]]:
-    """Streams fallible replicate observations through Welford online mean/variance, retaining all faults in order without stacking replicates."""
-    faults: list[Fault] = []
-
-    def samples() -> Iterator[NDArray[numpy.float64]]:
-        for result in observations:
-            match result:
-                case Error(other):
-                    faults.extend(other)
-                case Ok(sample):
-                    if not faults:
-                        yield sample
-
-    moments = _moments(samples())
-    match faults:
-        case [first, *rest]:
-            return Error((first, *rest))
-        case _:
-            return catch(_estimate, exception=ValueError)(moments, precision).map_error(partial(Fault.of, Reason.FAILED, precision))
+    groups = groupby(observations, lambda outcome: isinstance(outcome, Ok))
+    succeeded, leading = next(groups, (True, ()))
+    moments = reduce(_updated, (result.ok for result in leading if isinstance(result, Ok)), None) if succeeded else None
+    tail = groups if succeeded else chain(((succeeded, leading),), groups)
+    return accumulated(result for accepted, group in tail if not accepted for result in group).bind(
+        lambda _: catch(_estimate, exception=ValueError)(moments, precision).map_error(partial(Fault.of, Reason.FAILED, precision))
+    )
 
 
 def placement[V: Arithmetic](
@@ -221,21 +195,7 @@ def placement[V: Arithmetic](
     spread: V | float,
     scale: V | float = 1.0,
 ) -> tuple[V, V, V, V]:
-    """Returns the center abscissa and ordinate, radius, and peak gain of an occupied cell from its six uniforms.
-
-    Args:
-        cell: Lattice column and row.
-        draws: Six uniforms of the cell: presence, size, gain, tone, and two center offsets.
-        exp2: Exponentiation over the operands.
-        spacing: Lattice spacing.
-        diameter: Largest disc diameter at unit scale.
-        variation: Diameter shrink share below the largest.
-        spread: Gain drop in stops at the largest draw.
-        scale: Depth scale of the radius.
-
-    Returns:
-        Center abscissa, center ordinate, radius, and peak gain.
-    """
+    """Maps lattice coordinates and six uniforms to disc position, radius, and peak gain."""
     column, row = cell
     _, size, gain, _, across, up = draws
     return (column + 0.25 + across * 0.5) * spacing, (row + 0.25 + up * 0.5) * spacing, (1.0 - size * variation) * scale * (diameter * 0.5), exp2(gain * spread * -1.0)
@@ -290,7 +250,5 @@ def transmitted(gains: NDArray[numpy.float64], coverage: NDArray[numpy.float64])
     """Returns light passing every nearer disc, the product over `(discs, points)` coverage of one less each disc's gain-weighted coverage."""
     return numpy.asarray(numpy.prod(1.0 - gains[:, None] * coverage, axis=0), dtype=numpy.float64)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Disc", "Estimate", "Population", "Precision", "footprint", "footprints", "integrated", "placement", "transmitted"]

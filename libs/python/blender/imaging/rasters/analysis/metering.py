@@ -19,8 +19,6 @@ from rasm.rasters.geometry.units import Percent
 from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Frozen, Unit
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Extent(msgspec.Struct, frozen=True, kw_only=True):
     """Lowest covered luminance and percentile frame white."""
@@ -113,13 +111,14 @@ class Samples(Frozen, frozen=True, kw_only=True, eq=False):
         """Returns mean, maximum, and minimum covered log luminance."""
         return _sampled(numpy.log2(numpy.maximum(self.luminance[self.finite], self.floor))).map(lambda found: (float(found.mean(dtype=numpy.float64)), float(found.max()), float(found.min())))
 
-    def waveform(self, cells: tuple[int, int]) -> NDArray[numpy.float64]:
-        """Returns covered R, G, B, and luminance density planes over `cells` column groups and value rows."""
-        height, width = self.covered.shape
-        rows = cells[1]
-        columns = numpy.broadcast_to(numpy.arange(width), (height, width))[self.covered]
-        bins = (numpy.r_[-numpy.inf, numpy.arange(1, rows) / rows, numpy.inf], numpy.linspace(0.0, width, min(cells[0], width) + 1))
-        return numpy.stack(tuple(numpy.histogram2d(channel, columns, bins=bins)[0] for channel in numpy.column_stack((self.color[self.covered], self.luminance[self.covered])).T))
+    def waveform(self, cells: tuple[int, int], *, value_range: tuple[float, float] = (0.0, 1.0)) -> NDArray[numpy.float64]:
+        """Counts RGB and luminance by image column and value, collecting outliers in the outer rows."""
+        _, width = self.covered.shape
+        columns = numpy.nonzero(self.covered)[1]
+        edges = numpy.linspace(*value_range, cells[1] + 1)[1:-1]
+        bins = (numpy.r_[-numpy.inf, edges, numpy.inf], numpy.linspace(0.0, width, min(cells[0], width) + 1))
+        samples = numpy.column_stack((self.color[self.covered], self.luminance[self.covered]))
+        return numpy.stack(tuple(numpy.histogram2d(channel, columns, bins=bins)[0] for channel in samples.T))
 
 
 class Meter(msgspec.Struct, frozen=True, kw_only=True):
@@ -214,9 +213,6 @@ class TileTones(Frozen, frozen=True, kw_only=True, eq=False):
         return Samples.of(config, plane, working=working).map(tiled)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option[NDArray[D]]:
     return Some(values) if values.size else NOTHING
 
@@ -228,7 +224,5 @@ def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> O
         lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
     )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ClippedCounts", "Extent", "Meter", "Reach", "Samples", "TileTones", "pq_peak"]

@@ -17,9 +17,6 @@ if TYPE_CHECKING:
 type VariableValue = Path | str | int | float
 
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
-
 def variable_value(variable: bpy.types.ProjectVariable, /) -> VariableValue | None:
     """Reads a project variable with file paths distinct from ordinary text."""
     match variable:
@@ -43,23 +40,26 @@ def variable_placed(rows: bpy.types.ProjectVariables, rollback: ExitStack, name:
     item = rows.new(name, type=kind)
     if item is None:
         return Error(Fault.of(Reason.ABSENT, rows, member=name))
-    replaced = rollback.enter_context(ExitStack())
-    rollback.callback(rows.remove, item)
 
-    def replace(_: None) -> Outcome[None]:
-        if prior is None:
-            return Ok(None)
-        old_kind, old_fields = prior.type, values_of(prior, ("value", "description", "subtype"))
+    with ExitStack() as candidate:
+        candidate.callback(rows.remove, item)
 
-        def restore() -> None:
-            restored(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: assigned(row, old_fields)))
-            rows.move(len(rows) - 1, index)
+        def inserted(_: None) -> Outcome[None]:
+            if prior is None:
+                rollback.enter_context(candidate.pop_all())
+                return Ok(None)
+            old_kind, old_fields = prior.type, values_of(prior, ("value", "description", "subtype"))
 
-        rows.remove(prior)
-        replaced.callback(restore)
-        return assigned(item, {("name",): name}).map(lambda _: rows.move(len(rows) - 1, index))
+            def restore() -> None:
+                restored(option.of_optional(rows.new(name, type=old_kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(lambda row: assigned(row, old_fields)))
+                rows.move(len(rows) - 1, index)
 
-    return assigned(item, {(key,): value for key, value in fields.items()}).bind(replace)
+            rows.remove(prior)
+            rollback.callback(restore)
+            rollback.enter_context(candidate.pop_all())
+            return assigned(item, {("name",): name}).map(lambda _: rows.move(len(rows) - 1, index))
+
+        return assigned(item, {(key,): value for key, value in fields.items()}).bind(inserted)
 
 
 def variable_fields(value: VariableValue, description: str, /) -> tuple["rna_enums.ProjectVariableTypeItems", dict[str, Value]]:
@@ -72,6 +72,4 @@ def variable_fields(value: VariableValue, description: str, /) -> tuple["rna_enu
             return "FLOAT", {"description": description, "value": value}
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["VariableValue", "variable_placed", "variable_value"]
+__all__ = ["VariableValue", "variable_value"]

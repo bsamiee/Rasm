@@ -110,4 +110,4 @@ def post_test_notice(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]
     return dispatcher.preference.read(call.identity).bind(lambda preferences: dispatcher.posted(preferences.listener, Test())).map(lambda _: Done(notes=(("INFO", "Notice posted"),)))
 
 
-__all__ = ["cancel_shutdown", "open_log", "pack", "post_test_notice", "resume", "stop"]
+__all__ = ()

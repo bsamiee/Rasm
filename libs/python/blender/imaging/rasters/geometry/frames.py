@@ -16,8 +16,6 @@ from rasm.rasters.files.buffers import checked, pixels
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count, Finite, Frozen
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class Region(msgspec.Struct, frozen=True, kw_only=True):
     """Rectangle sides from the bottom left, in frame shares or in a field's own coordinates, left at most right and bottom at most top, the unit frame by default."""
@@ -209,9 +207,6 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
         )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def _size(bounds: Region) -> tuple[float, float]:
     return bounds.right - bounds.left, bounds.top - bounds.bottom
 
@@ -252,7 +247,7 @@ def slope(plane: NDArray[numpy.float64], raster: Raster, *, periodic: bool = Fal
 def tapped(plane: NDArray[numpy.float64], raster: Raster, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
     """Returns bilinear samples of a scalar `plane` over `raster` at global `(..., 2)` points, edges extended."""
     centers = (points - (raster.bounds.left, raster.bounds.top)) / (raster.step * (1.0, -1.0)) - 0.5
-    return map_coordinates(plane, numpy.moveaxis(centers, -1, 0)[::-1], order=1, mode="nearest", prefilter=False)
+    return map_coordinates(plane, centers.reshape(-1, 2).T[::-1], order=1, mode="nearest", prefilter=False).reshape(points.shape[:-1])
 
 
 def displaced(
@@ -271,7 +266,5 @@ def displaced(
     mapped = numpy.concatenate(((positions - (bounds.left, bounds.bottom)) / _size(bounds), coverage[..., None]), axis=-1)
     return StMap.of(mapped, extension, source_size=(width, height)).warp(plane, filtername=filtername, filterwidth=filterwidth)
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["Homography", "Quad", "Raster", "Region", "StMap", "displaced", "slope", "softened", "tapped"]

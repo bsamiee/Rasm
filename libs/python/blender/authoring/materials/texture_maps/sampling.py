@@ -37,6 +37,9 @@ type ImageSource = Path | bpy.types.Image | NodeSettings | ImagePlane
 
 
 FIELDS: Final = Ownership(kind=bpy.types.Image, key="material_fields", saved=Saved.USED)
+ADDRESS_MODES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType({"periodic": ("REPEAT", "repeat"), "clamp": ("EXTEND", "clamp"), "constant": ("CLIP", "black"), "mirror": ("MIRROR", "mirror")})
+MATERIALX_ADDRESS: Final[Mapping[str, str]] = MappingProxyType({blender: mode for mode, (blender, _) in ADDRESS_MODES.items()})
+IMAGE_INTERPOLATION: Final[Mapping[str, str]] = MappingProxyType({mode.lower(): mode for mode in ("Closest", "Linear", "Cubic")})
 
 
 def image_texture(source: ImageSource, coordinates: Term | None = None, /, *, tag: Tag | None = None, members: Mapping[str, Value] = MappingProxyType({})) -> Expr:
@@ -90,6 +93,4 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
     return file.display_planes(packs).map(sampled)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["FIELDS", "ImagePlane", "ImageSource", "exr_fields", "image_fields", "image_texture"]
+__all__ = ["ADDRESS_MODES", "ImagePlane", "ImageSource", "exr_fields", "image_fields", "image_texture"]

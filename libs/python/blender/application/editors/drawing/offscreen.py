@@ -1,26 +1,30 @@
-"""Acquire and pool exclusive native color and depth targets."""
+"""Offscreen color and depth targets, viewport rendering and buffer reuse."""
 
 from collections import OrderedDict
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager, ExitStack
+from functools import partial
 from typing import Final, Literal
 
-from expression import Error, NOTHING, Ok
+import bpy
+from expression import NOTHING, Ok
 from expression.collections import seq
 import gpu
+from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import attempt
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.framebuffer import captured, pixel_frame
 from rasm.editors.drawing.rectangles import Rect
 from rasm.editors.drawing.state import depth_tested
 from rasm.editors.resources.textures import ensure_gpu
 from rasm.editors.resources.theme import CLEAR
-from rasm.records.faults import Fault, Outcome
+from rasm.editors.screens.areas import Located
+from rasm.records.faults import Outcome, typed
 
 type OffscreenFormat = Literal["RGBA8", "RGBA16", "RGBA16F", "RGBA32F"]
 
@@ -41,21 +45,15 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
     def opened(self) -> Generator[Outcome[gpu.types.GPUOffScreen]]:
         """Owns a native color and depth target for the duration of a GPU operation."""
         target = self.allocate()
-        with ExitStack() as stack:
-            if isinstance(target, Ok):
-                stack.callback(target.ok.free)
+        try:
             yield target
+        finally:
+            if isinstance(target, Ok):
+                target.ok.free()
 
     def allocate(self) -> Outcome[gpu.types.GPUOffScreen]:
         """Allocates a native target. The recipient owns its release."""
-
-        def allocated(_: None) -> Outcome[gpu.types.GPUOffScreen]:
-            try:
-                return Ok(gpu.types.GPUOffScreen(self.width, self.height, format=self.format))
-            except (TypeError, ValueError, RuntimeError) as error:
-                return Error(Fault.of(HostReason.REFUSED, self, error))
-
-        return ensure_gpu().bind(allocated)
+        return ensure_gpu().bind(lambda _: attempt(self, gpu.types.GPUOffScreen, self.width, self.height, format=self.format))
 
     def drawn(self, canvas: Canvas, draw: Callable[[Canvas], None], *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Draws a cleared pixel canvas under pixel projection with depth test off into an owned framebuffer, returning top-first RGBA."""
@@ -116,4 +114,33 @@ class OffscreenPool:
 
 OFFSCREENS: Final = Resource[OffscreenPool](made=lambda _identity: closing(OffscreenPool()), file_scoped=True)
 
-__all__ = ["OFFSCREENS", "Offscreen", "OffscreenFormat", "OffscreenPool"]
+
+def render_viewport(
+    buffer: gpu.types.GPUOffScreen,
+    located: Located,
+    scene: bpy.types.Scene,
+    view_layer: bpy.types.ViewLayer,
+    view: Matrix,
+    projection: Matrix,
+    *,
+    do_color_management: bool = False,
+    draw_background: bool = True,
+    draw_overlays: bool = False,
+) -> Outcome[None]:
+    """Renders the evaluated viewport into a caller-owned target."""
+
+    def painted(editor: bpy.types.SpaceView3D, region: bpy.types.Region) -> Outcome[None]:
+        overlay = editor.overlay
+        with located.override_region(region), ExitStack() as stack:
+            stack.callback(gpu.state.viewport_set, *gpu.state.viewport_get())
+            stack.callback(gpu.state.scissor_set, *gpu.state.scissor_get())
+            if overlay.show_overlays != draw_overlays:
+                stack.callback(setattr, overlay, "show_overlays", overlay.show_overlays)
+                overlay.show_overlays = draw_overlays
+            render = buffer.draw_view3d
+            return attempt(render, render, scene, view_layer, editor, region, view, projection, do_color_management=do_color_management, draw_background=draw_background)
+
+    return typed(bpy.types.SpaceView3D, located.area, located.area.spaces.active).bind(lambda editor: located.region_of().bind(partial(painted, editor)))
+
+
+__all__ = ["OFFSCREENS", "Offscreen", "OffscreenFormat", "OffscreenPool", "render_viewport"]

@@ -169,4 +169,4 @@ def neighbors(frames: Frames, camera: JobCamera) -> Callable[[int], tuple[int | 
     return nearby
 
 
-__all__ = ["FollowUp", "FollowUpSettings", "Temporal", "neighbors"]
+__all__ = ["FollowUp", "FollowUpSettings", "Temporal"]

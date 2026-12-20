@@ -62,6 +62,4 @@ def channels(node: bpy.types.Node, heading: float, *, all_models: bool = False) 
             return ()
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
 __all__ = ["clear_solar_keys", "editable_world_trees", "solar_channels"]

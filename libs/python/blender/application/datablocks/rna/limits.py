@@ -13,12 +13,7 @@ from rasm.datablocks.rna.paths import Native
 from rasm.datablocks.rna.values import converted_value
 from rasm.records.faults import Fault, Outcome, Reason
 
-# --- [CONSTANTS] -----------------------------------------------------------------------
-
 PATH_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME"})
-
-
-# --- [OPERATIONS] ----------------------------------------------------------------------
 
 
 def float_bounds(owner: Native, prop: bpy.types.FloatProperty, /) -> tuple[float, float]:
@@ -50,6 +45,4 @@ def storable_text[T: str | bytes](prop: bpy.types.StringProperty, value: T) -> O
     return text.bind(lambda _: converted_value(encoded, Annotated[bytes, msgspec.Meta(max_length=prop.length_max - 1)], prop) if prop.length_max else Ok(encoded)).map(lambda _: value)
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["PATH_SUBTYPES", "float_bounds", "quantized_floats", "storable_text"]
+__all__ = ["float_bounds", "quantized_floats", "storable_text"]

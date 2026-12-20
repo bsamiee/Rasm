@@ -23,7 +23,7 @@ from rasm.blender_host.archive import enabled_module, read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.bootstrap import collect_ui_cases
 from rasm.blender_host.events import UiPump
-from rasm.blender_host.runner import GpuBackend, RunMode
+from rasm.blender_host.runner import extension_environment, GpuBackend, RunMode
 from rasm.blender_host.sampling import effect_evaluator, preview_sampler, PreviewSampler
 from rasm.blender_host.telemetry import datablock_counts, datablock_leaks, record_pre_teardown_peak, reset_peak
 from rasm.datablocks.operators import called, Setting
@@ -49,12 +49,25 @@ class CallOp(Protocol):
         ...
 
 
-class Installed(Protocol):
-    """Importer rooted at the active installed extension's qualified package."""
+class _Definition(Protocol):
+    @property
+    def __name__(self) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Installed:
+    """Modules and definitions in the enabled extension's Python namespace."""
+
+    package: str
 
     def __call__(self, name: str, /) -> ModuleType:
-        """Imports `name` relative to the installed extension."""
-        ...
+        """Import a module relative to the enabled extension."""
+        return import_module(f"{self.package}.{name}")
+
+    def symbol[T: _Definition](self, source: T, /) -> T:
+        """Resolve a class or function in the same namespace as its registered consumers."""
+        definition: T = getattr(self(source.__module__), source.__name__)
+        return definition
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -189,6 +202,12 @@ def blender_archive(request: pytest.FixtureRequest) -> Path:
 
 
 @pytest.fixture
+def extension_profile(tmp_path: Path, blender_archive: Path) -> Mapping[str, str]:
+    """Give a child process its own extension installation and wheel directory."""
+    return extension_environment(tmp_path, blender_archive, bpy.app.binary_path)
+
+
+@pytest.fixture
 def blender_artifacts(request: pytest.FixtureRequest) -> Path:
     """Returns a per-test artifact directory under `--blender-artifacts` or `tmp_path`."""
     match request.config.getoption("--blender-artifacts", default=None):
@@ -237,12 +256,7 @@ def identity(addon: ModuleType) -> Iterator[Identity]:
 @pytest.fixture(scope="session")
 def installed(addon: ModuleType) -> Installed:
     """Imports application and library modules from the installed extension."""
-    package = addon.__name__
-
-    def imported(name: str, /) -> ModuleType:
-        return import_module(f"{package}.{name}")
-
-    return imported
+    return Installed(addon.__name__)
 
 
 @pytest.fixture

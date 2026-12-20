@@ -49,7 +49,7 @@ class Open[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     confirm_text: str = ""
 
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
-        """Derives the `ImportHelper` class running the body over the chosen files."""
+        """Bind file selection and drag and drop to the import command."""
 
         def chosen(operator: _Opening, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return Ok(body.chose(operator, context, _selected_paths(operator.filepath, operator.directory, operator.files)))
@@ -60,10 +60,7 @@ class Open[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
             show: Callable[[bpy.types.Context, str], set[str]] = MethodType(ImportHelper.invoke_popup, operator)
             return Ok(show(context, self.confirm_text))
 
-        def check(operator: _Opening, context: bpy.types.Context) -> bool:
-            return _checking(body, operator, context, native=MethodType(ImportHelper.check, operator)(context))
-
-        return (body.derived(base, {"check": check, "execute": body.browsing(chosen), "invoke": body.invoking(opened)}, ImportHelper, _Opening, properties={"filter_glob": _globbed(self.extensions)}),)
+        return (_browser(body, base, _Opening, chosen, opened, native=ImportHelper, properties={"filter_glob": _globbed(self.extensions)}),)
 
 
 class Folder(msgspec.Struct, frozen=True):
@@ -81,11 +78,7 @@ class Folder(msgspec.Struct, frozen=True):
         def opened(operator: _Browsed, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return rooted(bpy.types.WindowManager, context).map(lambda manager: manager.fileselect_add(operator)).map(lambda _: {"RUNNING_MODAL"})
 
-        return (
-            body.derived(
-                base, {"execute": body.browsing(chosen), "invoke": body.invoking(opened)}, _Browsed, properties={"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}
-            ),
-        )
+        return (_browser(body, base, _Browsed, chosen, opened, properties={"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}),)
 
 
 class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -114,14 +107,13 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
             paths = approved or tuple(
                 found for path in _selected_paths(operator.filepath) for found in self.destinations.map(lambda project: project(path, body.properties(operator))).default_value((path,))
             )
+
+            def execute() -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+                return Ok(body.chose(operator, context, paths))
+
             if not approved and self.destinations.is_some() and operator.options.is_invoke and not operator.options.is_repeat:
-                match _present(paths):
-                    case Error(error):
-                        return Error(Fault.of(Reason.UNREADABLE, paths, error))
-                    case Ok(found):
-                        if found:
-                            return replaced(operator, paths, found)
-            return Ok(body.chose(operator, context, paths))
+                return _present(paths).map_error(lambda error: Fault.of(Reason.UNREADABLE, paths, error)).bind(lambda found: replaced(operator, paths, found) if found else execute())
+            return execute()
 
         def extension(operator: bpy.types.Operator) -> str:
             return self.extensions(body.properties(operator))[0]
@@ -130,30 +122,34 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
             show: Callable[[bpy.types.Context, bpy.types.Event], set[str]] = MethodType(ExportHelper.invoke, operator)
             return Ok(show(context, event))
 
-        def check(operator: _Saving, context: bpy.types.Context) -> bool:
-            return _checking(body, operator, context, native=MethodType(ExportHelper.check, operator)(context))
-
         unchecked = {"check_existing": bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})} if self.destinations.is_some() else {}
-        return (
-            body.derived(
-                base,
-                {"filename_ext": property(extension), "check": check, "execute": body.browsing(chosen), "invoke": body.invoking(opened)},
-                ExportHelper,
-                _Saving,
-                properties={"filter_glob": _globbed(self.extensions), **unchecked},
-            ),
-        )
+        return (_browser(body, base, _Saving, chosen, opened, native=ExportHelper, members={"filename_ext": property(extension)}, properties={"filter_glob": _globbed(self.extensions), **unchecked}),)
 
 
-def _checking[T: bpy.types.PropertyGroup](body: Body[T], operator: bpy.types.Operator, context: bpy.types.Context, /, *, native: bool) -> bool:
-    """Class `check` running the file helper's check and the command's, redrawing when either changed a property."""
-    declared = body.command.check.map(lambda callback: callback(operator, context)).default_value(value=False)
-    return native or declared
+def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
+    body: Body[T],
+    base: type[bpy.types.Operator],
+    helper: type[O],
+    choose: Callable[[O, bpy.types.Context], Outcome[set["rna_enums.OperatorReturnItems"]]],
+    open_browser: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Iterable[str] | None]],
+    /,
+    *,
+    properties: dict[str, bpy.props._PropertyDeferred],
+    members: dict[str, object] | None = None,
+    native: type[ImportHelper | ExportHelper] | None = None,
+) -> type[bpy.types.Operator]:
+    def checked(operator: O, context: bpy.types.Context) -> bool:
+        browser = native is not None and bool(MethodType(native.check, operator)(context))
+        return browser | body.command.check.map(lambda callback: callback(operator, context)).default_value(value=False)
+
+    callbacks = {"check": checked} if native is not None else {}
+    mixins = (native, helper) if native is not None else (helper,)
+    return body.derived(base, {**(members or {}), **callbacks, "execute": body.browsing(choose), "invoke": body.invoking(open_browser)}, *mixins, properties=properties)
 
 
 def _selected_paths(filename: str, directory: str = "", files: Iterable[bpy.types.OperatorFileListElement] = (), /) -> tuple[Path, ...]:
     path = Path(bpy.path.abspath(filename)) if filename else None
-    folder = Path(bpy.path.abspath(directory)) if directory else path.parent if path is not None else Path()
+    folder = Path(bpy.path.abspath(directory)) if directory else (path or Path()).parent
     return tuple(folder / item.name for item in files if item.name) or ((path,) if path is not None else ())
 
 
@@ -169,7 +165,7 @@ def _globbed[T: bpy.types.PropertyGroup](extensions: Callable[[T], tuple[str, ..
 @catch(exception=OSError)
 def _present(paths: tuple[Path, ...], /) -> tuple[Path, ...]:
     """Returns the paths that exist, raising on stat refusal."""
-    return tuple(path for path in paths if path.exists())
+    return tuple(path for path in paths if path.exists(follow_symlinks=False))
 
 
 __all__ = ["Folder", "Open", "Save"]

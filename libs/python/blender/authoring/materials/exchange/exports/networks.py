@@ -7,16 +7,12 @@ from MaterialX.PyMaterialXCore import NodeDef
 from msgspec import Struct
 
 from rasm.materials.exchange.bindings import CONTEXT, sdr, shade, usd
+from rasm.materials.exchange.usd_shaders import MATERIAL_TERMINALS
 from rasm.records.trees import reached
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import materialx_library
 
-# --- [CONSTANTS] ----------------------------------------------------------------------------
-
 mtlx = import_module("pxr.UsdMtlx")
-
-
-# --- [MODELS] -------------------------------------------------------------------------------
 
 
 class ShaderNetwork(Struct, frozen=True):
@@ -31,10 +27,8 @@ class ShaderNetwork(Struct, frozen=True):
     owner: object
 
     def definition(self, identifier: str, /) -> object:
-        """Finds a registered node, a MaterialX one through its MaterialX source."""
-        if identifier.startswith("ND_"):
-            return sdr.Registry.GetShaderNodeByIdentifierAndType(self.registry, identifier, CONTEXT)
-        return sdr.Registry.GetShaderNodeByIdentifier(self.registry, identifier)
+        """Finds a registered node, preferring its MaterialX shading system."""
+        return sdr.Registry.GetShaderNodeByIdentifierAndType(self.registry, identifier, CONTEXT) or sdr.Registry.GetShaderNodeByIdentifier(self.registry, identifier)
 
     def shader(self, identifier: str, /, **inputs: object) -> object:
         """Defines a shader under a free name, connecting each input given as a shader output."""
@@ -50,7 +44,7 @@ class ShaderNetwork(Struct, frozen=True):
 
     def output(self, shader: object, name: str = "", /) -> object:
         """Creates a shader's named output, or its only one for an empty name."""
-        definition = self.definition(str(shade.Shader.GetIdAttr(shader).Get()))
+        definition = self.definition(str(shade.Shader.GetShaderId(shader)))
         (port,) = (name,) if name else sdr.ShaderNode.GetShaderOutputNames(definition)
         return shade.Shader.CreateOutput(shader, port, property_type(sdr.ShaderNode.GetShaderOutput(definition, port)))
 
@@ -58,9 +52,6 @@ class ShaderNetwork(Struct, frozen=True):
         """Defines a MaterialX node over operands in its declared input order, returning its output."""
         positional = dict(zip((port.getName() for port in library_node(identifier).getActiveInputs()), operands, strict=False))
         return self.output(self.shader(identifier, **(positional | inputs)))
-
-
-# --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
 def library_node(identifier: str, /) -> NodeDef:
@@ -101,7 +92,7 @@ def prune_material(material: object, /, *, retain_materialx: bool) -> None:
     prim = shade.Material.GetPrim(material)
     stage, path = prim.GetStage(), prim.GetPath()
     if not retain_materialx:
-        terminals = (read(material, CONTEXT) for read in (shade.Material.GetSurfaceOutput, shade.Material.GetVolumeOutput, shade.Material.GetDisplacementOutput))
+        terminals = (read(material, CONTEXT) for read in MATERIAL_TERMINALS.values())
         for name in (*(port.GetFullName() for port in terminals if port), *mtlx.MaterialXConfigAPI.GetSchemaAttributeNames()):
             prim.RemoveProperty(name)
         prim.RemoveAPI(mtlx.MaterialXConfigAPI)
@@ -118,6 +109,4 @@ def prune_material(material: object, /, *, retain_materialx: bool) -> None:
             stage.RemovePrim(child.GetPath())
 
 
-# --- [EXPORTS] ------------------------------------------------------------------------------
-
-__all__ = ["ShaderNetwork", "connect", "library_node", "property_type", "prune_material", "supply"]
+__all__ = ()

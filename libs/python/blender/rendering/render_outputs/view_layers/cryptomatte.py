@@ -30,23 +30,13 @@ class Recoloring(bpy.types.PropertyGroup):
 def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
     """Returns name, block, and scene-linear color per Cryptomatte name of a layer in name order."""
     shown = (item for item in layer.objects if not item.hide_render and item.data is not None)
-    roots: dict[bpy.types.Object, bpy.types.Object] = {}
-
-    def root(item: bpy.types.Object) -> bpy.types.Object:
-        chain: list[bpy.types.Object] = []
-        while item not in roots and (parent := item.parent) is not None:
-            chain.append(item)
-            item = parent
-        top = roots.get(item, item)
-        roots.update(dict.fromkeys(chain, top))
-        return top
 
     blocks: dict[str, bpy.types.Object | bpy.types.Material]
     match entity:
         case CryptomatteKind.OBJECT:
             blocks = {item.name: item for item in shown}
         case CryptomatteKind.ASSET:
-            blocks = {top.name: top for top in map(root, shown)}
+            blocks = {root.name: root for item in shown for root in (item.parent_recursive[-1:] or (item,))}
         case _:
             blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
     return tuple((name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,))

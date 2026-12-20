@@ -40,21 +40,17 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Keywords, Layout, realized, RowContent, RowDraw
 from rasm.editors.layout.sections import field_rows, Section
 from rasm.nodes.interfaces.declarations import InterfacePanel
-from rasm.nodes.interfaces.keys import interface_sockets, InterfaceKeys
+from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import interface_sockets
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import amended
 from rasm.render_sessions.editors.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, FilePath
 from rasm.render_sessions.editors.viewers import Viewers
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
 ACTIVE_ENTRY: Final = Member(root=bpy.types.Scene, path=("compositor_effects", "active"))
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class FieldEdit(Named):
@@ -66,9 +62,6 @@ class FieldEdit(Named):
     choice: Annotated[str, bpy.props.EnumProperty(name="Value", description="Value the field takes", items=())]
     number: Annotated[float, bpy.props.FloatProperty(name="Value", description="Number the field takes")]
     text: Annotated[str, bpy.props.StringProperty(name="Value", description="Text the field takes")]
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
 
 
 class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -367,9 +360,6 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section(), at=at), Panel(section=preview, at=at)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def preview_controls(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context, /) -> None:
     """Draws native cache and proxy controls for the interactive scene compositor."""
     match holder:
@@ -445,7 +435,4 @@ def scened_draw(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layo
             pass
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-
-__all__ = ["EntryEditor", "node_editors"]
+__all__ = ["EntryEditor"]

@@ -15,8 +15,6 @@ import numpy
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type Color = tuple[float, float, float, float]
 type Shade = mathutils.Color | bpy.types.bpy_prop_array | Iterable[float]
 
@@ -33,11 +31,7 @@ class Spacing(IntEnum):
     PANEL_OUTER = 4
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Checker(msgspec.Struct, frozen=True, kw_only=True):
@@ -205,9 +199,6 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
         return (red, green, blue, alpha if overlaps(self.preferences, self.space, self.region) else 1.0)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def hdr_active(window: bpy.types.Window | None, scene: bpy.types.Scene | None, /) -> bool:
     """Reads whether the backend, window and chosen scene can output HDR."""
     try:
@@ -273,6 +264,4 @@ def _hovered(color: Color, factor: float, /) -> Color:
     return (*hls_to_rgb(hue, min(1.0, lightness * factor), min(1.0, saturation * 1.15)), color[3])
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color", "hdr_active", "overlaps", "shaded_color", "widget_colors"]
+__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color"]

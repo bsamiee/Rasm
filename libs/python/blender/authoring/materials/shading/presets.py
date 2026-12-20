@@ -85,17 +85,19 @@ def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity, *,
     def emission(color: Term, strength: float) -> Expr:
         return Expr.of(bpy.types.ShaderNodeEmission, color, strength, socket_type=bpy.types.NodeSocketShader)
 
+    displacement = None
+    aovs = ()
     match setup:
         case Textured():
-            shader, displaced = setup.shader()
-            return install_surface(held, shader, identity.manifest.id, displacement=displaced, scope=scope)
+            shader, displacement = setup.shader()
         case Clay(color=color, roughness=roughness):
-            return install_surface(held, bsdf({"Base Color": (*color, 1.0), "Roughness": roughness}), identity.manifest.id, scope=scope)
+            shader = bsdf({"Base Color": (*color, 1.0), "Roughness": roughness})
         case Emissive(color=color, strength=strength, image=path):
-            return install_surface(held, emission((*color, 1.0) if path is None else image_texture(Path(path)), strength), identity.manifest.id, scope=scope)
+            shader = emission((*color, 1.0) if path is None else image_texture(Path(path)), strength)
         case Utility(passes=passes):
-            aovs = (Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=((member.kind.title(), member.source),), members={"aov_name": member.name.lower()}) for member in sorted(passes))
-            return install_surface(held, emission((0.0, 0.0, 0.0, 1.0), 0.0), identity.manifest.id, aovs=aovs, scope=scope)
+            shader = emission((0.0, 0.0, 0.0, 1.0), 0.0)
+            aovs = tuple(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=((member.kind.title(), member.source),), members={"aov_name": member.name.lower()}) for member in sorted(passes))
+    return install_surface(held, shader, identity.manifest.id, displacement=displacement, aovs=aovs, scope=scope)
 
 
 def material(setup: ShadingSetup, identity: Identity, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
@@ -136,7 +138,5 @@ def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tu
         targets(Scenes(names=(scene.name,)), context),
     )
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["Clay", "DataPass", "Emissive", "ShadingSetup", "Utility", "material", "referenced", "shaded", "stored"]

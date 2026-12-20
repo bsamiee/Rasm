@@ -1,13 +1,14 @@
 """Queue inventories, progress files, leases and retention."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import ExitStack
 from enum import StrEnum
 from functools import partial
-from itertools import chain, groupby
+from itertools import chain, groupby, starmap
 import os
 from pathlib import Path
 from shutil import rmtree
+import time
 
 from expression import Error, Ok, Option, Some
 from expression.extra.result import catch
@@ -20,8 +21,6 @@ from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue,
 from rasm.render_jobs.queues.leases import leased, locked
 from rasm.render_jobs.queues.progress import Ending, Progress, PROGRESS_DECODER
 
-# --- [TYPES] ---------------------------------------------------------------------------
-
 
 class RunFile(StrEnum):
     """Run file suffix after the key of the plan or queue it belongs to."""
@@ -33,9 +32,6 @@ class RunFile(StrEnum):
     PROGRESS = ".progress.json"
     LOG = ".log"
     RENDERON = ".renderon.json"
-
-
-# --- [MODELS] --------------------------------------------------------------------------
 
 
 class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
@@ -81,15 +77,44 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
         return self._retained(lambda: self._retired(queue))
 
     def pruned(self, kept: Callable[[tuple[str, ...]], Collection[str]], /) -> Outcome[None]:
-        """Rank runs by their latest file timestamp and remove unretained runs together with their rotated logs."""
+        """Ranks recorded runs by their latest artifact and removes unretained runs."""
+        return self._pruned(kept)
+
+    def clear(self, key: str, /) -> Outcome[None]:
+        """Removes a named run's artifacts while its supervisor and worker are idle."""
+        return self._pruned(lambda _: (), key=key)
+
+    def _pruned(self, kept: Callable[[tuple[str, ...]], Collection[str]], *, key: str | None = None) -> Outcome[None]:
+        def rotated(suffix: str) -> bool:
+            prefix = f"{RunFile.LOG}."
+            if not suffix.startswith(prefix) or not suffix.isascii():
+                return False
+            match suffix.removeprefix(prefix).removesuffix(".gz").split("."):
+                case [counter] if counter.isdecimal():
+                    return True
+                case ["rotate", nonce]:
+                    return len(nonce) >= 8 and nonce.isdecimal()
+                case [stamp, *counters] if len(counters) <= 1 and all(map(str.isdecimal, counters)):
+                    pattern = "%Y-%m-%d_%H-%M-%S"
+                    return catch(time.strptime, exception=ValueError)(stamp, pattern).map(partial(time.strftime, pattern)) == Ok(stamp)
+                case _:
+                    return False
+
+        def artifacts(entries: Iterable[os.DirEntry[str]]) -> Iterator[tuple[str, float, Path]]:
+            for entry in entries:
+                lock = entry.name.startswith(".__") and entry.name.endswith(".lock")
+                label = entry.name.removeprefix(".__") if lock else entry.name
+                stem = label.partition(".")[0] if key is None else key
+                suffix = label.removeprefix(stem)
+                owned = suffix in RunFile or rotated(suffix) or (lock and suffix == ".lock")
+                if stem and label.startswith(stem) and owned and (key is not None or saved_key(stem).is_some()) and entry.is_file():
+                    for status in catch(entry.stat, exception=FileNotFoundError)().to_option().to_list():
+                        yield stem, status.st_mtime, Path(entry.path)
 
         @catch(exception=OSError)
         def listed() -> list[tuple[str, float, Path]]:
             with os.scandir(self.folder) as entries:
-                return sorted(
-                    ((key, stamp, Path(entry.path)) for entry in entries if entry.is_file() for stamp in (entry.stat().st_mtime,) if (key := entry.name.removeprefix(".__").partition(".")[0])),
-                    reverse=True,
-                )
+                return sorted(artifacts(entries), reverse=True)
 
         def prune(key: str, paths: tuple[Path, ...]) -> Outcome[None]:
             return self._idle(
@@ -114,10 +139,6 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
 
         return listed().map_error(partial(Fault.of, Reason.UNREADABLE, self.folder)).bind(expired)
 
-    def clear(self, key: str, /) -> Outcome[None]:
-        """Removes the queue's files when neither supervisor nor worker holds it."""
-        return self.pruned(lambda keys: frozenset(keys) - {key})
-
     def _retained[T](self, operation: Callable[[], Outcome[T]]) -> Outcome[T]:
         return leased(self.folder / ".leases" / ".retention", operation, flags=portalocker.LockFlags.EXCLUSIVE)
 
@@ -133,10 +154,10 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
         )
         folder, key = self.folder, queue.stem
 
-        def unfinished(path: Path) -> bool:
-            match self.progress(path.stem).found():
+        def unfinished(stem: str) -> bool:
+            match self.progress(stem).found():
                 case Ok(Some(Progress(queue=queue_key, ending=Ending.SUCCEEDED))):
-                    return queue_key.hex() != path.stem
+                    return queue_key.hex() != stem
                 case _:
                     return True
 
@@ -145,22 +166,26 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
             return catch(frozenset[Path], exception=OSError)(ancestor for path in paths for ancestor in chain((path,), path.parents)).map_error(partial(Fault.of, Reason.UNREADABLE, folder))
 
         def retired(held: frozenset[Path]) -> Outcome[None]:
-            def remove(snapshot: Path, path: Path, root: Path) -> None:
-                resolved, base = path.resolve(), root.resolve()
-                if resolved not in held and snapshot.is_file() and snapshot.resolve() == base / snapshot.relative_to(root) and resolved == base / path.relative_to(root):
-                    catch(rmtree, exception=FileNotFoundError)(path)
+            def remove(snapshot: Path, path: Path, root: Path) -> Outcome[None]:
+                try:
+                    resolved, base = path.resolve(), root.resolve()
+                    if resolved not in held and snapshot.is_file() and snapshot.resolve() == base / snapshot.relative_to(root) and resolved == base / path.relative_to(root):
+                        rmtree(path)
+                except FileNotFoundError:
+                    return Ok(None)
+                except OSError as error:
+                    return Error(Fault.of(Reason.UNWRITABLE, path, error))
+                return Ok(None)
 
-            return accumulated(catch(remove, exception=OSError)(snapshot, path, root).map_error(partial(Fault.of, Reason.UNWRITABLE, path)) for snapshot, path, root in owned).map(lambda _: None)
+            return accumulated(starmap(remove, owned)).map(lambda _: None)
 
         return (
-            accumulated(self.inventory(path.stem).found() for path in sorted(folder.glob(f"*{RunFile.QUEUE}")) if path.stem != key and saved_key(path.stem).is_some() and unfinished(path))
+            accumulated(self.inventory(stem).found() for path in sorted(folder.glob(f"*{RunFile.QUEUE}")) if (stem := path.stem) != key and saved_key(stem).is_some() and unfinished(stem))
             .bind(protected)
             .bind(retired)
             if owned
             else Ok(None)
         )
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["QueueFiles", "RunFile"]

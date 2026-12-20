@@ -28,8 +28,6 @@ if TYPE_CHECKING:
 
     type PanelIcon = rna_enums.IconItems | int | None
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type FixedPlacement = Beside | Child | EditorRegion
 type PanelOption = Literal["HIDE_HEADER", "HEADER_LAYOUT_EXPAND", "INSTANCED"]
 
@@ -51,9 +49,6 @@ class PanelAnchor(Protocol):
     def bl_region_type(self) -> str:
         """Region owning the panel."""
         ...
-
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Beside(msgspec.Struct, frozen=True):
@@ -170,9 +165,6 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated(section.realized(identity) for section in sections).map(lambda draws: tuple(cls for copy in (None, *self.copies) for cls in placed(draws, copy)))
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def placement_suffix(at: FixedPlacement) -> str:
     match at:
         case Beside(panel=stock) | Child(parent=stock):
@@ -212,6 +204,4 @@ def panel_class(
     )
 
 
-# --- [EXPORTS] -------------------------------------------------------------------------
-
-__all__ = ["Beside", "Child", "EditorRegion", "FixedPlacement", "Panel", "PanelAnchor", "PanelCopy", "PanelOption", "Sidebar", "section_popovers"]
+__all__ = ["Beside", "Child", "EditorRegion", "FixedPlacement", "Panel", "PanelAnchor", "PanelCopy", "PanelOption", "Sidebar"]

@@ -41,8 +41,9 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.geometry.apertures import Pupil
 from rasm.rasters.geometry.frames import Raster
-from rasm.rasters.sampling.tiles import Pupil, Specks
+from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
 from rasm.records.stores import content_hash
 

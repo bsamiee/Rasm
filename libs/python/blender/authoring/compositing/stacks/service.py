@@ -38,7 +38,6 @@ from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.collections import ordered_items
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import new_group
-from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color import processors
@@ -246,7 +245,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def reconciled(self, scene: bpy.types.Scene, tree: bpy.types.NodeTree, context: bpy.types.Context, *, record: Option[LayerStack] = NOTHING) -> Outcome[bool]:
-        """Enables required passes, reconciles the stack graph, arranges changed nodes directly during reconcile, and writes frame inputs."""
+        """Enable required passes, reconcile the stack graph, and write frame inputs."""
 
         def requests(rec: CompositorRecord, name: str) -> Outcome[tuple[PassRequest, ...]]:
             return option.of_optional(rec.requested).map(lambda request: request(name).map(lambda held: (held,))).default_value(Ok(()))
@@ -277,11 +276,8 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return Ok(layer)
 
-        def framed(state: tuple[bool, CameraFrame], /) -> Outcome[bool]:
-            changed, camera = state
-            return (arrange_tree(tree, self.identity.manifest.id) if changed else Ok(False)).bind(
-                lambda _: accumulated(entered(self.identity, entry, camera.values) for entry in scene.compositor_effects if entry.node_group == tree).map(lambda writes: changed or any(writes))
-            )
+        def framed(camera: CameraFrame, /, *, changed: bool) -> Outcome[bool]:
+            return accumulated(entered(self.identity, entry, camera.values) for entry in scene.compositor_effects if entry.node_group == tree).map(lambda writes: changed or any(writes))
 
         def built(desired: LayerStack, layers: tuple[StackLayer, ...]) -> Outcome[bool]:
             stacked = LayerStack(layers)
@@ -292,7 +288,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     .bind(lambda _: self.graph(scene, stacked, tree, scope=Some(rollback)))
                     .bind(
                         lambda group: CameraFrame.of(self.identity, scene).bind(
-                            lambda camera: reconcile_tree(group, tree, self.identity.manifest.id, scope=Some(rollback)).bind(lambda changed: framed((changed, camera)))
+                            lambda camera: reconcile_tree(group, tree, self.identity.manifest.id, scope=Some(rollback)).bind(lambda changed: framed(camera, changed=changed))
                         )
                     )
                     .bind(lambda changed: self.written(tree, stacked).map(lambda _: True) if record.is_some() or desired != stacked else Ok(changed)),
@@ -402,4 +398,4 @@ def nested_tree(identity: Identity, tree: bpy.types.NodeTree, layer: StackLayer)
             return NOTHING
 
 
-__all__ = ["LayerRow", "LayerRows", "LayerStackService", "Selection", "StackView", "nested_tree", "stacked_by"]
+__all__ = ["LayerRow", "LayerRows", "LayerStackService", "Selection", "StackView", "stacked_by"]

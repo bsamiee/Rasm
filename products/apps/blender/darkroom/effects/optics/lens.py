@@ -47,8 +47,9 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
+from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.frames import Raster, StMap
-from rasm.rasters.geometry.lenses import Aperture, Radial
+from rasm.rasters.geometry.lenses import Radial
 from rasm.records.faults import Fault, joined, Outcome, paired, Reason
 from rasm.records.fields import NonNegative
 from rasm.records.stores import content_hash

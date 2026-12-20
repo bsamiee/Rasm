@@ -4,7 +4,7 @@ from functools import partial
 from typing import Literal, override, Self
 
 import bpy
-from expression import Error, Ok
+from expression import Error, Ok, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -34,8 +34,8 @@ class Ramp(Edited, frozen=True, kw_only=True):
 
     @classmethod
     @override
-    def read(cls, live: bpy.types.Node | bpy.types.Texture, /) -> Outcome[Self]:
-        """Captures native stops and interpolation from a node or texture."""
+    def read(cls, live: bpy.types.Node | bpy.types.Texture | bpy.types.ColorRamp | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[Self]:
+        """Capture a native ramp's stops and interpolation."""
         return _ramp(live).map(
             lambda ramp: cls(
                 stops=tuple(Stop(position=element.position, color=(red, green, blue), alpha=alpha) for element in ramp.elements for red, green, blue, alpha in (element.color[:],)),
@@ -69,12 +69,21 @@ class Ramp(Edited, frozen=True, kw_only=True):
         return Ok(None)
 
     @override
-    def applied_to(self, live: bpy.types.Node, /) -> Outcome[None]:
+    def applied_to(self, live: bpy.types.Node | bpy.types.Texture | bpy.types.ColorRamp | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[None]:
         return _ramp(live).bind(self.applied)
 
 
-def _ramp(holder: bpy.types.Node | bpy.types.Texture, /) -> Outcome[bpy.types.ColorRamp]:
-    return struct_at(holder, ("color_ramp",), bpy.types.ColorRamp).to_result_with(partial(Fault.of, Reason.ABSENT, holder, member="color_ramp"))
+def _ramp(holder: bpy.types.Node | bpy.types.Texture | bpy.types.ColorRamp | bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure, /) -> Outcome[bpy.types.ColorRamp]:
+    match holder:
+        case bpy.types.ColorRamp():
+            return Ok(holder)
+        case bpy.types.NodeSocketClosure() | bpy.types.NodeTreeInterfaceSocketClosure():
+            ramp = option.of_optional(holder.color_ramp if holder.closure_type == "COLOR_RAMP" else None)
+        case bpy.types.Texture():
+            ramp = option.of_optional(holder.color_ramp)
+        case _:
+            ramp = struct_at(holder, ("color_ramp",), bpy.types.ColorRamp)
+    return ramp.to_result_with(partial(Fault.of, Reason.ABSENT, holder, member="color_ramp"))
 
 
 __all__ = ["Ramp", "Stop"]

@@ -12,8 +12,6 @@ from rasm.datablocks.snapshots.assignments import Applied, updated_curve, writte
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
-
 
 def assigned(root: Struct, members: Mapping[RnaPath, Value]) -> Outcome[None]:
     """Applies RNA members in host order and reports missing paths alongside refused writes."""
@@ -57,7 +55,5 @@ def values_of(owner: Struct, names: Iterable[str], /) -> dict[RnaPath, Value]:
     properties = rna_definition(owner).properties
     return {(name,): getattr(owner, name) for name in names if name in properties}
 
-
-# --- [EXPORTS] -------------------------------------------------------------------------
 
 __all__ = ["assigned", "edited", "restored", "values_of"]

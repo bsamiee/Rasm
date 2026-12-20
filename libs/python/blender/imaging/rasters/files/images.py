@@ -23,8 +23,6 @@ from rasm.rasters.files.formats import Format, Storage
 from rasm.records.faults import Fault, joined, Outcome, paired, Reason
 from rasm.records.stores import committed
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
 type CicpCode = tuple[int, int, int, int]
 
 # --- [TABLES] ---------------------------------------------------------------------------
@@ -37,8 +35,6 @@ INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
     "lin_rec2020_display": (9, 8, 0, 1),
     "lin_p3d65_display": (12, 8, 0, 1),
 })
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Subimage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -162,9 +158,6 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return display_pixels(self.header, self.pixels) if self._positioned else Ok(self.pixels)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
 def aspect(width: int, height: int, header: OpenImageIO.ImageSpec) -> float:
     """Returns displayed width over height under the header's pixel aspect, square pixels when absent."""
     return width * header.get_float_attribute("PixelAspectRatio", 1.0) / height
@@ -184,9 +177,10 @@ def display_pixels(spec: OpenImageIO.ImageSpec, plane: NDArray[numpy.float32], /
 # --- [IO]
 
 
-def headers(image: OpenImageIO.ImageInput, /) -> Iterator[tuple[int, OpenImageIO.ImageSpec]]:
-    """Yields each subimage index and header in file order, advancing the open reader."""
-    return ((index, image.spec()) for index in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
+def headers(image: OpenImageIO.ImageInput, /, *, subimage: int | None = None) -> Iterator[tuple[int, OpenImageIO.ImageSpec]]:
+    """Yields subimage headers, or mip headers of one subimage."""
+    seek = (lambda index: image.seek_subimage(index, 0)) if subimage is None else functools.partial(image.seek_subimage, subimage)
+    return ((index, image.spec()) for index in itertools.takewhile(seek, itertools.count()))
 
 
 def read_file(
@@ -196,59 +190,50 @@ def read_file(
     colorspace: Option[str] = NOTHING,
     options: Option[OpenImageIO.ImageSpec] = NOTHING,
     subimage: int | None = 0,
+    miplevel: int = 0,
     channels: Option[tuple[int, ...]] = NOTHING,
 ) -> Outcome[ImageFile]:
-    """Reads selected channels of a subimage as float32 with its colorspace.
+    """Reads float32 pixels in caller channel order from a native part and mip level.
 
-    An untagged file only the default file rule matches reads in the default byte or float role for its stored type, where the config holds it.
-
-    Args:
-        path: File to read.
-        config: Configuration resolving the colorspace.
-        colorspace: Colorspace bypassing tags and file rules.
-        options: Reader configuration.
-        subimage: Native part index, or None to require a single image.
-        channels: Ordered channel indices, every channel when absent.
+    `subimage=None` requires a single part. Explicit `colorspace` overrides tags and file rules.
+    A default-only file rule uses the config's byte or float role when available.
 
     Returns:
-        File, or `UNREADABLE` or `ABSENT` fault.
+        Tagged image or a file, channel, or colorspace fault.
     """
     name = str(path)
+
+    def by_name(space: str) -> Outcome[PyOpenColorIO.ColorSpace]:
+        return named_space(config, space).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=space))
+
+    requested = colorspace.map(by_name)
 
     def decoded(image: OpenImageIO.ImageInput) -> Outcome[ImageFile]:
         if subimage is None and image.seek_subimage(1, 0):
             return Error(Fault.of(Reason.OUTSIDE, path, member="single image"))
         index = subimage or 0
-        spec = image.spec(index, 0)
+        spec = image.spec(index, miplevel)
 
-        def by_name(requested: str) -> Outcome[str]:
-            return named_space(config, requested).map(PyOpenColorIO.ColorSpace.getName).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=requested))
-
-        def tagged() -> Outcome[str]:
+        def tagged() -> Outcome[PyOpenColorIO.ColorSpace]:
             role = "default_float" if spec.format.basetype in {OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE} else "default_byte"
             return (
                 interop_space(config, spec.get_string_attribute("colorInteropID"))
                 .or_else_with(lambda: named_space(config, spec.get_string_attribute("oiio:ColorSpace")))
-                .map(lambda space: Ok(space.getName()))
+                .map(Ok)
                 .default_with(lambda: by_name(role if config.hasRole(role) and config.filepathOnlyMatchesDefaultRule(name) else config.getColorSpaceFromFilepath(name)[0]))
             )
 
-        return read_pixels(path, image, spec, subimage=index, channels=channels).bind(
-            lambda values: (
-                colorspace
-                .map(by_name)
-                .default_with(tagged)
-                .map(lambda space: ImageFile(pixels=values, colorspace=space, header=channels.map(lambda indices: projected(spec, indices)).default_value(spec)))
+        return read_pixels(path, image, spec, subimage=index, miplevel=miplevel, channels=channels).bind(
+            lambda values: requested.default_with(tagged).map(
+                lambda space: ImageFile(pixels=values, colorspace=space.getName(), header=channels.map(lambda indices: projected(spec, indices)).default_value(spec))
             )
         )
 
-    def raw_options() -> OpenImageIO.ImageSpec:
+    if requested.bind(lambda found: found.to_option()).filter(PyOpenColorIO.ColorSpace.isData).is_some():
         spec = OpenImageIO.ImageSpec(options.default_with(OpenImageIO.ImageSpec))
         spec.attribute("oiio:UnassociatedAlpha", 1)
-        return spec
-
-    raw = colorspace.bind(lambda requested: named_space(config, requested)).filter(PyOpenColorIO.ColorSpace.isData).is_some()
-    return opened(path, decoded, options=Some(raw_options()) if raw else options)
+        return opened(path, decoded, options=Some(spec))
+    return opened(path, decoded, options=options)
 
 
 def projected(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...], /) -> OpenImageIO.ImageSpec:
@@ -265,11 +250,13 @@ def projected(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...], /) -> Open
     return selected
 
 
-def read_pixels(path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, *, subimage: int = 0, channels: Option[tuple[int, ...]] = NOTHING) -> Outcome[NDArray[numpy.float32]]:
-    """Returns selected float32 channels through one span read, every channel when absent, or an `UNREADABLE` fault."""
+def read_pixels(
+    path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, *, subimage: int = 0, miplevel: int = 0, channels: Option[tuple[int, ...]] = NOTHING
+) -> Outcome[NDArray[numpy.float32]]:
+    """Reads selected float channels of a part and mip in caller order."""
     match channels:
-        case _ if spec.width <= 0 or spec.height <= 0:
-            return Error(Fault.of(Reason.ABSENT, path, member=f"subimage {subimage}"))
+        case _ if min(spec.width, spec.height) <= 0:
+            return Error(Fault.of(Reason.ABSENT, path, (subimage, miplevel), member="subimage and mip level"))
         case Some(()):
             return Ok(numpy.empty((*((spec.depth,) if spec.depth > 1 else ()), spec.height, spec.width, 0), dtype=numpy.float32))
         case _:
@@ -278,7 +265,7 @@ def read_pixels(path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenIma
                 return Error(Fault.of(Reason.OUTSIDE, path, (first, last), member=f"{spec.nchannels} channels in subimage {subimage}"))
             return (
                 option
-                .of_optional(image.read_image(subimage, 0, first, last, OpenImageIO.FLOAT))
+                .of_optional(image.read_image(subimage, miplevel, first, last, OpenImageIO.FLOAT))
                 .map(lambda span: channels.map(lambda selected: span if selected == tuple(range(first, last)) else numpy.take(span, numpy.subtract(selected, first), axis=-1)).default_value(span))
                 .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror()))
             )
@@ -303,22 +290,14 @@ def read_codes(path: pathlib.Path) -> Outcome[Option[NDArray[numpy.uint8 | numpy
 
 
 def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcome[T]], *, options: Option[OpenImageIO.ImageSpec] = NOTHING) -> Outcome[T]:
-    """Opens a file for reading under reader configuration `options`, uses it, and closes it on every path.
-
-    Returns:
-        Reader value, or `UNREADABLE` fault for open, read, or close.
-    """
+    """Uses and closes a native image reader, forwarding an unreadable-file fault."""
 
     def held(image: OpenImageIO.ImageInput) -> Outcome[T]:
         with contextlib.closing(image):
             return use(image)
 
-    return (
-        option
-        .of_optional(OpenImageIO.ImageInput.open(str(path), options.default_with(OpenImageIO.ImageSpec)))
-        .map(held)
-        .default_with(lambda: Error(Fault.of(Reason.UNREADABLE, path, OpenImageIO.geterror())))
-    )
+    source = option.of_optional(OpenImageIO.ImageInput.open(str(path), options.default_with(OpenImageIO.ImageSpec)))
+    return source.map(held).default_with(lambda: Error(Fault.of(Reason.UNREADABLE, path, OpenImageIO.geterror())))
 
 
 def written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outcome[pathlib.Path]:
@@ -419,7 +398,5 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
 
     return named_space(config, colorspace).map(lambda space: space.getInterchangeAttribute("icc_profile_name")).filter(bool).map(loaded).default_value(Ok(NOTHING))
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["ImageFile", "Subimage", "aspect", "display_pixels", "emitted", "encode_subimages", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]

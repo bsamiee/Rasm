@@ -4,7 +4,7 @@ from collections.abc import Callable
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, Some
+from expression import NOTHING, Ok
 import msgspec
 
 from rasm.addons.lifecycle.callbacks import Timer, UnitHandler
@@ -17,8 +17,6 @@ from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import joined, Outcome
 from rasm.records.fields import label
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -33,21 +31,22 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
 
     @property
     def attachment(self) -> Attachment[G]:
-        """Window manager attachment."""
+        """Attach the working copy to the window manager."""
         return Attachment(key=self.key, form=self.form, owner=bpy.types.WindowManager)
 
     @property
     def ownership(self) -> Ownership[bpy.types.Text]:
-        """Text block holding the snapshot, kept by fake user."""
+        """Identify the saved text data-block for this record."""
         return Ownership(kind=bpy.types.Text, key=self.key, saved=Saved.ALWAYS)
 
     def loaded(self, identity: Identity, attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
         """Applies the snapshot of the owned text block, defaults kept when absent."""
-        match self.ownership.found(identity.manifest.id):
-            case Some(text):
-                return Snapshot.parsed(text, text.as_string()).bind(lambda snapshot: snapshot.apply(attached.struct(manager)).outcome)
-            case _:
-                return Ok(None)
+        return (
+            self.ownership
+            .found(identity.manifest.id)
+            .map(lambda text: Snapshot.parsed(text, text.as_string()).bind(lambda snapshot: snapshot.apply(attached.struct(manager)).outcome))
+            .default_value(Ok(None))
+        )
 
     def saved(self, identity: Identity, attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
         """Saves the window manager group snapshot into the owned text block, created on first save."""
@@ -61,7 +60,7 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
     # --- [REGISTRATION]
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns attachment, text ownership, load and save handlers, and a startup load."""
+        """Keep the working copy synchronized across file loads and saves."""
         attachment = self.attachment
 
         def session(operation: Callable[[Attached[G], bpy.types.WindowManager], Outcome[None]], /) -> Outcome[None]:
@@ -78,7 +77,5 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
             Timer(body=lambda: session(started).map(lambda _: NOTHING)),
         )
 
-
-# --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["TextRecord"]

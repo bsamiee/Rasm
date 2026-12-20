@@ -4,15 +4,16 @@ from collections import OrderedDict
 from collections.abc import Hashable
 from functools import partial
 from itertools import islice
+from typing import Literal
 
 import bpy.utils.previews
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import gpu
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import attempt, HostReason
 from rasm.records.faults import Fault, Outcome
 
 type Texture[M] = tuple[gpu.types.GPUTexture, M]
@@ -40,7 +41,8 @@ class Textures[M]:
 
     def shown(self, key: Hashable) -> Option[Texture[M]]:
         """Reads texture and metadata by key, marking them most recent."""
-        if (entry := self.held.get(key)) is None:
+        entry = self.held.get(key)
+        if entry is None:
             return NOTHING
         self.held.move_to_end(key)
         return Some(entry)
@@ -76,29 +78,28 @@ def ensure_gpu() -> Outcome[None]:
     return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, HostReason.REFUSED, "gpu.init")) if bpy.app.background else Ok(None)
 
 
-def uploaded(plane: NDArray[numpy.float32] | NDArray[numpy.uint8], /, *, existing: Option[gpu.types.GPUTexture] = NOTHING) -> Outcome[gpu.types.GPUTexture]:
-    """Uploads top-first RGBA, reusing a compatible 2D RGBA8 texture for byte pixels."""
+def uploaded(
+    plane: NDArray[numpy.float32] | NDArray[numpy.uint8], /, *, existing: Option[gpu.types.GPUTexture] = NOTHING, float_format: Literal["RGBA16F", "RGBA32F"] = "RGBA16F"
+) -> Outcome[gpu.types.GPUTexture]:
+    """Uploads top-first RGBA at the chosen float precision or reuses a compatible 2D byte texture."""
 
-    def transfer(_: None) -> Outcome[gpu.types.GPUTexture]:
-        try:
-            height, width, _ = plane.shape
-            size = width, height
-            rgba = numpy.ascontiguousarray(plane[::-1]).reshape(height, width, 4)
-            if rgba.dtype != numpy.uint8:
-                data = gpu.types.Buffer("FLOAT", rgba.shape, memoryview(rgba))
-                return Ok(gpu.types.GPUTexture(size, format="RGBA16F", data=data))
+    def transfer() -> gpu.types.GPUTexture:
+        height, width, _ = plane.shape
+        size = width, height
+        rgba = numpy.ascontiguousarray(plane[::-1]).reshape(height, width, 4)
+        if rgba.dtype != numpy.uint8:
+            return gpu.types.GPUTexture(size, format=float_format, data=gpu.types.Buffer("FLOAT", rgba.shape, memoryview(rgba)))
 
-            data = gpu.types.Buffer("UBYTE", rgba.shape, memoryview(rgba))
-            candidate = existing.to_optional()
-            if candidate is not None and (candidate.format, candidate.width, candidate.height) == ("RGBA8", *size) and catch(candidate.update, exception=ValueError)(data).is_ok():
-                return Ok(candidate)
-            texture = gpu.types.GPUTexture(size)
-            texture.update(data)
-            return Ok(texture)
-        except (RuntimeError, ValueError) as error:
-            return Error(Fault.of(HostReason.REFUSED, gpu.types.GPUTexture, error))
+        data = gpu.types.Buffer("UBYTE", rgba.shape, memoryview(rgba))
+        match existing:
+            case Some(texture) if (texture.format, texture.width, texture.height) == ("RGBA8", *size) and catch(texture.update, exception=ValueError)(data).is_ok():
+                return texture
+            case _:
+                texture = gpu.types.GPUTexture(size)
+                texture.update(data)
+                return texture
 
-    return ensure_gpu().bind(transfer)
+    return ensure_gpu().bind(lambda _: attempt(gpu.types.GPUTexture, transfer))
 
 
 __all__ = ["Texture", "Textures", "ensure_gpu", "image_texture", "uploaded"]
