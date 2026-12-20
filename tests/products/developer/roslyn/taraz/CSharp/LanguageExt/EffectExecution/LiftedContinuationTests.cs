@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuationRule, CSharpCodeFix, CSharpCodeFixTest<LiftedContinuationRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class LiftedContinuationTests : CSharpRuleTest<LiftedContinuationRule> {
     [Fact]
     public Task MappingAPureContinuationPreservesItsResultTypeAndDefersSideEffects() {
         const string Effects = """
@@ -24,11 +23,11 @@ public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuation
             internal static class Continued {
                 private static int last;
 
-                internal static IO<int> Lifted(IO<int> source) => source.{|TRZ1011:Bind(static value => IO.lift(() => value * 2))|};
-                internal static IO<long> Widened(IO<int> source) => source.{|TRZ1011:Bind(static value => IO.pure<long>(value))|};
-                internal static IO<int> Same(IO<int> source) => source.{|TRZ1011:Bind(static value => IO.pure(value))|};
-                internal static IO<int> Replaced(IO<int> source, int other) => source.{|TRZ1011:Bind(_ => IO.pure(other))|};
-                internal static IO<int> Twice(IO<int> source) => source.{|TRZ1011:Bind(static first => IO.pure(first + 1))|}.{|TRZ1011:Bind(static second => IO.pure(second * 2))|};
+                internal static IO<int> Lifted(IO<int> source) => source.{|TNET0807:Bind(static value => IO.lift(() => value * 2))|};
+                internal static IO<long> Widened(IO<int> source) => source.{|TNET0807:Bind(static value => IO.pure<long>(value))|};
+                internal static IO<int> Same(IO<int> source) => source.{|TNET0807:Bind(static value => IO.pure(value))|};
+                internal static IO<int> Replaced(IO<int> source, int other) => source.{|TNET0807:Bind(_ => IO.pure(other))|};
+                internal static IO<int> Twice(IO<int> source) => source.{|TNET0807:Bind(static first => IO.pure(first + 1))|}.{|TNET0807:Bind(static second => IO.pure(second * 2))|};
             {{Effects}}
             }
             """,
@@ -72,7 +71,7 @@ public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuation
             internal static class Queried {
                 internal static IO<int> Pure(IO<int> source) =>
                     from value in source
-                    from next in {|TRZ1011:IO.pure(value + 1)|}
+                    from next in {|TNET0807:IO.pure(value + 1)|}
                     select next;
 
             {{Effects}}
@@ -96,7 +95,6 @@ public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuation
     public Task LiftsStableResultsInsideContinuationsAndPreservesDeferredFailureAndReads() {
         const string Deferred = """
             internal static IO<int> Deferred(Fin<int> result, IO<Unit> close) => IO.lift(() => result).Finally(close);
-            internal static IO<int> Named(IO<Fin<int>> source) => source.Bind(static parsed => IO.lift<int>(f: () => parsed));
 
             internal static IO<int> Changed(Fin<int> result) {
                 IO<int> read = IO.pure(0).Bind(_ => IO.lift(() => result));
@@ -110,10 +108,10 @@ public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuation
             using LanguageExt.Common;
 
             internal static class Evaluated {
-                internal static IO<int> Rebound(IO<Fin<int>> source) => source.Bind(static parsed => {|TRZ1011:IO.lift(() => parsed)|});
+                internal static IO<int> Rebound(IO<Fin<int>> source) => source.Bind(static parsed => {|TNET0807:IO.lift<int>(f: () => parsed)|});
                 internal static IO<int> Nested(IO<Either<Error, int>> source) =>
                     from encoded in source
-                    from value in {|TRZ1011:IO.lift(() => encoded)|}
+                    from value in {|TNET0807:IO.lift(() => encoded)|}
                     select value + 1;
             {{Deferred}}
             }
@@ -123,7 +121,7 @@ public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuation
             using LanguageExt.Common;
 
             internal static class Evaluated {
-                internal static IO<int> Rebound(IO<Fin<int>> source) => source.Bind(static parsed => IO.lift(parsed));
+                internal static IO<int> Rebound(IO<Fin<int>> source) => source.Bind(static parsed => IO.lift<int>(ma: parsed));
                 internal static IO<int> Nested(IO<Either<Error, int>> source) =>
                     from encoded in source
                     from value in IO.lift(encoded)

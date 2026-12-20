@@ -21,15 +21,16 @@ public sealed partial class HueRange {
     public Vector3 Softness { get; }
 
     public static Fin<HueRange> Screen(Vector3 light, float tolerance = 0.18f, float softness = 0.12f)
-        => TryCreate(new(0f, 1f, 0f), new(tolerance, 1.36f, float.PositiveInfinity), new(softness, 0.22f, 0f), out HueRange? made, out Fault<ImagingReason>? fault)
-            ? made.Around(light)
-            : fault;
+        => Centered(light, Vector3.UnitY).Bind(Fin<HueRange> (center) => TryCreate(
+            center, new(tolerance, 1.36f, float.PositiveInfinity), new(softness, 0.22f, 0f), out HueRange? made, out Fault<ImagingReason>? fault) ? made : fault);
 
-    public Fin<HueRange> Around(Vector3 light)
+    public Fin<HueRange> Around(Vector3 light) => Centered(light, Center).Map(center => center == Center ? this : new HueRange(center, Width, Softness));
+
+    private static Fin<Vector3> Centered(Vector3 light, Vector3 center)
         => light switch {
             var rgb when !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(rgb)) => Fault.Of(ImagingReason.Range, light),
-            var rgb when rgb.X == rgb.Y && rgb.Y == rgb.Z => this,
-            var rgb => new HueRange(Center with { X = HexconeHue(rgb) }, Width, Softness),
+            var rgb when rgb.X == rgb.Y && rgb.Y == rgb.Z => center,
+            var rgb => center with { X = HexconeHue(rgb) },
         };
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working, float shift, float saturation, float stops)

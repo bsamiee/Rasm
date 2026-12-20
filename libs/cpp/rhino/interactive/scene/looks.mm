@@ -73,6 +73,11 @@ auto style_fields(const Reader& reader, const rhino_style& row, rhino_style_stat
 auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_state state, std::optional<double> entry = std::nullopt) -> Look {
     const auto field = style_fields(reader, row, state, entry);
     const auto corner = [&field](std::size_t at) { return field([at](const rhino_state_style& styled) { return static_cast<double>(std::span{styled.corners}[at]); }); };
+    const auto dash_of = [&](rhino_style_state from) {
+        const std::span states{row.states};
+        return reader.rows().dash_of(states[from].dash).or_else([&] { return reader.rows().dash_of(states[rhino_style_state_idle].dash); }).value_or(std::span<const double>{});
+    };
+    const auto lengths = dash_of(state);
     return {
         .row = std::cref(row),
         .fill = field(&rhino_state_style::fill),
@@ -87,8 +92,7 @@ auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_stat
         .font_size = field(&rhino_state_style::font_size),
         .dpi = reader.evaluation().dpi,
         .halo_width = field(&rhino_state_style::halo_width),
-        .dash_on = field(&rhino_state_style::dash_on),
-        .dash_off = field(&rhino_state_style::dash_off)
+        .dash = {.lengths = lengths, .previous = entry ? dash_of(reader.list().changes[reader.part()].from) : lengths, .transition = entry.value_or(1.0)}
     };
 }
 
@@ -159,7 +163,7 @@ auto leaving_of(const Reader& reader, const rhino_style& row, Clock::time_point 
 auto opacity_of(const Reader& reader, const rhino_style& row, Clock::time_point now) -> double {
     const rhino_style_state state = reader.placement().state;
     const auto field = style_fields(reader, row, state, entry_of(reader, row, state, now));
-    return field(&rhino_state_style::opacity) * presence_of(reader, row, inactive_of(reader, row, now));
+    return field(&rhino_state_style::opacity) * presence_of(reader, row, inactive_of(reader, row, now)) * leaving_of(reader, row, now);
 }
 
 }
@@ -184,7 +188,7 @@ auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPo
 
 auto entry_of(const Reader& reader, const rhino_style& row, rhino_style_state state, Clock::time_point now) -> std::optional<double> {
     const Change& change = reader.list().changes[reader.part()];
-    return change.to == state ? advanced(reader, row, state, change.at, now) : std::nullopt;
+    return change.to == state && (change.hover_viewport == 0U || change.hover_viewport == reader.evaluation().view.serial) ? advanced(reader, row, state, change.at, now) : std::nullopt;
 }
 
 auto show(const Reader& reader, const View& view, Clock::time_point now) -> void {
@@ -193,7 +197,7 @@ auto show(const Reader& reader, const View& view, Clock::time_point now) -> void
     const List_snapshot& list = reader.list();
     Evaluation& evaluation = reader.evaluation();
     Placement& placement = evaluation.placements[reader.part()];
-    const bool authored = belongs_to(part, view.id);
+    const bool authored = belongs_to(part, view.id) && (!evaluation.complete || outputs(reader.rows(), part));
     const double revealed = !authored || evaluation.placements[part.group].crowded ? 0.0 : revealed_of(reader, row);
     const double target = revealed > 0.0 ? revealed * std::fmin(std::fmax(evaluate(reader, part.shown), 0.0), 1.0) : 0.0;
     const double seconds = spans_of(reader.rows(), row).states[placement.state];
@@ -226,7 +230,7 @@ auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state stat
     Look look = resolve_look(reader, row, state, entry_of(reader, row, state, now));
     const double inactive = inactive_of(reader, row, now);
     const auto previewed = advanced(reader, row, state, latest_of(reader), now);
-    const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return visible(color) ? tint.value_or(color) : color; };
+    const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return tint && visible(color) ? with_opacity(*tint, 1.0 - color.FractionAlpha()) : color; };
     look.stroke = tinted(look.stroke);
     look.ink = tinted(look.ink);
     look.halo = previewed.transform([&](double time) { return lerp(paint_of(reader, row.preview), look.halo, time); }).value_or(look.halo);
@@ -235,12 +239,16 @@ auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state stat
     return look;
 }
 
-auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look {
+auto readout_state_of(const Reader& reader) -> rhino_style_state {
     const rhino_style_state state = reader.placement().state;
     const auto refused = [&](const rhino_readout_run& run) { return evaluate(reader, run.refused) > 0.0 && evaluate(reader, run.unless) <= 0.0; };
     const bool fault = std::ranges::any_of(slice(reader.rows().readout_runs, reader.row().readout), refused);
     const bool focused = reader.list().interaction.focused == reader.part() && state == rhino_style_state_idle;
-    const Look look = look_with(reader, reader.row().readout_style, fault ? rhino_style_state_faulted : focused ? rhino_style_state_focused : state, now);
+    return fault ? rhino_style_state_faulted : focused ? rhino_style_state_focused : state;
+}
+
+auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look {
+    const Look look = look_with(reader, reader.row().readout_style, readout_state_of(reader), now);
     return reader.row().style == reader.row().readout_style ? look : fade(look, revealed_of(reader, look.row));
 }
 

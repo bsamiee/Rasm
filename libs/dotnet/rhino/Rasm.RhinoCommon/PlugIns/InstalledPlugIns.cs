@@ -1,8 +1,9 @@
 using System.Reflection;
-using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
@@ -87,12 +88,17 @@ public static class InstalledPlugIns {
 
     // --- [LOADS]
 
+    internal static IO<Unit> Load(Seq<PlugInReference> dependencies)
+        => toSeq(dependencies.Distinct()).IterM(static reference => Load(reference, new LoadOptions()).Map(unit));
+
     public static IO<Guid> Load(PlugInReference plugIn, LoadOptions options)
         => IO.lift(() => plugIn switch {
             PlugInReference.Located { Path: var path } => Load(path, options),
             PlugInReference.Filed or PlugInReference.Named or PlugInReference.Declared or PlugInReference.Keyed =>
-                Identity(plugIn).Bind(id => Conversions.Required(PlugIn.GetPlugInInfo(id), subject: id)).Bind(info => Load(info, options)),
+                Identity(plugIn).Bind(Info).Bind(info => Load(info, options)),
         }).OnMainThread;
+
+    private static Fin<PlugInInfo> Info(Guid id) => Conversions.Present(id).Bind(static valid => Optional(PlugIn.GetPlugInInfo(valid))).ToFin(Fault.Of(RhinoReason.Missing, id));
 
     private static Fin<Guid> Load(PlugInInfo info, LoadOptions options)
         => info.IsLoaded || PlugIn.LoadPlugIn(info.Id, options.Quiet, options.Forced)
@@ -101,7 +107,7 @@ public static class InstalledPlugIns {
 
     private static Fin<Guid> Load(FilePath path, LoadOptions options) {
         string file = path.To();
-        return Conversions.Present(PlugIn.IdFromPath(file)).Bind(static id => Optional(PlugIn.GetPlugInInfo(id))).Match(
+        return Info(PlugIn.IdFromPath(file)).ToOption().Match(
             Some: known => Load(known, options),
             None: () => Conversions.Known(PlugIn.LoadPlugIn(file, out Guid loaded)).Bind(Fin<Guid> (result) => result switch {
                 LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => (Conversions.Present(loaded) || Conversions.Present(PlugIn.IdFromPath(file)))
@@ -115,11 +121,7 @@ public static class InstalledPlugIns {
 
     public static Preference<bool> LoadsSilently(Guid plugIn)
         => Preference.Of(
-            IO.lift(Fin<bool> () => Conversions.Present(plugIn).ToFin(Fault.Of(RhinoReason.Missing, plugIn))
-                .Bind<bool>(static id => PlugIn.GetLoadProtection(id, out bool silently) ? silently : Fault.Of(RhinoReason.Missing, id))).OnMainThread,
-            silently => (IO.lift(() => Conversions.Present(plugIn).ToFin(Fault.Of(RhinoReason.Missing, plugIn)).Bind(static id => PlugIn.GetPlugInInfo(id) switch {
-                null => Fin.Fail<Unit>(Fault.Of(RhinoReason.Missing, id)),
-                { IsLoaded: true } => Fault.Of(RhinoReason.Unavailable, id),
-                _ => unit,
-            })) >> IO.lift(() => PlugIn.SetLoadProtection(plugIn, silently))).OnMainThread);
+            IO.lift(Fin<bool> () => plugIn != Guid.Empty && PlugIn.GetLoadProtection(plugIn, out bool silently) ? silently : Fault.Of(RhinoReason.Missing, plugIn)).OnMainThread,
+            silently => (IO.lift(() => Info(plugIn).Bind(info => Fault.Unless(!info.IsLoaded, RhinoReason.Unavailable, plugIn)))
+                >> IO.lift(() => PlugIn.SetLoadProtection(plugIn, silently))).OnMainThread);
 }

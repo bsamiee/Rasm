@@ -1,8 +1,8 @@
 using System.Xml.Linq;
-using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;
 
@@ -19,7 +19,7 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
     [InlineData("Close", "Schließen", null)]
     [InlineData("Export", "Exportieren", "Exporter")]
     public void NamedAndNumericLocalesMergeWithExactTranslationsAheadOfContextualOnes(string caption, string german, string? french) {
-        CommandItem<Macro>.Run action = new(new Presentation("File") { Caption = caption }, new Macro("Open", []));
+        CommandItem<Macro>.Run action = new(new CommandPresentation("File") { Caption = caption }, new Macro("Open", []));
         RuiFile file = new() { Toolbars = [new("Files", [[action]])] };
 
         XDocument document = RuiDocument.Of(typeof(RuiDocumentTests).Assembly, file, []).ThrowIfFail();
@@ -44,7 +44,7 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
     [Fact]
     public void AButtonCannotReferenceAMissingEmbeddedDrawing() {
         IconResource icon = new IconResource.Embedded(typeof(RuiDocumentTests).Assembly, "missing.svg");
-        CommandItem<Macro>.Run item = new(new Presentation("Plot") { Icon = Some(icon) }, new Macro("Print", []));
+        CommandItem<Macro>.Run item = new(new CommandPresentation("Plot") { Icon = Some(icon) }, new Macro("Print", []));
         RuiFile file = new() { Toolbars = [new("Files", [[item]])] };
 
         Assert.Equal("missing.svg", Expect.FailedReason(RuiDocument.Of(typeof(RuiDocumentTests).Assembly, file, []), RuiReason.Missing).Subject);

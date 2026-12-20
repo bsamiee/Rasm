@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using NodaTime;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -29,7 +30,7 @@ public sealed class DictionariesTests(Fixtures fixtures) {
 
     private static readonly Instant s_written = Instant.FromUnixTimeTicks(0x0102_0304_0506_0708);
     private static readonly IO<Instant> s_now = IO.pure(s_written);
-    private static readonly StoreCodec<int> s_integer = DictionaryCodec.Info<int>();
+    private static readonly DocumentSet<int> s_doors = new("Doors", DictionaryCodec.Info<int>());
 
     public static TheoryData<CodecKind, string, byte[]> Payloads
         => new() {
@@ -72,13 +73,13 @@ public sealed class DictionariesTests(Fixtures fixtures) {
             from registered in IO.lift(static () => Assert.IsType<ArchivePlugIn>(HostUtils.CreatePlugIn(typeof(ArchivePlugIn), printDebugMessages: false)))
             from original in use(static () => new LineCurve(Point3d.Origin, new Point3d(1, 0, 0)))
             from placed in new AttachmentAddress.Attached(original, "Schedules", static () => new SurveyData()).Use(s_now,
-                static store => store.Run(Document.Put("Doors", "West", 37, s_integer)))
+                static store => store.Run(s_doors.Put("West", 37)))
             from copy in use(original.DuplicateCurve)
             from inherited in new AttachmentAddress.Attached(copy, "Schedules", static () => new SurveyData()).Use(s_now,
-                static store => store.Run(Document.Get("Doors", "West", s_integer)))
+                static store => store.Run(s_doors.Read("West")))
             from preserved in IO.lift(() => Assert.Equal(placed, Assert.Single(inherited.Present.ToSeq()).Revision))
             from changed in new AttachmentAddress.Attached(copy, "Schedules", static () => new SurveyData()).Use(s_now,
-                static store => store.Run(Document.Put("Doors", "West", 41, s_integer)))
+                static store => store.Run(s_doors.Put("West", 41)))
             from file in use(static () => new File3dm())
             from ids in IO.lift(() => (file.Objects.AddCurve(original), file.Objects.AddCurve(copy)))
             from saved in Calls.Accepted(() => file.Write(path, new File3dmWriteOptions { SaveUserData = true }))
@@ -148,8 +149,8 @@ public sealed class DictionariesTests(Fixtures fixtures) {
         using Point point = new(Point3d.Origin);
         IO<Unit> edit = new AttachmentAddress.Entries(point, "Schedules").Use(s_now, store => delete
             ? store.Run(Document.Delete("Doors", "West", new Precondition.Exists())).Map(unit)
-            : store.Run(Document.Put("Doors", "West", 37, s_integer, new Precondition.Absent())).Map(unit));
-        _ = await Expect.FailReasonAsync(edit, DataReason.Unsupported);
+            : store.Run(s_doors.Put("West", 37, new Precondition.Absent())).Map(unit));
+        _ = await Expect.FailReasonAsync(edit, StorageReason.Unsupported);
         Assert.Equal(0, point.UserData.Count);
     }
 
@@ -167,6 +168,6 @@ public sealed class DictionariesTests(Fixtures fixtures) {
         Assert.True(point.UserDictionary.Set("Schedules", schedules));
 
         await Expect.FailReasonAsync(new AttachmentAddress.Entries(point, "Schedules").Use(s_now,
-            static store => store.Run(Document.Get("Doors", "West", s_integer))), DataReason.Unreadable);
+            static store => store.Run(s_doors.Read("West").MapFin(static entry => entry.Envelope()))), StorageReason.Unreadable);
     }
 }

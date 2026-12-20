@@ -80,10 +80,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto prepare_host() -> void;
-
-auto thermal_state() noexcept -> std::optional<Thermal>;
-
 auto thread_meter() -> std::function<Reading()>;
 
 auto reset_footprint() noexcept -> bool;
@@ -92,6 +88,11 @@ auto footprint() noexcept -> Reading;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto run(std::span<char*> arguments, const std::function<void(std::string_view)>& report) noexcept -> int;
+struct Host {
+    std::function<void()> prepare;
+    std::function<std::optional<Thermal>()> thermal{};
+};
+
+auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) noexcept -> int;
 
 }

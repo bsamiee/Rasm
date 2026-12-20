@@ -170,6 +170,15 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "rasm.diagnostics": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+        }
+      },
       "rasm.drafting": {
         "type": "Project",
         "dependencies": {
@@ -182,20 +191,11 @@
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
-      "rasm.telemetry.api": {
-        "type": "Project",
-        "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
-        }
-      },
       "rasm.testing": {
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
           "xunit.v3.assert": "[4.0.4, )",
           "xunit.v3.extensibility.core": "[4.0.4, )"
         }

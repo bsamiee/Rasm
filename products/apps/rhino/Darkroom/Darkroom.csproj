@@ -68,7 +68,7 @@
 
     <ItemGroup Label="Application Hosting">
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" /> <!-- Its build files reach this project through Rasm.Telemetry.Api and remove the logging generator, so its own generator writes the log methods -->
+        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" /> <!-- Its build files reach this project through Rasm.Diagnostics and remove the logging generator, so its own generator writes the log methods -->
     </ItemGroup>
 
     <ItemGroup Label="User Interface">
@@ -78,16 +78,16 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Hosting/Rasm.Hosting.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </ItemGroup>
 </Project>

@@ -1,0 +1,214 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
+using System.Threading.Channels;
+using BitFaster.Caching.Lru;
+using BitFaster.Caching;
+using Darkroom.Queue.Frames;
+using Metal;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pipelines;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Viewport.Output;
+using Rasm.Skia.Editing.Values;
+using Rasm.Traversals;
+using Rhino;
+
+namespace Darkroom.Interface.Picture;
+
+internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKind Kind, UnitRect Crop, PixelExtent Extent) {
+    public EffectScale Scale { get; init; } = EffectScale.Broad;
+    public int Moment { get; init; }
+    internal Option<KeptGeneration> Kept { get; init; }
+    internal Option<ComparisonPage> Comparison { get; init; }
+    public Option<DocumentStamp> Scene { get; init; }
+}
+
+internal sealed record ViewportStyleKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, Option<StyleRevision> Appearance);
+
+[SupportedOSPlatform("macos")]
+internal sealed class PictureCache : IDisposable {
+    private const int Pictures = 256;
+    private static readonly ConditionalWeakTable<RhinoDoc, PictureCache> s_documents = [];
+
+    private readonly IScopedAsyncCache<PictureKey, Rendered> _pictures =
+        new ConcurrentLruBuilder<PictureKey, Rendered>().WithCapacity(Pictures).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _kept =
+        new ConcurrentLruBuilder<KeptGeneration, GradedFrame>().WithCapacity(24).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
+        new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
+    private readonly ICache<(Guid Source, long Revision, EffectChain Stack, Guid Effect), MeasuredValue.Reach> _reaches =
+        new ConcurrentLruBuilder<(Guid, long, EffectChain, Guid), MeasuredValue.Reach>().WithCapacity(Pictures).Build();
+    private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
+        Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
+    private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
+    private int _disposed;
+
+    static PictureCache()
+        => RhinoDoc.CloseDocument += static (_, args) => toSeq(s_documents)
+            .Filter(row => args.DocumentSerialNumber is not 0 && row.Key.RuntimeSerialNumber == args.DocumentSerialNumber).Iter(static row => row.Value.Dispose());
+
+    public static PictureCache Of(RhinoDoc doc) => s_documents.GetValue(doc, static _ => new PictureCache());
+
+    public Source<Unit> Changed => _changes.Source;
+    internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
+    private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
+
+    internal IO<T> Read<T>(IO<T> read)
+        => IO.env.Bind(scope => Serialized(_reading, read.Scoped(Some(scope))));
+
+    private static IO<T> Serialized<T>(Channel<Unit> gate, IO<T> work)
+        => IO.liftVAsync(scope => gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
+            .Using(_ => work, _ => IO.lift(() => ignore(gate.Reader.TryRead(out _))));
+
+    public IO<TextureLease> GetOrRender(PictureKey key, Func<IO<TextureLease>> render)
+        => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
+            static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
+
+    internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
+        => use(Lease(_styles, key, () => capture().Bind(texture => IO.lift(() => Drop(_styles, old => old.Comparison == key.Comparison
+                && old.Capture.Mode == key.Capture.Mode
+                && old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))) >> Trim(_styles, texture).Map(texture))
+            .Uninterrupted.OnMainThread, key.Comparison))
+            .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
+
+    internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
+        => Used(key, () => render().Map(static made => new Rendered(made.Texture, Some(made.Reach))),
+            picture => IO.lift(picture.Reach.ToFin(Fault.Of(RhinoReason.Missing, key))).Bind(reach => read(picture.Texture, reach)));
+
+    internal IO<T> KeptProxy<T>(RhinoDoc doc, KeptGeneration kept, Func<GradedFrame, IO<T>> read)
+        => use(Lease(_kept, kept, () => KeptFrames.Find(doc, kept, KeptSize.Picture)
+                .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, kept))))))
+            .Bind(held => read(held.Value)).Bracket();
+
+    private IO<Unit> Displaying(RhinoDoc doc)
+        => Serialized(_displaying,
+                from shown in DarkroomState.ViewOf(doc).Read
+                let view = shown.Head
+                let page = view.Bind(static held => held.ViewportComparison.Bind(static mode => mode.Comparison)
+                    || held.Held<PictureTool.Strip>().Map(static strip => strip.Bands.Comparison))
+                from prior in IO.lift(() => _active.Value.Map(static held => held.Value.Page))
+                from changed in when(prior != page, (page.Match(
+                    Some: next => Scopes.Replace(_active, Scopes.Acquired(
+                        IO.lift(() => CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token)),
+                        static source => IO.lift(source.Cancel).Ensuring(IO.lift(source.Dispose))).Map(source => (next, source.Token))).Map(unit),
+                    None: () => Scopes.Clear(_active)) >> IO.lift(() => {
+                        Drop(_pictures, key => key.Comparison.IsSome && key.Comparison != page);
+                        Drop(_styles, key => key.Comparison.IsSome && key.Comparison != page);
+                    })).Scoped(Some(Lifetime))).As()
+                select unit).Scoped(Some(Lifetime));
+
+    internal IO<DarkroomState> Standing(DarkroomState room)
+        => Displaying(room.Document) >> ((!room.Walking && !room.MorningWall) ? IO.pure(room) :
+            toSeq((room.MorningWall ? room.Run.AvailablePrints : room.Run.Kept).Values).MapM(static kept =>
+                KeptFrames.Metadata(kept, KeptSize.Picture).Map(held => held.Bind(static metadata => metadata.Camera)
+                        .Map(camera => (kept.Entry, new KeptCamera(kept, camera))))
+                    | @catch(static error => !error.Is(Errors.Cancelled),
+                        static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None)))
+            .Map(found => room with { Picture = room.Picture with { Prints = toHashMap(found.Somes()) } }));
+
+    internal HashMap<Guid, MeasuredValue.Reach> Reaches(Guid source, long revision, EffectChain stack)
+        => toHashMap(stack.Effects.Choose(effect => (effect.On
+                ? Found(stack, effect.Id, source, revision)
+                : stack.Applied(new EffectEdit.Replace(effect with { On = true })).ToOption().Bind(enabled => Found(enabled, effect.Id, source, revision)))
+            .Map(reach => (effect.Id, reach))));
+
+    private Option<MeasuredValue.Reach> Found(EffectChain stack, Guid effect, Guid source, long revision)
+        => _reaches.TryGet((source, revision, stack, effect), out MeasuredValue.Reach? found) ? Some(found) : None;
+
+    public void InvalidateSource(Guid sourceId) {
+        Drop(_pictures, key => key.SourceId == sourceId);
+        Drop(_kept, key => key.Entry == sourceId);
+        toSeq(_reaches.Keys).Filter(key => key.Source == sourceId).Strict().Iter(key => ignore(_reaches.TryRemove(key)));
+    }
+
+    private static void Drop<TKey, T>(IScopedAsyncCache<TKey, T> cache, Func<TKey, bool> stale) where TKey : notnull where T : class, IDisposable
+        => toSeq(cache.Keys).Filter(stale).Strict().Iter(key => ignore(cache.TryRemove(key)));
+
+    public void Dispose()
+        => ignore(when(Interlocked.Exchange(ref _disposed, 1) is 0,
+            IO.lift(Lifetime.Source.Cancel).Ensuring(Scopes.Clear(_active))
+                .Ensuring(IO.lift(() => ignore(_reading.Writer.TryComplete())))
+                .Ensuring(IO.lift(() => ignore(_displaying.Writer.TryComplete())))
+                .Ensuring(IO.lift(_pictures.Clear)).Ensuring(IO.lift(_kept.Clear)).Ensuring(IO.lift(_styles.Clear))
+                .Ensuring(IO.lift(_reaches.Clear)).Ensuring(_changes.Complete()).Ensuring(IO.lift(Lifetime.Dispose))).As().RunSafe());
+
+    private IO<T> Used<T>(PictureKey key, Func<IO<Rendered>> create, Func<Rendered, IO<T>> read)
+        => (from held in use(Lease(_pictures, key, create, key.Comparison))
+            let picture = held.Value
+            from first in IO.lift(picture.First)
+            from trimmed in when(first, Trim(_pictures, picture.Texture)).As()
+            from posted in picture.Reach.Filter(_ => first).Traverse(reach => key.Kind is PictureKind.Film { Analysis.IsNone: true } film
+                && film.Gain is not DifferenceGain.Scaled { Analysis.IsSome: true } and not DifferenceGain.Scaled { Interior.IsSome: true } and not DifferenceGain.Scaled { Window.IsSome: true }
+                ? IO.lift(() => ignore(_reaches.GetOrAdd((key.SourceId, key.SourceRevision, film.Stack, film.Effect), static (_, value) => value, reach)))
+                    >> _changes.Post(unit)
+                : unitIO).As()
+            from result in read(picture)
+            select result).Bracket();
+
+    private static IO<Unit> Trim<TKey, T>(IScopedAsyncCache<TKey, T> cache, TextureLease texture) where TKey : notnull where T : class, IDisposable {
+        IMTLDevice device = texture.Texture.Device;
+        nuint allocated = device.CurrentAllocatedSize;
+        ulong budget = device.RecommendedMaxWorkingSetSize;
+        int count = cache.Count;
+        return count > 0 && allocated > budget && budget is > 0 && texture.Texture.AllocatedSize is > 0 and var bytes
+            && cache.Policy.Eviction is { HasValue: true, Value: { } eviction }
+            ? IO.lift(() => eviction.Trim(int.Min(count, int.CreateSaturating((allocated - budget - 1) / bytes + 1))))
+            : IO.pure(unit);
+    }
+
+    private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable
+        => IO.liftVAsync(async caller => {
+            caller.Token.ThrowIfCancellationRequested();
+            Option<Owned<(ComparisonPage Page, CancellationToken Token)>> owner = page.Bind(requested => _active.Value.Filter(held => held.Value.Page == requested));
+            CancellationToken token = page.IsNone ? Lifetime.Token : owner.Map(static held => held.Value.Token).IfNone(static () => new CancellationToken(canceled: true));
+            Ready();
+            Lifetime<T> held = await cache.ScopedGetOrAddAsync(key, async _ => {
+                Ready();
+                using EnvIO scope = EnvIO.New(token: token);
+                T loaded = await create().RunAsync(scope).ConfigureAwait(false);
+                try {
+                    Ready();
+                    return new Scoped<T>(loaded);
+                } catch {
+                    loaded.Dispose();
+                    throw;
+                }
+            }).ConfigureAwait(false);
+            try {
+                caller.Token.ThrowIfCancellationRequested();
+                Ready();
+                return held;
+            } catch {
+                held.Dispose();
+                ReleaseObsolete();
+                throw;
+            }
+
+            void Ready() {
+                token.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
+                _ = guard<Error>(page.IsNone || _active.Value == owner, () => Errors.Cancelled).ToFin().ThrowIfFail();
+            }
+
+            void ReleaseObsolete()
+                => _ = (Volatile.Read(ref _disposed) is not 0 || page.Exists(requested => !_active.Value.Exists(next => next.Value.Page == requested)))
+                    && cache.TryRemove(key);
+        });
+
+    private sealed class Rendered(TextureLease texture, Option<MeasuredValue.Reach> reach) : IDisposable {
+        private int _read;
+
+        internal TextureLease Texture { get; } = texture;
+        internal Option<MeasuredValue.Reach> Reach { get; } = reach;
+        internal bool First() => Interlocked.Exchange(ref _read, 1) is 0;
+        public void Dispose() => Texture.Dispose();
+    }
+}

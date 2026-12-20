@@ -24,7 +24,6 @@
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/hosts/attachments.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/enumerations.hpp"
@@ -56,6 +55,19 @@ struct Edge_slider {
         });
     }
 
+    auto track(const ON_3dPoint& point, rhino_edge_slide slide) -> std::expected<rhino_edge_slide_track, rhino::values::Rhino_error> {
+        bool positive{};
+        double length{};
+        double offset{};
+        const ON_3dPoint closest = slider.ClosestPickPoint(point, slide.across, positive, length, offset);
+        return rhino::values::require(closest.IsValid() && ON_IsValid(offset) && (slide.absolute || (length > 0.0 && ON_IsValid(length))), rhino::values::Rhino_error::declined)
+            .and_then([&] {
+                slide.amount = std::copysign(slide.absolute ? offset : offset / length, positive ? 1.0 : -1.0);
+                return apply(slide);
+            })
+            .transform([&](std::unique_ptr<ON_Geometry> slid) { return rhino_edge_slide_track{.point = std::bit_cast<rhino_point>(closest), .slide = slide, .geometry = slid.release()}; });
+    }
+
     Geometry geometry;
     std::conditional_t<std::same_as<Geometry, ON_Mesh>, RhinoMeshEdgeSlider, RhinoSubDEdgeSlider> slider;
 };
@@ -81,20 +93,7 @@ constexpr std::array constraint_flags{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FIELDS]
-
-template <typename Getter>
-auto fits(const rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
-    constexpr bool point = std::same_as<Getter, CRhinoGetPoint>;
-    constexpr auto immediate = std::to_underlying(rhino_guide_flags_immediate_timeout);
-    constexpr auto permitted = point ? std::ranges::fold_left(constraint_flags, immediate, [](std::uint32_t mask, const auto& row) { return mask | std::to_underlying(row.encoded); })
-                                     : immediate | std::to_underlying(rhino_guide_flags_ignores_history_dependents);
-    const bool geometry = guide.geometry != nullptr || guide.constraint != nullptr || guide.base_object != nullptr || guide.excluded != nullptr || guide.draw_bounds != nullptr
-                          || guide.preview.units != nullptr || guide.preview.count != 0U;
-    return values::require((std::to_underlying(guide.flags) & ~permitted) == 0U && (point || !geometry), values::Rhino_error::mismatched);
-}
-
-// --- [POINTS]
+// --- [GUIDES]
 
 auto settings_of(const rhino_getter_guide& guide) -> std::expected<Settings, values::Rhino_error> {
     return values::build_from(
@@ -115,25 +114,36 @@ auto settings_of(const rhino_getter_guide& guide) -> std::expected<Settings, val
                     [&guide] { return values::as<ON_Geometry>(guide.geometry).transform([](const ON_Geometry& lent) { return std::shared_ptr<const ON_Geometry>{std::shared_ptr<void>{}, &lent}; }); });
             })
             .value_or(std::expected<Constraint, values::Rhino_error>{}),
-        values::borrowed(guide.base_object).transform(values::reference_of).value_or(std::expected<std::optional<CRhinoObjRef>, values::Rhino_error>{}),
-        values::borrowed(guide.excluded)
-            .transform(
-                [](const rhino_object& object) static { return values::reference_of({.object = object, .component = std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)}); })
-            .value_or(std::expected<std::optional<CRhinoObjRef>, values::Rhino_error>{}),
+        values::reference_of(values::borrowed(guide.base_object).value_or(rhino_object_component{})),
+        values::reference_of({.object = values::borrowed(guide.excluded).value_or(rhino_object{}), .component = std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)}),
         bounds_of(values::borrowed(guide.draw_bounds)));
 }
 
-auto guide_point(CRhinoGetPoint& getter, const rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
-    return values::build_from([&](const Settings& settings, const ON_wString& preview) { return aid(settings, getter).transform([&] { getter.SetStringPreview(preview); }); },
-        settings_of(guide),
-        values::terminated_text(guide.preview));
-}
-
-// --- [OBJECTS]
-
-auto guide_object(CRhinoGetObject& getter, const rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
-    getter.EnableIgnoreHistoryDependents(magic_enum::enum_flags_test(guide.flags, rhino_guide_flags_ignores_history_dependents));
-    return {};
+auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
+    constexpr auto immediate = std::to_underlying(rhino_guide_flags_immediate_timeout);
+    constexpr auto points = std::ranges::fold_left(constraint_flags, immediate, [](std::uint32_t mask, const auto& row) { return mask | std::to_underlying(row.encoded); });
+    constexpr auto objects = immediate | std::to_underlying(rhino_guide_flags_ignores_history_dependents);
+    const auto fits = [&guide](bool supported, std::uint32_t permitted) {
+        return values::require(supported && (std::to_underlying(guide.flags) & ~permitted) == 0U, values::Rhino_error::mismatched);
+    };
+    return values::visit_enumerator(guide.kind,
+        values::Overloaded{
+            [&](magic_enum::enum_constant<rhino_getter_kind_point>) {
+                return fits(getter.IsGetPoint(), points).and_then([&] {
+                    auto& point = static_cast<CRhinoGetPoint&>(getter);
+                    return values::build_from([&](const Settings& settings, const ON_wString& preview) { return aid(settings, point).transform([&] { point.SetStringPreview(preview); }); },
+                        settings_of(guide),
+                        values::terminated_text(guide.preview));
+                });
+            },
+            [&](magic_enum::enum_constant<rhino_getter_kind_object>) {
+                const bool geometry = guide.geometry != nullptr || guide.constraint != nullptr || guide.base_object != nullptr || guide.excluded != nullptr || guide.draw_bounds != nullptr
+                                      || guide.preview.units != nullptr || guide.preview.count != 0U;
+                return fits(getter.IsGetObject() && !geometry, objects).transform([&] {
+                    static_cast<CRhinoGetObject&>(getter).EnableIgnoreHistoryDependents(magic_enum::enum_flags_test(guide.flags, rhino_guide_flags_ignores_history_dependents));
+                });
+            }
+        });
 }
 
 // --- [SNAPS]
@@ -163,7 +173,7 @@ auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::opti
     return values::require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
         return rhino_snap{
             .point = std::bit_cast<rhino_point>(snapped ? event.m_snap___point : ON_3dPoint::UnsetPoint),
-            .resolved = std::bit_cast<rhino_point>(resolved),
+            .resolved = std::bit_cast<rhino_point>(resolved.IsValid() ? resolved : ON_3dPoint::UnsetPoint),
             .near_point = std::bit_cast<rhino_point>(snapped ? event.m_near_point : ON_3dPoint::UnsetPoint),
             .on = snapped ? values::component_of(event.m_objref) : rhino_object_component{},
             .across = snapped ? values::component_of(event.m_second_objref) : rhino_object_component{},
@@ -209,39 +219,48 @@ auto snap_of(CRhinoGetPoint& getter, const ON_3dPoint& resolved) -> std::expecte
 
 // --- [KEYBOARD]
 
-auto view_focus(const CRhinoDoc& document) -> hosts::Focused_input;
+auto view_focus(unsigned int document) -> hosts::Focused_input;
 
 template <auto HasFocus, auto Composition>
 struct Keyboard {
-    friend auto view_focus(const CRhinoDoc& document) -> hosts::Focused_input {
+    friend auto view_focus(unsigned int document) -> hosts::Focused_input {
         ON_SimpleArray<unsigned int> views;
-        CRhinoView::GetViewList(document.RuntimeSerialNumber(), views);
+        CRhinoView::GetViewList(document, views);
         const auto found = std::ranges::find_if(views, HasFocus);
-        const auto entering = [](unsigned int serial) static {
-            std::array<int, 5> state{};
-            return Composition(serial, state[0], state[1], state[2], state[3], state[4]);
-        };
         const bool focused = found != std::ranges::end(views);
-        return {.focused = focused, .entering = focused && entering(*found)};
+        std::array<int, 5> state{};
+        return {.focused = focused, .entering = focused && Composition(*found, state[0], state[1], state[2], state[3], state[4])};
     }
 };
 
 template struct Keyboard<&CRhinoUserInterfaceObject::HasKeyboardFocusObject, &CRhinoUserInterfaceObject::GetCompositionStateHandler>;
 
+auto has_input_prompt(unsigned int document, bool busy) -> bool {
+    struct Prompt {
+        unsigned int owner;
+        std::optional<ON_wString> idle;
+        ON_wString requested;
+    };
+    ON_wString text;
+    const bool displayed = RhinoApp().GetCommandPrompt(text) && text.IsNotEmpty();
+    [[clang::no_destroy]] static std::optional<Prompt> current;
+    auto& prompt = current && current->owner == document ? *current : current.emplace(document);
+    const bool retained = displayed && text.EqualOrdinal(prompt.requested, false);
+    const auto& idle = prompt.idle ? *prompt.idle : busy || retained ? ON_wString::EmptyString : prompt.idle.emplace(text);
+    prompt.requested = busy || retained ? text : ON_wString::EmptyString;
+    return displayed && (busy || !retained) && !text.EqualOrdinal(idle, false);
+}
+
 auto input_state(const CRhinoDoc& document) -> rhino_input_state_flags {
-    const auto& app = RhinoApp();
+    const auto serial = document.RuntimeSerialNumber();
     const bool command = document.InCommand() > 0;
-    ON_wString prompt;
     const bool reading = document.InGet() != nullptr;
-    [[clang::no_destroy]] static std::optional<ON_wString> idle;
-    const bool displayed = !reading && app.ActiveDoc() == &document && app.GetCommandPrompt(prompt);
-    const auto baseline = [&] -> const ON_wString& { return idle ? *idle : command ? ON_wString::EmptyString : idle.emplace(prompt); };
-    const bool prompted = reading || (displayed && !prompt.EqualOrdinal(baseline(), false));
-    const std::optional<hosts::Focused_input> tracked = hosts::focused_input(document.RuntimeSerialNumber());
-    const hosts::Focused_input focus = tracked ? *tracked : view_focus(document);
+    const bool prompted = serial == CRhinoDoc::TargetDocSerialNumber() && has_input_prompt(serial, command || reading);
+    const auto tracked = hosts::focused_input(serial);
+    const hosts::Focused_input focus = tracked ? *tracked : view_focus(serial);
     return values::held_flags(std::to_array<values::Row<rhino_input_state_flags, bool>>(
         {{.encoded = rhino_input_state_flags_in_command, .decoded = command},
-            {.encoded = rhino_input_state_flags_prompt_active, .decoded = prompted},
+            {.encoded = rhino_input_state_flags_prompt_active, .decoded = reading || prompted},
             {.encoded = rhino_input_state_flags_overlay_focused, .decoded = focus.focused},
             {.encoded = rhino_input_state_flags_overlay_entering, .decoded = focus.entering}}));
 }
@@ -277,43 +296,19 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
         });
 }
 
-// --- [SLIDING]
-
-auto track_edges(auto& held, const ON_3dPoint& point, rhino_edge_slide slide) -> std::expected<rhino_edge_slide_track, values::Rhino_error> {
-    bool positive_direction{};
-    double edge_length{};
-    double offset{};
-    const ON_3dPoint closest = held.slider.ClosestPickPoint(point, slide.across, positive_direction, edge_length, offset);
-    return values::require(closest.IsValid() && ON_IsValid(offset) && (slide.absolute || (edge_length > 0.0 && ON_IsValid(edge_length))), values::Rhino_error::declined)
-        .and_then([&] { return values::valid(std::copysign(slide.absolute ? offset : offset / edge_length, positive_direction ? 1.0 : -1.0)); })
-        .and_then([&](double amount) {
-            slide.amount = amount;
-            return held.apply(slide);
-        })
-        .transform([&](std::unique_ptr<ON_Geometry> geometry) { return rhino_edge_slide_track{.point = std::bit_cast<rhino_point>(closest), .slide = slide, .geometry = geometry.release()}; });
-}
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" rhino_status rhino_getter_guide_set(void* getter, const rhino_getter_guide* guide) noexcept {
     return values::boundary(
-        [getter](const rhino_getter_guide& stated) {
-            const auto guided = [&]<typename Getter>(auto (*set)(Getter&, const rhino_getter_guide&)->std::expected<void, values::Rhino_error>) {
-                return values::present(static_cast<Getter*>(getter), values::Rhino_error::invalid).and_then([&](Getter& held) {
-                    const auto applied = fits<Getter>(stated).and_then([&] { return set(held, stated); });
-                    return magic_enum::enum_flags_test(stated.flags, rhino_guide_flags_immediate_timeout) ? applied.transform([&] { held.SetImmediateTimeout(); }) : applied;
-                });
-            };
-            return values::require_main_thread().and_then([&] { return values::flag_set_of(stated.flags); }).and_then([&](rhino_guide_flags) {
-                return values::visit_enumerator(stated.kind,
-                    values::Overloaded{
-                        [&](magic_enum::enum_constant<rhino_getter_kind_point>) { return guided(guide_point); },
-                        [&](magic_enum::enum_constant<rhino_getter_kind_object>) { return guided(guide_object); }
-                    });
+        [](CRhinoGet& held, const rhino_getter_guide& stated) {
+            return values::require_main_thread().and_then([&] { return values::flag_set_of(stated.flags); }).and_then([&](rhino_guide_flags flags) {
+                const auto applied = apply_guide(held, stated);
+                return magic_enum::enum_flags_test(flags, rhino_guide_flags_immediate_timeout) ? applied.transform([&] { held.SetImmediateTimeout(); }) : applied;
             });
         },
+        values::borrowed(static_cast<CRhinoGet*>(getter)),
         values::borrowed(guide));
 }
 
@@ -402,7 +397,7 @@ extern "C" rhino_status rhino_edge_slider_track(rhino_edge_slider* slider, rhino
         values::borrowed(track),
         [point, slide](rhino_edge_slider& held) {
             return values::require_main_thread().and_then([point] { return values::point_of(point); }).and_then([&](const ON_3dPoint& at) {
-                return held.visit([&](auto& active) { return track_edges(active, at, slide); });
+                return held.visit([&](auto& active) { return active.track(at, slide); });
             });
         },
         values::borrowed(slider));

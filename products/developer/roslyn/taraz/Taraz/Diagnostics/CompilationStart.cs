@@ -2,10 +2,8 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
@@ -14,12 +12,16 @@ namespace Taraz;
 internal enum MemberRole {
     NewResource,
     OwnedOutput,
+    OptionalWhen,
     ConditionalOwner,
     OptionalDisposal,
     SharedInstance,
     ContentEquality,
     FilledOutput,
     Cleanup,
+    BlockingRelease,
+    SuspendingDisposal,
+    PairedCallbacks,
     UiDispatch,
     ParallelLoop,
     ReceiverEdit,
@@ -33,60 +35,70 @@ internal enum MemberRole {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions options, ImmutableArray<DiagnosticDescriptor> descriptors) {
-    private static readonly ConditionalWeakTable<SourceText, ImmutableArray<string>[]> s_rows = new();
+    private static readonly ConditionalWeakTable<Compilation, ConditionalWeakTable<AnalyzerOptions, CompilationFacts>> s_facts = new();
 
-    private readonly ConcurrentDictionary<string, ImmutableArray<ISymbol>> _symbols = new(StringComparer.Ordinal);
+    private readonly CompilationFacts _facts = FactsOf(compilation, options);
 
-    private readonly ConcurrentDictionary<MemberRole, ImmutableArray<ISymbol>> _roleMembers = new();
+    private readonly ConcurrentDictionary<string, byte> _unknownRules = new(StringComparer.Ordinal);
 
-    private readonly ConcurrentDictionary<string, DiagnosticDescriptor?> _descriptors = new(StringComparer.Ordinal);
-
-    private readonly ConcurrentDictionary<Type, object> _tables = new();
-
-    private readonly ConditionalWeakTable<ControlFlowGraph, DataFlow.Graph> _graphs = new();
-
-    private readonly ConcurrentDictionary<SyntaxTree, SemanticModel> _models = new();
+    private ImmutableDictionary<string, DiagnosticDescriptor> Rules
+        => field ??= descriptors.ToImmutableDictionary(static rule => rule.Id, StringComparer.Ordinal);
 
     internal Compilation Compilation { get; } = compilation;
 
     internal AnalyzerOptions Options { get; } = options;
 
-    internal Compilation AllMetadata
-        => field ??= CSharpCompilation.Create(
-            Compilation.AssemblyName, references: Compilation.References,
-            options: Compilation.Options is CSharpCompilationOptions existing
-                ? existing.WithMetadataImportOptions(MetadataImportOptions.All)
-                : new(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All));
+    internal Compilation AllMetadata => _facts.Metadata.Value;
+
+    internal static CompilationStart For(Compilation compilation, AnalyzerOptions options) => FactsOf(compilation, options).Host.Value;
+
+    private static CompilationFacts FactsOf(Compilation compilation, AnalyzerOptions options)
+        => s_facts.GetValue(compilation, static _ => new()).GetValue(options, settings => new(compilation, settings));
+
+    private sealed class CompilationFacts(Compilation compilation, AnalyzerOptions options) {
+        internal Lazy<CompilationStart> Host { get; } = new(() => new(compilation, options, []));
+
+        internal ConcurrentDictionary<Type, Lazy<object>> Tables { get; } = new();
+
+        internal ConcurrentDictionary<string, ImmutableArray<ISymbol>> Symbols { get; } = new(StringComparer.Ordinal);
+
+        internal ConditionalWeakTable<ControlFlowGraph, ControlFlow> Graphs { get; } = new();
+
+        internal ConditionalWeakTable<SyntaxTree, SemanticModel> Models { get; } = new();
+
+        internal ConcurrentDictionary<string, ImmutableArray<ImmutableArray<string>>> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        internal Lazy<Compilation> Metadata { get; } = new(() =>
+            compilation.Options.MetadataImportOptions is MetadataImportOptions.All
+                ? compilation
+                : compilation.RemoveAllSyntaxTrees().WithOptions(compilation.Options.WithMetadataImportOptions(MetadataImportOptions.All)));
+    }
 
     // --- [SYMBOLS]
 
     internal ImmutableArray<string> Unresolved
         => [
-            .. _symbols.Where(static row => row.Value.IsEmpty).Select(static row => row.Key)
-                .Concat(_descriptors.Where(static row => row.Value is null).Select(static row => row.Key)).OrderBy(static id => id, StringComparer.Ordinal),
+            .. _facts.Symbols.Where(static row => row.Value.IsEmpty).Select(static row => row.Key)
+                .Concat(_unknownRules.Keys).OrderBy(static id => id, StringComparer.Ordinal),
         ];
 
-    internal DiagnosticDescriptor? Descriptor(string id)
-        => _descriptors.TryGetValue(id, out DiagnosticDescriptor? descriptor)
-            ? descriptor
-            : _descriptors.GetOrAdd(id, key => descriptors.FirstOrDefault(item => string.Equals(item.Id, key, StringComparison.Ordinal)));
+    internal DiagnosticDescriptor? Descriptor(string id) {
+        DiagnosticDescriptor? rule = Rules.GetValueOrDefault(id);
+        if (rule is null) _unknownRules.TryAdd(id, 0);
+        return rule;
+    }
 
     internal INamedTypeSymbol? Type(string id) => Symbols(id).OfType<INamedTypeSymbol>().FirstOrDefault();
 
-    internal INamedTypeSymbol? Type(Type type) => Type($"T:{type.FullName.Replace('+', '.')}");
-
     internal ImmutableArray<ISymbol> Members(params ImmutableArray<string> ids) => [.. ids.SelectMany(id => Symbols(id))];
 
-    internal ImmutableArray<ISymbol> Members(MemberRole role)
-        => _roleMembers.TryGetValue(role, out ImmutableArray<ISymbol> cached)
-            ? cached
-            : _roleMembers.GetOrAdd(role, key => Members([.. RoleIds[key]]));
+    internal ImmutableArray<ISymbol> Members(MemberRole role) => Table(static host => host.RoleMembers).TryGetValue(role, out Lazy<ImmutableArray<ISymbol>>? members) ? members.Value : [];
 
     internal T Table<T>(Func<CompilationStart, T> build) where T : class
-        => (T)(_tables.TryGetValue(typeof(T), out object? existing) ? existing : _tables.GetOrAdd(typeof(T), _ => build(this)));
+        => (T)_facts.Tables.GetOrAdd(typeof(T), _ => new(() => build(_facts.Host.Value))).Value;
 
     private ImmutableArray<ISymbol> Symbols(string id)
-        => _symbols.TryGetValue(id, out ImmutableArray<ISymbol> symbols) ? symbols : _symbols.GetOrAdd(id, Resolve);
+        => _facts.Symbols.GetOrAdd(id, Resolve);
 
     private ImmutableArray<ISymbol> Resolve(string id)
         => id.StartsWith("O:", StringComparison.Ordinal) && id.LastIndexOf('.') is > 2 and var dot && id[(dot + 1)..].Replace('#', '.') is var name
@@ -103,35 +115,32 @@ internal sealed class CompilationStart(Compilation compilation, AnalyzerOptions 
 
     // --- [TABLES]
 
-    private ILookup<MemberRole, string> RoleIds
-        => field ??= (
-            from row in Rows("MemberRoles")
-            let parsed = row is [var id, var name] && Enum.IsDefined(typeof(MemberRole), name) && Enum.TryParse(name, out MemberRole role)
-                ? ((MemberRole Role, string Id)?)(role, id)
-                : null
-            where parsed is not null
-            select parsed.Value).ToLookup(static row => row.Role, static row => row.Id);
+    private ImmutableDictionary<MemberRole, Lazy<ImmutableArray<ISymbol>>> RoleMembers
+        => Enum.GetValues(typeof(MemberRole)).Cast<MemberRole>().GroupJoin(
+            Rows("MemberRoles").Where(static row => row.Length is 2), static role => role.ToString(), static row => row[1],
+            (role, entries) => (Role: role, Symbols: new Lazy<ImmutableArray<ISymbol>>(() => Members([.. entries.Select(static row => row[0])]))),
+            StringComparer.Ordinal).ToImmutableDictionary(static item => item.Role, static item => item.Symbols);
 
     internal IEnumerable<ImmutableArray<string>> Rows(string table)
-        => from file in Options.AdditionalFiles
-           let name = Path.GetFileName(file.Path)
-           where name.StartsWith($"{table}.", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-           let text = file.GetText(CancellationToken.None)
-           where text is not null
-           from row in s_rows.GetValue(text, static source => [
-               .. from line in source.Lines
-                  let row = line.ToString().Trim()
-                  where row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)
-                  select row.Split(';').Select(static field => field.Trim()).ToImmutableArray(),
-           ])
-           select row;
+        => _facts.Rows.GetOrAdd(table, name => [
+            .. from file in Options.AdditionalFiles
+               let path = Path.GetFileName(file.Path)
+               where path.StartsWith($"{name}.", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+               let text = file.GetText(CancellationToken.None)
+               where text is not null
+               from line in text.Lines
+               let row = line.ToString().Trim()
+               where row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)
+               select row.Split(';').Select(static field => field.Trim()).ToImmutableArray(),
+        ]);
 
     // --- [FLOW]
 
-    internal DataFlow Flow(IOperation operation, ControlFlowGraph root, CancellationToken token) => new DataFlow(_graphs.GetValue(root, static graph => new(graph)), token).Containing(operation);
+    internal DataFlow Flow(IOperation operation, ControlFlowGraph root, CancellationToken token)
+        => new(_facts.Graphs.GetValue(root, static graph => new(graph)).Containing(operation, token), token);
 
     internal SemanticModel Model(SyntaxTree tree)
-        => _models.TryGetValue(tree, out SemanticModel? model) ? model : _models.GetOrAdd(tree, source => Compilation.GetSemanticModel(source));
+        => _facts.Models.GetValue(tree, source => Compilation.GetSemanticModel(source));
 
     internal IOperation? Operation(SyntaxNode node, CancellationToken token) => Model(node.SyntaxTree).GetOperation(node, token);
 }

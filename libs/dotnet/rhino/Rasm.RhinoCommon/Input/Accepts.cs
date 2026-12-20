@@ -1,10 +1,12 @@
+using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
@@ -70,13 +72,19 @@ public static class AcceptedValue {
                 }).Bind(then)),
             (Domain<string> rule, Func<string, IO<T>> text, Option<string> seed) => Accepted(
                 rule, GetResult.String, seed, static getter => getter.AcceptString(enable: true), static (getter, value) => getter.SetDefaultString(value),
-                static (getter, _) => IO.lift(getter.StringResult), text),
+                (getter, _) => IO.lift(() => rule.Entered(getter.StringResult())), text),
             (Domain<System.Drawing.Color> rule, Func<System.Drawing.Color, IO<T>> color, Option<System.Drawing.Color> seed) => Accepted(
                 rule, GetResult.Color, seed, static getter => getter.AcceptColor(enable: true), static (getter, value) => getter.SetDefaultColor(value),
                 static (getter, _) => IO.lift(getter.Color), color),
             (Domain<PointPick> rule, Func<PointPick, IO<T>> pick, Option<PointPick> seed) => Accepted(
                 rule, GetResult.Point, seed, static getter => getter.AcceptPoint(enable: true), static (getter, value) => getter.SetDefaultPoint(value.Point),
-                PointPick.Of, pick),
+                static (getter, doc) => getter is GetPoint point
+                    ? IO.env.Bind(scope => PointPick.Of(point, doc, scope, None, None, new Guide()))
+                    : IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport)).Map(viewport =>
+                        new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(ViewFrame.Of)) {
+                            GotDefault = getter.GotDefault(),
+                            WindowPoint = getter.GotDefault() ? None : PointPick.Client(getter.Point2d()),
+                        }), pick),
             (Domain<Point3d> rule, Func<Point3d, IO<T>> point, Option<Point3d> seed) => Accepted(
                 rule, GetResult.Point, seed, static getter => getter.AcceptPoint(enable: true), static (getter, value) => getter.SetDefaultPoint(value),
                 static (getter, _) => IO.lift(getter.Point), point),
@@ -99,7 +107,16 @@ public static class AcceptedValue {
     }
 }
 
-internal static class NumericInput {
+internal static class PromptInput {
+    extension(Domain<string> domain) {
+        internal Fin<string> Entered(string value, [CallerMemberName] string subject = "")
+            => domain switch {
+                Domain<string>.Text text => new OptionGrammar.QuotedText(text.Rules).Matches(subject, new ScriptValue.Quoted(value)).Map(_ => value),
+                Domain<string>.File file => new OptionGrammar.FilePath(file.Rules).Matches(subject, new ScriptValue.Quoted(value)).Map(_ => value),
+                Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered => domain.Admitted(value),
+            };
+    }
+
     extension<T>(Domain<T> domain) where T : notnull {
         internal Fin<T> Decoded(Option<T> current, double based)
             => (domain is Domain<T>.Measured { Scale.Notation: Notation.Number } && PromptOptions.Integral<T>() && !double.IsInteger(based)
@@ -110,7 +127,7 @@ internal static class NumericInput {
     }
 
     extension(Notation notation) {
-        public rhino_number_format Format
+        internal rhino_number_format Format
             => notation switch {
                 Notation.Spatial { Power: 1 } => rhino_number_format.distance,
                 Notation.Angle { Unit: UnitsNet.Units.AngleUnit.Radian } => rhino_number_format.radians,

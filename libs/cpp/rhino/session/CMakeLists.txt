@@ -31,7 +31,7 @@ target_link_libraries(
     PRIVATE ${subsystems} rasm-rhino-abi rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
 reuse_rhino_headers(rasm-rhino-objects)
-target_frameworks(rasm-rhino-objects INTERFACE Accelerate AppKit)
+target_frameworks(rasm-rhino-objects INTERFACE Accelerate AppKit CoreFoundation CoreGraphics CoreText Foundation)
 
 # --- [PUBLIC_C_ABI] ---------------------------------------------------------------------
 

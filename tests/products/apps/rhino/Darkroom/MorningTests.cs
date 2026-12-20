@@ -1,16 +1,23 @@
+using Darkroom.Interface.Files;
+using Darkroom.Interface.Views;
+using Darkroom.Interface.Filmstrips;
+using Darkroom.Interface.Picture;
 using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
-using Darkroom.Queue;
+using Darkroom.Queue.Frames;
+using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
 using NodaTime;
-using Rasm.Data.Files;
-using Rasm.Data.Records;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Mounting;
+using Rasm.Storage.Files;
+using Rasm.Storage.Records;
 using Rasm.Traversals;
-using Rasm.UI.Layout;
-using Rasm.UI.Mounting;
 using Rhino;
 using SkiaSharp;
 using Xunit;
@@ -40,10 +47,12 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender pool = QueuedRender.Of(new RenderView.Named("Pool"));
         QueuedRender missing = QueuedRender.Of(new RenderView.Named("Lobby"));
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        TakeProgress saved = new(Some(SequenceNumber.MinValue), [None], None) { FinishedAt = Some(end) };
-        TakeProgress retried = saved with { Attempts = 2, PriorFailure = Some("Renderer busy") };
-        TakeProgress failed = new(None, [], None) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
-        QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([saved, failed, saved, retried, saved]));
+        TakeProgress saved = new(gate.Id, [new ShotReceipt(None, None)]) { FinishedAt = Some(end) };
+        TakeProgress retried = saved with { Take = pool.Id, Attempts = 2, PriorFailure = Some("Renderer busy") };
+        TakeProgress failed = new(roof.Id) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
+        QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([
+            saved, failed, saved with { Take = court.Id }, retried, saved with { Take = missing.Id },
+        ]));
         DarkroomState room = Studio.Room(doc);
         WorkItem<QueueJob, QueueProgress> night = Studio.Work(WorkStatus.Completed, [gate, roof, court, pool, missing], Some(checkpoint));
         RunReading morning = new(Some(night), Alive: false, None, new RenderFindings([]), [pool.Id, court.Id, gate.Id, missing.Id, roof.Id]) {
@@ -75,12 +84,12 @@ public sealed class MorningTests(Fixtures fixtures) {
         DarkroomState morning = room with { Run = run, Queue = room.Queue.Added(shot) };
 
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        TakeProgress skipped = new(None, [], None) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
+        TakeProgress skipped = new(shot.Id) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
         RunReading failed = new(Some(work with { Checkpoint = Some(new QueueProgress(end, new BatchProgress([skipped]))) }),
             Alive: false, None, new RenderFindings([]), [shot.Id]) { Kept = run.Kept };
         DarkroomState empty = morning with { Run = failed };
         Assert.True(empty.MorningWall);
-        Assert.Equal(shot, Assert.Single(Assert.Single(ViewRows.WallEntries.Member.Read(empty).ToSeq())));
+        Assert.Equal(shot, Assert.Single(Assert.Single(QueueSession.WallEntries.Member.Read(empty).ToSeq())));
         Assert.Empty(empty.Deliverable);
         Assert.False((morning with { Run = run with { Work = Some(work with { Status = WorkStatus.Cancelled }) } }).Walled);
         Assert.True(morning.MorningWall);
@@ -131,10 +140,11 @@ public sealed class MorningTests(Fixtures fixtures) {
         Guid first = Assert.Single(room.Stack.Effects.OfType<Effect<ImageFormation>>()).Id;
         Guid last = Assert.Single(room.Stack.Effects.OfType<Effect<OutputDither>>()).Id;
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
+        FilePath file = FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail();
         DarkroomView view = new() {
             Open = [first, last],
-            Inspecting = Some(FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail()),
-            Naming = Some(new LookDraft("Mist", LookPlace.Document)),
+            OutputProof = Some<OutputProof>(new OutputProof.Planned(file)),
+            Naming = Some(LookDraft.Of("Mist", LookPlace.Document, room.Stack)),
             Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()))),
             Wall = new WallState.Every(None),
         };
@@ -146,22 +156,26 @@ public sealed class MorningTests(Fixtures fixtures) {
         Atom<bool> hidden = Atom(value: true);
         Stage stage = new(SKRect.Create(1280, 800), 1f);
         IO<Unit> reveal = hidden.SwapIO(static _ => false).Map(unit);
-        Option<IO<Unit>> Escape()
-            => (running with { View = current.Value }).Cancelled(new SessionView(stage, PanelState.Docked, DarkroomInterface.Picture, hidden.Value),
+        Option<IO<Unit>> Escape(Key page)
+            => (running with { View = current.Value }).Cancelled(new SessionView(stage, PanelState.Docked, page, hidden.Value),
                 hidden.Value ? Some(reveal) : None, change => current.SwapIO(change).Map(unit));
 
-        _ = await RhinoHost.RunAsync(Assert.Single(Escape().ToSeq()));
+        _ = await RhinoHost.RunAsync(Assert.Single(Escape(DarkroomInterface.Picture).ToSeq()));
         Assert.False(hidden.Value);
         Assert.Equal(view, current.Value);
         DarkroomView unnamed = view with { Naming = None };
-        DarkroomView uninspected = unnamed with { Inspecting = None };
+        DarkroomView uninspected = unnamed with { OutputProof = None };
         DarkroomView wall = uninspected with { Tool = None };
         DarkroomView picture = wall with { Wall = new WallState.Closed(running.Run.Work.Map(static work => work.Id)) };
-        Seq<DarkroomView> expected = [unnamed, uninspected, wall, picture, picture with { Open = [first] }, picture with { Open = [] }];
-        Seq<DarkroomView> steps = await RhinoHost.RunAsync(expected.MapM(_ =>
-            IO.lift(() => Assert.Single(Escape().ToSeq())).Flatten().Bind(_ => current.ValueIO)));
+        Key look = DarkroomInterface.Picture;
+        Seq<(Key Page, DarkroomView View)> expected = [
+            (look, unnamed), (DarkroomInterface.Files, uninspected), (look, wall),
+            (look, picture), (look, picture with { Open = [first] }), (look, picture with { Open = [] }),
+        ];
+        Seq<DarkroomView> steps = await RhinoHost.RunAsync(expected.MapM(step =>
+            IO.lift(() => Assert.Single(Escape(step.Page).ToSeq())).Flatten().Bind(_ => current.ValueIO)));
 
-        Assert.Equal(expected, steps);
-        Assert.True(Escape().IsNone);
+        Assert.Equal(expected.Map(static step => step.View), steps);
+        Assert.True(Escape(look).IsNone);
     }
 }

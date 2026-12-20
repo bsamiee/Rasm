@@ -106,7 +106,7 @@ TEST_CASE("Histogram accumulation and readback preserve odd integer counts above
                 .entry = "histogram_integer_counts", .grid = image.extent, .buffers = {{.index = 1, .buffer = origin}, {.index = 2, .buffer = counters}}, .textures = {{.index = 0, .texture = output}}
             }}
         };
-        const auto actual = checked(image.gpu.run(steps).and_then([&](const test::metal::Commit_timing&) { return image.gpu.read_texture<std::array<std::uint32_t, 4>>(output); }));
+        const auto actual = image.read<std::array<std::uint32_t, 4>>(output, steps);
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
     });
 }
@@ -121,6 +121,9 @@ TEST_CASE("Unequal tiles retain exact extremes or the nearest ranked display lev
     const auto tile = [](std::size_t pixel) static { return ((pixel % width + 1) * columns - 1) / width + columns * (((pixel / width + 1) * rows - 1) / height); };
     const auto level = [&](std::size_t pixel) { return (static_cast<float>(tile(pixel)) * 32.0F + static_cast<float>(pixel % 113) - 8.0F) / 192.0F; };
     const auto covered = [&](std::size_t pixel) { return tile(pixel) != 2 && pixel % 17 != 0; };
+    std::array<std::vector<float>, columns * rows> tile_levels;
+    std::ranges::for_each(std::views::indices(width * height) | std::views::filter(covered), [&](std::size_t pixel) { tile_levels[tile(pixel)].push_back(std::clamp(level(pixel), 0.0F, 1.0F)); });
+    std::ranges::for_each(tile_levels, std::ranges::sort);
     const Tile_tones_parameters settings{.luminance = {.x = 0.5F, .y = 0.25F, .z = 0.25F}, .columns = columns, .rows = rows, .low = low, .high = high};
     with_image(columns, rows, [&](const Image& image) {
         const auto input = image.plane(width, height, [&](NSUInteger x, NSUInteger y) {
@@ -128,20 +131,15 @@ TEST_CASE("Unequal tiles retain exact extremes or the nearest ranked display lev
             const float alpha = covered(pixel) ? 0.25F : 0.0F;
             return std::array{alpha * level(pixel) * 2, 0.0F, 0.0F, alpha};
         });
-        const auto actual = test::metal::rgba32f_pass(image.gpu,
+        const auto actual = image.pass(
             {.entry = "tile_tones",
-                .grid = image.extent,
                 .buffers = {{.index = 0, .buffer = image.uniform(settings)}},
                 .textures = {{.index = 1, .texture = input}},
                 .threadgroup = MTLSizeMake(16, 16, 1),
                 .threadgroups = image.extent});
         image.each_pixel(actual, [&](NSUInteger column, NSUInteger row, const auto& tones) {
             CAPTURE(column, row);
-            auto levels = std::views::indices(width * height)
-                          | std::views::filter([&](std::size_t pixel) { return tile(pixel) == row * columns + column && covered(pixel); })
-                          | std::views::transform([&](std::size_t pixel) { return std::clamp(level(pixel), 0.0F, 1.0F); })
-                          | std::ranges::to<std::vector>();
-            std::ranges::sort(levels);
+            const auto& levels = tile_levels[row * columns + column];
             const auto ranked = [&](float share) {
                 const auto rank = static_cast<std::size_t>(std::ceil(share * static_cast<float>(levels.size())));
                 const auto y = static_cast<double>(levels[std::max(1UZ, rank) - 1]);

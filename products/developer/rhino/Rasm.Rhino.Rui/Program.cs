@@ -1,96 +1,73 @@
-using System.Diagnostics;
-using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
-using Rasm.Data.Files;
-using Rasm.Telemetry;
-using SuperLinq;
+using Rasm.Storage.Files;
 
 namespace Rasm.Rhino.Rui;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Program {
+    public static int Main(string[] args) => Run(args, Console.Error);
 
-    // --- [ENTRY]
+    internal static int Run(string[] args, TextWriter diagnostics) {
+        string origin = args is [var project, _, _, _] ? project : AppDomain.CurrentDomain.FriendlyName;
+        (string Code, string Message)[] errors = args is [_, var plugIn, var rui, var references] && args.All(static path => Path.IsPathFullyQualified(path))
+            ? Generate(plugIn, rui, references)
+            : [(RuiReason.ArgumentsCode, RuiReason.ArgumentsMessage)];
+        diagnostics.Write(string.Concat(errors.Select(error => $"{origin} : error {error.Code} : {error.Message}{diagnostics.NewLine}")));
+        return errors.Length is 0 ? 0 : 1;
+    }
 
-    public static int Main(string[] args)
-        => args is [var project, var plugIn, var rui, var references]
-            ? Reported(project, Try.lift(() => new PlugInContext(toSeq(File.ReadLines(references)).Strict()).Run(plugIn, rui)).Run()
-                .IfFail(error => [(RuiReason.UnloadableCode, $"{Path.GetFileName(plugIn)} {RuiReason.UnloadableMessage}: {Described(error)}")]))
-            : Reported(AppDomain.CurrentDomain.FriendlyName, [(RuiReason.ArgumentsCode, RuiReason.ArgumentsMessage)]);
+    private static (string Code, string Message)[] Generate(string plugIn, string rui, string references) {
+        try {
+            PlugInContext context = new(File.ReadAllLines(references));
+            try {
+                using AssemblyLoadContext.ContextualReflectionScope scope = context.EnterContextualReflection();
+                Func<string, string, (string Code, string Message)[]> write = Writer.Write;
+                MethodInfo entry = write.Method;
+                return context.LoadFromAssemblyPath(entry.Module.Assembly.Location).ManifestModule.ResolveMethod(entry.MetadataToken) switch {
+                    MethodInfo run => run.CreateDelegate<Func<string, string, (string Code, string Message)[]>>()(plugIn, rui),
+                    _ => [(RuiReason.UnloadableCode, $"{entry.Name} {RuiReason.UnloadableMessage}")],
+                };
+            } finally {
+                context.Unload();
+            }
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or BadImageFormatException
+            or TypeLoadException or TypeInitializationException or MissingMemberException) {
+            return [(RuiReason.UnloadableCode, $"{Path.GetFileName(plugIn)} {RuiReason.UnloadableMessage}: {error.GetBaseException().Message.ReplaceLineEndings(": ")}")];
+        }
+    }
 
-    private static int Reported(string origin, (string Code, string Message)[] found)
-        => found is [] ? 0 : IO.lift(() => Console.Error.Write(string.Concat(found.Select(diagnostic =>
-            $"{origin} : error {diagnostic.Code} : {diagnostic.Message}{Environment.NewLine}")))).Map(static _ => 1).Run();
-
-    // --- [DIAGNOSTICS]
-
-    private static readonly Option<string> s_repository = Repository(typeof(Program).Assembly);
-
-    private static string Described(Error error) => string.Join(": ", Seq(error.Messages().ReplaceLineEndings(": ")) + Origin(error).ToSeq());
-
-    private static Option<string> Origin(Error error)
-        => from thrown in toSeq(SuperEnumerable.TraverseDepthFirst(error, static held => held.Inner.ToSeq())).Choose(static held => held.Exception).Last
-           let frame = toSeq(new StackTrace(thrown, fNeedFileInfo: true).GetFrames())
-               .Choose(static frame => Optional(frame.GetMethod()).Map(method => (Frame: frame, Method: method)))
-               .Find(static held => Repository(held.Method.Module.Assembly).Exists(url => s_repository.Exists(own => string.Equals(own, url, StringComparison.Ordinal))))
-           select string.Join(" at ", Seq(thrown.GetType().FullName ?? thrown.GetType().Name) + frame.Map(static held => string.Join(" in ",
-               Seq($"{held.Method.DeclaringType}.{held.Method.Name}")
-               + Optional(held.Frame.GetFileName()).Map(file => string.Create(CultureInfo.InvariantCulture, $"{file}:line {held.Frame.GetFileLineNumber()}")).ToSeq())).ToSeq());
-
-    private static Option<string> Repository(Assembly assembly)
-        => toSeq(assembly.GetCustomAttributes<AssemblyMetadataAttribute>()).Find(static held => held.Key is "RepositoryUrl").Bind(static held => Optional(held.Value));
+    private static class Writer {
+        internal static (string Code, string Message)[] Write(string plugIn, string rui)
+            => IO.lift(() => (FilePath.From(plugIn), FilePath.From(rui)).Apply(static (located, written) => (Located: located, Written: written)).As()
+                    .MapFail(error => Fault.Of(RuiReason.Arguments, (PlugIn: plugIn, Rui: rui), inner: error)))
+                .Bind(static paths => RuiDocument.Write(paths.Located, paths.Written))
+                .RunSafe()
+                .Match(Succ: static _ => [], Fail: RuiReason.Diagnostics);
+    }
 
     // --- [LOADING]
 
-    private sealed class PlugInContext(Seq<string> references) : AssemblyLoadContext(nameof(PlugInContext)) {
+    private sealed class PlugInContext(string[] references) : AssemblyLoadContext(nameof(PlugInContext), isCollectible: true) {
         private static readonly FrozenSet<string> s_shared =
             $"{AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")}".Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Where(static path => !path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
                 .Select(Path.GetFileNameWithoutExtension).OfType<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-        private readonly FrozenDictionary<string, string> _located =
-            references.Select(static path => (Name: Path.GetFileNameWithoutExtension(path), Path: path))
-                .DistinctBy(static held => held.Name, StringComparer.OrdinalIgnoreCase)
-                .ToFrozenDictionary(static held => held.Name, static held => held.Path, StringComparer.OrdinalIgnoreCase);
-
-        public (string Code, string Message)[] Run(string plugIn, string rui) {
-            Func<string, string, (string Code, string Message)[]> write = Write;
-            MethodInfo entry = write.Method;
-            return use(IO.lift(() => Default.Resolving += Answered), _ => IO.lift(() => Default.Resolving -= Answered))
-                .Map(_ => LoadFromAssemblyPath(entry.Module.Assembly.Location).ManifestModule.ResolveMethod(entry.MetadataToken) switch {
-                    MethodInfo run => run.CreateDelegate<Func<string, string, (string Code, string Message)[]>>()(plugIn, rui),
-                    _ => [(RuiReason.UnloadableCode, $"{entry.Name} {RuiReason.UnloadableMessage}")],
-                })
-                .Bracket()
-                .Run();
-
-            static (string Code, string Message)[] Write(string plugIn, string rui)
-                => IO.lift(() => (FilePath.From(plugIn), FilePath.From(rui)).Apply(static (located, written) => (Located: located, Written: written)).As()
-                        .MapFail(error => Fault.Of(RuiReason.Arguments, (PlugIn: plugIn, Rui: rui), inner: error)))
-                    .Bind(static paths => RuiDocument.Write(paths.Located, paths.Written))
-                    .RunSafe()
-                    .Match<(string Code, string Message)[]>(
-                        Succ: static _ => [],
-                        Fail: static error => [.. error.FoldM(static leaf => Seq((
-                            leaf is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
-                            Described(leaf)))).As()]);
-        }
-
-        private Assembly? Answered(AssemblyLoadContext _, AssemblyName assemblyName) => assemblyName.Name is { } name && _located.ContainsKey(name) ? LoadFromAssemblyName(assemblyName) : null;
+        private readonly FrozenDictionary<string, string> _managed = references.Where(static path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
+            .ToFrozenDictionary(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
 
         protected override Assembly? Load(AssemblyName assemblyName)
-            => assemblyName.Name is { } name && !s_shared.Contains(name) && _located.TryGetValue(name, out string? path)
-                ? LoadFromAssemblyPath(path) : null;
+            => assemblyName.Name is { } name && !s_shared.Contains(name) && _managed.TryGetValue(name, out string? path) ? LoadFromAssemblyPath(path) : null;
 
         protected override nint LoadUnmanagedDll(string unmanagedDllName)
-            => references
-                .Filter(path => Path.GetFileNameWithoutExtension(path) is var stem
-                    && (string.Equals(stem, unmanagedDllName, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(stem, $"lib{unmanagedDllName}", StringComparison.OrdinalIgnoreCase)))
-                .Choose(static path => NativeLibrary.TryLoad(path, out nint handle) ? Some(handle) : None)
-                .Head
-                .IfNone(0);
+            => references.Where(path => string.Equals(Path.GetFileName(path), unmanagedDllName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileNameWithoutExtension(path), unmanagedDllName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Path.GetFileNameWithoutExtension(path), $"lib{unmanagedDllName}", StringComparison.OrdinalIgnoreCase))
+                .Select(static path => NativeLibrary.TryLoad(path, out nint handle) ? handle : 0)
+                .FirstOrDefault(static handle => handle != 0);
     }
 }

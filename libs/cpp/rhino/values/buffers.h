@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "errors.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,6 +40,13 @@ typedef struct rhino_rows {
     void* _Nullable context;
     void (*receive)(void* _Nullable context, const void* _Nullable rows, size_t count);
 } rhino_rows;
+
+typedef void* _Nullable (*rhino_take_row)(const void* batch, size_t index);
+
+typedef struct rhino_owned_rows {
+    void* _Nullable context;
+    rhino_status (*receive)(void* _Nullable context, const void* _Nullable rows, size_t count, const void* batch, rhino_take_row take);
+} rhino_owned_rows;
 
 // --- [CANCELLATION]
 

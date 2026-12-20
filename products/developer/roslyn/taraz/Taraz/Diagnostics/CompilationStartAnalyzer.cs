@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz;
 
@@ -16,41 +15,36 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
     public sealed override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysis);
-        context.RegisterCompilationStartAction(start
-            => Register(start, [.. Actions(new CompilationStart(start.Compilation, start.Options, SupportedDiagnostics), start.CancellationToken)]));
+        context.RegisterCompilationStartAction(start => {
+            CompilationStart host = new(start.Compilation, start.Options, SupportedDiagnostics);
+            Register(start, host, [.. Actions(host, start.CancellationToken)]);
+        });
     }
 
     internal abstract IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token);
 
-    private static void Register(CompilationStartAnalysisContext start, ImmutableArray<AnalyzerAction> actions) {
-        ImmutableArray<AnalyzerAction.MemberReference> memberActions = [.. actions.OfType<AnalyzerAction.MemberReference>().Where(static action => !action.Members.IsEmpty)];
-        if (!memberActions.IsEmpty && new MemberReferences(memberActions) is { Kinds.IsEmpty: false } references)
+    private static void Register(CompilationStartAnalysisContext start, CompilationStart host, ImmutableArray<AnalyzerAction> actions) {
+        ImmutableArray<AnalyzerAction.MemberReference> references = [.. actions.OfType<AnalyzerAction.MemberReference>()];
+        IEnumerable<AnalyzerAction.Operation> operations = actions.OfType<AnalyzerAction.Operation>();
+        foreach (AnalyzerAction.Operation operation in (references.IsEmpty ? operations
+            : operations.Append(host.Table(static context => new MemberDispatch(context.Compilation)).Bind(references))).Where(static action => !action.Kinds.IsEmpty))
             start.RegisterOperationAction(analysis => {
-                foreach (Diagnostic diagnostic in references.Find(analysis.Operation, analysis)) analysis.ReportDiagnostic(diagnostic);
-            }, references.Kinds);
-
-        foreach (AnalyzerAction.Operation action in actions.OfType<AnalyzerAction.Operation>().Where(static action => !action.Kinds.IsEmpty))
-            start.RegisterOperationAction(analysis => {
-                foreach (Diagnostic diagnostic in action.Find(analysis.Operation, analysis)) analysis.ReportDiagnostic(diagnostic);
-            }, [.. action.Kinds.Distinct()]);
-
-        foreach (AnalyzerAction.Syntax action in actions.OfType<AnalyzerAction.Syntax>().Where(static action => !action.Kinds.IsEmpty))
+                foreach (Diagnostic diagnostic in operation.Find(analysis.Operation, analysis)) analysis.ReportDiagnostic(diagnostic);
+            }, [.. operation.Kinds.Distinct()]);
+        foreach (AnalyzerAction.Syntax syntax in actions.OfType<AnalyzerAction.Syntax>().Where(static action => !action.Kinds.IsEmpty))
             start.RegisterSyntaxNodeAction(analysis => {
-                foreach (Diagnostic diagnostic in action.Find(analysis.Node, analysis)) analysis.ReportDiagnostic(diagnostic);
-            }, action.Kinds.Distinct().ToImmutableArray());
-
-        foreach (AnalyzerAction.Symbol action in actions.OfType<AnalyzerAction.Symbol>().Where(static action => !action.Kinds.IsEmpty))
+                foreach (Diagnostic diagnostic in syntax.Find(analysis.Node, analysis)) analysis.ReportDiagnostic(diagnostic);
+            }, [.. syntax.Kinds.Distinct()]);
+        foreach (AnalyzerAction.Symbol symbol in actions.OfType<AnalyzerAction.Symbol>().Where(static action => !action.Kinds.IsEmpty))
             start.RegisterSymbolAction(analysis => {
-                foreach (Diagnostic diagnostic in action.Find(analysis.Symbol, analysis)) analysis.ReportDiagnostic(diagnostic);
-            }, [.. action.Kinds.Distinct()]);
-
-        foreach (AnalyzerAction.OperationBlock action in actions.OfType<AnalyzerAction.OperationBlock>())
-            start.RegisterOperationBlockAction(block => {
-                foreach (Diagnostic diagnostic in action.Find(block)) block.ReportDiagnostic(diagnostic);
+                foreach (Diagnostic diagnostic in symbol.Find(analysis.Symbol, analysis)) analysis.ReportDiagnostic(diagnostic);
+            }, [.. symbol.Kinds.Distinct()]);
+        foreach (AnalyzerAction.OperationBlock block in actions.OfType<AnalyzerAction.OperationBlock>())
+            start.RegisterOperationBlockAction(analysis => {
+                foreach (Diagnostic diagnostic in block.Find(analysis)) analysis.ReportDiagnostic(diagnostic);
             });
-
-        foreach (AnalyzerAction.NamedType action in actions.OfType<AnalyzerAction.NamedType>()) Register(start, action);
-        foreach (AnalyzerAction.CompilationEnd action in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, action.Open());
+        foreach (AnalyzerAction.NamedType type in actions.OfType<AnalyzerAction.NamedType>()) Register(start, type);
+        foreach (AnalyzerAction.CompilationEnd end in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, end.Open());
     }
 
     private static void Register(CompilationStartAnalysisContext start, AnalyzerAction.NamedType action) {
@@ -60,6 +54,7 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
 
     private static void Register(CompilationStartAnalysisContext start, ScopeAnalyzer<CompilationAnalysisContext> scope) {
         if (!scope.Kinds.IsEmpty) start.RegisterOperationAction(scope.Collect, scope.Kinds);
+        if (!scope.SymbolKinds.IsEmpty) start.RegisterSymbolAction(scope.Collect, scope.SymbolKinds);
         if (scope.ReadsBlocks) start.RegisterOperationBlockAction(scope.Collect);
         start.RegisterCompilationEndAction(end => {
             foreach (Diagnostic diagnostic in scope.Find(end)) end.ReportDiagnostic(diagnostic);
@@ -87,63 +82,5 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
                 if (own is null) return;
                 foreach (Diagnostic diagnostic in own.Find(end)) end.ReportDiagnostic(diagnostic);
             });
-    }
-
-    private sealed class MemberReferences(ImmutableArray<AnalyzerAction.MemberReference> actions) {
-        private readonly ILookup<ISymbol, Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>> _findsByMember = actions
-            .SelectMany(static action => action.Members.Select(member => (Member: OriginalDeclaration(member), action.Find)))
-            .ToLookup(static row => row.Member, static row => row.Find, SymbolEqualityComparer.Default);
-
-        private readonly bool _hasInterfaceMember = actions.Any(static action => action.Members.Any(static member => member.ContainingType?.TypeKind is TypeKind.Interface));
-
-        private readonly ConcurrentDictionary<ISymbol, ImmutableArray<Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>>> _findsByTarget
-            = new(SymbolEqualityComparer.Default);
-
-        internal ImmutableArray<OperationKind> Kinds { get; } = [.. actions.SelectMany(static action => action.Members).SelectMany(ReferenceKinds).Distinct()];
-
-        internal IEnumerable<Diagnostic> Find(IOperation operation, OperationAnalysisContext analysis)
-            => TargetSymbol(operation) is { } target && OriginalDeclaration(target) is var declaration
-                && (_findsByTarget.TryGetValue(declaration, out ImmutableArray<Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>> finds)
-                    ? finds
-                    : _findsByTarget.GetOrAdd(declaration, FindsOf)) is { IsEmpty: false } matched
-                && !IsInside<INameOfOperation>(operation)
-                ? matched is [var single] ? single(operation, analysis) : matched.SelectMany(find => find(operation, analysis))
-                : [];
-
-        private ImmutableArray<Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>> FindsOf(ISymbol target)
-            => [
-                .. (_hasInterfaceMember ? OverriddenOrImplementedMembers(target) : OverriddenMembersAndSelf(target))
-                    .SelectMany(member => _findsByMember[OriginalDeclaration(member)]).Distinct(),
-            ];
-
-        private static IEnumerable<OperationKind> ReferenceKinds(ISymbol member)
-            => member switch {
-                IMethodSymbol { MethodKind: MethodKind.Constructor } => [OperationKind.ObjectCreation, OperationKind.Invocation],
-                IMethodSymbol { MethodKind: MethodKind.Conversion } => [OperationKind.Conversion],
-                IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator } operatorMethod => operatorMethod switch {
-                    {
-                        Name: WellKnownMemberNames.IncrementOperatorName or WellKnownMemberNames.CheckedIncrementOperatorName
-                        or WellKnownMemberNames.IncrementAssignmentOperatorName or WellKnownMemberNames.CheckedIncrementAssignmentOperatorName
-                    } => [OperationKind.Increment],
-                    {
-                        Name: WellKnownMemberNames.DecrementOperatorName or WellKnownMemberNames.CheckedDecrementOperatorName
-                        or WellKnownMemberNames.DecrementAssignmentOperatorName or WellKnownMemberNames.CheckedDecrementAssignmentOperatorName
-                    } => [OperationKind.Decrement],
-                    { IsStatic: false, Parameters.Length: 1 } => [OperationKind.CompoundAssignment],
-                    {
-                        IsStatic: true, Parameters.Length: 2,
-                        Name: WellKnownMemberNames.EqualityOperatorName or WellKnownMemberNames.InequalityOperatorName
-                            or WellKnownMemberNames.LessThanOperatorName or WellKnownMemberNames.GreaterThanOperatorName
-                            or WellKnownMemberNames.LessThanOrEqualOperatorName or WellKnownMemberNames.GreaterThanOrEqualOperatorName,
-                    } => [OperationKind.Binary],
-                    { IsStatic: true, Parameters.Length: 2 } => [OperationKind.Binary, OperationKind.CompoundAssignment],
-                    _ => [OperationKind.Unary],
-                },
-                IMethodSymbol => [OperationKind.Invocation, OperationKind.MethodReference],
-                IPropertySymbol => [OperationKind.PropertyReference],
-                IFieldSymbol => [OperationKind.FieldReference],
-                IEventSymbol => [OperationKind.EventReference],
-                _ => [],
-            };
     }
 }

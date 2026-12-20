@@ -5,12 +5,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <expected>
 #include <memory>
 #include <numbers>
 #include <ranges>
-#include <vector>
+#include <utility>
 
 #include "catch2/string_makers.hpp"
+#include "geometry.hpp"
 #include "rhino/library_session.hpp"
 #include "rhino/modeling/surfaces.h"
 
@@ -33,11 +35,6 @@ struct Frustum {
     auto area() const -> double { return std::numbers::pi * (((radius + top) * std::hypot(height, top - radius)) + (radius * radius) + (top * top)); }
 };
 
-struct Lofted {
-    rhino_status status;
-    std::vector<std::unique_ptr<ON_Geometry>> pieces;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto creased(double deviation) -> ON_NurbsSurface {
@@ -57,11 +54,11 @@ auto creased(double deviation) -> ON_NurbsSurface {
     return surface;
 }
 
-auto lofted(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> Lofted {
+auto loft(rhino_loft_kind kind, rhino_loft_simplification simplification, const Frustum& frustum) -> std::expected<test::Geometry_batch<ON_Geometry>, rhino_status> {
     constexpr rhino_loft_end natural{
         .point = {}, .condition = rhino_loft_condition_natural, .direction = rhino_tangent_direction_automatic, .has_point = false, .matches_tangent = false, .reserved = {}
     };
-    const rhino_loft loft{
+    const rhino_loft request{
         .start = natural,
         .end = natural,
         .tolerance = tolerance,
@@ -81,15 +78,17 @@ auto lofted(rhino_loft_kind kind, rhino_loft_simplification simplification, cons
     const ON_ArcCurve lower{ON_Circle{ON_Plane::World_xy, frustum.radius}};
     const ON_ArcCurve upper{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, frustum.height}, ON_3dVector::ZAxis}, frustum.top}};
     const std::array sections{section(lower), section(upper)};
-    ON_SimpleArray<ON_Geometry*> pieces;
-    const auto status = rhino_loft_create(&loft, sections.data(), sections.size(), &pieces);
-    return {.status = status, .pieces = {pieces.begin(), pieces.end()}};
+    @autoreleasepool {
+        test::Geometry_batch<ON_Geometry> result;
+        const auto status = rhino_loft_create(&request, sections.data(), sections.size(), &result.pieces);
+        return status == rhino_status_done ? std::expected<test::Geometry_batch<ON_Geometry>, rhino_status>{std::move(result)} : std::unexpected{status};
+    }
 }
 
-auto enclosed(const Lofted& made) -> double {
-    REQUIRE(made.status == rhino_status_done);
-    REQUIRE(made.pieces.size() == 1U);
-    const auto* brep = ON_Brep::Cast(made.pieces.front().get());
+auto enclosed(const std::expected<test::Geometry_batch<ON_Geometry>, rhino_status>& made) -> double {
+    REQUIRE(made);
+    REQUIRE(made->pieces.Count() == 1);
+    const auto* brep = ON_Brep::Cast(*made->pieces.First());
     REQUIRE(brep != nullptr);
     REQUIRE(brep->IsSolid());
     ON_MassProperties volume;
@@ -118,16 +117,13 @@ TEST_CASE("Straightening a surface removes a tangent jump within tolerance at it
 
 TEST_CASE("Straightening a surface declines a crease beyond tolerance without a result", "[modeling][surface]") {
     const auto surface = creased(1.0e-2);
-    ON_Point sentinel;
-    void* output = &sentinel;
-    CHECK(rhino_fit_create(&surface, rhino_fit_kind_straighten, straightening, &output) == rhino_status_declined);
-    CHECK(output == nullptr);
+    test::expect_geometry_refusal(rhino_status_declined, [&](void*& output) { return rhino_fit_create(&surface, rhino_fit_kind_straighten, straightening, &output); });
 }
 
 TEST_CASE("A solid straight loft between concentric circles encloses the volume of their frustum", "[modeling][loft]") {
     const auto frustum = GENERATE(Frustum{.radius = 1.25, .top = 1.25, .height = 2.5}, Frustum{.radius = 3.5, .top = 2.0, .height = 9.0}, Frustum{.radius = 1.25, .top = 2.0, .height = 2.5});
     CAPTURE(frustum.radius, frustum.top, frustum.height);
-    CHECK_THAT(enclosed(lofted(rhino_loft_kind_straight, rhino_loft_simplification_none, frustum)), Catch::Matchers::WithinRel(frustum.volume(), tolerance));
+    CHECK_THAT(enclosed(loft(rhino_loft_kind_straight, rhino_loft_simplification_none, frustum)), Catch::Matchers::WithinRel(frustum.volume(), tolerance));
 }
 
 TEST_CASE("A refitted solid loft requested away from the main thread with no active document encloses its frustum within its surface area times the refit tolerance", "[modeling][loft]") {
@@ -135,6 +131,6 @@ TEST_CASE("A refitted solid loft requested away from the main thread with no act
     const auto frustum = GENERATE(Frustum{.radius = 1.25, .top = 2.0, .height = 2.5}, Frustum{.radius = 3.5, .top = 2.0, .height = 9.0});
     CAPTURE(kind, frustum.radius, frustum.top, frustum.height);
     REQUIRE(RhinoApp().ActiveDoc() == nullptr);
-    const auto made = test::off_main_thread(lofted, kind, rhino_loft_simplification_refit, frustum);
+    const auto made = test::off_main_thread(loft, kind, rhino_loft_simplification_refit, frustum);
     CHECK_THAT(enclosed(made), Catch::Matchers::WithinAbs(frustum.volume(), frustum.area() * tolerance));
 }

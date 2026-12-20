@@ -1,10 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.State;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.MutableState;
 
-public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSharpCodeFix, CSharpCodeFixTest<CapturedWriteRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class CapturedWriteTests : CSharpRuleTest<CapturedWriteRule> {
     [Fact]
     public Task ReportsARangeVariableMutatedByOneClauseAndReadByALaterOne()
         => VerifyAnalyzerAsync(
@@ -14,7 +14,7 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
             internal static class Queries {
                 internal static Seq<int> Direct(Seq<Atom<int>> cells) =>
                     from cell in cells
-                    let changed = {|TRZ3104:cell.Swap(value => value + 1)|}
+                    let changed = {|TNET0304:cell.Swap(value => value + 1)|}
                     select cell.Value;
 
                 internal static Seq<int> Returned(Seq<Atom<int>> cells) =>
@@ -44,7 +44,7 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
             internal static class Counted {
                 internal static int Count(Mode mode) {
                     int count = 0;
-                    mode.Switch(one: () => {|TRZ3104:count = 1|}, two: () => count = 2);
+                    mode.Switch(one: () => {|TNET0304:count = 1|}, two: () => count = 2);
                     return count;
                 }
             }
@@ -62,25 +62,25 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
             internal static class Reads {
                 internal static List<int> After(Seq<int> values) {
                     List<int> cell = new();
-                    values.Iter(value => {|TRZ3104:cell.Add(value)|});
+                    values.Iter(value => {|TNET0304:cell.Add(value)|});
                     return cell;
                 }
 
                 internal static int Assigned(Seq<int> values) {
                     int result = 0;
-                    values.Iter(value => {|TRZ3104:result = value|});
+                    values.Iter(value => {|TNET0304:result = value|});
                     return result;
                 }
 
                 internal static void InReadingCallback(Seq<int> values) {
                     List<int> cell = new();
-                    values.Iter(value => {|TRZ3104:cell.Add(value)|});
+                    values.Iter(value => {|TNET0304:cell.Add(value)|});
                     values.Iter(value => Consume(cell.Count));
                 }
 
                 internal static IO<List<int>> Lifted(Seq<int> values) => IO.lift(() => {
                     List<int> cell = new();
-                    values.Iter(value => {|TRZ3104:cell.Add(value)|});
+                    values.Iter(value => {|TNET0304:cell.Add(value)|});
                     return cell;
                 });
 
@@ -88,11 +88,11 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
                     List<int> cell = new();
                     values.Iter(Append);
                     return cell;
-                    void Append(int value) => {|TRZ3104:cell.Add(value)|};
+                    void Append(int value) => {|TNET0304:cell.Add(value)|};
                 }
 
                 internal static IO<Seq<int>> Journaled(Atom<Seq<int>> journal, IO<int> read)
-                    => from written in read.Bind(value => {|TRZ3104:journal.SwapIO(held => held.Add(value))|})
+                    => from written in read.Bind(value => {|TNET0304:journal.SwapIO(held => held.Add(value))|})
                        select journal.Value;
 
                 internal static void Consume(int value) { }
@@ -110,25 +110,25 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
                 internal static int Aliased(Seq<int> values) {
                     List<int> cell = new();
                     List<int> alias = cell;
-                    values.Iter(value => {|TRZ3104:alias.Add(value)|});
+                    values.Iter(value => {|TNET0304:alias.Add(value)|});
                     return cell.Count;
                 }
 
                 internal static List<int> Cast(Seq<int> values) {
                     List<int> cell = new();
-                    values.Iter(value => {|TRZ3104:((ICollection<int>)cell).Add(value)|});
+                    values.Iter(value => {|TNET0304:((ICollection<int>)cell).Add(value)|});
                     return cell;
                 }
 
                 internal static IList<int> Indexed(Seq<int> values) {
                     IList<int> cell = new List<int> { 0 };
-                    values.Iter(value => {|TRZ3104:cell[0]|} = value);
+                    values.Iter(value => {|TNET0304:cell[0]|} = value);
                     return cell;
                 }
 
                 internal static int[] Element(Seq<int> values) {
                     int[] cell = new int[1];
-                    values.Iter(value => {|TRZ3104:cell[0]|} = value);
+                    values.Iter(value => {|TNET0304:cell[0]|} = value);
                     return cell;
                 }
             }
@@ -278,7 +278,7 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
                 }
 
                 internal List<int> Collected(Seq<int> values) {
-                    values.Iter(value => {|TRZ3104:_scratch.Add(value)|});
+                    values.Iter(value => {|TNET0304:_scratch.Add(value)|});
                     return _scratch;
                 }
 
@@ -320,12 +320,12 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
                        select journal.Value;
 
                 internal static IO<Seq<int>> Returned(Atom<Seq<int>> journal, IO<int> read)
-                    => from ran in Queue.Run(read.Bind(value => {|TRZ3104:journal.SwapIO(held => held.Add(value))|}).Map(static rows => rows.Count))
+                    => from ran in Queue.Run(read.Bind(value => {|TNET0304:journal.SwapIO(held => held.Add(value))|}).Map(static rows => rows.Count))
                        select journal.Value;
 
                 internal static IO<Unit> ReadInside(Atom<Seq<int>> journal, IO<int> read)
                     => Queue.Post(
-                        from written in read.Bind(value => {|TRZ3104:journal.SwapIO(held => held.Add(value))|})
+                        from written in read.Bind(value => {|TNET0304:journal.SwapIO(held => held.Add(value))|})
                         select ignore(journal.Value));
             }
             """);
@@ -374,7 +374,7 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
             internal static Seq<Seq<int>> Read(Seq<Seq<Atom<int>>> rows) =>
                 from row in rows
                 select (from item in row
-                        let next = {|TRZ3104:item.Swap(n => n + 1)|}
+                        let next = {|TNET0304:item.Swap(n => n + 1)|}
                         select item.Value);
 
             internal static Seq<Seq<int>> UseResult(Seq<Seq<Atom<int>>> rows) =>

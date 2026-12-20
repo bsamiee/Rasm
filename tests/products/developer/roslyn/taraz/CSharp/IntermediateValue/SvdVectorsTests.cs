@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Projections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
-public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SvdVectorsTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task SingularValuesAloneCanDisableVectorsEvenWhenReadSeveralTimes()
         => VerifyCodeFixAsync(
@@ -14,10 +13,10 @@ public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSh
         using MathNet.Numerics.LinearAlgebra.Factorization;
 
         internal static class Spectra {
-            internal static double Norm(DenseMatrix matrix) => matrix.{|TRZ3055:Svd(true)|}.L2Norm;
+            internal static double Norm(DenseMatrix matrix) => matrix.{|TNET0209:Svd(true)|}.L2Norm;
 
             internal static (int, double) Measure(Matrix<double> matrix) {
-                Svd<double> decomposition = matrix.{|TRZ3055:Svd(computeVectors: true)|};
+                Svd<double> decomposition = matrix.{|TNET0209:Svd(computeVectors: true)|};
                 _ = nameof(decomposition.U);
                 return (decomposition.Rank, decomposition.ConditionNumber);
             }
@@ -40,25 +39,25 @@ public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSh
         """);
 
     [Fact]
-    public Task ReportsTheDefaultVectorFlagWithoutAFix()
-        => new CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix> {
-            TestCode = """
+    public Task DisablesVectorsForTheImplicitDefault()
+        => VerifyCodeFixAsync(
+            """
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Factorization;
         using LanguageExt;
 
         internal static class Spectra {
-            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{|TRZ3055:Svd()|}).Rank;
+            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{|TNET0209:Svd()|}).Rank;
 
             internal static Fin<double> Condition(Fin<Matrix<double>> source) =>
                 from matrix in source
-                let spectrum = matrix.{|TRZ3055:Svd()|}
+                let spectrum = matrix.{|TNET0209:Svd()|}
                 from _ in Prelude.guard<LanguageExt.Common.Error>(spectrum.Rank is 3, LanguageExt.Common.Error.New("Rank"))
                 select spectrum.ConditionNumber;
 
             internal static Finite<int> Record(Finite<Matrix<double>> matrices) =>
                 from matrix in matrices
-                let decomposition = matrix.{|TRZ3055:Svd()|}
+                let decomposition = matrix.{|TNET0209:Svd()|}
                 select decomposition.Rank;
         }
 
@@ -66,8 +65,30 @@ public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSh
             public Finite<R> Select<R>(System.Func<T, R> select) => new();
         }
         """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """
+        using MathNet.Numerics.LinearAlgebra;
+        using MathNet.Numerics.LinearAlgebra.Factorization;
+        using LanguageExt;
+
+        internal static class Spectra {
+            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.Svd(computeVectors: false)).Rank;
+
+            internal static Fin<double> Condition(Fin<Matrix<double>> source) =>
+                from matrix in source
+                let spectrum = matrix.Svd(computeVectors: false)
+                from _ in Prelude.guard<LanguageExt.Common.Error>(spectrum.Rank is 3, LanguageExt.Common.Error.New("Rank"))
+                select spectrum.ConditionNumber;
+
+            internal static Finite<int> Record(Finite<Matrix<double>> matrices) =>
+                from matrix in matrices
+                let decomposition = matrix.Svd(computeVectors: false)
+                select decomposition.Rank;
+        }
+
+        internal sealed class Finite<T> {
+            public Finite<R> Select<R>(System.Func<T, R> select) => new();
+        }
+        """);
 
     [Fact]
     public Task KeepsSolvesEscapesQuotedCodeAndOverrides()

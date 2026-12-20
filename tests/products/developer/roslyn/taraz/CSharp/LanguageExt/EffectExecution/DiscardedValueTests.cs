@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class DiscardedValueTests : CodeFixVerifier<DiscardedValueRule, CSharpCodeFix, CSharpCodeFixTest<DiscardedValueRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DiscardedValueTests : CSharpRuleTest<DiscardedValueRule> {
     [Fact]
     public Task DeletesAPureLeftOperandWhoseValueSequencingDrops()
         => VerifyCodeFixAsync(
@@ -12,8 +11,8 @@ public sealed class DiscardedValueTests : CodeFixVerifier<DiscardedValueRule, CS
         using LanguageExt;
 
         internal static class Sequences {
-            internal static IO<string> Lifted(IO<string> next) => {|TRZ1029:IO.pure(1)|} >> next;
-            internal static IO<string> Mapped(IO<int> first, IO<string> next) => {|TRZ1029:first.Map(static value => value + 1)|} >> next;
+            internal static IO<string> Lifted(IO<string> next) => {|TNET0815:IO.pure(1)|} >> next;
+            internal static IO<string> Mapped(IO<int> first, IO<string> next) => {|TNET0815:first.Map(static value => value + 1)|} >> next;
         }
         """,
             """

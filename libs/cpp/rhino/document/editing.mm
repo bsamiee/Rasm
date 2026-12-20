@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -56,7 +57,27 @@ struct Unordered_digest {
     std::uint32_t sum_hash{};
 };
 
-constexpr auto line_profile = [](const ON_Linetype& line) static { return std::tuple{line.LineCapStyle(), line.LineJoinStyle(), line.Width(), line.WidthUnits(), line.AlwaysModelDistances()}; };
+struct User_data_identity {
+    const ON_UUID& data;
+    const ON_UUID& application;
+    const ON_Xform& transform;
+
+    friend auto operator==(const User_data_identity& lhs, const User_data_identity& rhs) -> bool {
+        return lhs.data == rhs.data && lhs.application == rhs.application && lhs.transform == rhs.transform;
+    }
+};
+
+constexpr auto line_profile = std::tuple{&ON_Linetype::LineCapStyle, &ON_Linetype::LineJoinStyle, &ON_Linetype::Width, &ON_Linetype::WidthUnits, &ON_Linetype::AlwaysModelDistances};
+
+auto taper_of(const ON_Linetype& line [[clang::lifetimebound]]) -> std::span<const ON_2dPoint> {
+    return values::borrowed(line.TaperPoints())
+        .transform([](const ON_SimpleArray<ON_2dPoint>& points) static -> std::span<const ON_2dPoint> { return points; })
+        .value_or(std::span<const ON_2dPoint>{});
+}
+
+auto userdata_identity(const ON_UserData& entry [[clang::lifetimebound]]) -> User_data_identity {
+    return {.data = entry.m_userdata_uuid, .application = entry.m_application_uuid, .transform = entry.m_userdata_xform};
+}
 
 auto line_shapes(const ON_Linetype& line) -> ON_SimpleArray<const ON_LinetypeShape*> {
     ON_SimpleArray<const ON_LinetypeShape*> shapes;
@@ -127,6 +148,8 @@ struct Digest {
         return held ? *this << true << *held : *this << false;
     }
 
+    auto operator<<(const User_data_identity& held) const -> Digest { return *this << held.data << held.application << held.transform; }
+
     auto operator<<(const Unordered_digest& held) const -> Digest { return *this << held.count << held.xor_hash << held.sum_hash; }
 
     auto user_content(const ON_Object& object) const -> Digest;
@@ -141,15 +164,12 @@ struct Digest {
     }
 
     auto operator<<(const ON_Linetype& linetype) const -> Digest {
-        const Digest segmented = std::apply([&](const auto&... fields) { return ((*this << linetype.Name()) << ... << fields) << linetype.Segments(); }, line_profile(linetype));
-        const Digest tapered = values::borrowed(linetype.TaperPoints()).transform([segmented](const ON_SimpleArray<ON_2dPoint>& points) { return segmented << points; }).value_or(segmented << 0U);
-        const Digest counted = tapered << linetype.LinetypeShapeCount();
+        const Digest segmented = std::apply([&](auto... member) { return ((*this << linetype.Name()) << ... << std::invoke(member, linetype)) << linetype.Segments(); }, line_profile);
+        const auto taper = taper_of(linetype);
+        const Digest counted = (segmented << static_cast<unsigned int>(taper.size())).rows(taper) << linetype.LinetypeShapeCount();
         const auto with_shapes = [&linetype, counted] {
             const Digest shaped = counted << linetype.ShapeSpacing() << linetype.ShapeGap() << linetype.ShapeLocalOffset();
-            const ON_BoundingBox bounds = linetype.ShapeBounds();
-            return (shaped << bounds.m_min << bounds.m_max).rows(line_shapes(linetype) | std::views::transform([](const ON_LinetypeShape* shape) static {
-                return values::borrowed(shape);
-            }) | std::views::join);
+            return shaped.rows(line_shapes(linetype) | std::views::transform([](const ON_LinetypeShape* shape) static { return values::borrowed(shape); }) | std::views::join);
         };
         return (linetype.LinetypeShapeCount() > 0 ? with_shapes() : counted).user_content(linetype);
     }
@@ -224,12 +244,11 @@ auto user_data_entry_same(const ON_UserData& lhs, const ON_UserData& rhs) -> boo
                    && std::ranges::equal(unknown_bytes_of(left.get()), unknown_bytes_of(right.get()));
         },
         [](std::reference_wrapper<const ON_UserData> left, std::reference_wrapper<const ON_UserData> right) static {
-            return left.get().ClassId() == right.get().ClassId() && left.get().DataCRC(0U) == right.get().DataCRC(0U);
+            return left.get().UserDataClassUuid() == right.get().UserDataClassUuid() && left.get().DataCRC(0U) == right.get().DataCRC(0U);
         },
         []<typename Left, typename Right>(std::reference_wrapper<Left>, std::reference_wrapper<Right>) static { return false; }
     };
-    return lhs.m_userdata_uuid == rhs.m_userdata_uuid && lhs.m_application_uuid == rhs.m_application_uuid && lhs.m_userdata_xform == rhs.m_userdata_xform
-           && std::visit(same_payload, payload_of(lhs), payload_of(rhs));
+    return userdata_identity(lhs) == userdata_identity(rhs) && std::visit(same_payload, payload_of(lhs), payload_of(rhs));
 }
 
 auto user_content_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
@@ -241,24 +260,21 @@ auto user_content_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
 }
 
 auto linetype_same(const ON_Linetype& lhs, const ON_Linetype& rhs) -> bool {
-    const auto taper = [](const ON_Linetype& line) static {
-        const auto* const points = line.TaperPoints();
-        return points == nullptr ? std::span<const ON_2dPoint>{} : std::span<const ON_2dPoint>{*points};
-    };
     const auto same_shape = [](const ON_LinetypeShape* left, const ON_LinetypeShape* right) static {
         const auto same_geometry = [](const ON_Geometry* first, const ON_Geometry* second) static {
             return first == second || (first != nullptr && second != nullptr && RhinoCompareGeometry(first, second));
         };
         return left == right || (left != nullptr && right != nullptr && ON_CompareDouble(left->LocalOffset(), right->LocalOffset()) == 0 && same_geometry(left->Geometry(), right->Geometry()));
     };
-    return line_profile(lhs) == line_profile(rhs) && std::ranges::equal(lhs.Segments(), rhs.Segments()) && std::ranges::equal(taper(lhs), taper(rhs))
+    const bool same_profile = std::apply([&](auto... member) { return (std::is_eq(std::invoke(member, lhs) <=> std::invoke(member, rhs)) && ...); }, line_profile);
+    return same_profile && std::ranges::equal(lhs.Segments(), rhs.Segments()) && std::ranges::equal(taper_of(lhs), taper_of(rhs))
            && lhs.LinetypeShapeCount() == rhs.LinetypeShapeCount()
            && (lhs.LinetypeShapeCount() == 0
                || (ON_CompareDouble(lhs.ShapeSpacing(), rhs.ShapeSpacing()) == 0 && ON_CompareDouble(lhs.ShapeGap(), rhs.ShapeGap()) == 0 && lhs.ShapeLocalOffset() == rhs.ShapeLocalOffset()
                    && std::ranges::equal(line_shapes(lhs), line_shapes(rhs), same_shape)));
 }
 
-auto attributes_same(const ON_3dmObjectAttributes& lhs, const ON_3dmObjectAttributes& rhs) -> bool {
+auto attributes_match(const ON_3dmObjectAttributes& lhs, const ON_3dmObjectAttributes& rhs) -> bool {
     const auto same = [](const auto* first, const auto* second, auto compare) static {
         return first == second
                || (first != nullptr && second != nullptr && (first->Id() == second->Id() || ON_UuidIsNil(first->Id()) || ON_UuidIsNil(second->Id()))
@@ -280,7 +296,7 @@ auto attributes_same(const ON_3dmObjectAttributes& lhs, const ON_3dmObjectAttrib
 }
 
 auto user_data_digest(const ON_UserData& entry) -> Digest {
-    const Digest head = Digest{} << entry.m_userdata_uuid << entry.m_application_uuid << entry.m_userdata_xform;
+    const Digest head = Digest{} << userdata_identity(entry);
     return payload_of(entry).visit(values::Overloaded{
         [head](std::reference_wrapper<const ON_XMLUserData> xml) { return Digest{xml.get().XMLRootForRead().DataCRC(head.crc, true)}; },
         [head](
@@ -323,9 +339,8 @@ extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, siz
     return values::boundary(values::borrowed(result), [document, minimum, budget] {
         return values::build_from(
             [budget](int kept, CRhinoDoc& found) {
-                const int held = found.UndoRecordCount();
-                found.CullUndoRecords(kept, budget);
-                return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = held - found.UndoRecordCount(), .reserved = 0U};
+                const int removed = found.CullUndoRecords(kept, budget);
+                return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = removed, .reserved = 0U};
             },
             values::bounded_count<int>(minimum),
             document_at(document));
@@ -344,7 +359,7 @@ extern "C" rhino_status rhino_undo_stats_read(uint32_t document, rhino_undo_stat
 
 extern "C" rhino_status rhino_attributes_same(const void* lhs, const void* rhs, bool* same) noexcept {
     return values::boundary(values::borrowed(same), [lhs, rhs] {
-        return values::build_from([](const ON_3dmObjectAttributes& left, const ON_3dmObjectAttributes& right) static { return &left == &right || attributes_same(left, right); },
+        return values::build_from([](const ON_3dmObjectAttributes& left, const ON_3dmObjectAttributes& right) static { return &left == &right || attributes_match(left, right); },
             values::as<ON_3dmObjectAttributes>(lhs),
             values::as<ON_3dmObjectAttributes>(rhs));
     });

@@ -1,8 +1,10 @@
 using System.Drawing;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Skia.Media;
+using Rasm.Storage.Digests;
 using Rhino.Commands;
 using Rhino.PlugIns;
 using Rhino.Render;
@@ -13,13 +15,16 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 public closed record PreviewQuality {
     public sealed record Quick(CreatePreviewReason Reason = CreatePreviewReason.Other) : PreviewQuality;
-
     public sealed record Rendered(params Seq<Step<PreviewAppearance>> Look) : PreviewQuality;
 }
 
 public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
     public bool LocalMapping { get; init; } = true;
     public Option<LinearWorkflow> Workflow { get; init; }
+
+    public IO<Option<ImageSource.Still>> Image(RenderContent content)
+        => Scopes.Acquired(Of(content)).Bind(static image => image.Traverse(static bitmap => Icons.Pixels(bitmap).Map(static pixels => new ImageSource.Still(pixels))).As())
+            .Bracket().OnMainThread;
 
     public IO<Option<Bitmap>> Of(RenderContent content)
         => (from valid in IO.lift(Fault.Unless(Size.Width > 0 && Size.Height > 0, RhinoReason.OutOfRange, Size))
@@ -45,7 +50,7 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
 
     private PreviewJobSignature Signature(LinearWorkflow workflow, RenderContent content, PreviewAppearance appearance) {
         CrcRenderHashFlags flags = LocalMapping ? CrcRenderHashFlags.Normal : CrcRenderHashFlags.ExcludeLocalMapping;
-        uint hash = unchecked((uint)ContentKeys.Of(nameof(PreviewJobSignature), stream => stream
+        uint hash = uint.CreateTruncating(ContentKeys.Of(nameof(PreviewJobSignature), stream => stream
             .Integer(Contents.Hash(content, flags, workflow: Some(workflow)))
             .Integer(workflow.Hash)
             .Integer(Convert.ToInt32(LocalMapping))

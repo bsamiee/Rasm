@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Coordinate_map_code {
+typedef enum Coordinate_map_code : uint32_t {
     coordinate_map_code_st_map,
     coordinate_map_code_offsets,
     coordinate_map_code_gradient,
@@ -21,7 +21,7 @@ typedef enum Coordinate_map_code {
     coordinate_map_code_shaken
 } Coordinate_map_code;
 
-typedef enum Displacement_code { displacement_code_twirl, displacement_code_bulge, displacement_code_wave, displacement_code_turbulence, displacement_code_kaleidoscope } Displacement_code;
+typedef enum Displacement_code : uint32_t { displacement_code_twirl, displacement_code_bulge, displacement_code_wave, displacement_code_turbulence, displacement_code_kaleidoscope } Displacement_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -186,6 +186,7 @@ static_assert(__builtin_offsetof(Gradient_map_parameters, height) == 24U && __bu
 static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
 
 #ifdef __METAL_VERSION__
+#include "../../shading/distortion.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -197,7 +198,7 @@ template <typename Height>
 
 static inline auto planar_point(const metal::float4x4 matrix, const float2 at) -> float3 {
     const float4 moved = matrix * float4(at, 0.0F, 1.0F);
-    return moved.w > 0.0F ? float3(moved.xy / moved.w, 1.0F) : float3(at, 0.0F);
+    return moved.w > 0.0F && present(moved) ? float3(moved.xy / moved.w, 1.0F) : float3(at, 0.0F);
 }
 
 static inline auto displaced(const float2 offset, const Twirl_parameters twirl) -> float2 {
@@ -234,9 +235,11 @@ static inline auto displaced(const float2 offset, const Wave_parameters wave) ->
         const float2 sum = fold(0U, uint(wave.count), 1U, float2(0.0F), [&](const uint index, const float2 held) {
             const float4 draw = unit_draws(int4(0), branch(field, index));
             const float4 frame = rings ? ring : banded(int(index));
-            return held
-                   + frame.zw * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y)
-                         * (2.0F * wave_level(wave.profile, metal::dot(offset, frame.xy) / metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x) + draw.z + wave.shift) - 1.0F);
+            const float wavelength = metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x);
+            const float phase = safe_div(metal::dot(offset, frame.xy), wavelength) + draw.z + wave.shift;
+            const float crest = 2.0F * wave_level(wave.profile, phase) - 1.0F;
+            const float center = rings ? smootherstep(metal::saturate(safe_div(2.0F * reach, metal::abs(wavelength)))) : 1.0F;
+            return held + frame.zw * (crest * center * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y));
         });
         return offset + float2(wave.amount) * sum * (rings ? 1.0F - reach / wave.radius : 1.0F) * metal::fast::exp(-reach * wave.decay) / float(wave.count);
     };
@@ -245,14 +248,15 @@ static inline auto displaced(const float2 offset, const Wave_parameters wave) ->
 
 static inline auto displaced(const float2 offset, const Turbulence_parameters turbulence) -> float2 { return turbulent(offset, turbulence.source, turbulence.seed, turbulence.amount); }
 
+static inline auto kaleidoscope_ray(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
+    const float period = math_tau / float(kaleidoscope.count);
+    const float axis = coordinate_remainder(kaleidoscope.rotation, math_tau) + period / 2.0F;
+    const float phase = metal::abs(coordinate_remainder(metal::precise::atan2(-offset.y, offset.x) - axis, period));
+    return bearing(metal::min(phase, period - phase) - axis) * metal::fast::length(offset);
+}
+
 static inline auto displaced(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
-    const auto mirrored = [&] {
-        const float period = math_tau / float(kaleidoscope.count);
-        const float axis = kaleidoscope.rotation + period / 2.0F;
-        const float angle = metal::precise::atan2(-offset.y, offset.x) - axis;
-        return bearing(metal::abs(angle - period * metal::rint(angle / period)) - axis) * metal::fast::length(offset) / kaleidoscope.zoom;
-    };
-    return kaleidoscope.count > 0 && kaleidoscope.zoom > 0.0F ? mirrored() : offset;
+    return kaleidoscope.count > 0 && kaleidoscope.zoom > 0.0F ? kaleidoscope_ray(offset, kaleidoscope) / kaleidoscope.zoom : offset;
 }
 
 static inline auto shaken_point(const float2 at, const float2 extent, const Pose_shake_parameters shake, const float time) -> float2 {

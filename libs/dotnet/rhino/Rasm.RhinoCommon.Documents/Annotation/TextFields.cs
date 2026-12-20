@@ -1,5 +1,6 @@
 using System.Globalization;
-using Rasm.Drafting;
+using Rasm.Drafting.Issues;
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;

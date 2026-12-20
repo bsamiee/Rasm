@@ -10,7 +10,6 @@
 #include <expected>
 #include <memory>
 #include <span>
-#include <variant>
 
 #include "metal/compute.hpp"
 
@@ -34,7 +33,7 @@ class Pipeline_inspector {
 public:
     static auto open(const Compute_harness& harness) -> Pipeline_inspector;
 
-    auto inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Pipeline_metrics, Compute_error>;
+    auto inspect_graph(std::span<const Compiled_command> commands) const -> std::expected<Pipeline_metrics, Compute_error>;
 
 private:
     struct State;

@@ -93,6 +93,6 @@ public sealed class BrepTopologyTests {
         BrepTopology input = new([], [curve], [(Point3d.Origin, None), (new Point3d(1, 0, 0), None)], [(0, 0, 1, None, None), (0, 0, vertex, None, None)], []);
         Fault<RhinoReason> fault = (await input.ToBrep().RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
-        Assert.Equal((typeof(BrepVertex), vertex, 2), Assert.IsType<(Type, int, int)>(fault.Subject));
+        Assert.Equal((ComponentIndexType.BrepVertex, vertex, 2), Assert.IsType<(ComponentIndexType, int, int)>(fault.Subject));
     }
 }

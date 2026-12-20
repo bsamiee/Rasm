@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.CallResult;
 
-public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRule, CSharpCodeFix, CSharpCodeFixTest<DroppedStructEditRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DroppedStructEditTests : CSharpRuleTest<DroppedStructEditRule> {
     [Fact]
     public Task ReportsAWritingStructMethodCalledOnACopy()
         => VerifyAnalyzerAsync(
@@ -25,19 +24,19 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
                 internal static Counter Current => default;
 
                 internal static void Moved(Rectangle bounds) {
-                    {|TRZ3048:bounds.Location.Offset(1, 2)|};
+                    {|TNET0303:bounds.Location.Offset(1, 2)|};
                 }
 
                 internal static void Shifted() {
-                    {|TRZ3048:s_origin.Offset(1, 2)|};
+                    {|TNET0303:s_origin.Offset(1, 2)|};
                 }
 
                 internal static void Each(Point[] points) {
-                    foreach (Point point in points) {|TRZ3048:point.Offset(1, 2)|};
+                    foreach (Point point in points) {|TNET0303:point.Offset(1, 2)|};
                 }
 
                 internal static void Counted() {
-                    {|TRZ3048:Current.Bump()|};
+                    {|TNET0303:Current.Bump()|};
                 }
             }
             """);
@@ -104,13 +103,13 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
                 private static ref Point Edit(Point[] points) => ref points[0];
                 private static ref readonly Point Read(Point[] points) => ref points[0];
 
-                internal static void Defensive(in Point point) => {|TRZ3048:point.Offset(1, 2)|};
+                internal static void Defensive(in Point point) => {|TNET0303:point.Offset(1, 2)|};
 
                 internal static void Writable(ref Point point) => point.Offset(1, 2);
 
                 internal static void Move(Point[] points) {
                     Edit(points).Offset(1, 2);
-                    {|TRZ3048:Read(points).Offset(1, 2)|};
+                    {|TNET0303:Read(points).Offset(1, 2)|};
                     foreach (ref Point point in System.MemoryExtensions.AsSpan(points)) point.Offset(1, 2);
                 }
             }
@@ -130,7 +129,7 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
         internal static class Cells {
             internal static void Update(in Count snapshot, ref Count stored) {
                 snapshot.Inspect();
-                {|TRZ3048:snapshot.Step()|};
+                {|TNET0303:snapshot.Step()|};
                 stored.Step();
             }
         }

@@ -38,9 +38,12 @@ public sealed partial class ColorChart {
     public int Rows => D50.Count / Columns;
 
     [MethodShape]
-    public static Fin<ColorChart> Validated(int columns, int neutral, Seq<Vector3> d50)
-        => (Fault.Unless(columns > 0 && d50.Count % columns is 0 && neutral >= 0 && neutral < d50.Count, ImagingReason.Degenerate, (columns, neutral, d50.Count)), Finite(d50))
-            .Apply((_, _) => new ColorChart(columns, neutral, d50)).As();
+    public static Fin<ColorChart> Validated(int columns, int neutral, Seq<Vector3> d50) {
+        Seq<Vector3> patches = d50.Strict();
+        return (Fault.Unless(columns > 0 && patches.Count % columns is 0 && neutral >= 0 && neutral < patches.Count,
+                ImagingReason.Degenerate, (columns, neutral, patches.Count)), Finite(patches))
+            .Apply((_, _) => new ColorChart(columns, neutral, patches)).As();
+    }
 
     internal static Fin<Seq<Unit>> Finite(Seq<Vector3> patches)
         => patches.Map(static (patch, index) => Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(patch)), ImagingReason.Range, patch, index)).Traverse(identity).As();
@@ -60,9 +63,11 @@ public sealed partial class ChartSamples {
     }
 
     [MethodShape]
-    public static Fin<ChartSamples> Validated(ColorChart chart, Gamut gamut, Seq<Vector3> patches)
-        => (Fault.Unless(patches.Count == chart.D50.Count, ImagingReason.Miscounted, patches.Count), ColorChart.Finite(patches))
-            .Apply((_, _) => new ChartSamples(chart, gamut, patches)).As();
+    public static Fin<ChartSamples> Validated(ColorChart chart, Gamut gamut, Seq<Vector3> patches) {
+        Seq<Vector3> values = patches.Strict();
+        return (Fault.Unless(values.Count == chart.D50.Count, ImagingReason.Miscounted, values.Count), ColorChart.Finite(values))
+            .Apply((_, _) => new ChartSamples(chart, gamut, values)).As();
+    }
 }
 
 public closed record ChartPlacement {
@@ -91,23 +96,19 @@ public closed record ChartPlacement {
     }
 
     public Seq<ChartFinding> Findings(PixelExtent frame, Angle skew) {
-        Angle right = Angle.FromDegrees(90d);
         Seq<Vector2> corners = [Quad.TopLeft, Quad.TopRight, Quad.BottomRight, Quad.BottomLeft];
         Seq<Angle> angles = corners
             .Map((corner, index) => (Previous: corners[(index + 3) % 4] - corner, Next: corners[(index + 1) % 4] - corner))
             .Map(static sides => Angle.FromRadians(double.Atan2(float.Abs(Vector2.Cross(sides.Previous, sides.Next)), Vector2.Dot(sides.Previous, sides.Next)))).Strict();
+        Angle right = Angle.FromRadians(double.Pi / 2d);
         (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
         Vector2 limit = frame.Point(Vector2.One);
-        Seq<int> outside = this switch {
-            Flat flat => flat.Footprints.Map((corners, index) => corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, limit) != point) ? Some(index) : None).Somes(),
-            LatLong => [],
-        };
-        Seq<Option<ChartFinding>> findings = [
+        Seq<int> outside = this is Flat flat ? flat.Footprints.Map((points, index) => (points, index))
+            .Filter(row => row.points.Exists(point => Vector2.Clamp(point, Vector2.Zero, limit) != point)).Map(static row => row.index) : [];
+        return Seq<Option<ChartFinding>>(
             Quad.Mirrored ? new ChartFinding.Reversed() : None,
             smallest < right - skew || largest > right + skew ? new ChartFinding.Distorted(smallest, largest) : None,
-            outside.IsEmpty ? None : new ChartFinding.PatchesOutside(outside),
-        ];
-        return findings.Somes();
+            outside.IsEmpty ? None : new ChartFinding.PatchesOutside(outside)).Somes();
     }
 
     public sealed record Flat : ChartPlacement {
@@ -118,13 +119,14 @@ public closed record ChartPlacement {
             => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
 
         public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
-            => from _ in Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
-               let aspect = (float)chart.Columns / chart.Rows
-               let width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect))
-               let area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f)
-               from quad in FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
-               from placement in Validated(chart, quad, footprint)
-               select placement;
+            => Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
+                .Bind(_ => {
+                    float aspect = (float)chart.Columns / chart.Rows;
+                    float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
+                    RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
+                    return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
+                        .Bind(quad => Validated(chart, quad, footprint));
+                });
     }
 
     public sealed record LatLong : ChartPlacement {

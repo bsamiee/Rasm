@@ -43,11 +43,12 @@ public sealed class FlatteningTests {
         using PlaneSurface sheet = new(Plane.WorldYZ, new Interval(0, 8), new Interval(0, 5));
         using Point pin = new(new Point3d(0, 1, 1));
         using LineCurve seam = new(pin.Location, new Point3d(0, 5, 4));
-        FlatShapes flat = await RhinoHost.RunAsync(new Flattening.Unrolled { Explode = Some(0d) }
-            .Run(ModelGrid.Model, new FlatteningSubject(sheet) { Marks = [pin, seam] }));
+        Flattening.Unrolled unroll = new() { Explode = OperatingSystem.IsMacOS() ? None : Some(0d) };
+        using FlatShapes flat = await RhinoHost.RunAsync(RhinoHost.Bound(unroll.Run(ModelGrid.Model, new FlatteningSubject(sheet) { Marks = [pin, seam] })));
         (GeometryBase mark, Option<int> source) = Assert.Single(flat.Marks, static row => row.Mark is Curve);
         Assert.Equal(Some(1), source);
         Assert.Equal(5d, Assert.IsType<Curve>(mark, exactMatch: false).GetLength(), ModelGrid.Model.Absolute);
+        Assert.Equal(Some(0), Assert.Single(flat.Marks, static row => row.Mark is Point).Source);
         using GeometryBase result = await RhinoHost.RunAsync(flat.Only);
         Assert.All(flat.Marks, static row => Assert.True(row.Mark.Disposed));
         Assert.Equal(40d, Assert.IsType<Brep>(result).GetArea(), 26d * ModelGrid.Model.Absolute);

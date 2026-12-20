@@ -1,16 +1,17 @@
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Resources;
+using Taraz.Rhino;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class SharedInstanceReleaseTests
-    : CodeFixVerifier<SharedInstanceReleaseRule, CSharpCodeFix, CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceReleaseRule> {
     private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
 
     [Fact]
     public Task OnlyTheChannelOpenedByTheCallerMayBeClosed()
-        => VerifyFixAsync("""
+        => VerifyReleaseAsync("""
         using Rhino.Render;
         using Rhino.Render.PostEffects;
 
@@ -38,7 +39,7 @@ public sealed class SharedInstanceReleaseTests
 
     [Fact]
     public Task RemovingASharedReleasePreservesTheLifetimeOfTheReplacementFont()
-        => VerifyFixAsync("""
+        => VerifyReleaseAsync("""
         using Eto.Drawing;
 
         internal static class Labels {
@@ -47,7 +48,7 @@ public sealed class SharedInstanceReleaseTests
                 Font original = font;
                 font = new Font(original.Family, original.Size);
                 float size = font.Size;
-                {|TRZ3143:original|}.Dispose();
+                {|TNET0409:original|}.Dispose();
                 font.Dispose();
                 return size;
             }
@@ -80,7 +81,7 @@ public sealed class SharedInstanceReleaseTests
     [Theory]
     [MemberData(nameof(SharedResources))]
     public Task DroppingUsingPreservesAcquisitionAndTheSurroundingOwnedLifetime(string factory)
-        => VerifyFixAsync($$"""
+        => VerifyReleaseAsync($$"""
         using Eto.Drawing;
         using Eto.Forms;
         using Grasshopper2.Eto.Drawing;
@@ -89,7 +90,7 @@ public sealed class SharedInstanceReleaseTests
         internal static class Labels {
             internal static bool Same() {
                 using var owned = StandardFonts.Serif();
-                using var shared = {|TRZ3143:{{factory}}|};
+                using var shared = {|TNET0409:{{factory}}|};
                 return ReferenceEquals(shared, owned);
             }
         }
@@ -111,7 +112,7 @@ public sealed class SharedInstanceReleaseTests
 
     [Fact]
     public Task DeletingAMixedReleaseWouldLeakTheOwnedFont()
-        => VerifyUnfixedAsync("""
+        => VerifyReleaseAsync("""
             using Eto.Drawing;
             using Grasshopper2.Eto.Drawing;
 
@@ -126,61 +127,49 @@ public sealed class SharedInstanceReleaseTests
                 }
             }
             """,
-            Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
+            fixedSource: null, Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
 
     [Fact]
     public Task AReleaseCannotEraseTheAcquisitionOrAnEnclosingStatement()
-        => VerifyUnfixedAsync("""
+        => VerifyReleaseAsync("""
             using System;
             using Eto.Drawing;
 
             internal static class Disposed {
-                internal static void Called() => ({|TRZ3143:(IDisposable)SystemFonts.Label()|}).Dispose();
+                internal static void Called() => ({|TNET0409:(IDisposable)SystemFonts.Label()|}).Dispose();
 
                 internal static Action Grouped(Font other, bool shared) {
                     Font font = shared ? SystemFonts.Bold() : other;
-                    return {|TRZ3143:font|}.Dispose;
+                    return {|TNET0409:font|}.Dispose;
                 }
 
                 internal static float Scoped() {
-                    using ({|TRZ3143:Brushes.Black|})
-                    using (Pen pen = {|TRZ3143:Pens.Black|}) return pen.Thickness;
+                    using ({|TNET0409:Brushes.Black|})
+                    using (Pen pen = {|TNET0409:Pens.Black|}) return pen.Thickness;
                 }
             }
             """);
 
     [Fact]
     public Task OnlyAnOwningEffectReleasesItsCachedResult()
-        => VerifyUnfixedAsync("""
+        => VerifyReleaseAsync("""
             using Eto.Drawing;
             using LanguageExt;
             using static LanguageExt.Prelude;
 
             internal static class Disposed {
-                internal static IO<Font> Used() => use({|TRZ3143:() => SystemFonts.User()|});
-                internal static IO<Font> Lifted() => use({|TRZ3143:IO.lift(() => SystemFonts.User())|});
-                internal static IO<SolidBrush> Pure() => use({|TRZ3143:IO.pure(Brushes.Black)|});
+                internal static IO<Font> Used() => use({|TNET0409:() => SystemFonts.User()|});
+                internal static IO<Font> Lifted() => use({|TNET0409:IO.lift(() => SystemFonts.User())|});
+                internal static IO<SolidBrush> Pure() => use({|TNET0409:IO.pure(Brushes.Black)|});
                 internal static IO<float> Measured() => IO.lift(() => SystemFonts.Label()).Map(static font => font.Size);
                 internal static IO<Font> Kept() => use(() => SystemFonts.Label(), static _ => unitIO);
             }
             """);
 
-    private static Task VerifyFixAsync(string source, string fixedSource, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() {
-            TestCode = source,
-            FixedCode = fixedSource,
-            TestState = { AdditionalFiles = { s_rhinoRoles } },
-        };
-        test.ExpectedDiagnostics.AddRange(expected);
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
-
-    private static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() {
-            TestCode = source,
-            TestState = { AdditionalFiles = { s_rhinoRoles } },
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        };
+    private static Task VerifyReleaseAsync(string source, string? fixedSource = null, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() { TestCode = source, TestState = { AdditionalFiles = { s_rhinoRoles } } };
+        if (fixedSource is null) test.FixedState.InheritanceMode = StateInheritanceMode.AutoInheritAll;
+        else test.FixedCode = fixedSource;
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }

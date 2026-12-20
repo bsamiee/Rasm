@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -5,6 +6,8 @@ using System.Runtime.InteropServices;
 namespace Rasm.Testing;
 
 public static class PixelSamples {
+    public static int Channels => Unsafe.SizeOf<Vector4>() / sizeof(float);
+
     public static Vector4[] Create(int width, int height, Vector4 value) {
         Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>(SampleCount(width, height));
         pixels.AsSpan().Fill(value);
@@ -18,30 +21,23 @@ public static class PixelSamples {
         return pixels;
     }
 
-    public static Action<Span<float>> Fill(int width, int height, Vector4 value) {
-        int channels = ChannelCount(SampleCount(width, height));
-        return block => Destination(block, channels).Fill(value);
-    }
+    public static Action<Span<float>> Fill(int width, int height, Vector4 value)
+        => Fill(SampleCount(width, height), value, static (pixels, color) => pixels.Fill(color));
 
     public static Action<Span<float>> Fill(int width, int height, Func<(int X, int Y, int Index), Vector4> sample) {
         ArgumentNullException.ThrowIfNull(sample);
-        int channels = ChannelCount(SampleCount(width, height));
-        return block => Write(Destination(block, channels), width, sample);
+        return Fill(SampleCount(width, height), (width, sample), static (pixels, source) => Write(pixels, source.width, source.sample));
     }
 
-    public static Action<Span<float>> Fill(ReadOnlyMemory<Vector4> pixels) {
-        int channels = ChannelCount(pixels.Length);
+    public static Action<Span<float>> Fill(ReadOnlyMemory<Vector4> pixels)
+        => Fill(pixels.Length, pixels, static (destination, source) => source.Span.CopyTo(destination));
+
+    private static Action<Span<float>> Fill<T>(int count, T source, SpanAction<Vector4, T> write) {
+        int channels = checked(count * Channels);
         return block => {
-            Span<Vector4> destination = Destination(block, channels);
-            pixels.Span.CopyTo(destination);
+            ArgumentOutOfRangeException.ThrowIfNotEqual(block.Length, channels, nameof(block));
+            write(MemoryMarshal.Cast<float, Vector4>(block), source);
         };
-    }
-
-    private static int ChannelCount(int pixels) => checked(pixels * (Unsafe.SizeOf<Vector4>() / sizeof(float)));
-
-    private static Span<Vector4> Destination(Span<float> block, int channels) {
-        ArgumentOutOfRangeException.ThrowIfNotEqual(block.Length, channels, nameof(block));
-        return MemoryMarshal.Cast<float, Vector4>(block);
     }
 
     private static int SampleCount(int width, int height) {

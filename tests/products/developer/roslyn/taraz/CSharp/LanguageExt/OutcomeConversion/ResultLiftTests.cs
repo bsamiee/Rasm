@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCodeFix, CSharpCodeFixTest<ResultLiftRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ResultLiftTests : CSharpRuleTest<ResultLiftRule> {
     [Fact]
     public Task RewritesFinFactoryReturnedFromCallbackToValue()
         => VerifyCodeFixAsync(
@@ -15,8 +14,8 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
 
         internal static class CallbackReturn {
             internal static R Switch<R>(int value, Func<int, R> positive, Func<int, R> negative) => value > 0 ? positive(value) : negative(value);
-            internal static Fin<int> Switched(int value) => Switch(value, static held => Fin.Succ(held), static _ => {|TRZ1001:Fin.Fail<int>(Error.New("negative"))|});
-            internal static Fin<int> Matched(Option<int> value) => value.Match(Some: static held => Fin.Succ(held), None: static () => {|TRZ1001:Fin.Fail<int>(
+            internal static Fin<int> Switched(int value) => Switch(value, static held => Fin.Succ(held), static _ => {|TNET0801:Fin.Fail<int>(Error.New("negative"))|});
+            internal static Fin<int> Matched(Option<int> value) => value.Match(Some: static held => Fin.Succ(held), None: static () => {|TNET0801:Fin.Fail<int>(
                 Error.New("none"))|});
         }
         """,
@@ -41,11 +40,11 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
         using static LanguageExt.Prelude;
 
         internal static class ConvertedArm {
-            internal static Validation<Error, Unit> Checked(bool held) => held ? {|TRZ1001:Success<Error, Unit>(unit)|} : Error.New("refused");
-            internal static Fin<int> Arm(int count) => count switch { > 0 => {|TRZ1001:(Fin<int>)count|}, _ => Error.New("empty") };
-            internal static Validation<Error, int> Paired(bool held, int value) => (held ? Fin.Succ(value) : {|TRZ1001:Fin.Fail<int>(Error.New("refused"))|}).ToValidation();
-            internal static Validation<Error, int> Resolved(bool held, Fin<int> value) => (held ? value : {|TRZ1001:Fin.Fail<int>(Error.New("refused"))|}).ToValidation();
-            internal static Validation<Error, int> Armed(int count, Fin<int> value) => (count switch { > 0 => value, _ => {|TRZ1001:Fin.Succ(count)|} }).ToValidation();
+            internal static Validation<Error, Unit> Checked(bool held) => held ? {|TNET0801:Success<Error, Unit>(unit)|} : Error.New("refused");
+            internal static Fin<int> Arm(int count) => count switch { > 0 => {|TNET0801:(Fin<int>)count|}, _ => Error.New("empty") };
+            internal static Validation<Error, int> Paired(bool held, int value) => (held ? Fin.Succ(value) : {|TNET0801:Fin.Fail<int>(Error.New("refused"))|}).ToValidation();
+            internal static Validation<Error, int> Resolved(bool held, Fin<int> value) => (held ? value : {|TNET0801:Fin.Fail<int>(Error.New("refused"))|}).ToValidation();
+            internal static Validation<Error, int> Armed(int count, Fin<int> value) => (count switch { > 0 => value, _ => {|TNET0801:Fin.Succ(count)|} }).ToValidation();
         }
         """,
             """
@@ -70,7 +69,7 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
 
         internal static class SiblingArm {
             internal static Fin<int> Merged(Fin<int> solved, Fin<int> value) =>
-                solved.Match(Succ: _ => value, Fail: error => value.Match(Succ: _ => Fin.Fail<int>(error), Fail: fault => {|TRZ1001:Fin.Fail<int>(error + fault)|}));
+                solved.Match(Succ: _ => value, Fail: error => value.Match(Succ: _ => Fin.Fail<int>(error), Fail: fault => {|TNET0801:Fin.Fail<int>(error + fault)|}));
         }
         """,
             """
@@ -128,17 +127,17 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
         using static LanguageExt.Prelude;
 
         internal static class Spelled {
-            internal static Fin<int> Arrow() => {|TRZ1001:Fin.Succ(1)|};
-            internal static Fin<int> Returned() { return {|TRZ1001:Pure(1)|}; }
-            internal static readonly Fin<int> Field = {|TRZ1001:new Fin<int>.Succ(1)|};
-            internal static Fin<int> Property { get; } = {|TRZ1001:Fin.Fail<int>(Error.New("refused"))|};
-            internal static Fin<int> Branched(bool held) => held ? {|TRZ1001:Fail(Error.New("refused"))|} : Branched(false);
-            internal static Fin<int> Passed() { return Take({|TRZ1001:new Fin<int>.Fail(Error.New("refused"))|}); static Fin<int> Take(Fin<int> value) => value; }
-            internal static Validation<Error, int> Assigned() { Validation<Error, int> held; held = {|TRZ1001:Success<Error, int>(1)|}; return held; }
-            internal static Func<Validation<Error, int>> Deferred() => () => {|TRZ1001:Validation.Success<Error, int>(1)|};
-            internal static Func<Task<Validation<Error, int>>> Awaited() => async () => { await Task.Yield(); return {|TRZ1001:Fail<Error, int>(Error.New("refused"))|}; };
-            internal static Validation<Error, int> Refused() => {|TRZ1001:Validation.Fail<Error, int>(Error.New("refused"))|};
-            internal static Fin<Expected> Narrowed() => {|TRZ1001:Fin.Succ(new Expected("held", 1, None))|};
+            internal static Fin<int> Arrow() => {|TNET0801:Fin.Succ(1)|};
+            internal static Fin<int> Returned() { return {|TNET0801:Pure(1)|}; }
+            internal static readonly Fin<int> Field = {|TNET0801:new Fin<int>.Succ(1)|};
+            internal static Fin<int> Property { get; } = {|TNET0801:Fin.Fail<int>(Error.New("refused"))|};
+            internal static Fin<int> Branched(bool held) => held ? {|TNET0801:Fail(Error.New("refused"))|} : Branched(false);
+            internal static Fin<int> Passed() { return Take({|TNET0801:new Fin<int>.Fail(Error.New("refused"))|}); static Fin<int> Take(Fin<int> value) => value; }
+            internal static Validation<Error, int> Assigned() { Validation<Error, int> held; held = {|TNET0801:Success<Error, int>(1)|}; return held; }
+            internal static Func<Validation<Error, int>> Deferred() => () => {|TNET0801:Validation.Success<Error, int>(1)|};
+            internal static Func<Task<Validation<Error, int>>> Awaited() => async () => { await Task.Yield(); return {|TNET0801:Fail<Error, int>(Error.New("refused"))|}; };
+            internal static Validation<Error, int> Refused() => {|TNET0801:Validation.Fail<Error, int>(Error.New("refused"))|};
+            internal static Fin<Expected> Narrowed() => {|TNET0801:Fin.Succ(new Expected("held", 1, None))|};
             internal static Fin<Error> Ambiguous() => Fin.Succ(Error.New("held"));
             internal static Fin<string> Described() => Fin.Fail<string>("refused");
         }

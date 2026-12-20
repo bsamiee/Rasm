@@ -24,7 +24,7 @@ public sealed class CloudEditTests {
         using PointCloud scan = new([Point3d.Origin, new(1, 0, 0), new(2, 0, 0), new(3, 0, 0)]);
         scan[0].Hidden = true;
         scan[3].Hidden = true;
-        using PointCloud kept = await RhinoHost.RunAsync(new CloudEdit.Remove([0, 2]).Run(ModelGrid.Model, scan).Bind(static made => made.Only));
+        using PointCloud kept = await RhinoHost.RunAsync(new CloudEdit.Remove([0, 2]).Single(ModelGrid.Model, scan));
         Assert.Equal([(1d, false), (3d, true)], kept.Select(static item => (item.X, item.Hidden)));
         Assert.Equal(1, kept.HiddenPointCount);
         Assert.False(kept.ContainsColors || kept.ContainsNormals || kept.ContainsPointValues);
@@ -40,7 +40,7 @@ public sealed class CloudEditTests {
         second.Add(shared, -Vector3d.XAxis, Color.Blue, 21d);
         second.Add(new Point3d(8, 0, 0), Vector3d.ZAxis, Color.White, 22d);
         Recipe<PointCloud> edit = new(new CloudEdit.Merge(second), new CloudEdit.Remove([3, 0, 3]));
-        using PointCloud kept = await RhinoHost.RunAsync(edit.Run(ModelGrid.Model, first).Bind(static made => made.Only));
+        using PointCloud kept = await RhinoHost.RunAsync(edit.Single(ModelGrid.Model, first));
         Assert.Collection(kept,
             static item => Assert.Equal((Point3d.Origin, Vector3d.YAxis, Color.Green.ToArgb(), 12d),
                 (item.Location, item.Normal, item.Color.ToArgb(), item.PointValue)),
@@ -73,7 +73,7 @@ public sealed class CloudEditTests {
     [Fact]
     public async Task APlanarNeighborhoodWithEqualSpreadsHasAUniqueNormalAxis() {
         using PointCloud square = new([new Point3d(-1, -1, 0), new(1, -1, 0), new(1, 1, 0), new(-1, 1, 0)]);
-        using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(4).Run(ModelGrid.Model, square).Bind(static made => made.Only));
+        using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(4).Single(ModelGrid.Model, square));
         Assert.Equal(4, oriented.Count);
         Assert.All(oriented, static item => Assert.Equal(1d, double.Abs(item.Normal.Z), ModelGrid.Model.Angle));
     }
@@ -89,7 +89,7 @@ public sealed class CloudEditTests {
                 return placement.PointAt(9d * radius * cos, 7d * radius * sin, 6d * height);
             })];
             using PointCloud cloud = new([.. scan]);
-            using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(12).Run(ModelGrid.Model, cloud).Bind(static made => made.Only));
+            using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(12).Single(ModelGrid.Model, cloud));
             Assert.Equal(scan.Length, oriented.Count);
             Assert.All(oriented, (item, index) => {
                 Assert.Equal(scan[index], item.Location);

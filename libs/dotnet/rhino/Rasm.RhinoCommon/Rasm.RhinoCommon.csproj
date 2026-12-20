@@ -28,6 +28,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.ClassIdAttribute.GetGuid" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.UserData.RegisterType" />
+        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
+        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveWriter.NonConstPointer" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManager" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerExtension" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNode" />
@@ -35,9 +39,14 @@
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeQuickAccessProperty" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeDropTarget" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerImageUsage" />
+        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.GetValue" />
+        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.TryGetSettingsValue" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.RegisterCommand" />
         <Publicize Include="RhinoCommon:Rhino.Render.Variant" />
-        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
-        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveWriter.NonConstPointer" />
+        <Publicize Include="RhinoCommon:Rhino.RhinoApp.add_SettingsSaved" />
+        <Publicize Include="RhinoCommon:Rhino.RhinoApp.remove_SettingsSaved" />
+        <Publicize Include="RhinoCommon:Rhino.Runtime.CloudHostUtils.IsStartupDenied" />
+        <Publicize Include="RhinoCommon:Rhino.SettingValue" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
@@ -51,6 +60,7 @@
 
     <ItemGroup Label="Domain Modeling">
         <PackageReference Include="PolyType" />
+        <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
     </ItemGroup>
@@ -114,14 +124,14 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
-        <ProjectReference Include="../../ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
     </ItemGroup>
 

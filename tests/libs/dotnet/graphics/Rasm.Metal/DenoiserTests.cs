@@ -1,7 +1,10 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Metal;
+using MetalPerformanceShaders;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pipelines;
 using Rasm.Testing;
 using Xunit;
 
@@ -73,12 +76,20 @@ public sealed class DenoiserTests(TestHost host) {
             float alpha = (sample.X + 2 * sample.Y) % 9 / 8f;
             return new Vector4(new Vector3(0.4f, 0.7f, 0.2f) * alpha, alpha);
         });
-        PixelPass pass = new PixelPass.Denoised(TextureSamples.Pass(samples, extent), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
+        TextureShape shape = new(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        ReadOnlySpan<byte> storage = MemoryMarshal.AsBytes(samples.AsSpan());
+        using TextureLease input = encoder.Textures.Leased(shape, storage, storage.Length / extent.Height).ThrowIfFail();
+        using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
+        PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        FrameTextures frame = new(input.Texture, output, []);
+        using MPSCommandBuffer buffer = await encoder.Encode(pass, frame).RunAsync(token);
+        await PassEncoder.Completed(buffer).RunAsync(token);
 
-        PixelFrame actual = await PassEncoder.Rendered(pass, extent).RunAsync(TestContext.Current.CancellationToken);
-
-        Vector4[] texels = [.. actual.View.Span];
+        Vector4[] texels = TextureSamples.Read(output);
         Assert.Equal(samples.Select(static pixel => pixel.W), texels.Select(static pixel => pixel.W));
+        Assert.Equal(samples, TextureSamples.Read(input.Texture));
     }
 
     [Fact]

@@ -1,12 +1,14 @@
+using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 using Rhino;
 using Rhino.Runtime;
 
@@ -80,13 +82,13 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
         => Scopes.Acquired(IO.lift(() => Created(geometry, components, minimumEdgeLength))).Map(static handle => new EdgeSlider<TGeometry>(handle));
 
     private static Fin<Handle> Created(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
-        => from rows in Calls.Each(components, (component, at) => (component.ComponentIndexType, geometry) switch {
-            (ComponentIndexType.MeshTopologyEdge, Mesh) or (ComponentIndexType.SubdEdge, SubD) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
-            (ComponentIndexType.MeshTopologyVertex, Mesh) or (ComponentIndexType.SubdVertex, SubD) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
-            (ComponentIndexType.MeshVertex, Mesh mesh) when component.Index < 0 || component.Index >= mesh.Vertices.Count => Fault.Of(RhinoReason.OutOfRange, component.Index, at),
-            (ComponentIndexType.MeshVertex, Mesh mesh) => (Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index))),
-            (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
-        })
+        => from valid in geometry.Within(components)
+           from rows in Calls.Each(valid, (component, at) => (component.ComponentIndexType, geometry) switch {
+               (ComponentIndexType.MeshTopologyEdge, Mesh) or (ComponentIndexType.SubdEdge, SubD) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
+               (ComponentIndexType.MeshTopologyVertex, Mesh) or (ComponentIndexType.SubdVertex, SubD) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
+               (ComponentIndexType.MeshVertex, Mesh mesh) => (Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index))),
+               (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
+           })
            let edges = rows.Choose(static row => row.Edge).Distinct().ToArray()
            let vertices = rows.Choose(static row => row.Vertex).Distinct().ToArray()
            from created in Native.Value<nint>(geometry.ObjectType, made => Created(geometry, edges, vertices, minimumEdgeLength, made), geometry, edges, vertices)
@@ -94,8 +96,12 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
 
     public IO<Option<(TGeometry Geometry, EdgeSlide Slide, Point3d Point)>> Track(EdgeSlide slide, Point3d point)
         => IO.lift(() => Native.Value<rhino_edge_slide_track>(point, track => Held(slider => HostNative.rhino_edge_slider_track((rhino_edge_slider*)slider, point, slide.Lowered, track)))
-            .Found.Bind(found => found.Traverse(track => Conversions.Cast<TGeometry>(Interop.CreateFromNativePointer((nint)track.geometry), point)
-                .Map(geometry => (Geometry: geometry, Slide: slide with { Amount = track.slide.amount }, Point: track.point))).As())).OnMainThread;
+            .Found.Bind(found => found.Traverse(track => {
+                GeometryBase? adopted = Native.AdoptedGeometry((nint)track.geometry);
+                return Conversions.Cast<TGeometry>(adopted, point)
+                    .MapFail(error => Calls.Disposed(Seq(adopted)).Return(error))
+                    .Map(geometry => (Geometry: geometry, Slide: slide with { Amount = track.slide.amount }, Point: track.point));
+            }).As())).OnMainThread;
 
     public IO<TGeometry> Apply(EdgeSlide slide)
         => IO.lift(() => Native.Geometry<TGeometry>(slide, made => Held(slider => HostNative.rhino_edge_slider_apply((rhino_edge_slider*)slider, slide.Lowered, (void**)made)))).OnMainThread;

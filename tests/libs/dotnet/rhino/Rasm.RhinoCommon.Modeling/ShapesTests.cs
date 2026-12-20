@@ -11,7 +11,7 @@ public sealed class ShapesTests {
     public async Task RequiringOneCurveReleasesEveryDisconnectedPieceAndReportsTheActualCount() {
         using LineCurve first = new(Point3d.Origin, new Point3d(3, 4, 0));
         using LineCurve second = new(new Point3d(20, 1, 0), new Point3d(23, 5, 0));
-        Shapes<Curve> joined = await RhinoHost.RunAsync(new CurveCombination.Joined().Run(ModelGrid.Model, [first, second]));
+        using Shapes<Curve> joined = await RhinoHost.RunAsync(new CurveCombination.Joined().Run(ModelGrid.Model, [first, second]));
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(joined.Only, RhinoReason.Mismatched);
         Assert.Equal(2, Assert.IsType<int>(fault.Subject));
         Assert.Collection(joined.Values, static piece => Assert.True(piece.Disposed), static piece => Assert.True(piece.Disposed));

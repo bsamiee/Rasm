@@ -30,17 +30,24 @@ public sealed record ChartFit {
            let decomposed = solved.Svd(computeVectors: false)
            from full in Fault.Unless(decomposed.Rank is 3, ImagingReason.Degenerate, decomposed.Rank)
            from finite in Fault.Unless(solved.ForAll(static value => float.IsFinite((float)value)), ImagingReason.Range, decomposed.L2Norm)
-           let transform = Matrix4x4.Create(Row(solved, 0), Row(solved, 1), Row(solved, 2), Vector4.UnitW)
            let neutrals = (Source: Neutral(source), Target: Neutral(target))
            let exposure = neutrals.Target / neutrals.Source
-           select new ChartFit(new(transform, 0f), decomposed.ConditionNumber,
-               neutrals.Source > 0f && neutrals.Target > 0f && float.IsNormal(exposure)
-                   ? new ChartTransform(Matrix4x4.CreateScale(1f / exposure) * transform, float.Log2(exposure))
+           select new ChartFit(new(TransformMatrix(solved, 1d), 0f), decomposed.ConditionNumber,
+               neutrals.Source > 0d && neutrals.Target > 0d && double.IsNormal(exposure) && solved.ForAll(value => float.IsFinite((float)(value / exposure)))
+                   ? new ChartTransform(TransformMatrix(solved, exposure), (float)double.Log2(exposure))
                    : Fault.Of(ImagingReason.Range, neutrals));
 
-    private static Vector4 Row(Matrix<double> matrix, int row) => new((float)matrix[row, 0], (float)matrix[row, 1], (float)matrix[row, 2], 0f);
+    private static Matrix4x4 TransformMatrix(Matrix<double> matrix, double exposure) {
+        return Matrix4x4.Create(Row(0), Row(1), Row(2), Vector4.UnitW);
+
+        Vector4 Row(int row) => new((float)(matrix[row, 0] / exposure), (float)(matrix[row, 1] / exposure), (float)(matrix[row, 2] / exposure), 0f);
+    }
 
     private static Matrix<double> Rows(ChartSamples samples) => Matrix<double>.Build.Dense(samples.Patches.Count, 3, (row, channel) => samples.Patches[row][channel]);
 
-    private static float Neutral(ChartSamples samples) => Vector3.Dot(samples.Gamut.Luminance, samples.Patches[samples.Chart.Neutral]);
+    private static double Neutral(ChartSamples samples) {
+        Vector3 luma = samples.Gamut.Luminance;
+        Vector3 patch = samples.Patches[samples.Chart.Neutral];
+        return (double)luma.X * patch.X + (double)luma.Y * patch.Y + (double)luma.Z * patch.Z;
+    }
 }

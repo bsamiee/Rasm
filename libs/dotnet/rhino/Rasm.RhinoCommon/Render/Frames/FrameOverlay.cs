@@ -34,6 +34,8 @@ public enum OverlayFeatures {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public readonly union OverlaySource(CameraView, CaptureRegistration);
+
 public closed record OverlayFormat {
     public sealed record Rgba : OverlayFormat;
     public sealed record Coverage : OverlayFormat;
@@ -51,24 +53,20 @@ public closed record OverlayFormat {
 
 [SupportedOSPlatform("macos")]
 public static class FrameOverlay {
-    public static IO<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, OverlayFormat format)
-        => IO.lift(() => Draw(doc, camera.In(doc.ModelUnits), None, displayMode, features, format)).OnMainThread;
+    public static IO<Memory2D<byte>> Draw(RhinoDoc doc, OverlaySource source, Guid displayMode, OverlayFeatures features, OverlayFormat format)
+        => (source switch {
+            null => IO.fail<Memory2D<byte>>(Fault.Of(RhinoReason.Missing, nameof(OverlaySource))),
+            CameraView camera => IO.lift(() => Draw(doc, camera.In(doc.ModelUnits), None, displayMode, features, format)),
+            CaptureRegistration registration => Viewports.With(doc, new ViewportTarget.Id(registration.Viewport), row =>
+                from model in IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model, RhinoReason.Unsupported, registration.Viewport))
+                from current in registration.Validate(doc, row.Viewport)
+                from drawn in IO.lift(() => Draw(doc, registration.Camera, Some(registration.Viewport), displayMode, features, format))
+                from retained in registration.Validate(doc, row.Viewport)
+                select drawn),
+        }).OnMainThread;
 
-    public static IO<Memory2D<byte>> Draw(RhinoDoc doc, CaptureRegistration registration, Guid displayMode, OverlayFeatures features, OverlayFormat format)
-        => Viewports.With(doc, new ViewportTarget.Id(registration.Viewport), row =>
-            from model in IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model, RhinoReason.Unsupported, registration.Viewport))
-            from current in registration.Validate(doc, row.Viewport)
-            from drawn in IO.lift(() => Draw(doc, registration.Camera, Some(registration.Viewport), displayMode, features, format))
-            select drawn).OnMainThread;
-
-    public static IO<TextureLease> Upload(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, TexturePool textures)
-        => Upload(Draw(doc, camera, displayMode, features, new OverlayFormat.Rgba()), textures);
-
-    public static IO<TextureLease> Upload(RhinoDoc doc, CaptureRegistration registration, Guid displayMode, OverlayFeatures features, TexturePool textures)
-        => Upload(Draw(doc, registration, displayMode, features, new OverlayFormat.Rgba()), textures);
-
-    private static IO<TextureLease> Upload(IO<Memory2D<byte>> draw, TexturePool textures)
-        => from rows in draw
+    public static IO<TextureLease> Upload(RhinoDoc doc, OverlaySource source, Guid displayMode, OverlayFeatures features, TexturePool textures)
+        => from rows in Draw(doc, source, displayMode, features, new OverlayFormat.Rgba())
            from extent in IO.lift(PixelExtent.Validated(rows.Width / sizeof(uint), rows.Height))
            from texture in IO.lift(() => rows.TryGetMemory(out Memory<byte> pixels)
                ? new PixelView(extent, rows.Width, DisplayPixelFormat.Rgba8, pixels.Span).Upload(textures)
@@ -79,7 +77,7 @@ public static class FrameOverlay {
         => camera.Info().Bind(view => {
             using (view) {
                 viewport.Iter(id => view.Viewport.Id = id);
-                var (native, bytes, seed) = format.Layout;
+                (rhino_overlay_format native, int bytes, Option<ReadOnlyMemory2D<byte>> seed) = format.Layout;
                 return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), bytes, seed, pixels => {
                     rhino_render_overlay overlay = new() {
                         view = RenderFrame.Viewed(view), mode = displayMode, document = doc.RuntimeSerialNumber,

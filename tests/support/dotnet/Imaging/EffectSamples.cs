@@ -16,14 +16,12 @@ internal static class EffectSamples {
         => Entry(Assert.Single(Templates<T>.Entries, entry => entry.Of.Preset == preset && (stage.IsNone || stage == Some(entry.Of.Stage))), state);
 
     public static Effect<T> Entry<T>(EffectKind<T> kind, T? state = null) where T : class, IEffect<T>
-        => Entry(Assert.IsType<Effect<T>>(kind.First), state);
+        => Entry(kind.First, state);
 
     private static Effect<T> Entry<T>(Effect<T> template, T? state) where T : class, IEffect<T>
         => template with { Id = Guid.NewGuid(), State = state ?? template.State };
 
     private static class Templates<T> where T : class, IEffect<T> {
-        public static ImmutableArray<Effect<T>> Entries { get; } = [
-            .. EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Select(static kind => Assert.IsType<Effect<T>>(kind.First)),
-        ];
+        public static ImmutableArray<Effect<T>> Entries { get; } = [.. EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Select(static kind => kind.First)];
     }
 }

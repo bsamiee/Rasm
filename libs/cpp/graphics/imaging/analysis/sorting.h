@@ -27,3 +27,17 @@ typedef struct Row_sort_stage {
 
 static_assert(sizeof(Spans_parameters) == 136U && alignof(Spans_parameters) == 4U);
 static_assert(sizeof(Row_sort_stage) == 12U && alignof(Row_sort_stage) == 4U);
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto ordered_float(const float value) -> uint {
+    constexpr uint sign = uint(1) << (sizeof(uint) * 8U - 1U);
+    const uint bits = as_type<uint>(value);
+    return (bits & sign) != 0U ? 0U - bits : bits | sign;
+}
+
+static inline auto compare_high(const uint column, const uint block, const uint gap) -> bool { return ((column & block) == 0U) == ((column & gap) == 0U); }
+
+#endif

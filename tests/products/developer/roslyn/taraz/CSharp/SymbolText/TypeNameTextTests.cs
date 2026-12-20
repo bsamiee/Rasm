@@ -1,10 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Reflection;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.SymbolText;
 
-public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharpCodeFix, CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
     [Fact]
     public Task ReportsTypeNameStoredAsDataButNotTextRenderedForAPerson()
         => VerifyAnalyzerAsync(
@@ -69,13 +69,13 @@ public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharp
             public override string ToString() => base.ToString();
         }
         """,
-            Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(1).WithArguments("nameof(T)", "Label"),
-            Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.FullName", "Label"),
-            Diagnostic("TRZ3101").WithLocation(3).WithArguments("type.Name", "Tag"),
-            Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.ToString()", "Label"),
-            Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Held"),
-            Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.AssemblyQualifiedName", "Held"));
+            Diagnostic("TNET0702").WithLocation(0).WithArguments("type.Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(1).WithArguments("nameof(T)", "Label"),
+            Diagnostic("TNET0702").WithLocation(2).WithArguments("type.FullName", "Label"),
+            Diagnostic("TNET0702").WithLocation(3).WithArguments("type.Name", "Tag"),
+            Diagnostic("TNET0702").WithLocation(4).WithArguments("type.ToString()", "Label"),
+            Diagnostic("TNET0702").WithLocation(5).WithArguments("type.Name", "Held"),
+            Diagnostic("TNET0702").WithLocation(6).WithArguments("type.AssemblyQualifiedName", "Held"));
 
     [Fact]
     public Task ReportsTypeNameWhoseValueReachesStorageButNotOneOverwrittenFirst()
@@ -166,14 +166,14 @@ public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharp
             private static Label Cycle(string text) => Cycle(text);
         }
         """,
-            Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(1).WithArguments("type.Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(3).WithArguments("typeof(T).Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.Name", "Label"),
-            Diagnostic("TRZ3101").WithLocation(7).WithArguments("typeof(T).Name", "Label"));
+            Diagnostic("TNET0702").WithLocation(0).WithArguments("type.Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(1).WithArguments("type.Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(2).WithArguments("type.Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(3).WithArguments("typeof(T).Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(4).WithArguments("type.Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(5).WithArguments("type.Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(6).WithArguments("type.Name", "Label"),
+            Diagnostic("TNET0702").WithLocation(7).WithArguments("typeof(T).Name", "Label"));
 
     [Fact]
     public Task TheOverloadChosenAcrossFilesDeterminesWhetherTheTypeNameIsStored()
@@ -202,7 +202,7 @@ public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharp
             """),
             }, },
             ExpectedDiagnostics = {
-                Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Entry"),
+                Diagnostic("TNET0702").WithLocation(0).WithArguments("type.Name", "Entry"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 }

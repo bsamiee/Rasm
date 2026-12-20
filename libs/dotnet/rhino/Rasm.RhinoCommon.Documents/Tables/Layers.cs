@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
-using Rasm.Drafting;
+using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -118,7 +118,7 @@ public static class LayerSteps {
             })));
 
     public static Step<Layer> MaterialIndex(Option<int> index)
-        => Step.Write<Layer>(row => IO.lift(() => index.Match<Fin<Unit>>(
+        => Step.Write<Layer>(row => IO.lift(() => index.Match(
             Some: value => Fault.Unless(value >= -1, RhinoReason.OutOfRange, value).Map(_ => {
                 row.RenderMaterialIndex = value;
                 return unit;

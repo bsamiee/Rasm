@@ -6,6 +6,7 @@ using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
+using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 
@@ -17,6 +18,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     private static readonly Atom<Option<WireRoute>> s_installed = Atom(Option<WireRoute>.None);
     private static readonly Func<Option<(IParameter Source, IParameter Target)>, float, float> s_opaque = static (_, _) => 1f;
 
+    private Atom<Option<Drawing>>? Active { get; init; }
     public float Radius { get; init; }
     public double Deviation { get; init; } = 0.1;
     public Func<Option<(IParameter Source, IParameter Target)>, float, float> Opacity { get; init; } = s_opaque;
@@ -54,24 +56,29 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
             .Map(WireShape (_) => new RoutedWire(this, source.Outlet, target.Inlet, Some((source.Owner, target.Owner))));
 
     public Option<WireShape> Shape(Document document, WireEnds wire)
-        => from source in Optional(document.Objects.FindParameter(wire.Source)?.Attributes as IParameterAttributes)
-           from target in Optional(document.Objects.FindParameter(wire.Target)?.Attributes as IParameterAttributes)
-           where WireData.TryCreate(source.Owner, target.Owner, out _)
-           from shape in Shape(source, target).ToOption()
-           select shape;
+        => Sockets(document, wire).Map<WireShape>(sockets => new RoutedWire(this, sockets.Source.Outlet, sockets.Target.Inlet,
+            Some((sockets.Source.Owner, sockets.Target.Owner))));
+
+    internal static Option<(IParameterAttributes Source, IParameterAttributes Target)> Sockets(Document document, WireEnds wire)
+        => from pair in WireGraph.Endpoints(document, wire)
+           from source in Optional(pair.Source.Attributes as IParameterAttributes)
+           from target in Optional(pair.Target.Attributes as IParameterAttributes)
+           where source.HasOutlet && target.HasInlet && WireData.TryCreate(pair.Source, pair.Target, out _)
+           select (source, target);
 
     internal (Polyline Path, float Opacity) Resolve(PointF source, PointF target, Option<(IParameter Source, IParameter Target)> endpoints) {
         Point3d first = source.To3d();
         Point3d last = target.To3d();
-        Polyline points = endpoints.Bind(pair => Between(pair.Source, pair.Target)).IfNone(() => Path(source, target));
-        Polyline path = points is { Count: >= 2 } && points[0] == first && points[^1] == last && points.All(static point => point.IsValid && point.Z == 0d)
+        Option<(IParameter Source, IParameter Target)> sockets = endpoints || (Active?.Value.Bind(frame => frame.Find(source, target)) ?? default);
+        Polyline points = sockets.Bind(pair => Between(pair.Source, pair.Target)).IfNone(() => Path(source, target));
+        Polyline path = points is { Count: >= 2 } && points[0] == first && points[^1] == last && points.All(static point => point.IsValid && point.Z is 0d)
             ? new Polyline(points.Where((point, index) => index is 0 || point != points[index - 1]))
             : [first, last];
         Polyline drawn = (path.Count, Radius) switch {
             ( > 2, > 0f and < float.PositiveInfinity) => Rounded(path),
             _ => path,
         };
-        return (drawn, ReferenceEquals(Opacity, s_opaque) ? 1f : Opacity(endpoints, (float)drawn.Length) switch {
+        return (drawn, ReferenceEquals(Opacity, s_opaque) ? 1f : Opacity(sockets, (float)drawn.Length) switch {
             > 0f and < 1f and var alpha => alpha,
             >= 1f => 1f,
             _ => 0f,
@@ -89,6 +96,28 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
 
     internal static WireRoute Installed => s_installed.Value.IfNone(Straight);
 
+    public IO<Unit> InstallOn(Canvas canvas)
+        => (from active in atomIO(Option<Drawing>.None)
+            from installed in (this with { Active = active }).Install
+            from begin in CanvasPass.BeforeWires.Of(canvas).Within(_ => IO.lift(() => Optional(canvas.Document)
+                .Map(document => new Drawing(canvas, document))).Bind(frame => active.SwapIO(_ => frame)).Map(unit))
+            from end in CanvasPass.AfterWires.Of(canvas).Within(_ => active.SwapIO(static _ => None).Map(unit))
+            from released in Scopes.Released(IO.lift(canvas.ScheduleRedraw).OnMainThread)
+            from redraw in IO.lift(canvas.ScheduleRedraw)
+            select unit).BracketFail().OnMainThread;
+
+    private sealed class Drawing(Canvas canvas, Document document) {
+        private readonly Thread _thread = Thread.CurrentThread;
+        private readonly Dictionary<(PointF Source, PointF Target), (IParameter Source, IParameter Target)> _pairs =
+            toSeq(document.Objects.AllWires).Choose(wire => Sockets(document, wire))
+                .GroupBy(static pair => (pair.Source.Outlet, pair.Target.Inlet), static pair => (pair.Source.Owner, pair.Target.Owner))
+                .Where(static group => group.Count() is 1).ToDictionary(static group => group.Key, static group => group.Single());
+
+        internal Option<(IParameter Source, IParameter Target)> Find(PointF source, PointF target)
+            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && _pairs.TryGetValue((source, target), out var pair)
+                ? Some(pair) : None;
+    }
+
     public IO<Unit> Install
         => Scopes.Acquired(
                 IO.lift(() => Fault.Unless(WireShape.ShapeType is null && s_installed.Value.IsNone, RhinoReason.Taken, Optional(WireShape.ShapeType).IfNone(typeof(RoutedWire))))
@@ -100,7 +129,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
             .OnMainThread >> Redrawn;
 
     private static IO<Unit> Redrawn
-        => IO.lift(static () => Optional(Editor.Instance)).Bind(static editor => editor.Traverse(static held => IO.lift(held.Canvas.ScheduleRedraw)).As()).Map(unit).OnMainThread;
+        => IO.lift(static () => Editor.Instance?.Canvas.ScheduleRedraw()).OnMainThread;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

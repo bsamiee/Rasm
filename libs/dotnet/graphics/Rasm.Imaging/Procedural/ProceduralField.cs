@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text.Json;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Integration;
 using MathNet.Numerics.Random;
@@ -16,18 +17,16 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record VaryingNumber(float Value, float Least = 0f, Option<PixelPass> Coverage = default);
+public sealed record VaryingNumber(float Value, float Least = 0f, Option<PixelPass> Coverage = default) {
+    public bool IsVarying => Coverage.IsSome && Value is not 0f && Least is not 1f;
+
+    public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
+}
 
 public sealed record PointScatter(
     VaryingNumber Density, VaryingNumber Size, VaryingNumber Gain, float Spacing, float Evenness, float Growth, float Rise, int Levels,
-    double Lifetime, double Time, float Fade, HashSeed Seed) {
-    public Vector2 Travel { get; init; }
-    public float Parallax { get; init; }
-    public float Zoom { get; init; }
-    public bool Flying { get; init; }
-    public float Onset { get; init; } = 0.5f;
-
-    public double Largest(int level) => Gaussian.Reach(Size) * double.Exp2(Growth * (double)level + double.Max(0d, Growth));
+    double Lifetime, double Time, float Fade, HashSeed Seed, Vector2 Travel = default, float Parallax = 0f, float Zoom = 0f, bool Flying = false, float Onset = 0.5f) {
+    public double Largest(int level) => Size.Magnitude * double.Exp2(Growth * (double)level + double.Max(0d, Growth));
 }
 
 public sealed record FilmMark(float Likelihood, float White, HashSeed Seed);
@@ -36,10 +35,10 @@ public sealed record SpotMarks(FilmMark Mark, PointScatter Elements, float Softn
 
 [SmartEnum<string>]
 public sealed partial class GradientKind {
-    public static readonly GradientKind Linear = new("linear");
-    public static readonly GradientKind Radial = new("radial");
-    public static readonly GradientKind Angular = new("angular");
-    public static readonly GradientKind Box = new("box");
+    public static readonly GradientKind Linear = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Linear)));
+    public static readonly GradientKind Radial = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Radial)));
+    public static readonly GradientKind Angular = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Angular)));
+    public static readonly GradientKind Box = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Box)));
 }
 
 public closed record LightAnchor {
@@ -128,24 +127,18 @@ public closed record ProceduralField {
         : ProceduralField;
 
     public sealed record Starfield(
-        Effects.Starfield Settings, PointScatter Stars, RampTable StarColors, Vector2 Streak, float Flight, RampTable NebulaColors,
+        Effects.Atmosphere.Starfield Settings, PointScatter Stars, RampTable StarColors, Vector2 Streak, float Flight, RampTable NebulaColors,
         Option<PixelPass> NebulaMask, Option<PixelPass> DustMask, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
 
     // --- [CELLS]
 
     public sealed record CellMeans(PixelPass Input) : ProceduralField {
         public static Fin<PixelPass.Generated> Fit(PixelPass input, PixelExtent extent, double width, double height) {
-            return from across in Count(extent.Width, width)
-                   from down in Count(extent.Height, height)
-                   from size in PixelExtent.Validated(across, down)
+            return from pitch in Fault.Unless(width >= 0d && height >= 0d, ImagingReason.Range, (width, height))
+                   from size in PixelExtent.Validated(Count(extent.Width, width), Count(extent.Height, height))
                    select new PixelPass.Generated(size, new CellMeans(input));
 
-            static Fin<int> Count(int pixels, double pitch)
-                => pitch switch {
-                    > 0d => int.Clamp(int.CreateSaturating(double.Round(pixels / pitch, MidpointRounding.ToEven)), 1, pixels),
-                    0d => pixels,
-                    _ => Fault.Of(ImagingReason.Range, (pixels, pitch)),
-                };
+            static int Count(int pixels, double pitch) => pitch is 0d ? pixels : int.Clamp(int.CreateSaturating(double.Round(pixels / pitch, MidpointRounding.ToEven)), 1, pixels);
         }
     }
 
@@ -157,20 +150,12 @@ public closed record ProceduralField {
     public sealed record Halftone(
         PixelPass Input, HalftoneScreen Cyan, HalftoneScreen Magenta, HalftoneScreen Yellow, HalftoneScreen Key,
         double Pitch, float CrossOnset, SpotFunction Spot, Separation Separation,
-        Unicolour Ink, Option<Unicolour> Paper, ColorEncoding Encoding) : ProceduralField {
-        public float DotGain { get; init; } = 0.06f;
-        public float BlackReplacement { get; init; } = 1f;
-        public float InkLimit { get; init; } = 3f;
-        public float InkGamma { get; init; } = 1f;
-        public Vector2 CenterOffset { get; init; }
-    }
+        Unicolour Ink, Option<Unicolour> Paper, ColorEncoding Encoding, float DotGain = 0.06f, float BlackReplacement = 1f,
+        float InkLimit = 3f, float InkGamma = 1f, Vector2 CenterOffset = default) : ProceduralField;
 
     public sealed record GlyphTiles(
         PixelPass Input, Glyphs Atlas, GlyphColoring Coloring, float Saturation, float Jitter, Unicolour Text,
-        Unicolour Background, ColorEncoding Encoding, HashSeed Seed) : ProceduralField {
-        public float FollowEdges { get; init; }
-        public Option<float> Aspect { get; init; }
-    }
+        Unicolour Background, ColorEncoding Encoding, HashSeed Seed, float FollowEdges = 0f, Option<float> Aspect = default) : ProceduralField;
 
     // --- [LIGHTS]
 
@@ -187,13 +172,15 @@ public closed record ProceduralField {
 
     public sealed record Flare(
         LightAnchor Anchor, Option<PixelPass> Occluders,
-        RampTable HotspotColors, Option<float> HotspotExposure, float HotspotSize, float HotspotBand,
-        RampTable StarburstColors, Option<float> StarburstExposure, float StarburstLength, NoiseBasis Streaks, float StarburstDensity, float StarburstSharpness, float Shimmer,
-        RampTable BarColors, Option<float> BarExposure, float BarLength, float BarThickness, Angle BarAngle, float BarFalloff,
-        RampTable RingColors, Option<float> RingExposure, float RingRadius, float RingWidth, float RingBand, float RingMagnification,
-        RampTable GhostColors, Option<float> GhostExposure, float GhostSize, int GhostCount, float GhostFirst, float GhostLast,
+        Option<(RampTable Colors, float Stops)> Hotspot, float HotspotSize, float HotspotBand,
+        Option<(RampTable Colors, float Stops)> Starburst, float StarburstLength, NoiseBasis Streaks, float StarburstDensity, float StarburstSharpness, float Shimmer,
+        Option<(RampTable Colors, float Stops)> Bar, float BarLength, float BarThickness, Angle BarAngle, float BarFalloff,
+        Option<(RampTable Colors, float Stops)> Ring, float RingRadius, float RingWidth, float RingBand, float RingMagnification,
+        Option<(RampTable Colors, float Stops)> Ghosts, float GhostSize, int GhostCount, float GhostFirst, float GhostLast,
         float GhostVariation, float GhostSoftness, float GhostSpacing,
-        Iris Aperture, float Fringe, Matrix3x2 Frame, HashSeed Field, HashSeed Draws, ColorEncoding Encoding) : ProceduralField;
+        Iris Aperture, float Fringe, Matrix3x2 Frame, HashSeed Field, HashSeed Draws, ColorEncoding Encoding) : ProceduralField {
+        public Option<ShortSideLength> OcclusionRadius { get; init; }
+    }
 
     public sealed record Rays(
         LightAnchor Anchor, PixelPass Light, Option<PixelPass> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter,
@@ -210,52 +197,69 @@ public closed record ProceduralField {
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
-        public Seq<Vector2> Nodes => toSeq(Integration.Abscissas.Zip(Integration.Weights, static (node, weight) => new Vector2((float)node, (float)weight)));
+        public Seq<Vector2> Nodes => Integration.On(0d, 1d).Samples;
 
-        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent) => toSeq(Enumerable.Range(0, Elements.Levels)).Bind(layer => Lattice(layer, extent)).Strict();
-
-        private Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattice(int layer, PixelExtent extent) {
-            (double middle, double spread) = ((layer + 0.5d) / Elements.Levels, DepthVariation / 2d / Elements.Levels);
+        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent) {
+            double spread = DepthVariation / 2d / Elements.Levels;
             int strata = Emitter.Z > 0f || (Velocity == Vector2.Zero && Gravity is 0f) || spread is 0d || Depth is 1f ? 1 : 4;
-            double cell = Elements.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
-            return toSeq(Enumerable.Range(0, strata)).Map(stratum => strata is 1
-                ? Stratum(cell, middle - spread, 2d * spread, extent)
-                : Stratum(cell, middle - spread + (stratum + 0.5d) * 2d * spread / strata, 0d, extent));
-        }
+            double side = extent.ShortSide;
+            double pixel = 1d / side;
+            double radius = Elements.Largest(0) * double.Max(1d, DropRange);
+            double focal = Focal;
+            return toSeq(Range(0, Elements.Levels)).Bind(layer => {
+                double middle = (layer + 0.5d) / Elements.Levels;
+                double cell = Elements.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
+                double low = middle - spread;
+                return strata switch {
+                    1 when Emitter.Z > 0f => Seq(Emitted(cell, low)),
+                    1 => Seq(Stratum(cell, low, 2d * spread)),
+                    _ => toSeq(Range(0, strata)).Map(index => Stratum(cell, low + (index + 0.5d) * 2d * spread / strata, 0d)),
+                };
+            }).Strict();
 
-        private (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span, PixelExtent extent) {
-            double Start(double edge) => double.Floor(edge / cell) - 1d;
-            double End(double edge) => double.Floor(edge / cell);
-            return Emitter.Z > 0f
-                ? (new Vector4((float)cell, (float)Start(Emitter.X - Emitter.Z), (float)(End(Emitter.X + Emitter.Z) - Start(Emitter.X - Emitter.Z) + 1d),
-                        (float)(End(Emitter.Y + Emitter.Z) - Start(Emitter.Y - Emitter.Z) + 1d)),
-                    Vector4.Zero, new Vector4(0f, (float)low, (float)span, 0f))
-                : Framed();
+            static (double First, double Count) Cells(double cell, double low, double high) {
+                double first = double.Floor(low / cell) - 1d;
+                return (first, double.Floor(high / cell) - first + 1d);
+            }
 
-            (Vector4 Window, Vector4 Travel, Vector4 Slice) Framed() {
-                double side = extent.ShortSide;
-                (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
-                double radius = Elements.Largest(0) * double.Max(1d, DropRange);
-                double halo = Incandescence > 0f && Radiance.IsSome ? 2.6d : 1d;
-                double support = Aperture.Reach * (1d + Softness / (2d * Aperture.Circumradius))
-                    * (radius * nearest + Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal))) * halo + Turbulence * nearest;
-                ((double Shift, double Offset, double Low, double High) across, (double Shift, double Offset, double Low, double High) down) =
-                    (Travel(Velocity.X, 0d), Travel(Velocity.Y, Gravity));
-                double left = Start(-extent.Width / 2d / side - support - across.Offset - across.High);
-                double right = End(extent.Width / 2d / side + support - across.Offset - across.Low);
-                double lines = double.Ceiling((Band / side + down.High - down.Low + 2d * support) / cell) + 2d;
+            (Vector4 Window, Vector4 Travel, Vector4 Slice) Emitted(double cell, double low) {
+                (double left, double columns) = Cells(cell, Emitter.X - Emitter.Z, Emitter.X + Emitter.Z);
+                double rows = Cells(cell, Emitter.Y - Emitter.Z, Emitter.Y + Emitter.Z).Count;
+                return (new Vector4((float)cell, (float)left, (float)columns, (float)rows), Vector4.Zero, new Vector4(0f, (float)low, (float)(2d * spread), 0f));
+            }
+
+            (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span) {
+                double nearest = double.Pow(Depth, -low);
+                double farthest = span is 0d ? nearest : double.Pow(Depth, -(low + span));
+                double scale = double.Max(nearest, farthest);
+                double blur = Defocus * double.Abs(double.MaxMagnitude(nearest - focal, farthest - focal));
+                double optical = radius * scale + blur;
+                (double across, double down) = Aperture.Footprint(optical, double.Max(pixel, Softness * optical));
+                double tent = pixel / 2d;
+                double halo = Incandescence > 0f && Radiance.Exists(static stops => float.Exp2(stops) > 0f) ? 2.55d * double.Max(optical, tent) : 0d;
+                double minimumReach = double.Max(halo, tent);
+                double drift = Eddy > 0f ? double.Abs(Turbulence) * scale : 0d;
+                double supportX = double.Max(across, minimumReach) + drift;
+                double supportY = double.Max(down, minimumReach) + drift;
+                (double shiftX, double offsetX, double minX, double maxX) = Travel(Velocity.X, 0d);
+                (double shiftY, double offsetY, double minY, double maxY) = Travel(Velocity.Y, Gravity);
+                double halfWidth = extent.Width / 2d / side + supportX;
+                (double left, double columns) = Cells(cell, -halfWidth - offsetX - maxX, halfWidth - offsetX - minX);
+                double lines = double.Ceiling((Band / side + maxY - minY + 2d * supportY) / cell) + 2d;
                 return (
-                    new Vector4((float)cell, (float)left, (float)(right - left + 1d), (float)lines),
-                    new Vector4((float)across.Shift, (float)down.Shift, (float)across.Offset, (float)down.Offset),
-                    new Vector4((float)(support + down.Offset + down.High), (float)low, (float)span, 0f));
+                    new Vector4((float)cell, (float)left, (float)columns, (float)lines),
+                    new Vector4((float)shiftX, (float)shiftY, (float)offsetX, (float)offsetY),
+                    new Vector4((float)(supportY + offsetY + maxY), (float)low, (float)span, 0f));
 
                 (double Shift, double Offset, double Low, double High) Travel(double rate, double acceleration) {
-                    (double travel, double swept) = (rate * nearest * Elements.Time, rate * nearest * Shutter);
+                    double velocity = rate * nearest;
+                    double travel = velocity * Elements.Time;
                     double shift = double.Floor(travel / cell);
-                    double end = -swept + 0.5d * acceleration * nearest * Shutter * Shutter;
-                    double apex = acceleration is 0d ? 0d : double.Clamp(-rate / acceleration, -Shutter, 0d);
-                    double peak = rate * nearest * apex + 0.5d * acceleration * nearest * apex * apex;
-                    return (double.Ieee754Remainder(shift, 1 << 24), travel - shift * cell, double.Min(0d, double.Min(end, peak)), double.Max(0d, double.Max(end, peak)));
+                    double offset = double.FusedMultiplyAdd(-shift, cell, travel) + double.FusedMultiplyAdd(velocity, Elements.Time, -travel);
+                    double At(double time) => scale * time * (rate + 0.5d * acceleration * time);
+                    double end = At(-Shutter);
+                    double peak = acceleration is 0d ? 0d : At(double.Clamp(-rate / acceleration, -Shutter, 0d));
+                    return (double.Ieee754Remainder(shift, 1 << 24), offset, double.Min(0d, double.Min(end, peak)), double.Max(0d, double.Max(end, peak)));
                 }
             }
         }

@@ -6,8 +6,7 @@ using System.Text.Json.Serialization;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
-using Rasm.UI.Editing;
+using Rasm.Skia.Editing;
 
 namespace Rasm.RhinoCommon.Settings;
 
@@ -67,23 +66,21 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
     internal Seq<(string Owner, Option<Guid> Target)> Targets => toSeq(Entries.Keys.Select(static key => (key.Owner, key.Target)).Distinct());
 
-    internal HashMap<EntryKey, string> Addressed(Seq<(string Owner, Option<Guid> Target)> targets, HashSet<EntryKey> locks)
-        => (Entries.Filter(static (key, _) => key.Target.IsSome) + toHashMap(Entries.AsIterable()
-                .Where(static entry => entry.Key.Target.IsNone)
-                .GroupJoin(targets.Distinct(), static entry => entry.Key.Owner, static target => target.Owner,
-                    static (entry, matches) => matches.Select(static match => match.Target).DefaultIfEmpty().Select(id => (entry.Key with { Target = id }, entry.Value)),
-                    StringComparer.Ordinal)
-                .SelectMany(static rows => rows)))
-            .Filter((key, _) => !key.Locked(locks));
+    internal HashMap<EntryKey, string> Addressed(Seq<(string Owner, Option<Guid> Target)> targets, HashSet<EntryKey> locks) {
+        ILookup<string, Option<Guid>> byOwner = targets.ToLookup(static row => row.Owner, static row => row.Target, StringComparer.Ordinal);
+        HashMap<EntryKey, string> shared = toHashMap(Entries.AsIterable().Where(static entry => entry.Key.Target.IsNone)
+            .SelectMany(entry => byOwner[entry.Key.Owner].DefaultIfEmpty().Select(id => (entry.Key with { Target = id }, entry.Value))));
+        return (Entries.Filter(static (key, _) => key.Target.IsSome) + shared).Filter((key, _) => !key.Locked(locks));
+    }
 
     internal Fin<ValueSet> Shared() {
-        ILookup<string, Option<Guid>> owners = Targets.ToLookup(static row => row.Owner, static row => row.Target, StringComparer.Ordinal);
-        return toSeq(Entries.AsIterable().GroupBy(static entry => entry.Key.Field))
-            .Traverse(group => (owners[group.Key.Owner].Except(group.Select(static entry => entry.Key.Target)).Any(),
-                toSeq(group.Select(static entry => entry.Value).Distinct(StringComparer.Ordinal)).Strict()) switch {
-                    (false, [var only]) => Fin.Succ((group.Key, only)),
-                    _ => Fault.Of(RhinoReason.Mismatched, group.Key),
-                }).As()
+        FrozenDictionary<string, int> counts = Targets.CountBy(static row => row.Owner, StringComparer.Ordinal).ToFrozenDictionary(StringComparer.Ordinal);
+        return toSeq(Entries.AsIterable().GroupBy(static entry => entry.Key.Field, static entry => entry.Value))
+            .Traverse(group => toSeq(group).Strict() switch {
+                [var first, ..] values when values.Count == counts[group.Key.Owner] && values.ForAll(value => StringComparer.Ordinal.Equals(value, first))
+                    => Fin.Succ((group.Key, first)),
+                _ => Fault.Of(RhinoReason.Mismatched, group.Key),
+            }).As()
             .Map(static rows => new ValueSet(toHashMap(rows)));
     }
 
@@ -215,10 +212,10 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
            let missing = toSeq(fields.Keys.Where(key => key.Target.Exists(id => !owners.Contains((key.Owner, id))))).Strict()
            from found in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Missing, missing))
            let byTarget = fields.AsIterable().ToLookup(static row => (row.Key.Owner, row.Key.Target), static row => (row.Key, row.Value))
-           from edits in (from binding in bindings
-                          let address = (binding.Owner, Some(binding.Target))
-                          where byTarget.Contains(address)
-                          select binding.Read.Bind(read => IO.lift(read.Prepare(new ValueSet(toHashMap(byTarget[address])))))).MapM(identity)
+           from edits in Calls.Each(from binding in bindings
+                                    let address = (binding.Owner, Some(binding.Target))
+                                    where byTarget.Contains(address)
+                                    select binding.Read.Bind(read => IO.lift(read.Prepare(new ValueSet(toHashMap(byTarget[address]))))))
            let diff = ValueDiff.Together(edits.Map(static edit => edit.Diff))
            from restore in Preference.Swap(edits.Map(static edit => edit.Swap))
            select (diff, restore);

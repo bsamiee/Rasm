@@ -1,9 +1,9 @@
 using System.Collections.Generic;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
-using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
@@ -72,16 +72,14 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             ByWire { Cutter: WireCutter.Open open } => [brep, open.Curve],
             ByPlane or IntoPieces or AtEdges => [brep],
         }, this switch {
-            ByBreps { Trim: true, Cutters: var cutters } => toSeq(cutters).FoldM((Kept: Seq(brep), Away: Seq<Brep>()), (held, cutter) =>
-                (from previous in Scopes.Acquired(IO.pure(held.Kept.Filter(piece => !ReferenceEquals(piece, brep))))
-                 from flipped in Scopes.Acquired(Calls.Copied(cutter, static copy => copy.Flip()))
-                 from parts in Scopes.Transfer(Seq(cutter, flipped).Map(side =>
-                     Scopes.Transfer(held.Kept.Map(piece => Calls.Many(() => piece.Trim(side, conditions.Tolerances.Absolute), minimum: 0)))
-                         .Map(static pieces => pieces.Flatten().Strict())))
-                 select parts).Bracket()
-                    .Bind(parts => Scopes.Acquired(IO.pure(parts[1])).Map(away => (Kept: parts[0], Away: held.Away + away))))
-                .Map(static held => new BrepPieces(held.Kept) { CutAway = held.Away })
-                .BracketFail(),
+            ByBreps { Trim: true, Cutters: var cutters } => Shapes.Successive((Kept: Seq(brep), Away: Seq<Brep>()), toSeq(cutters), (held, cutter) =>
+                Scopes.Captured(
+                    Scopes.Acquired(Calls.Copied(cutter, static copy => copy.Flip())).Bind(flipped =>
+                        Scopes.Transfer(Seq(cutter, flipped).Map(side =>
+                            Scopes.Transfer(held.Kept.Map(piece => Calls.Many(() => piece.Trim(side, conditions.Tolerances.Absolute), minimum: 0)))
+                                .Map(static pieces => pieces.Flatten().Strict())))).Bracket(), static parts => parts[1].AsEnumerable())
+                    .Map(parts => (Kept: parts[0], Away: held.Away + parts[1])), static prior => prior.Kept.AsEnumerable())
+                .Map(static held => new BrepPieces(held.Kept) { CutAway = held.Away }),
             ByBreps { Cutters: var cutters } => toSeq(cutters) switch {
                 [var cutter] => Calls.Many(() => (brep.Split(cutter, conditions.Tolerances.Absolute, out bool raised), raised), minimum: 0)
                     .Map(static split => new BrepPieces(split.Values) { Findings = Conversions.Present<Finding>(split.Out, new Finding.ToleranceRaised()).ToSeq() }),
@@ -95,21 +93,23 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             ByProjection { Cutters: var cutters, Normal: var normal, PlanView: var plan } =>
                 Calls.Many(() => brep.Split(cutters, normal, plan, conditions.Tolerances.Absolute), minimum: 0).Map(static pieces => new BrepPieces(pieces)),
             ByWire { Cutter: var cutter, Direction: var direction, SplitKinkyFaces: var kinky } =>
-                from cut in Calls.Accepted(() => cutter switch {
+                (from cut in Scopes.Captured(() => cutter switch {
                     WireCutter.Closed closed => (
-                        brep.WireCut(
+                        Accepted: brep.WireCut(
                             closed.Curves, direction, Conversions.Unset(closed.Depth.Map(static depth => depth.Depth)), closed.Depth.Exists(static depth => depth.BothSides),
                             conditions.Tolerances.Absolute, kinky, out Brep[] kept, out Brep[] away),
-                        (Kept: kept, Away: away)),
+                        Kept: kept, Away: away),
                     WireCutter.Open open => (
-                        brep.WireCut(
+                        Accepted: brep.WireCut(
                             open.Curve, direction, open.TrimDirection, Conversions.Unset(open.Depth.Map(static depth => depth.Depth)),
                             Conversions.Unset(open.Depth.Map(static depth => depth.TrimDepth)), open.BothSides, open.Depth.Exists(static depth => depth.TrimBothSides),
                             conditions.Tolerances.Absolute, kinky, out Brep[] kept, out Brep[] away),
-                        (Kept: kept, Away: away)),
-                })
-                from parts in Scopes.Transfer(Seq(Calls.Many(() => cut.Kept, minimum: 0), Calls.Many(() => cut.Away, minimum: 0)))
-                select new BrepPieces(parts[0]) { CutAway = parts[1] },
+                        Kept: kept, Away: away),
+                }, static made => [.. made.Kept ?? [], .. made.Away ?? []])
+                 from accepted in IO.lift(Fault.Unless(cut.Accepted, RhinoReason.Declined, cutter))
+                 from kept in Calls.Many(() => cut.Kept, minimum: 0)
+                 from away in Calls.Many(() => cut.Away, minimum: 0)
+                 select new BrepPieces(kept) { CutAway = away }).BracketFail(),
             IntoPieces { By: BrepPartition.Disjoint } => TopologyGraph.Of(conditions, brep, dual: true).Bind(graph => graph.Components switch {
                 [_] => IO.pure(new BrepPieces()),
                 var components => Scopes.Transfer(components.Map(faces => Scopes.Transfer(Calls.Of(() => brep.DuplicateSubBrep(faces)), BrepEdit.Outward)))
@@ -144,8 +144,7 @@ public closed record BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>> {
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Brep> breps)
         => Calls.OnGeometry([.. breps], this switch {
-            Joined => Calls.Many(() => (Brep.JoinBreps(breps, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, out List<int[]> map), map))
-                .Map(static joined => new Shapes<Brep>(joined.Values) { Sources = toSeq(joined.Out ?? []).Map(static inputs => toSeq(inputs)).Strict() }),
+            Joined => Shapes<Brep>.Mapped(() => (Brep.JoinBreps(breps, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, out List<int[]> map), map), minimum: 1),
             Appended or Merged => (this is Appended
                 ? Scopes.Transfer(static () => new Brep(), made => IO.lift(() => breps.Iter(made.Append)).Bind(_ => Calls.Of(() => made)))
                 : Calls.Of(() => Brep.MergeBreps(breps, conditions.Tolerances.Absolute)))

@@ -3,9 +3,9 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.UI;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Interfaces;
+using Rasm.Skia;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Interfaces;
 using Rhino;
 using Rhino.Render;
 using SkiaSharp;
@@ -26,17 +26,14 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
     private IO<Picked<Guid>> Chosen(RhinoDoc doc)
         => from picked in (Browser with { Instance = Value.Value.Map(static picked => picked.Value) | Browser.Instance }).Show(doc)
            from id in IO.lift(() => picked.Contents.Head.ToFin(Errors.Cancelled))
-           let existing = new ContentSource.Existing(id)
-           from source in picked.Choice switch {
-               Utilities.ContentNewExistingResults.New => IO.pure<ContentSource>(new ContentSource.Type(id)),
-               Utilities.ContentNewExistingResults.Copy => Contents.Resolve(doc, Browser.Kinds, existing)
-                   .Map(static ContentSource (found) => new ContentSource.Copy(found)),
-               Utilities.ContentNewExistingResults.Instance => Contents.Resolve(doc, Browser.Kinds, existing)
-                   .Map(static ContentSource (found) => new ContentSource.Instance(found)),
-               Utilities.ContentNewExistingResults.Reference => IO.pure<ContentSource>(existing),
-               Utilities.ContentNewExistingResults.None => IO.fail<ContentSource>(Errors.Cancelled),
+           let existing = Contents.Resolve(doc, Browser.Kinds, new ContentSource.Existing(id))
+           from content in picked.Choice switch {
+               Utilities.ContentNewExistingResults.New => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Type(id)),
+               Utilities.ContentNewExistingResults.Copy => existing.Bind(found => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Copy(found))),
+               Utilities.ContentNewExistingResults.Instance => existing.Bind(found => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Instance(found))),
+               Utilities.ContentNewExistingResults.Reference => existing,
+               Utilities.ContentNewExistingResults.None => IO.fail<RenderContent>(Errors.Cancelled),
            }
-           from content in Contents.Resolve(doc, Browser.Kinds, source).OnMainThread
            select new Picked<Guid>(content.Id, content.DisplayName);
 
     private static IO<SKImage> Icon(Guid id, SKSizeI size) => new DocumentSource.Modeless().Use(doc => Drawn(doc, id, size).OnMainThread);

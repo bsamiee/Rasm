@@ -5,7 +5,7 @@ using Grasshopper2.Types.Conversion;
 using Grasshopper2.Types.ConversionMethods;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Types;
 
@@ -13,7 +13,7 @@ namespace Rasm.Grasshopper.Types;
 
 public abstract record Conversion(Merit Merit) {
     internal abstract (Type Source, Type Target) Route { get; }
-    internal abstract IO<Unit> Registered { get; }
+    internal abstract Fin<Unit> Register();
 
     internal Fin<Conversion> Supported
         => Fault.Unless(Route.Source != Route.Target && Merit is Merit.Direct or Merit.Fair or Merit.Plausible or Merit.Strange or Merit.Weird,
@@ -22,24 +22,25 @@ public abstract record Conversion(Merit Merit) {
 
 public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin<TTarget>> Convert) : Conversion(Merit)
     where TSource : notnull where TTarget : notnull {
-    private static readonly Atom<Option<Func<TSource, Fin<TTarget>>>> s_converter = Atom(Option<Func<TSource, Fin<TTarget>>>.None);
+    private static Func<TSource, Fin<TTarget>>? s_converter;
 
     internal override (Type Source, Type Target) Route => (typeof(TSource), typeof(TTarget));
 
-    internal override IO<Unit> Registered
+    internal override Fin<Unit> Register()
         => Merit switch {
-            Merit.Direct => Registering(Direct),
-            Merit.Fair => Registering(Fair),
-            Merit.Plausible => Registering(Plausible),
-            Merit.Strange => Registering(Strange),
-            Merit.Weird => Registering(Weird),
-            Merit.Zilch => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, (Route, Merit))),
+            Merit.Direct => Attach(Direct),
+            Merit.Fair => Attach(Fair),
+            Merit.Plausible => Attach(Plausible),
+            Merit.Strange => Attach(Strange),
+            Merit.Weird => Attach(Weird),
+            Merit.Zilch => Fault.Of(RhinoReason.Declined, (Route, Merit)),
         };
 
-    private IO<Unit> Registering(ConversionDelegate<TSource, TTarget> method)
-        => from added in IO.lift(() => Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit)))
-           from held in s_converter.SwapIO(_ => Some(Convert))
-           select unit;
+    private Fin<Unit> Attach(ConversionDelegate<TSource, TTarget> method)
+        => Interlocked.CompareExchange(ref s_converter, Convert, null) is not null
+            ? Fault.Of(RhinoReason.Taken, Route)
+            : Try.lift(() => Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit))).Run()
+                .MapFail(error => ignore(Interlocked.CompareExchange(ref s_converter, null, Convert)).Return(error));
 
     // --- [MERITS]
 
@@ -59,7 +60,7 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
     private static void Weird(TSource source, out TTarget target) => target = Converted(source);
 
     private static TTarget Converted(TSource source)
-        => s_converter.Value.ToFin(Fault.Of(RhinoReason.Missing, (typeof(TSource), typeof(TTarget))))
+        => Optional(Volatile.Read(ref s_converter)).ToFin(Fault.Of(RhinoReason.Missing, (typeof(TSource), typeof(TTarget))))
             .Bind(convert => convert(source))
             .IfFail(static TTarget (error) => throw ConversionRepository.CustomError(typeof(TSource), typeof(TTarget), "{0}", nameA: error.Message));
 }
@@ -70,7 +71,10 @@ internal static class DerivedConversions {
     internal static Fin<Seq<Conversion>> Of<T>(TypeDefinition<T> definition) where T : notnull
         => from overrides in Conversions.Unique(definition.Conversions, static conversion => conversion.Route)
            from supported in overrides.Traverse(static conversion => conversion.Supported).As()
-           select toSeq((supported + Derived(definition)).DistinctBy(static conversion => conversion.Route)).Strict();
+           let routes = toSeq((supported + Derived(definition)).DistinctBy(static conversion => conversion.Route)).Strict()
+           let taken = ConversionServer.Actions.Select(static action => (action.SourceType, action.TargetType)).ToFrozenSet()
+           from free in routes.Traverse(route => Fault.Unless(!taken.Contains(route.Route), RhinoReason.Taken, route.Route)).As()
+           select routes;
 
     private static Seq<Conversion> Derived<T>(TypeDefinition<T> definition) where T : notnull
         => DerivedDefaults<T>.Keyed.Map(key => StateShape.Of(key.KeyType).Read(new Keys<T>(Choices(definition.Presets)))).IfNone(() => Choices(definition.Presets))

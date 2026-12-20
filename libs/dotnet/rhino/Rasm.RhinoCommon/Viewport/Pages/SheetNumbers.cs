@@ -1,11 +1,12 @@
 using System.Globalization;
 using LanguageExt.ClassInstances;
-using Rasm.Drafting;
+using Rasm.Drafting.Designations;
+using Rasm.Drafting.Issues;
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
@@ -22,16 +23,9 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
     // --- [ORDER]
 
     public IO<Unit> Follow
-        => ((HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
-                    + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler)
-                    + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Rename += handler, static handler => RhinoView.Rename -= handler))
-                .Choose(static args => Optional(args.View as RhinoPageView).Bind(static page => Conversions.Serial(page.Document)))
-            + HostEvent.Of<PageViewPropertiesChangeEventArgs>(static handler => RhinoPageView.PageViewPropertiesChange += handler,
-                static handler => RhinoPageView.PageViewPropertiesChange -= handler)
-                .Choose(static args => Some(args.DocumentSerialNumber)))
-            .PerTurn()
-            .Within(serials => Calls.Each(serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
-                .Map(doc => Write(doc))).Map(static _ => unit));
+        => (Viewports.Topology.Choose(static args => args.View is RhinoPageView page ? Conversions.Serial(page.Document) : None)
+            + Viewports.PageChanged.Marks()).PerTurn().Within(serials =>
+                Calls.Each(serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Map(doc => Write(doc))).Map(unit));
 
     public IO<Seq<(RhinoPageView Page, StandardName Number)>> Read(RhinoDoc doc)
         => IO.lift(() => toSeq(Numbered(Viewports.Pages(doc.Views.GetPageViews())).OrderBy(static sheet => sheet.Number)).Strict()).OnMainThread;
@@ -43,7 +37,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
             from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
             from sheets in order.Match(Some: ordered => Renumbered(pages, ordered), None: () => IO.pure(Numbered(pages)))
             let positions = toHashMap(StandardName.Positions(sheets).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
-            from written in pages.MapM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber)))
+            from written in pages.IterM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber)))
             select unit).OnMainThread;
 
     private IO<Seq<(RhinoPageView Page, StandardName Number)>> Renumbered(Seq<RhinoPageView> pages, Seq<RhinoPageView> ordered)
@@ -54,8 +48,8 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
            let others = Numbered(remaining)
            from numbered in IO.lift(distinct.Traverse(page => StandardName.From(Standard, page.PageName).Map(number => (Sheet: page, Number: number))).As())
            from renumbered in IO.lift(StandardName.Renumber(numbered, others.Map(static sheet => sheet.Number)))
-           from arranged in renumbered.FoldM(Seq<RhinoPageView>(), static (named, sheet) => EditStage.InPlace<RhinoPageView>().Apply(sheet.Sheet, [
-               Step.Set<RhinoPageView, string>(static view => view.PageName, static (view, name) => view.PageName = name, sheet.Number.Text)]).Map(named.Add))
+           from arranged in renumbered.MapM(static sheet => EditStage.InPlace<RhinoPageView>().Apply(sheet.Sheet, [
+               Step.Set<RhinoPageView, string>(static view => view.PageName, static (view, name) => view.PageName = name, sheet.Number.Text)]))
                .Bind(Layouts.Arrange)
            select others + renumbered.Map(static sheet => (Page: sheet.Sheet, sheet.Number));
 

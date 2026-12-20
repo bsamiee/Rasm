@@ -2,6 +2,7 @@ using System.CodeDom.Compiler;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Thinktecture;
 
@@ -17,24 +18,12 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     private readonly INamedTypeSymbol? _union = host.Type("T:Thinktecture.UnionAttribute");
     private readonly ISymbol? _factoryName = host.Members("P:Thinktecture.ValueObjectAttributeBase.CreateFactoryMethodName").FirstOrDefault();
     private readonly ISymbol? _unionValueName = host.Members("P:Thinktecture.UnionAttributeBase.ValueMemberName").FirstOrDefault();
-    private readonly ISymbol? _keyName = host.Members("P:Thinktecture.SmartEnumAttribute`1.KeyMemberName").FirstOrDefault();
-    private readonly ISymbol? _keyAccess = host.Members("P:Thinktecture.SmartEnumAttribute`1.KeyMemberAccessModifier").FirstOrDefault();
-    private readonly ISymbol? _keyKind = host.Members("P:Thinktecture.SmartEnumAttribute`1.KeyMemberKind").FirstOrDefault();
-    private readonly ImmutableArray<ISymbol> _privateAccess = host.Members("F:Thinktecture.AccessModifier.Private");
-    private readonly ImmutableArray<ISymbol> _fieldKind = host.Members("F:Thinktecture.MemberKind.Field");
-    private readonly ImmutableArray<(INamedTypeSymbol Accessor, StringComparison Comparison)> _stringAccessors = [
-        .. from row in new (string Id, StringComparison Comparison)[] {
-               ("T:Thinktecture.ComparerAccessors.StringOrdinal", StringComparison.Ordinal),
-               ("T:Thinktecture.ComparerAccessors.StringOrdinalIgnoreCase", StringComparison.OrdinalIgnoreCase),
-               ("T:Thinktecture.ComparerAccessors.CurrentCulture", StringComparison.CurrentCulture),
-               ("T:Thinktecture.ComparerAccessors.CurrentCultureIgnoreCase", StringComparison.CurrentCultureIgnoreCase),
-               ("T:Thinktecture.ComparerAccessors.InvariantCulture", StringComparison.InvariantCulture),
-               ("T:Thinktecture.ComparerAccessors.InvariantCultureIgnoreCase", StringComparison.InvariantCultureIgnoreCase),
-               ("T:Thinktecture.ComparerAccessors.Default`1", StringComparison.Ordinal),
-           }
-           let accessor = host.Type(row.Id)
-           where accessor is not null
-           select (accessor, row.Comparison),
+    private readonly ISymbol? _defaultComparer = host.Members($"P:{typeof(EqualityComparer<>).FullName}.{nameof(EqualityComparer<>.Default)}").FirstOrDefault();
+    private readonly ImmutableArray<(ISymbol? Property, INamedTypeSymbol? Accessor, StringComparison Comparison)> _stringComparers = [
+        .. from comparison in Enum.GetValues(typeof(StringComparison)).Cast<StringComparison>()
+           let name = comparison.ToString()
+           let accessor = comparison is StringComparison.Ordinal or StringComparison.OrdinalIgnoreCase ? $"String{name}" : name
+           select (host.Type(typeof(StringComparer))?.GetMembers(name).FirstOrDefault(), host.Type($"T:Thinktecture.ComparerAccessors.{accessor}"), comparison),
     ];
     private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> _attributes = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _cases = new(SymbolEqualityComparer.Default);
@@ -47,8 +36,6 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     internal INamedTypeSymbol? ValidationError { get; } = host.Type("T:Thinktecture.IValidationError`1");
 
     internal INamedTypeSymbol? KeyComparer { get; } = host.Type("T:Thinktecture.KeyMemberEqualityComparerAttribute`2");
-
-    internal INamedTypeSymbol? Accessors { get; } = host.Type("T:Thinktecture.ComparerAccessors");
 
     internal INamedTypeSymbol? DefaultAccessor { get; } = host.Type("T:Thinktecture.ComparerAccessors.Default`1");
 
@@ -76,15 +63,17 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     internal bool IsRegularUnion(ITypeSymbol type)
         => PrimaryAttribute(type) is { } attribute && (InheritsFrom(attribute.AttributeClass, _regularUnion) || InheritsFrom(attribute.AttributeClass, _union));
 
-    internal StringComparison? StringComparisonFor(ITypeSymbol accessor)
-        => _stringAccessors.FirstOrDefault(row => IsSame(accessor, row.Accessor)) is { Accessor: not null, Comparison: var comparison } ? comparison : null;
+    internal StringComparison? StringComparisonFor(ISymbol comparer)
+        => IsSame(comparer, DefaultAccessor) || IsSame(comparer, _defaultComparer) ? StringComparison.Ordinal
+            : _stringComparers.Where(row => IsSame(comparer, row.Accessor) || IsSame(comparer, row.Property))
+                .Select(static row => (StringComparison?)row.Comparison).FirstOrDefault();
 
     internal ImmutableArray<ISymbol> Cases(INamedTypeSymbol owner)
         => _cases.GetOrAdd(owner, type =>
             PrimaryAttribute(type) is { } attribute && InheritsFrom(attribute.AttributeClass, AdHoc)
                 ? [.. type.GetMembers().OfType<IPropertySymbol>()
                     .Where(property => !property.IsStatic && property.Name.StartsWith("As", StringComparison.Ordinal) && IsGenerated(property)).Select(static property => property.Type)]
-            : IsSmartEnum(type) ? [.. type.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && IsSame(item.Type, type))]
+            : IsSmartEnum(type) ? [.. type.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && SymbolEqualityComparer.Default.Equals(item.Type, type))]
             : IsRegularUnion(type) ? [.. type.UnionCaseTypes, .. type.GetTypeMembers().Where(nested => !IsSame(nested, type) && InheritsFrom(nested, type))]
             : []);
 
@@ -120,15 +109,11 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
         && string.Equals(property.Name, OptionName(attribute, _unionValueName, "Value"), StringComparison.Ordinal);
 
     internal bool IsKeyMember(ITypeSymbol owner, ISymbol member)
-        => member is IPropertySymbol or IFieldSymbol && PrimaryAttribute(owner) is { } attribute && InheritsFrom(attribute.AttributeClass, _keyedEnum)
-        && string.Equals(
-            member.Name,
-            OptionName(attribute, _keyName, HasOption(attribute, _keyAccess, _privateAccess) && HasOption(attribute, _keyKind, _fieldKind) ? "_key" : "Key"),
-            StringComparison.Ordinal);
+        => member is IPropertySymbol { IsStatic: false, IsIndexer: false, SetMethod: null } or IFieldSymbol { IsStatic: false, IsReadOnly: true }
+        && IsSame(member.ContainingType, owner) && IsGenerated(member)
+        && Items is [{ ContainingType: var smartEnum }] && owner.AllInterfaces.Any(contract => IsSame(contract, smartEnum)
+            && SymbolEqualityComparer.Default.Equals(MemberType(member), contract.TypeArguments[0]));
 
     private static string OptionName(AttributeData attribute, ISymbol? option, string fallback)
         => attribute.Option(option).Value is string value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : fallback;
-
-    private static bool HasOption(AttributeData attribute, ISymbol? option, ImmutableArray<ISymbol> items)
-        => items is [IFieldSymbol { ConstantValue: { } value }] && value.Equals(attribute.Option(option).Value);
 }

@@ -1,5 +1,5 @@
 using System.Numerics;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
@@ -32,10 +32,11 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             from slot in IO.lift(() => Conversions.Present(material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(Role)))
                 .ToFin(Fault.Of(RhinoReason.Unsupported, (material.TypeId, Role))))
             from applied in Contents.Child(Source, slot, Edits).Run(target)
-            let parameter = material.ParamNameFromChildSlotName(slot)
-            from amount in Amount.Traverse(value => new ParameterOwner.Content(material, Some("texture-amount"))
-                .Write(parameter, value.IfRight(length => 100d * Quantities.As(length, units)))).As()
-            from enabled in new ParameterOwner.Content(material, Some("texture-on")).Write(parameter, Enabled)
+            from mapped in IO.lift(() => {
+                string parameter = material.ParamNameFromChildSlotName(slot);
+                Amount.Iter(value => material.SetChildSlotAmount(parameter, value.IfRight(length => 100d * Quantities.As(length, units)), RenderContent.ChangeContexts.Program));
+                material.SetChildSlotOn(parameter, Enabled, RenderContent.ChangeContexts.Program);
+            })
             select applied);
 
     // --- [LINEAR MAPS]

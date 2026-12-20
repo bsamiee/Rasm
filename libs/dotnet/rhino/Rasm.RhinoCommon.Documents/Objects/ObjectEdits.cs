@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -91,7 +90,7 @@ public static unsafe class ObjectEdits {
             { IsEmpty: true } => None,
             var edits => Some(new EditStage<ObjectAttributes>(
                     Copy: static held => IO.lift(() => Conversions.Required(held.Duplicate(), subject: held.ObjectId)),
-                    Unchanged: EditStage.Same,
+                    Unchanged: ComponentContent.Same,
                     Commit: (held, staged) => Calls.Accepted(() => doc.Objects.ModifyAttributes(found, staged, mode.Quiet)).Map(_ => held))
                 .Apply(found.Attributes, edits)
                 .Map(_ => found.Id)),
@@ -190,17 +189,16 @@ public static unsafe class ObjectEdits {
             delete: static state => Commits.Commit(state.Doc, nameof(Remove),
                 state.Target.Each(state.Doc, found => state.Doc.Objects.Delete(found, state.Mode.Quiet, state.Mode.Ignores)),
                 new Redraw.Silent()).Map(static applied => applied.Value),
-            purge: static state => state.Target.Each(state.Doc, found => state.Mode.Admits(state.Doc, found) && state.Doc.Objects.Purge(found)));
+            purge: static state => Purge(state.Doc, state.Target, Some(state.Mode)).Bind(static outcomes => IO.lift(
+                outcomes.Traverse(static row => row.Outcome.Map(_ => row.Id)).As()
+                    .MapFail(error => outcomes.Exists(static row => row.Outcome.IsSucc) ? Fault.Of(RhinoReason.Unfinished, outcomes, inner: error) : error))));
     }
 
-    public static IO<Seq<Guid>> AtomicPurge(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes = default) {
+    public static IO<Seq<(Guid Id, Fin<Unit> Outcome)>> Purge(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes = default) {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
-        return (from found in target.In(doc)
-                from admitted in IO.lift(() => Calls.Each(found, (item, index) =>
-                    Fault.Unless(!item.IsReference && mode.Admits(doc, item), RhinoReason.Declined, item.Id, index)))
-                from purged in IO.lift(() => Calls.Each(found, (item, index) =>
-                    Fault.Unless(doc.Objects.Purge(item), RhinoReason.Declined, item.Id, index).Map(_ => item.Id)))
-                select purged).OnMainThread;
+        return target.In(doc).Map(found => found.Map(static item => (Item: item, item.Id)).Strict().Map((row, index) => (
+            row.Id, Outcome: Fault.Unless(!row.Item.IsReference && mode.Admits(doc, row.Item) && doc.Objects.Purge(row.Item), RhinoReason.Declined, row.Id, index)))
+            .Strict()).OnMainThread;
     }
 
     // --- [REPLACES]
@@ -220,7 +218,7 @@ public static unsafe class ObjectEdits {
         EditStage<T> stage = EditStage.Geometry<T>();
         return stage with {
             Copy = live => Scopes.Transfer(stage.Copy(live), staged => Parented(doc, live, staged)),
-            Unchanged = EditStage.Same,
+            Unchanged = ComponentContent.Same,
             Commit = (live, staged) => staged is AnnotationBase { TextIsWrapped: true } text
                 ? IO.lift(text.WrapText).Bind(_ => stage.Commit(live, staged))
                 : stage.Commit(live, staged),

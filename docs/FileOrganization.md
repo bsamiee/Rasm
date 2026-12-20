@@ -56,8 +56,8 @@ Packages hold one whole concern of their field as an SDK an outside project coul
 - Build-time tools a library's package ships (a generator, a file writer its build files run) sit beside that library
 
 Storage packages in `libs/dotnet/data/` separate operations from dependencies each engine loads:
-- `Rasm.Data` owns `Operation<T>`, `StoreAddress` and `StoreInterpreter`. Add shared operations beside the values they read and write
-- Keep each driver with its address and interpreter in `Rasm.Data.Sqlite`, `Rasm.Data.S3` or an engine folder of `Rasm.Data.Server`
+- `Rasm.Storage` owns `Operation<T>`, `StoreAddress` and `StoreInterpreter`. Add shared operations beside the values they read and write
+- Keep each driver with its address and interpreter in `Rasm.Sqlite`, `Rasm.S3` or an engine folder of `Rasm.Databases`
 - Override `Connect` on the address. Declare `Capabilities` on its interpreter and implement the matching operations and scopes
 - Keep Rhino bindings in `libs/dotnet/rhino/Rasm.RhinoCommon.Documents/` beside their owners in `Attachments/`, `Files/` and `States/`
 
@@ -110,7 +110,7 @@ Modules hold one concept whole: its primary type with every member, extension, a
 
 ## [06]-[EXPORTS]
 
-Count the declarations callers have to understand. Language-specific visibility and re-export rules govern how those declarations are reached.
+Start with the tasks callers need to complete. Give them direct, composable operations that handle the difficult steps and let them choose the result. Build missing behavior where the domain belongs. Judge a change by the capability callers gain and the repeated work it removes.
 - Public modules can expose a contract while their implementations stay private
 - Each export holds one concept, and members of other subjects belong to their own concept's export
 - Surface shrinks as logic rebuilds into fewer, deeper members, never as names nest under a wrapper
@@ -161,7 +161,7 @@ Root modules beside a domain folder move by case:
 
 ## [08]-[VISIBILITY]
 
-Each declaration takes the narrowest scope its readers need, stated once through the language's own visibility mechanism:
+Define public visibility by the capability the package offers an external caller. Keep that capability reachable even when the repository has no consumer. Give implementation details the scope their readers need through the language's own visibility mechanism.
 - Names, files, and folders carry no privacy marker where a modifier, export list, or export map already draws the scope
 - Languages marking privacy by name mark it once, at the narrowest scope, never again at folder, module, and member
 - Libraries reach each other through designed public API, and a sibling's need for a private member widens that member into the contract

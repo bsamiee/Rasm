@@ -11,21 +11,20 @@ namespace Rasm.Benchmarking;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-file sealed record MemoryMetric(string Id, string Description) : IMetricDescriptor {
-    internal static MemoryMetric Live { get; } = new("live_bytes", "Managed live bytes gained after full collection");
-    internal static MemoryMetric Growth { get; } = new("footprint_growth_bytes", "Signed footprint change after full collection, adjusted for managed heap commitment");
-    internal static MemoryMetric Peak { get; } = new("footprint_bytes", "Process memory peak above entry during the actual workload stage");
-    internal static MemoryMetric ResidentPeak { get; } = new("resident_peak_bytes", "Linux resident set peak during the actual workload stage");
-    internal static ImmutableArray<MemoryMetric> All { get; } = [Live, Growth, Peak, ResidentPeak];
+internal sealed record MemoryMetric(string Id, string Legend, string NumberFormat, UnitType UnitType, string Unit) : IMetricDescriptor {
+    internal static MemoryMetric Allocations { get; } = new("alloc_count", "Managed allocations per operation estimated from EventPipe samples", "N3", UnitType.Dimensionless, "Count");
+    internal static MemoryMetric Live { get; } = Bytes("live_bytes", "Managed live bytes gained after full collection");
+    internal static MemoryMetric Growth { get; } = Bytes("footprint_growth_bytes", "Signed footprint change after full collection, adjusted for managed heap commitment");
+    internal static MemoryMetric Peak { get; } = Bytes("footprint_bytes", "Process memory peak above entry during the actual workload stage");
+    internal static MemoryMetric ResidentPeak { get; } = Bytes("resident_peak_bytes", "Linux resident set peak during the actual workload stage");
+    internal static ImmutableArray<MemoryMetric> Footprints { get; } = [Live, Growth, Peak, ResidentPeak];
 
     public string DisplayName => Id;
-    public string Legend => $"{Description} in the final benchmark launch (bytes).";
-    public string NumberFormat => "N0";
-    public UnitType UnitType => UnitType.Size;
-    public string Unit => "B";
     public bool TheGreaterTheBetter => false;
     public int PriorityInCategory => 0;
     public bool GetIsAvailable(Metric metric) => true;
+
+    private static MemoryMetric Bytes(string id, string description) => new(id, $"{description} in the final benchmark launch (bytes).", "N0", UnitType.Size, "B");
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -34,7 +33,7 @@ internal sealed class NativeMemoryCollector() : CaseDiagnoser(nameof(NativeMemor
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(NativeMemoryHandler), serializedConfig: null);
 
     private protected override IEnumerable<Metric> Metrics(CaseReading reading)
-        => MemoryMetric.All.Select(metric => reading.Totals.TryGetValue(metric.Id, out double value) ? new Metric(metric, value) : null).OfType<Metric>();
+        => MemoryMetric.Footprints.Select(metric => reading.Totals.TryGetValue(metric.Id, out double value) ? new Metric(metric, value) : null).OfType<Metric>();
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]

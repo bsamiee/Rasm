@@ -71,9 +71,13 @@ struct Captured_scene {
         status = rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
     }
 
-    auto render(Image& image, unsigned top, unsigned rows) const -> rhino_status {
+    auto render(Image& image, unsigned top, unsigned rows, rhino_cancellation cancellation = {}) const -> rhino_status {
         const auto first = std::size_t{top} * width;
-        return rhino_depth_scene_render(scene.get(), top, rows, std::span{image.depths}.subspan(first).data(), std::span{image.ids}.subspan(first).data(), std::size_t{rows} * width);
+        const auto count = std::size_t{rows} * width;
+        const auto depths = std::span{image.depths}.subspan(first, count);
+        const auto ids = std::span{image.ids}.subspan(first, count);
+        return cancellation.requested == nullptr ? rhino_depth_scene_render(scene.get(), top, rows, depths.data(), ids.data(), count)
+                                                 : rhino_depth_scene_render_interruptible(scene.get(), top, rows, depths.data(), ids.data(), count, cancellation);
     }
 };
 
@@ -103,7 +107,10 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
     const std::array visible{Sample{.column = 2U, .row = split - 1U, .elevation = 4.0, .id = 17U}, Sample{.column = width - 1U, .row = split, .elevation = -1.0, .id = 41U}};
     const auto& [foreground, below] = visible;
     const Sample hidden{.column = foreground.column, .row = foreground.row, .elevation = -3.0, .id = 23U};
-    const Captured_scene capture{camera, std::array{depth_object(foreground.point(), foreground.id), depth_object(hidden.point(), hidden.id), depth_object(below.point(), below.id)}, offset};
+    const auto capture = [&] {
+        const auto points = std::array{foreground.point(), hidden.point(), below.point()};
+        return Captured_scene{camera, std::array{depth_object(points[0], foreground.id), depth_object(points[1], hidden.id), depth_object(points[2], below.id)}, offset};
+    }();
     REQUIRE(capture.status == rhino_status_done);
     REQUIRE(capture.scene != nullptr);
     Image image;
@@ -137,11 +144,14 @@ TEST_CASE("An invalid band cannot erase either buffer", "[rhino][viewport]") {
 TEST_CASE("Cancellation leaves both buffers intact and a retry renders the same captured scene", "[rhino][viewport]") {
     const auto camera = projection(20.0);
     const Sample sample{.column = 2U, .row = 3U, .elevation = 5.0, .id = 23U};
-    const Captured_scene capture{camera, std::array{depth_object(sample.point(), sample.id)}};
+    const auto capture = [&] {
+        const auto point = sample.point();
+        return Captured_scene{camera, std::array{depth_object(point, sample.id)}};
+    }();
     REQUIRE(capture.status == rhino_status_done);
     Image image;
     const rhino_cancellation cancellation{.context = nullptr, .requested = [](void*) static { return true; }};
-    CHECK(rhino_depth_scene_render_interruptible(capture.scene.get(), 0U, height, image.depths.data(), image.ids.data(), pixels, cancellation) == rhino_status_declined);
+    CHECK(capture.render(image, 0U, height, cancellation) == rhino_status_declined);
     CHECK(image == Image{});
     REQUIRE(capture.render(image, 0U, height) == rhino_status_done);
     image.check_sample(sample, camera.CameraLocation().z);

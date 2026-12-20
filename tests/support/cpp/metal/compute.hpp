@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -68,17 +70,24 @@ struct Texture_layout {
     NSUInteger bytes_per_row{};
     std::optional<NSUInteger> slices{};
     bool volume{};
+    NSUInteger bytes_per_image{};
 };
 
 struct Function_constant {
     NSUInteger index{};
     std::variant<bool, std::uint32_t, std::int32_t, float> value{};
+
+    auto operator<=>(const Function_constant& other) const noexcept -> std::strong_ordering;
+
+    auto operator==(const Function_constant& other) const noexcept -> bool { return (*this <=> other) == 0; }
 };
 
 struct Stitched_graph {
     std::string function_name{};
     std::vector<std::string> steps{};
     std::string next_step{"next_step"};
+
+    auto operator<=>(const Stitched_graph&) const = default;
 };
 
 struct Function_table {
@@ -120,16 +129,22 @@ struct Blend_equation {
     MTLBlendFactor source{MTLBlendFactorOne};
     MTLBlendFactor destination{MTLBlendFactorZero};
     MTLBlendOperation operation{MTLBlendOperationAdd};
+
+    auto operator<=>(const Blend_equation&) const = default;
 };
 
 struct Blending {
     Blend_equation rgb;
     Blend_equation alpha;
+
+    auto operator<=>(const Blending&) const = default;
 };
 
 struct Color_target {
     MTLColorWriteMask write_mask{MTLColorWriteMaskAll};
     std::optional<Blending> blending{};
+
+    auto operator<=>(const Color_target&) const = default;
 };
 
 struct Render_draw {
@@ -183,6 +198,16 @@ struct Copy {
     id<MTLBuffer> _Nonnull destination;
 };
 
+template <typename Command>
+concept Blit = std::same_as<Command, Fill> || std::same_as<Command, Copy>;
+
+struct Compiled_command : std::variant<Kernel, Fill, Copy, Compiled_render> {
+    using variant::variant;
+
+    auto stages() const -> MTLStages;
+    auto label() const [[clang::lifetimebound]] -> std::string_view;
+};
+
 struct Step : std::variant<Dispatch, Fill, Copy, Render_pass> {
     using variant::variant;
 };
@@ -214,7 +239,7 @@ struct Residency_metrics {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature };
+enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature, cancelled };
 
 struct Compute_error {
     Compute_failure kind;
@@ -223,18 +248,27 @@ struct Compute_error {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <std::ranges::sized_range Outcomes, typename Outcome = std::ranges::range_value_t<Outcomes>>
-auto collected(Outcomes outcomes) -> std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type> {
-    std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type> seed{};
-    seed->reserve(std::ranges::size(outcomes));
-    return std::ranges::fold_left(std::views::iota(std::ranges::begin(outcomes), std::ranges::end(outcomes)), std::move(seed), [](auto held, auto at) {
-        return std::move(held).and_then([&at](auto values) {
-            return Outcome{*at}.transform([&values](auto value) {
-                values.push_back(std::move(value));
-                return std::move(values);
-            });
-        });
-    });
+template <std::ranges::input_range Items, typename Decode, typename Outcome = std::remove_cvref_t<std::invoke_result_t<Decode&, std::ranges::range_reference_t<Items>>>>
+auto collected(Items&& items, Decode decode) -> std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type> {
+    std::vector<typename Outcome::value_type> values;
+    constexpr Overloaded reserve{
+        [](auto& target, std::ranges::sized_range auto& source) static { target.reserve(static_cast<std::size_t>(std::ranges::size(source))); }, [](auto&, auto&) static noexcept {}
+    };
+    auto&& source = std::forward<Items>(items);
+    reserve(values, source);
+    auto at = std::ranges::begin(source);
+    const auto end = std::ranges::end(source);
+    std::optional<std::expected<void, typename Outcome::error_type>> result;
+    const auto append = [&values](auto&& value) { values.emplace_back(std::forward<decltype(value)>(value)); };
+    while (at != end && result.emplace(std::invoke(decode, *at).transform(append))) {
+        ++at;
+    }
+    return std::move(result).value_or(std::expected<void, typename Outcome::error_type>{}).transform([&values] { return std::move(values); });
+}
+
+template <std::ranges::input_range Outcomes>
+auto collected(Outcomes&& outcomes) {
+    return collected(std::forward<Outcomes>(outcomes), std::identity{});
 }
 
 template <typename Scalar>
@@ -261,22 +295,24 @@ consteval auto scalar_type() -> MTLDataType {
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
 
-auto failure(Compute_failure kind, std::string detail, NSError* _Nullable error = nil) -> std::unexpected<Compute_error>;
+auto failure(Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::unexpected<Compute_error>;
 
-auto require(bool holds, Compute_failure kind, std::string detail, NSError* _Nullable error = nil) -> std::expected<void, Compute_error>;
+auto require(bool holds, Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::expected<void, Compute_error>;
 
 template <typename Handle>
-auto present(Handle value, Compute_failure kind, std::string detail, NSError* _Nullable error = nil) -> std::expected<Handle, Compute_error> {
-    return value != nil ? std::expected<Handle, Compute_error>{value} : std::expected<Handle, Compute_error>{failure(kind, std::move(detail), error)};
+auto present(Handle value, Compute_failure kind, std::string_view detail, NSError* _Nullable error = nil) -> std::expected<Handle, Compute_error> {
+    return value != nil ? std::expected<Handle, Compute_error>{value} : failure(kind, detail, error);
 }
-
-auto pipeline_key(const Dispatch& dispatch) -> std::string;
-
-auto pipeline_key(const Render_draw& draw, std::span<const MTLPixelFormat> color_formats) -> std::string;
 
 auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Dispatch& dispatch) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error>;
 
 auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Render_draw& draw, std::span<const MTLPixelFormat> color_formats) -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error>;
+
+auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options = nil)
+    -> std::expected<id<MTLComputePipelineState>, Compute_error>;
+
+auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options = nil)
+    -> std::expected<id<MTLRenderPipelineState>, Compute_error>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -290,9 +326,10 @@ private:
     struct Membership {
         id<MTL4CommandQueue> _Nonnull queue;
         id<MTLResidencySet> _Nonnull set;
+        NSArray<id<MTLAllocation>>* _Nonnull allocations;
 
-        Membership(id<MTL4CommandQueue> _Nonnull owner, id<MTLResidencySet> _Nonnull resources) noexcept
-            : queue{owner}, set{resources} {
+        Membership(id<MTL4CommandQueue> _Nonnull owner, id<MTLResidencySet> _Nonnull resources, NSArray<id<MTLAllocation>>* _Nonnull members) noexcept
+            : queue{owner}, set{resources}, allocations{members} {
             [set requestResidency];
         }
 
@@ -315,7 +352,7 @@ private:
 
 class Gpu_commit {
 public:
-    auto wait() const -> std::expected<Commit_timing, Compute_error>;
+    auto wait(std::stop_token stop = {}) const -> std::expected<Commit_timing, Compute_error>;
 
 private:
     friend class Compute_harness;
@@ -333,7 +370,7 @@ class Compute_harness {
 public:
     // --- [LIFECYCLE]
 
-    static auto open(const std::filesystem::path& library_path) -> std::expected<Compute_harness, Compute_error>;
+    static auto open(const std::filesystem::path& library_path, id<MTLDevice> _Nullable owner = nil) -> std::expected<Compute_harness, Compute_error>;
 
     auto device() const noexcept -> id<MTLDevice> _Nonnull;
 
@@ -358,12 +395,18 @@ public:
     auto buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
     auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, Texture_layout layout = {}) const
         -> std::expected<id<MTLTexture>, Compute_error>;
-    auto residency_scope(std::span<const std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>> frames) const -> std::expected<Residency_scope, Compute_error>;
+    auto residency_scope(std::span<const std::vector<Compiled_command>> frames) const -> std::expected<Residency_scope, Compute_error>;
 
     // --- [SUBMISSION]
 
-    auto compile(std::span<const Step> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>, Compute_error>;
-    auto commit(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands,
+    auto compile(std::span<const Step> steps) const -> std::expected<std::vector<Compiled_command>, Compute_error>;
+    auto commit(std::span<const Compiled_command> commands,
+        const Residency_scope& residency,
+        Commit_mode mode = Commit_mode::unmeasured,
+        const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Gpu_commit, Compute_error>;
+    auto commit(std::span<const Compiled_command> cycle,
+        std::size_t start,
+        std::size_t count,
         const Residency_scope& residency,
         Commit_mode mode = Commit_mode::unmeasured,
         const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Gpu_commit, Compute_error>;
@@ -383,23 +426,17 @@ public:
 
     template <Readback T>
     auto read_texture(id<MTLTexture> _Nullable texture, std::optional<NSUInteger> slice = {}) const -> std::expected<std::vector<T>, Compute_error> {
+        const auto type = texture.textureType;
+        return type == (slice ? MTLTextureType2DArray : MTLTextureType2D) ? read_texture<T>(texture, MTLRegionMake2D(0U, 0U, texture.width, texture.height), 0U, slice)
+                                                                          : failure(Compute_failure::readback, "Expected a 2D texture or an explicit in-range slice of a 2D array texture");
+    }
+
+    template <Readback T>
+    auto read_texture(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice = {}) const -> std::expected<std::vector<T>, Compute_error> {
         @autoreleasepool {
-            const auto source = [&] -> std::expected<id<MTLTexture>, Compute_error> {
-                const bool readable = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && !texture.framebufferOnly;
-                const bool slice_matches = slice ? texture.textureType == MTLTextureType2DArray && *slice < texture.arrayLength : texture.textureType == MTLTextureType2D;
-                return !readable        ? failure(Compute_failure::readback, "Expected a shared CPU-readable texture on the harness device")
-                       : !slice_matches ? failure(Compute_failure::readback, "Expected a 2D texture or an explicit in-range slice of a 2D array texture")
-                                        : std::expected<id<MTLTexture>, Compute_error>{texture};
-            };
-            return source().and_then([&](id<MTLTexture> image) -> std::expected<std::vector<T>, Compute_error> {
-                const auto region = MTLRegionMake2D(0U, 0U, image.width, image.height);
-                const auto layout = footprint(region.size, image.pixelFormat);
-                const auto copy = [&](std::span<std::byte> destination) {
-                    slice ? [image getBytes:destination.data() bytesPerRow:layout->row_bytes bytesPerImage:0U fromRegion:region mipmapLevel:0U slice:*slice]
-                          : [image getBytes:destination.data() bytesPerRow:layout->row_bytes fromRegion:region mipmapLevel:0U];
-                };
-                return layout && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout))
-                           ? readback<T>(layout->required_bytes, copy)
+            return texture_readback(texture, region, level, slice).and_then([](const Texture_readback& source) -> std::expected<std::vector<T>, Compute_error> {
+                return std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, source)
+                           ? readback<T>(source.required_bytes, [&source](std::span<std::byte> destination) { source.copy_to(destination); })
                            : failure(Compute_failure::readback, "Texture format or dimensions do not match the requested element layout");
             });
         }
@@ -409,11 +446,9 @@ private:
     friend class Pipeline_inspector;
     struct State;
 
-    auto library() const noexcept -> id<MTLLibrary> _Nonnull;
+    auto descriptor(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error>;
 
-    auto owns_pipeline(const Kernel& kernel, std::string_view key) const -> bool;
-
-    auto owns_pipeline(const Compiled_draw& draw, std::string_view key) const -> bool;
+    auto descriptor(const Compiled_draw& draw) const -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error>;
 
     template <Readback T>
     static auto readback(std::size_t byte_count, std::invocable<std::span<std::byte>> auto copy) -> std::expected<std::vector<T>, Compute_error> {
@@ -427,22 +462,29 @@ private:
                                                                                                    : failure(Compute_failure::readback, "Output byte count cannot be represented as complete elements");
     }
 
-    struct Footprint {
+    struct Texture_readback {
+        id<MTLTexture> _Nonnull texture;
+        MTLRegion region;
+        NSUInteger level;
+        NSUInteger slice;
         NSUInteger row_bytes;
+        NSUInteger image_stride;
         NSUInteger required_bytes;
         NSUInteger block_bytes;
         NSUInteger channels;
         MTLDataType component;
+
+        auto copy_to(std::span<std::byte> destination) const -> void;
     };
 
     template <typename T>
-    static constexpr auto pixel_matches(std::type_identity<T>, Footprint layout) -> bool {
+    static constexpr auto pixel_matches(std::type_identity<T>, const Texture_readback& layout) -> bool {
         constexpr auto component = scalar_type<T>();
         return component != MTLDataTypeNone && layout.component == component && layout.channels == 1 && layout.block_bytes == sizeof(T);
     }
 
     template <typename T, std::size_t N>
-    static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, Footprint layout) -> bool {
+    static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, const Texture_readback& layout) -> bool {
         constexpr auto component = scalar_type<T>();
         return component != MTLDataTypeNone && layout.component == component && layout.channels == N && layout.block_bytes == sizeof(std::array<T, N>);
     }
@@ -450,7 +492,7 @@ private:
     explicit Compute_harness(std::shared_ptr<State> state) noexcept
         : state_{std::move(state)} {}
 
-    auto footprint(MTLSize extent, MTLPixelFormat format, NSUInteger pitch = 0) const -> std::optional<Footprint>;
+    auto texture_readback(id<MTLTexture> _Nullable texture, MTLRegion region, NSUInteger level, std::optional<NSUInteger> slice) const -> std::expected<Texture_readback, Compute_error>;
 
     std::shared_ptr<State> state_;
 };

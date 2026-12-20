@@ -27,18 +27,20 @@ public struct VectorPath: Equatable, Sendable {
     public let fillColor: SIMD4<Float>
     public let strokeColor: SIMD4<Float>
     public let strokeWidth: Float
+    public let strokeWidthUnit: VectorLengthUnit
     public let fillRule: VectorFillRule
     public let blendMode: ShaderBlendMode
     public let clips: [VectorClip]
 
     public init(
-        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal,
-        clips: [VectorClip] = []
+        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, strokeWidthUnit: VectorLengthUnit = .pixels,
+        fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal, clips: [VectorClip] = []
     ) {
         self.segments = segments
         self.fillColor = fillColor
         self.strokeColor = strokeColor
         self.strokeWidth = strokeWidth
+        self.strokeWidthUnit = strokeWidthUnit
         self.fillRule = fillRule
         self.blendMode = blendMode
         self.clips = clips

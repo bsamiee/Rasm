@@ -1,10 +1,11 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Projections;
+using Taraz.Rhino;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
-public sealed class EncodedHandoffTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class EncodedHandoffTests : CSharpRuleTest<IntermediateValueRule> {
     private static readonly (string Path, string Content) s_roles = MetadataReferences.Table(typeof(CSharpCodeFix).Assembly, "MemberRoles.txt");
     private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
 
@@ -113,14 +114,14 @@ public sealed class EncodedHandoffTests : CodeFixVerifier<IntermediateValueRule,
             """,
             TestState = { AdditionalFiles = { s_roles, s_rhinoRoles } },
             ExpectedDiagnostics = {
-                Diagnostic("TRZ3055").WithLocation(0).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
-                Diagnostic("TRZ3055").WithLocation(1).WithArguments("SKBitmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
-                Diagnostic("TRZ3055").WithLocation(2).WithArguments("Bitmap.ToByteArray", "copy the pixels between the rasters in place of `new Bitmap`"),
-                Diagnostic("TRZ3055").WithLocation(3).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
-                Diagnostic("TRZ3055").WithLocation(4).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
-                Diagnostic("TRZ3055").WithLocation(5).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
-                Diagnostic("TRZ3055").WithLocation(6).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
-                Diagnostic("TRZ3055").WithLocation(7).WithArguments("SKPixmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
+                Diagnostic("TNET0209").WithLocation(0).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
+                Diagnostic("TNET0209").WithLocation(1).WithArguments("SKBitmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
+                Diagnostic("TNET0209").WithLocation(2).WithArguments("Bitmap.ToByteArray", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TNET0209").WithLocation(3).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TNET0209").WithLocation(4).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TNET0209").WithLocation(5).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
+                Diagnostic("TNET0209").WithLocation(6).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TNET0209").WithLocation(7).WithArguments("SKPixmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -147,7 +148,7 @@ public sealed class EncodedHandoffTests : CodeFixVerifier<IntermediateValueRule,
                 buffer.Position = 0;
                 buffer.CopyTo(file);
                 buffer.Position = 0;
-                return {|TRZ3055:new Bitmap(buffer)|};
+                return {|TNET0209:new Bitmap(buffer)|};
             }
         }
         """,

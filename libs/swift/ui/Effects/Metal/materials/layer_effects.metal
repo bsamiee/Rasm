@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
@@ -72,7 +73,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     const auto enabled = [&](const shader_layer_effect_flags flag) { return (styles.flags & flag) != 0U; };
     const auto shadowed = [&](const float2 offset, const float radius) { return shadow_coverage(shifted(offset), radius); };
     const auto layer = [&](const shader_layer_effect_flags flag, const float4 color, const float share, const float falloff, const auto coverage) {
-        return enabled(flag) ? premultiply(color, share * layer_coverage_falloff(coverage(), falloff)) : float4(0.0F);
+        return enabled(flag) ? premultiply(color, share * coverage_falloff(coverage(), falloff)) : float4(0.0F);
     };
     const float4 shadow = layer(shader_layer_effect_flags_drop_shadow, colors[0], 1.0F, styles.drop_shadow_falloff, [&] { return shadowed(styles.drop_shadow_offset, styles.drop_shadow_radius); });
     const float4 glow = layer(shader_layer_effect_flags_outer_glow, colors[2], 1.0F - inside, styles.outer_glow_falloff, [&] { return glow_coverage(distance, styles.outer_glow_radius); });

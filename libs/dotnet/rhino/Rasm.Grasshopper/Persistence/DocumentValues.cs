@@ -1,11 +1,9 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Special;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 
@@ -19,7 +17,12 @@ public sealed record DocumentValueKey<T>(
     int Version,
     int MinimumVersion = 0,
     Seq<Func<JsonNode, Fin<JsonNode>>> Migrations = default) where T : notnull {
-    public string FullKey => $"{Namespace}:{Name}";
+    public string FullKey => $"{Uri.EscapeDataString(Namespace)}:{Uri.EscapeDataString(Name)}";
+
+    internal Fin<StoredJson> Open(Document document)
+        => !string.IsNullOrWhiteSpace(Namespace) && !string.IsNullOrWhiteSpace(Name)
+            ? StoredJson.Open(FullKey, Version, MinimumVersion, name => document.CustomValues.Get(name, ""))
+            : Fault.Of(RhinoReason.Invalid, (Namespace, Name));
 }
 
 public sealed record GlobalReferences(Seq<Listen> Listens, Seq<IDocumentObject> Others);
@@ -27,138 +30,48 @@ public sealed record GlobalReferences(Seq<Listen> Listens, Seq<IDocumentObject> 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentValues {
-    private const string VersionField = "v";
-    private const string DataField = "data";
-    private const string BytesField = "bytes";
-
-    // --- [TYPED]
-
     public static IO<Option<T>> Read<T>(Document document, DocumentValueKey<T> key) where T : notnull
         => ReadEnvelope(document, key).Map(static envelope => envelope.Present);
 
-    public static IO<Rasm.Data.Envelope<T, JsonNode>> ReadEnvelope<T>(Document document, DocumentValueKey<T> key) where T : notnull
-        => IO.lift(() =>
-            from valid in Validated(key)
-            let address = key.FullKey
-            let values = document.CustomValues
-            from envelope in !values.IsDefined(address) || values.Get(address, "") is not { Length: > 0 } raw
-                ? new Rasm.Data.Envelope<T, JsonNode>.Absent()
-                : from parsed in ParseEnvelope(address, raw)
-                  from payload in Optional(parsed.Object[DataField]).ToFin(Fault.Of(RhinoReason.Unreadable, (address, Field: DataField)))
-                  from decoded in Rasm.Data.Document.Decode(
-                      payload,
-                      node => {
-                          int needed = key.Version - parsed.Version;
-                          return Fault.Unless(needed <= key.Migrations.Count, RhinoReason.Unreadable,
-                                  (address, Stored: parsed.Version, Current: key.Version, Migrations: key.Migrations.Count))
-                              .Bind(_ => needed is 0
-                                  ? node
-                                  : key.Migrations.Skip(key.Migrations.Count - needed).FoldM(node, static (current, step) => step(current)).As())
-                              .Bind(migrated => DictionaryCodec.Decoded(address, () => JsonSerializer.Deserialize(migrated, DictionaryCodec.Info<T>())));
-                      },
-                      parsed.Version,
-                      maximum: key.Version,
-                      minimum: key.MinimumVersion)
-                  select decoded
-            select envelope).OnMainThread;
+    public static IO<Rasm.Storage.Documents.Envelope<T, JsonNode>> ReadEnvelope<T>(Document document, DocumentValueKey<T> key) where T : notnull
+        => IO.lift(() => key.Open(document).Bind(format => format.Read<T>(key.Migrations))).OnMainThread;
 
     public static IO<Unit> Write<T>(Document document, DocumentValueKey<T> key, T value) where T : notnull
-        => IO.lift(() =>
-            from valid in Validated(key)
-            let address = key.FullKey
-            let values = document.CustomValues
-            from allowed in Writable(values, address, key.Version)
-            from node in Try.lift(() => JsonSerializer.SerializeToNode(value, DictionaryCodec.Info<T>())).Run()
-                .MapFail(error => Fault.Of(RhinoReason.Invalid, address, inner: error))
-                .Bind(held => Optional(held).ToFin(Fault.Of(RhinoReason.Invalid, address)))
-            let encoded = new JsonObject { [VersionField] = key.Version, [DataField] = node }.ToJsonString(DictionaryCodec.Options)
-            select fun(() => {
-                values.Set(address, encoded);
-                document.Modify();
-            })()).OnMainThread;
+        => Change(document, key, format => format.Encode(value).Map(Some));
 
-    public static IO<Unit> Remove<T>(Document document, DocumentValueKey<T> key) where T : notnull
-        => IO.lift(() =>
-            from valid in Validated(key)
-            let address = key.FullKey
-            let values = document.CustomValues
-            from allowed in Writable(values, address, key.Version)
-            select fun(() => {
-                if (values.IsDefined(address)) {
-                    values.Delete(address);
-                    document.Modify();
-                }
-            })()).OnMainThread;
-
-    public static HostEvent<Unit> Changed<T>(Document document, DocumentValueKey<T> key) where T : notnull {
-        string address = key.FullKey;
-        KeyedValues values = document.CustomValues;
-        return (HostEvent.Of<KeyValueEventArgs>(handler => values.ValueChanged += handler, handler => values.ValueChanged -= handler)
-            + HostEvent.Of<KeyValueEventArgs>(handler => values.ValueDeleted += handler, handler => values.ValueDeleted -= handler))
-            .Choose(args => Conversions.Present(StringComparer.InvariantCultureIgnoreCase.Equals(args.Key, address), unit));
-    }
-
-    // --- [BINARY]
+    public static IO<Unit> Modify<T>(Document document, DocumentValueKey<T> key, Func<Option<T>, Fin<Option<T>>> edit) where T : notnull
+        => Change(document, key, format => format.Modified(key.Migrations, edit));
 
     public static IO<Option<ReadOnlyMemory<byte>>> ReadBytes(Document document, DocumentValueKey<byte[]> key)
-        => IO.lift(() =>
-            from valid in Validated(key)
-            let address = key.FullKey
-            let values = document.CustomValues
-            from result in !values.IsDefined(address) || values.Get(address, "") is not { Length: > 0 } raw
-                ? Option<ReadOnlyMemory<byte>>.None
-                : from parsed in ParseEnvelope(address, raw)
-                  from payload in Optional(parsed.Object[BytesField])
-                      .Bind(static node => node is JsonValue value && value.TryGetValue(out string? text) ? Some(text) : None)
-                      .ToFin(Fault.Of(RhinoReason.Unreadable, (address, Field: BytesField)))
-                  from decoded in Rasm.Data.Document.Decode(
-                      payload,
-                      encoded => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(encoded)).Run()
-                          .MapFail(error => Fault.Of(RhinoReason.Unreadable, address, inner: error)),
-                      parsed.Version,
-                      maximum: key.Version,
-                      minimum: key.MinimumVersion)
-                  select decoded.Present
-            select result).OnMainThread;
+        => ReadBytesEnvelope(document, key).Map(static envelope => envelope.Present);
+
+    public static IO<Rasm.Storage.Documents.Envelope<ReadOnlyMemory<byte>, JsonNode>> ReadBytesEnvelope(Document document, DocumentValueKey<byte[]> key)
+        => IO.lift(() => key.Open(document).Bind(static format => format.Bytes)).OnMainThread;
 
     public static IO<Unit> WriteBytes(Document document, DocumentValueKey<byte[]> key, ReadOnlyMemory<byte> payload)
+        => Change(document, key, format => format.EncodeBytes(payload).Map(Some));
+
+    public static IO<Unit> Remove<T>(Document document, DocumentValueKey<T> key) where T : notnull
+        => Change(document, key, static _ => Option<string>.None);
+
+    public static HostEvent<Unit> Changed<T>(Document document, DocumentValueKey<T> key) where T : notnull
+        => Changed(document.CustomValues, key.FullKey);
+
+    public static HostEvent<Unit> Changed(KeyedValues values, string address)
+        => (HostEvent.Of<KeyValueEventArgs>(handler => values.ValueChanged += handler, handler => values.ValueChanged -= handler)
+            + HostEvent.Of<KeyValueEventArgs>(handler => values.ValueDeleted += handler, handler => values.ValueDeleted -= handler))
+            .Choose(args => Conversions.Present(StringComparer.InvariantCultureIgnoreCase.Equals(args.Key, address), unit));
+
+    private static IO<Unit> Change<T>(Document document, DocumentValueKey<T> key, Func<StoredJson, Fin<Option<string>>> edit) where T : notnull
         => IO.lift(() =>
-            from valid in Validated(key)
-            let address = key.FullKey
+            from format in key.Open(document)
+            from encoded in format.Changed(edit)
             let values = document.CustomValues
-            from allowed in Writable(values, address, key.Version)
-            let encoded = new JsonObject { [VersionField] = key.Version, [BytesField] = Convert.ToBase64String(payload.Span) }.ToJsonString(DictionaryCodec.Options)
-            select fun(() => {
-                values.Set(address, encoded);
+            let changed = encoded.Match(Some: text => !StringComparer.Ordinal.Equals(format.Raw, text), None: () => values.IsDefined(format.Address))
+            select Conversions.Present(changed, encoded).Iter(next => {
+                _ = next.Match(Some: text => values.Set(format.Address, text), None: () => values.Delete(format.Address));
                 document.Modify();
-            })()).OnMainThread;
-
-    // --- [ENVELOPES]
-
-    private static Fin<Unit> Validated<T>(DocumentValueKey<T> key) where T : notnull
-        => Fault.Unless(
-            !string.IsNullOrWhiteSpace(key.Namespace)
-            && !string.IsNullOrWhiteSpace(key.Name)
-            && key.MinimumVersion >= 0
-            && key.Version >= key.MinimumVersion,
-            RhinoReason.Invalid,
-            (key.Namespace, key.Name, key.Version, key.MinimumVersion));
-
-    private static Fin<(int Version, JsonObject Object)> ParseEnvelope(string address, string raw)
-        => DictionaryCodec.Decoded(address, () => JsonNode.Parse(raw))
-            .Bind(node => node is JsonObject envelope
-                && envelope[VersionField] is JsonValue versionNode
-                && versionNode.TryGetValue(out int version)
-                ? Fin.Succ((version, envelope))
-                : Fault.Of(RhinoReason.Unreadable, address));
-
-    private static Fin<Unit> Writable(KeyedValues values, string address, int version)
-        => !values.IsDefined(address) || values.Get(address, "") is not { Length: > 0 } raw
-            ? unit
-            : ParseEnvelope(address, raw).Bind(parsed => Fault.Unless(
-                parsed.Version <= version,
-                RhinoReason.Unreadable,
-                (address, Stored: parsed.Version, Current: version)));
+            })).OnMainThread;
 }
 
 public static class DocumentMetadata {

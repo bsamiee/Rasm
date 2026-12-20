@@ -1,11 +1,15 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <concepts>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+
+#include "rhino/values/arguments.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -35,31 +39,29 @@ private:
 
     auto accumulate(double value) -> void { sha1_.AccumulateDouble(value); }
 
+    template <values::One_of<ON_2dVector, ON_3dVector, ON_3dPoint, ON_PlaneEquation, ON_Xform> Value>
+    auto accumulate(const Value& value) -> void {
+        const auto numbers = std::bit_cast<std::array<double, sizeof(Value) / sizeof(double)>>(value);
+        sha1_.AccumulateDoubleArray(numbers.size(), numbers.data());
+    }
+
+    auto accumulate(const ON_Plane& plane) -> void { add(plane.origin, plane.xaxis, plane.yaxis); }
+
+    auto accumulate(const ON_Viewport& camera) -> void { add(camera.ViewProjectionContentHash(), camera.ClipModXform()); }
+
     auto accumulate(const ON_UUID& id) -> void { sha1_.AccumulateId(id); }
+
+    auto accumulate(const ON_COMPONENT_INDEX& component) -> void { add(component.m_type, component.m_index); }
 
     auto accumulate(const ON_Color& color) -> void { add(static_cast<unsigned int>(color)); }
 
     auto accumulate(const ON_SHA1_Hash& hash) -> void { sha1_.AccumulateSubHash(hash); }
 
-    auto accumulate(const ON_wString& text) -> void { sha1_.AccumulateString(text); }
+    auto accumulate(const ON_wString& text) -> void { add(text.ContentHash(ON_StringMapOrdinalType::Identity)); }
 
-    auto accumulate(const ON_FileReference& file) -> void { sha1_.AccumulateFileReference(file); }
+    auto accumulate(const ON_FileReference& file) -> void { add(file.FullPath(), file.RelativePath(), file.EmbeddedFileId(), file.ContentHash().ContentHash()); }
 
-    auto accumulate(const ON_2dVector& vector) -> void { sha1_.Accumulate2dVector(vector); }
-
-    auto accumulate(const ON_3dVector& vector) -> void { sha1_.Accumulate3dVector(vector); }
-
-    auto accumulate(const ON_3dPoint& point) -> void { sha1_.Accumulate3dPoint(point); }
-
-    auto accumulate(const ON_Plane& plane) -> void { add(plane.origin, plane.xaxis, plane.yaxis); }
-
-    auto accumulate(const ON_PlaneEquation& equation) -> void { add(equation.x, equation.y, equation.z, equation.d); }
-
-    auto accumulate(const ON_Xform& xform) -> void { sha1_.AccumulateTransformation(xform); }
-
-    auto accumulate(const ON_COMPONENT_INDEX& component) -> void { add(component.m_type, component.m_index); }
-
-    auto accumulate(const ON_Texture& texture) -> void { add(texture.ContentHash()); }
+    auto accumulate(const ON_Texture& texture) -> void { add(texture.ContentHash(), texture.m_image_file_reference); }
 
     template <std::ranges::input_range Rows>
     auto accumulate(Rows&& rows) -> void {

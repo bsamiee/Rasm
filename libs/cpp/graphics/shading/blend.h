@@ -1,8 +1,8 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "color.h"
-#include "primitives.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,17 +13,17 @@ static inline auto lum(const float3 color) -> float { return metal::dot(color, f
 static inline auto sat(const float3 color) -> float { return metal::max3(color.r, color.g, color.b) - metal::min3(color.r, color.g, color.b); }
 
 static inline auto set_sat(const float3 color, const float saturation) -> float3 {
-    const float range = sat(color);
-    return range > 0.0F ? (color - metal::min3(color.r, color.g, color.b)) * (saturation / range) : float3(0.0F);
+    const float low = metal::min3(color.r, color.g, color.b);
+    const float high = metal::max3(color.r, color.g, color.b);
+    return high > low ? saturation * channel_fraction(color, float3(low), float3(high)) : float3(0.0F);
 }
 
 static inline auto clip_color(const float3 shifted, const float level) -> float3 {
     const float least = metal::min3(shifted.r, shifted.g, shifted.b);
     const float most = metal::max3(shifted.r, shifted.g, shifted.b);
-    const float2 lower = least < 0.0F ? float2(level, level - least) : float2(1.0F);
-    const float2 upper = most > 1.0F ? float2(1.0F - level, most - level) : float2(1.0F);
-    const float2 reach = upper.x * lower.y < lower.x * upper.y ? upper : lower;
-    return metal::mix(float3(level), shifted, reach.x / reach.y);
+    const float lower = least < 0.0F ? level / (level - least) : 1.0F;
+    const float upper = most > 1.0F ? (1.0F - level) / (most - level) : 1.0F;
+    return metal::mix(float3(level), shifted, metal::min(lower, upper));
 }
 
 static inline auto set_lum(const float3 color, const float level) -> float3 {
@@ -47,12 +47,13 @@ static inline auto soft_light(const float3 backdrop, const float3 source) -> flo
 }
 
 static inline auto color_dodge(const float3 backdrop, const float3 source) -> float3 {
-    return metal::select(metal::select(metal::min(float3(1.0F), backdrop / metal::select(1.0F - source, float3(1.0F), source >= 1.0F)), float3(1.0F), source >= 1.0F), float3(0.0F), backdrop == 0.0F);
+    const float3 gain = safe_div(backdrop, metal::max(1.0F - source, 0.0F), float3(1.0F));
+    return metal::select(metal::min(gain, 1.0F), float3(0.0F), backdrop == 0.0F);
 }
 
 static inline auto color_burn(const float3 backdrop, const float3 source) -> float3 {
-    return metal::select(
-        metal::select(1.0F - metal::min(float3(1.0F), (1.0F - backdrop) / metal::select(source, float3(1.0F), source <= 0.0F)), float3(0.0F), source <= 0.0F), float3(1.0F), backdrop >= 1.0F);
+    const float3 gain = safe_div(1.0F - backdrop, metal::max(source, 0.0F), float3(1.0F));
+    return metal::select(1.0F - metal::min(gain, 1.0F), float3(1.0F), backdrop >= 1.0F);
 }
 
 // --- [MODES]
@@ -123,15 +124,19 @@ static inline auto blend_normal_premul(const metal::vec<T, 4> backdrop, const me
 }
 
 static inline auto blend_source(const float4 backdrop, const float4 source, const Blending_mode_code mode) -> float3 {
-    const float3 overlap = source.a * blend(mode, unpremultiply_translucent(backdrop).rgb, unpremultiply_translucent(source).rgb);
-    return backdrop.a == 1.0F ? overlap : metal::mix(source.rgb, overlap, backdrop.a);
+    const auto mixed = [&] {
+        const float3 overlap = blend(mode, unpremultiply_translucent(backdrop).rgb, unpremultiply_translucent(source).rgb);
+        const float3 associated = source.a * overlap;
+        return backdrop.a == 1.0F ? associated : metal::fma(float3(backdrop.a), associated, (1.0F - backdrop.a) * source.rgb);
+    };
+    return mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || backdrop.a <= 0.0F || source.a <= 0.0F ? source.rgb : mixed();
 }
 
 template <typename T>
 static inline auto blend_premultiplied(const metal::vec<T, 4> backdrop, const metal::vec<T, 4> source, const Blending_mode_code mode) -> metal::vec<T, 4> {
     const bool normal = mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || backdrop.a == T(0) || source.a == T(0);
     const auto mixed = [&] { return metal::vec<T, 4>(blend_normal_premul(float4(backdrop), float4(blend_source(float4(backdrop), float4(source), mode), float(source.a)))); };
-    return normal ? blend_normal_premul(backdrop, source) : mode == blending_mode_code_screen ? premul_screen(backdrop, source) : mixed();
+    return normal ? blend_normal_premul(backdrop, source) : mode == blending_mode_code_screen ? metal::vec<T, 4>(premul_screen(float4(backdrop), float4(source))) : mixed();
 }
 
 static inline auto porter_duff_factors(const Pixel_alpha_composition_mode_code mode, const float source, const float backdrop) -> float2 {

@@ -7,7 +7,6 @@
 #include <expected>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -61,18 +60,25 @@ auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> 
 auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool threaded) -> std::expected<rhino_mesh_proximity, values::Rhino_error> {
     rhino_mesh_proximity found{};
     const bool unbounded = std::bit_cast<std::uint64_t>(limit) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE);
-    return values::require(!first.IsEmpty() && !second.IsEmpty() && first.IsValid() && second.IsValid(), values::Rhino_error::invalid)
+    return values::require(unbounded || (ON_IsValid(limit) && limit >= 0.0), values::Rhino_error::invalid)
+        .and_then([&] { return values::require(first.IsNotEmpty() && second.IsNotEmpty() && first.IsValid() && second.IsValid(), values::Rhino_error::invalid); })
         .and_then([&] {
-            const auto radius = unbounded ? std::nextafter(first.BoundingBox().MaximumDistanceTo(second.BoundingBox()), std::numeric_limits<double>::infinity()) : limit;
-            return values::require(ON_IsValid(radius) && radius >= 0.0, values::Rhino_error::invalid).and_then([&] {
-                return values::require(
-                    ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)), values::Rhino_error::declined);
-            });
+            const auto a = first.BoundingBox();
+            const auto b = second.BoundingBox();
+            const auto widest = std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0);
+            const auto bound = unbounded ? a.MaximumDistanceTo(b) : limit;
+            const auto radius = bound < widest ? std::nextafter(bound, widest) : widest;
+            return values::require(unbounded || !a.IsFartherThan(radius, b), values::Rhino_error::declined)
+                .and_then([&] {
+                    return values::require(ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)),
+                        values::Rhino_error::declined);
+                });
         })
         .and_then([&] {
             return values::build_from(
                 [&](const ON_3dPoint& on_first, const ON_3dPoint& on_second) {
-                    return values::require(unbounded || on_first.DistanceTo(on_second) <= limit, values::Rhino_error::declined).transform([&] {
+                    const auto separation = on_first.DistanceTo(on_second);
+                    return values::require(ON_IsValid(separation) && (unbounded || separation <= limit), values::Rhino_error::declined).transform([&] {
                         found.a.point = std::bit_cast<rhino_point>(on_first);
                         found.b.point = std::bit_cast<rhino_point>(on_second);
                         return found;

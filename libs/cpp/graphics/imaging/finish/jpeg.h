@@ -36,6 +36,9 @@ static_assert(sizeof(Jpeg_parameters) == 24U && alignof(Jpeg_parameters) == 4U);
 constexpr constant uint jpeg_order = 3U;
 constexpr constant uint jpeg_side = 1U << jpeg_order;
 constexpr constant uint jpeg_block_samples = jpeg_side * jpeg_side;
+constexpr constant float jpeg_level = 128.0F;
+constexpr constant float jpeg_code = 2.0F * jpeg_level - 1.0F;
+constexpr constant float2 jpeg_luma(0.299F, 0.114F);
 
 constexpr constant uchar jpeg_quantization[2][jpeg_side][jpeg_side] = {
     {{16, 11, 10, 16, 24, 40, 51, 61},
@@ -70,15 +73,17 @@ constexpr constant float jpeg_basis[jpeg_side][jpeg_side] = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto jpeg_ycbcr(const float3 rgb) -> float3 {
-    return float3(0.299F * rgb.r + 0.587F * rgb.g + 0.114F * rgb.b, 128.0F - 0.168736F * rgb.r - 0.331264F * rgb.g + 0.5F * rgb.b, 128.0F + 0.5F * rgb.r - 0.418688F * rgb.g - 0.081312F * rgb.b);
+    const float y = rgb.g + metal::dot(rgb.rb - rgb.g, jpeg_luma);
+    return float3(y, jpeg_level + (rgb.br - y) / (2.0F * (1.0F - jpeg_luma.yx)));
 }
 
 inline auto jpeg_rgb(const float3 ycbcr) -> float3 {
-    const float2 chroma = ycbcr.yz - 128.0F;
-    return metal::rint(float3(ycbcr.x + 1.402F * chroma.y, ycbcr.x - 0.3441363F * chroma.x - 0.7141363F * chroma.y, ycbcr.x + 1.772F * chroma.x));
+    const float2 difference = (ycbcr.zy - jpeg_level) * (2.0F * (1.0F - jpeg_luma));
+    const float green = ycbcr.x - metal::dot(jpeg_luma, difference) / (1.0F - jpeg_luma.x - jpeg_luma.y);
+    return metal::rint(float3(ycbcr.x + difference.x, green, ycbcr.x + difference.y));
 }
 
-inline auto jpeg_quality_scale(const int quality) -> int { return quality < 50 ? 5000 / metal::max(quality, 1) : 200 - 2 * quality; }
+inline auto jpeg_quality_scale(const int quality) -> int { return quality < 50 ? 5000 / metal::max(quality, 1) : 2 * (100 - metal::min(quality, 100)); }
 
 inline auto jpeg_step(const int scale, const uint table, const uint coefficient) -> float {
     const int weight = jpeg_quantization[table][coefficient / jpeg_side][coefficient % jpeg_side];
@@ -111,46 +116,34 @@ template <typename T, typename Sample>
     return jpeg_block_value<T>(sample, quality, table, local, metal::make_integer_sequence<uint, jpeg_block_samples>{}, metal::make_integer_sequence<uint, jpeg_side>{});
 }
 
-inline auto jpeg_layout(const Jpeg_color_code color) -> uint4 {
-    switch (color) {
-    case jpeg_color_code_luminance:
-        return uint4(0U, 0U, 1U, 1U);
-    case jpeg_color_code_ratio444:
-        return uint4(0U, 0U, 3U, 1U);
-    case jpeg_color_code_ratio422:
-        return uint4(1U, 0U, 3U, 1U);
-    case jpeg_color_code_ratio420:
-        return uint4(1U, 1U, 3U, 1U);
-    case jpeg_color_code_ratio411:
-        return uint4(2U, 0U, 3U, 1U);
-    case jpeg_color_code_ratio410:
-        return uint4(2U, 1U, 3U, 1U);
-    case jpeg_color_code_rgb:
-        return uint4(0U, 0U, 3U, 0U);
-    case jpeg_color_code_cmyk:
-        return uint4(0U, 0U, 4U, 0U);
-    case jpeg_color_code_ycck:
-        return uint4(0U, 0U, 4U, 1U);
-    }
+static inline constexpr auto jpeg_layout(const Jpeg_color_code color) -> uint4 {
+    const uint2 chroma = color == jpeg_color_code_ratio422   ? uint2(1U, 0U)
+                         : color == jpeg_color_code_ratio420 ? uint2(1U, 1U)
+                         : color == jpeg_color_code_ratio411 ? uint2(2U, 0U)
+                         : color == jpeg_color_code_ratio410 ? uint2(2U, 1U)
+                                                             : uint2(0U);
+    const uint channels = color == jpeg_color_code_luminance ? 1U : color == jpeg_color_code_cmyk || color == jpeg_color_code_ycck ? 4U : 3U;
+    const bool luma = color != jpeg_color_code_rgb && color != jpeg_color_code_cmyk;
+    return uint4(chroma, channels, uint(luma));
 }
 
 inline auto jpeg_shift(const uint4 layout, const uint component) -> uint2 { return metal::select(layout.xy, uint2(0U), bool2(component == 0U)); }
 
 inline auto jpeg_cmyk(const float3 rgb) -> float4 {
     const float white = metal::max3(rgb.r, rgb.g, rgb.b);
-    return float4(white > 0.0F ? rgb * (255.0F / white) : float3(255.0F), white);
+    return float4(safe_div(rgb * jpeg_code, float3(white), float3(jpeg_code)), white);
 }
 
 inline auto jpeg_encoded(const uint4 layout, const float3 straight) -> float4 {
-    const float3 rgb = metal::round(metal::saturate(straight) * 255.0F);
+    const float3 rgb = metal::round(metal::saturate(straight) * jpeg_code);
     const float4 ink = layout.z == 4U ? jpeg_cmyk(rgb) : float4(rgb, 0.0F);
-    const float3 light = metal::select(rgb, 255.0F - ink.rgb, bool3(layout.z == 4U));
-    return float4(layout.w != 0U ? jpeg_ycbcr(light) : ink.rgb, ink.a);
+    const float3 light = layout.z == 4U ? jpeg_code - ink.rgb : rgb;
+    return float4(metal::clamp(metal::round(layout.w != 0U ? jpeg_ycbcr(light) : ink.rgb), 0.0F, jpeg_code), ink.a);
 }
 
 inline auto jpeg_decoded(const uint4 layout, const float4 samples) -> float3 {
     const float3 light = layout.w == 1U && layout.z > 1U ? jpeg_rgb(samples.xyz) : samples.rgb;
-    const float3 shown = layout.z == 4U ? metal::select(light, 255.0F - light, bool3(layout.w)) * samples.a / 255.0F : light;
-    return metal::clamp(metal::round(shown), 0.0F, 255.0F);
+    const float3 shown = layout.z == 4U ? metal::select(light, jpeg_code - light, bool3(layout.w)) * (samples.a / jpeg_code) : light;
+    return metal::clamp(metal::round(shown), 0.0F, jpeg_code);
 }
 #endif

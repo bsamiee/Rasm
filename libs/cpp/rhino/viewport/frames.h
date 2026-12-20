@@ -1,9 +1,11 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
+#include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
 
@@ -21,8 +23,12 @@ typedef enum __attribute__((flag_enum)) rhino_frame_flags : uint32_t {
     rhino_frame_flags_display_precision_error_greater = 1U << 1U,
     rhino_frame_flags_requires_complete_draw = 1U << 2U,
     rhino_frame_flags_overlay_redraw = 1U << 3U,
-    rhino_frame_flags_auxiliary_pass = 1U << 4U
+    rhino_frame_flags_auxiliary_pass = 1U << 4U,
+    rhino_frame_flags_printing = 1U << 5U,
+    rhino_frame_flags_view_capture = 1U << 6U
 } rhino_frame_flags;
+
+typedef enum rhino_frame_attachment_source : uint32_t { rhino_frame_attachment_source_unavailable, rhino_frame_attachment_source_inferred } rhino_frame_attachment_source;
 
 typedef enum rhino_frame_image_kind : uint32_t {
     rhino_frame_image_kind_depth,
@@ -62,6 +68,46 @@ typedef struct rhino_frame {
     rhino_frame_flags flags;
     uint32_t reserved;
 } rhino_frame;
+
+typedef struct rhino_frame_screen_port {
+    int32_t left;
+    int32_t right;
+    int32_t bottom;
+    int32_t top;
+    int32_t near_depth;
+    int32_t far_depth;
+} rhino_frame_screen_port;
+
+typedef struct rhino_frame_plane {
+    double x;
+    double y;
+    double z;
+    double w;
+} rhino_frame_plane;
+
+typedef struct rhino_frame_pass {
+    rhino_uuid viewport;
+    int32_t frame_width;
+    int32_t frame_height;
+    uint32_t channel;
+    int32_t render_pass;
+    int32_t nest_level;
+    rhino_frame_attachment_source attachments;
+    rhino_region viewport_port;
+    rhino_xform world_to_clip;
+    rhino_frame_screen_port screen_port;
+    rhino_screen_point framebuffer_origin;
+    int32_t framebuffer_width;
+    int32_t framebuffer_height;
+    double dpi_scale;
+    const rhino_frame_plane* _Nullable clip_planes;
+    size_t clip_plane_count;
+} rhino_frame_pass;
+
+typedef struct rhino_frame_drawer {
+    rhino_status (*on)(void* _Nullable context, const rhino_frame* frame, const rhino_frame_pass* pass);
+    void* _Nullable context;
+} rhino_frame_drawer;
 
 typedef struct rhino_frame_image {
     const rhino_uuid* _Nullable mode;
@@ -123,7 +169,17 @@ typedef struct rhino_prior_frame rhino_prior_frame;
 
 [[gnu::nothrow]] rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino_frame* frame);
 
+[[gnu::nothrow]] rhino_status rhino_frame_inspect(void* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass);
+
 [[gnu::nothrow]] rhino_status rhino_frame_image_read(void* pipeline, const rhino_frame_image* image, rhino_rows pixels);
+
+// --- [DRAWING]
+
+[[gnu::nothrow]] rhino_status rhino_frame_draw(void* pipeline, double tolerance, rhino_frame_drawer draw);
+
+[[gnu::nothrow]] rhino_status rhino_frame_draw_nested(void* pipeline, const rhino_frame_nested* nested);
+
+[[gnu::nothrow]] rhino_status rhino_frame_draw_captured(void* pipeline, const void* destination, bool refresh);
 
 // --- [SCOPES]
 

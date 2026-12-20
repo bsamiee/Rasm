@@ -1,25 +1,16 @@
 ---
 Name: Denoising
 Tags:
-- Name: metal_pixel_format
-  SwiftName: DenoisePixelFormat
-  EnumKind: CFClosedEnum
-- Name: metal_denoise_kind
-  SwiftName: DenoiseKind
-  EnumKind: CFClosedEnum
-- Name: metal_denoise_quality
-  SwiftName: DenoiseQuality
-  EnumKind: CFClosedEnum
-- Name: metal_denoise_flags
-  SwiftName: DenoiseFlags
+- {Name: metal_pixel_format, SwiftName: DenoisePixelFormat, EnumKind: CFClosedEnum}
+- {Name: metal_denoise_kind, SwiftName: DenoiseKind, EnumKind: CFClosedEnum}
+- {Name: metal_denoise_quality, SwiftName: DenoiseQuality, EnumKind: CFClosedEnum}
+- {Name: metal_denoise_flags, SwiftName: DenoiseFlags}
+- {Name: metal_status, SwiftName: DenoiseStatus, EnumKind: CFClosedEnum}
 - Name: metal_denoise_plane
   SwiftName: DenoisePlane
   Fields:
   - {Name: byte_offset, SwiftName: byteOffset}
   - {Name: row_bytes, SwiftName: rowBytes}
-- Name: metal_status
-  SwiftName: DenoiseStatus
-  EnumKind: CFClosedEnum
 - Name: metal_denoise_request
   SwiftName: DenoiseRequest
   Fields:

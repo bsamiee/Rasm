@@ -16,7 +16,10 @@ public sealed record GradingRgbm(float Red, float Green, float Blue, float Maste
 }
 
 public sealed record PrimaryCorrection(
-    Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, float Saturation, float Vibrance, float ClampBlack, float ClampWhite);
+    Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, float Saturation, float Vibrance, float ClampBlack, float ClampWhite) {
+    public bool IsIdentity => Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity
+        && Offset == Vector3.Zero && Scale == Vector3.One && Power == Vector3.One;
+}
 
 public sealed record GradingPrimary(
     GradingRgbm Brightness, GradingRgbm Contrast, GradingRgbm Gamma, GradingRgbm Offset, GradingRgbm Exposure, GradingRgbm Lift, GradingRgbm Gain,
@@ -47,10 +50,7 @@ public sealed record GradingPrimary(
                 return state.Self.Corrected(
                     state.Self.Offset.Sum + lift, state.Self.PivotBlack, scale, state.Self.PivotBlack, state.White, Vector3.One / state.Self.Gamma.Product(LowerBound));
             });
-        return correction is { Saturation: 1f, Vibrance: 0f, ClampBlack: float.NegativeInfinity, ClampWhite: float.PositiveInfinity }
-            && correction.Offset == Vector3.Zero && correction.Scale == Vector3.One && correction.Power == Vector3.One
-                ? None
-                : Some<ColorTransform>(new ColorTransform.Primary(correction, working));
+        return correction.IsIdentity ? None : new ColorTransform.Primary(correction, working);
     }
 
     private PrimaryCorrection Corrected(Vector3 offset, float anchor, Vector3 scale, float low, float high, Vector3 power)

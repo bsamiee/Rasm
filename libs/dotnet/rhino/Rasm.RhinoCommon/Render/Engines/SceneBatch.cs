@@ -9,7 +9,6 @@ namespace Rasm.RhinoCommon.Render.Engines;
 
 public closed record SceneChange<T> where T : notnull {
     public sealed record Written(T Row) : SceneChange<T>;
-
     public sealed record Deleted : SceneChange<T>;
 }
 
@@ -17,7 +16,6 @@ public closed record SceneChange<T> where T : notnull {
 
 public sealed record SceneBatch {
     public static SceneBatch Unchanged { get; } = new();
-
     public Option<ViewportInfo> View { get; init; }
     public Option<LinearWorkflow> Workflow { get; init; }
     public HashMap<uint, Transform> Transforms { get; init; }
@@ -35,7 +33,7 @@ public sealed record SceneBatch {
     public Option<DisplayPipelineAttributes> Display { get; init; }
 
     public SceneBatch Combine(SceneBatch later)
-        => new() {
+        => ReferenceEquals(later, Unchanged) ? this : ReferenceEquals(this, Unchanged) ? later : new() {
             View = later.View | View,
             Workflow = later.Workflow | Workflow,
             Transforms = Merged(Transforms, later.Transforms),
@@ -54,9 +52,10 @@ public sealed record SceneBatch {
         };
 
     private static HashMap<TKey, T> Merged<TKey, T>(HashMap<TKey, T> earlier, HashMap<TKey, T> later)
-        => later.Count switch {
-            0 => earlier,
-            var count when count >= earlier.Count => later + earlier,
+        => (earlier.Count, later.Count) switch {
+            (_, 0) => earlier,
+            (0, _) => later,
+            (var old, var fresh) when old <= fresh => later + earlier,
             _ => earlier.AddOrUpdateRange(later.AsIterable()),
         };
 }

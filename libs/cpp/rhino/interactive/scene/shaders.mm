@@ -4,11 +4,13 @@
 #import <Metal/Metal.h>
 #include <dispatch/data.h>
 #include <magic_enum/magic_enum.hpp>
+#include <os/log.h>
 #include <simd/packed.h>
 #include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +26,9 @@
 #include "rhino/interactive/scene/effects.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/interactive/scene/projections.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/viewport/frames.h"
 
@@ -39,7 +43,12 @@ auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
 #embed EFFECTS_METALLIB
     });
     const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
-    return data != nil ? [device newLibraryWithData:data error:nullptr] : nil;
+    NSError* error = nil;
+    const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
+    if (library == nil) {
+        os_log_error(OS_LOG_DEFAULT, "viewport Metal library: %{public}@", error);
+    }
+    return library;
 }
 
 template <typename Stage>
@@ -77,11 +86,12 @@ struct Shaders {
     enum class Vertex : std::uint8_t { project, stroke, scatter };
 
     struct Pipeline {
-        Vertex vertex{};
         __weak id<MTLFunction> fragment{};
-        Render_pass::Format format{};
         MTLBlendFactor destination{};
         id<MTLRenderPipelineState> state{};
+        Render_pass::Format format{};
+        unsigned int attempted{};
+        Vertex vertex{};
     };
 
     id<MTLDevice> device;
@@ -91,17 +101,19 @@ struct Shaders {
     std::vector<Pipeline> pipelines{};
     Render_pass::Stroke_buffers stroke{};
 
-    explicit Shaders(id<MTLLibrary> library)
-        : device{library.device},
+    explicit Shaders(id<MTLDevice> target, id<MTLLibrary> library)
+        : device{target},
           vertices{functions_of<Vertex>(library)},
           fragments{functions_of<Fragment>(library)},
-          depths{std::apply([target = library.device](auto... occlusions) { return std::array<id<MTLDepthStencilState>, sizeof...(occlusions)>{depth_state_of(target, occlusions)...}; },
-              magic_enum::enum_values<Occlusion>())} {}
+          depths{std::apply(
+              [target](auto... occlusions) { return std::array<id<MTLDepthStencilState>, sizeof...(occlusions)>{depth_state_of(target, occlusions)...}; }, magic_enum::enum_values<Occlusion>())} {}
 
-    auto program(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) -> id<MTLRenderPipelineState>;
+    auto program(Vertex vertex, id<MTLFunction> fragment, const Render_pass& pass, MTLBlendFactor destination) -> id<MTLRenderPipelineState>;
 };
 
-auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) -> id<MTLRenderPipelineState> {
+auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass& pass, MTLBlendFactor destination) -> id<MTLRenderPipelineState> {
+    const auto& format = pass.format;
+    const unsigned int serial = pass.frame.get().serial;
     const auto found =
         std::ranges::find_if(pipelines, [&](const Pipeline& held) { return held.vertex == vertex && held.destination == destination && held.format == format && held.fragment == fragment; });
     const auto build = [&] -> id<MTLRenderPipelineState> {
@@ -109,6 +121,7 @@ auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass
         description.vertexFunction = vertices[std::to_underlying(vertex)];
         description.fragmentFunction = fragment;
         description.rasterSampleCount = format.samples;
+        description.inputPrimitiveTopology = vertex == Vertex::scatter ? MTLPrimitiveTopologyClassPoint : MTLPrimitiveTopologyClassTriangle;
         description.depthAttachmentPixelFormat = format.depth;
         description.stencilAttachmentPixelFormat = format.stencil;
         description.colorAttachments[1].pixelFormat = format.colors[1];
@@ -116,29 +129,61 @@ auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass
         MTLRenderPipelineColorAttachmentDescriptor* const color = description.colorAttachments[0];
         color.pixelFormat = format.colors[0];
         color.blendingEnabled = YES;
+        color.sourceRGBBlendFactor = MTLBlendFactorOne;
+        color.sourceAlphaBlendFactor = MTLBlendFactorOne;
         color.destinationRGBBlendFactor = destination;
         color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-        const id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:description error:nullptr];
+        NSError* error = nil;
+        const id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:description error:&error];
+        if (state == nil && found == pipelines.end()) {
+            os_log_error(OS_LOG_DEFAULT, "viewport Metal pipeline %{public}@, channel %u: %{public}@", fragment.name, pass.metadata.get().channel, error);
+        }
+        Pipeline next{.fragment = fragment, .destination = destination, .state = state, .format = format, .attempted = serial, .vertex = vertex};
+        const auto stored = found == pipelines.end() ? pipelines.emplace_back(std::move(next)).state : (*found = std::move(next)).state;
         std::erase_if(pipelines, [](const Pipeline& held) static { return held.fragment == nil; });
-        return state != nil ? pipelines.emplace_back(Pipeline{.vertex = vertex, .fragment = fragment, .format = format, .destination = destination, .state = state}).state : nil;
+        return stored;
     };
-    return found != pipelines.end() ? found->state : build();
+    return found != pipelines.end() && (found->state != nil || found->attempted == serial) ? found->state : build();
 }
 
+Render_pass::Render_pass(std::shared_ptr<Shaders> owner, const rhino_frame& active, const rhino_frame_pass& pass)
+    : shaders{std::move(owner)},
+      encoder{(__bridge id<MTLRenderCommandEncoder>)active.render_encoder},
+      format{
+          .samples = active.raster_sample_count,
+          .colors = {static_cast<MTLPixelFormat>(active.color_pixel_formats[0]), static_cast<MTLPixelFormat>(active.color_pixel_formats[1])},
+          .depth = static_cast<MTLPixelFormat>(active.depth_pixel_format),
+          .stencil = static_cast<MTLPixelFormat>(active.stencil_pixel_format)
+      },
+      frame{active},
+      metadata{pass} {}
+
 auto Render_pass::stroke() const -> Stroke_buffers& { return shaders->stroke; }
+
+auto Render_pass::projection() const -> std::optional<ON_Xform> { return valid(std::bit_cast<ON_Xform>(metadata.get().world_to_clip)); }
 
 auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusion occlusion, MTLBlendFactor destination) const -> std::optional<id<MTLRenderCommandEncoder>> {
     Shaders& held = *shaders;
     const auto [vertex, fragment] = source.visit(values::Overloaded{
         [&held](Fragment stage) {
-            const auto input = stage == Fragment::dust ? Shaders::Vertex::scatter : stage == Fragment::magnified ? Shaders::Vertex::project : Shaders::Vertex::stroke;
-            return std::pair{input, held.fragments[std::to_underlying(stage)]};
+            const id<MTLFunction> function = held.fragments[std::to_underlying(stage)];
+            switch (stage) {
+            case Fragment::ink:
+            case Fragment::gradient:
+                return std::pair{Shaders::Vertex::stroke, function};
+            case Fragment::dust:
+                return std::pair{Shaders::Vertex::scatter, function};
+            case Fragment::magnified:
+                return std::pair{Shaders::Vertex::project, function};
+            }
+            __builtin_verbose_trap("scene", "fragment outside Fragment");
         },
         [](id<MTLFunction> function) static { return std::pair{Shaders::Vertex::project, function}; }
     });
     const id<MTLDepthStencilState> depth = held.depths[std::to_underlying(occlusion)];
-    const bool usable = depth != nil && held.vertices[std::to_underlying(vertex)] != nil && fragment.device == held.device;
-    const id<MTLRenderPipelineState> program = usable ? held.program(vertex, fragment, format, destination) : nil;
+    const bool usable = depth != nil && (occlusion == Occlusion::front || format.depth != MTLPixelFormatInvalid) && held.vertices[std::to_underlying(vertex)] != nil && fragment.device == held.device
+                        && fragment.functionType == MTLFunctionTypeFragment;
+    const id<MTLRenderPipelineState> program = usable ? held.program(vertex, fragment, *this, destination) : nil;
     const auto activate = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
         [encoder setRenderPipelineState:program];
         [encoder setDepthStencilState:depth];
@@ -150,31 +195,34 @@ auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto render_pass_of(Scene& state, CRhinoDisplayPipeline& pipeline) -> std::optional<Render_pass> {
-    rhino_frame frame{};
-    const bool ready = rhino_frame_read(&pipeline, ON_ZERO_TOLERANCE, &frame) == rhino_status_done && frame.render_encoder != nullptr;
-    const auto begin = [&] {
-        const auto encoder = (__bridge id<MTLRenderCommandEncoder>)frame.render_encoder;
-        const id<MTLDevice> device = encoder.device;
-        return Render_pass{
-            .shaders = state.shaders && state.shaders->device == device ? state.shaders : (state.shaders = std::make_shared<Shaders>(library_of(device))),
-            .encoder = encoder,
-            .format = {
-                .samples = frame.raster_sample_count,
-                .colors = {static_cast<MTLPixelFormat>(frame.color_pixel_formats[0]), static_cast<MTLPixelFormat>(frame.color_pixel_formats[1])},
-                .depth = static_cast<MTLPixelFormat>(frame.depth_pixel_format),
-                .stencil = static_cast<MTLPixelFormat>(frame.stencil_pixel_format)
-            }
-        };
+auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<bool(const Render_pass&)>& draw) -> bool {
+    struct Drawing {
+        std::reference_wrapper<Scene> state;
+        std::reference_wrapper<const std::function<bool(const Render_pass&)>> draw;
     };
-    return ready ? std::optional{begin()} : std::nullopt;
+
+    Drawing drawing{.state = state, .draw = draw};
+    const auto encode = [](void* context, const rhino_frame* frame, const rhino_frame_pass* pass) static -> rhino_status {
+        const auto& target = *static_cast<const Drawing*>(context);
+        return values::contain(rhino_status_failed, [&] {
+            auto& shaders = target.state.get().shaders;
+            const __unsafe_unretained id<MTLRenderCommandEncoder> encoder = (__bridge id<MTLRenderCommandEncoder>)frame->render_encoder;
+            const auto device = encoder.device;
+            const auto submit = [&] {
+                const Render_pass borrowed{shaders && shaders->device == device ? shaders : (shaders = std::make_shared<Shaders>(device, library_of(device))), *frame, *pass};
+                return target.draw.get()(borrowed) ? rhino_status_done : rhino_status_declined;
+            };
+            return device != nil && device == (__bridge id<MTLDevice>)frame->device && pass->attachments != rhino_frame_attachment_source_unavailable ? submit() : rhino_status_unsupported;
+        });
+    };
+    return rhino_frame_draw(&pipeline, ON_ZERO_TOLERANCE, {.on = encode, .context = &drawing}) == rhino_status_done;
 }
 
-auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes) -> std::optional<id<MTLRenderCommandEncoder>> {
+auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>> {
     const bool inlined = bytes.size() <= inline_buffer_limit;
     const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
     const auto bind = [&] {
-        inlined && !bytes.empty() ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:1U] : [encoder setFragmentBuffer:buffer offset:0U atIndex:1U];
+        inlined && !bytes.empty() ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index];
         return encoder;
     };
     return inlined || buffer != nil ? std::optional{bind()} : std::nullopt;
@@ -183,6 +231,18 @@ auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> b
 auto draw_surface(id<MTLRenderCommandEncoder> encoder, const std::array<Surface_vertex, 4>& corners) -> void {
     [encoder setVertexBytes:corners.data() length:sizeof(corners) atIndex:0U];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0U vertexCount:corners.size()];
+}
+
+auto draw_surface(id<MTLRenderCommandEncoder> encoder, std::span<const Surface_vertex> triangles) -> bool {
+    const auto bytes = std::as_bytes(triangles);
+    const bool inlined = bytes.size() <= inline_buffer_limit;
+    const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
+    const auto draw = [&] {
+        inlined ? [encoder setVertexBytes:bytes.data() length:bytes.size() atIndex:0U] : [encoder setVertexBuffer:buffer offset:0U atIndex:0U];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:triangles.size()];
+        return true;
+    };
+    return triangles.empty() || ((inlined || buffer != nil) && draw());
 }
 
 // --- [SHADER_VALUES]
@@ -194,11 +254,6 @@ auto rgba(const ON_Color& color) -> simd_float4 {
     return simd_float4{channels.x, channels.y, channels.z, 1.0F} * channels.w;
 }
 
-auto clip_xform_of(const View& view) -> std::optional<ON_Xform> {
-    ON_Xform clip;
-    return view.viewport && view.viewport->GetXform(ON::world_cs, ON::clip_cs, clip) ? std::optional{clip} : std::nullopt;
-}
-
 auto clipped(const ON_4dPoint& transformed) -> simd_float4 {
     return {static_cast<float>(transformed.x), static_cast<float>(transformed.y), static_cast<float>(0.5 * (transformed.w - transformed.z)), static_cast<float>(transformed.w)};
 }
@@ -206,8 +261,8 @@ auto clipped(const ON_4dPoint& transformed) -> simd_float4 {
 auto clipped(const View& view, const ON_2dPoint& at) -> simd_float2 {
     const ON_4iRect& port = view.port;
     return {
-        static_cast<float>((2.0 * (at.x - std::min(port.left, port.right)) / std::abs(port.Width())) - 1.0),
-        static_cast<float>(1.0 - (2.0 * (at.y - std::min(port.top, port.bottom)) / std::abs(port.Height())))
+        static_cast<float>(2.0 * (at.x - port.left) / (static_cast<double>(port.right) - port.left) - 1.0),
+        static_cast<float>(2.0 * (at.y - port.bottom) / (static_cast<double>(port.top) - port.bottom) - 1.0)
     };
 }
 

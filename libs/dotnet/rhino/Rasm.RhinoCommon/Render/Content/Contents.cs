@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,6 +11,7 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
@@ -22,37 +23,23 @@ public enum UngroupReach { Content, Descendants, Unused }
 
 public closed record ContentSource {
     public sealed record Existing(Guid Id) : ContentSource;
-
     public sealed record Named(string Name) : ContentSource;
-
     public sealed record Indexed(int Index) : ContentSource;
-
     public sealed record Type(Guid TypeId) : ContentSource;
-
     public sealed record Library(FilePath File) : ContentSource;
-
     public sealed record Xml([StringSyntax(StringSyntaxAttribute.Xml)] string Text) : ContentSource;
-
     public sealed record Copy(RenderContent Content) : ContentSource;
-
     public sealed record Instance(RenderContent Content) : ContentSource;
-
     public sealed record Basic(Material Material) : ContentSource;
-
     public sealed record Physical(RenderMaterial Material, RenderTexture.TextureGeneration Textures = RenderTexture.TextureGeneration.Allow) : ContentSource;
-
     public sealed record Image(FilePath File) : ContentSource;
-
     public sealed record Raster(System.Drawing.Bitmap Pixels) : ContentSource;
-
     public sealed record Environment(SimulatedEnvironment Simulation) : ContentSource;
-
     public sealed record Sky(bool DocumentSun, double Intensity) : ContentSource;
 }
 
 public closed record ContentReplacement {
     public sealed record With(RenderContent Content) : ContentReplacement;
-
     public sealed record OfType(Guid TypeId, bool KeepParameters = true) : ContentReplacement;
 }
 
@@ -64,9 +51,7 @@ public closed record ContentTarget {
     }
 
     public sealed record Layers(Seq<ComponentRef<Layer>> Rows) : ContentTarget;
-
     public sealed record Ground : ContentTarget;
-
     public sealed record Surroundings(RenderSettings.EnvironmentUsage Usage, bool Overrides = true) : ContentTarget;
 }
 
@@ -115,12 +100,15 @@ public static class Contents {
 
     private static Seq<RenderContent> Listed(RhinoDoc doc, RenderContentKind kinds) => s_tables.Filter(table => kinds.HasFlag(table.Kind)).Bind(table => toSeq(table.Rows(doc)));
 
+    public static Seq<RenderContent> Tree(RenderContent root)
+        => toSeq(SuperEnumerable.TraverseDepthFirst(root, static item => LanguageExt.List.unfold(Optional(item.FirstChild),
+            static child => child.Map(static held => (held, Optional(held.NextSibling)))))).Strict();
+
     private static IO<T> Changing<T>(RhinoDoc doc, IO<T> body)
         => (Scopes.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> body).Bracket();
 
-    internal static IO<RenderContent> Kept(RenderContent content) => IO.lift(() => GC.SuppressFinalize(content)).Map(_ => content);
-
-    internal static bool Custom(RenderContent content) => content.GetType().Assembly != typeof(RenderContent).Assembly && content.CppPointer != nint.Zero;
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
+    internal static extern void SetOwnership(RenderContent content, bool owned);
 
     // --- [SOURCES]
 
@@ -136,7 +124,7 @@ public static class Contents {
                 }),
             ContentSource.Type or ContentSource.Library or ContentSource.Xml or ContentSource.Copy or ContentSource.Instance or ContentSource.Basic or ContentSource.Physical
                 or ContentSource.Image or ContentSource.Raster or ContentSource.Environment or ContentSource.Sky =>
-                    Scopes.Acquired(Create(doc, source), content => Discard(source, content)),
+                    Scopes.Acquired(Create(doc, source)),
         }
             from covered in IO.lift(() => Fault.Unless(Covers(kinds, top), RhinoReason.Mismatched, (kinds, top.Id)))
             from found in IO.lift(() => slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())
@@ -144,11 +132,14 @@ public static class Contents {
             select found).BracketFail().OnMainThread;
 
     public static IO<RenderContent> Create(RhinoDoc doc, ContentSource source, Option<string> name = default)
-        => (from created in Scopes.Acquired(source switch {
+        => Scopes.Transfer(source switch {
             ContentSource.Existing or ContentSource.Named or ContentSource.Indexed => Resolve(doc, s_kinds, source).Bind(static found => Calls.Of(found.MakeCopy)),
             ContentSource.Type { TypeId: var id } => Calls.Of(() => RenderContentType.NewContentFromTypeId(id, doc)),
             ContentSource.Library { File: var file } => Calls.Of(() => RenderContent.LoadFromFile(file.To())),
-            ContentSource.Xml { Text: var text } => Calls.Of(() => RenderContent.FromXml(text, doc)),
+            ContentSource.Xml { Text: var text } => Calls.Of(() => RenderContent.FromXml(text, doc)).Map(static content => {
+                SetOwnership(content, owned: true);
+                return content;
+            }),
             ContentSource.Copy { Content: var content } => Calls.Of(content.MakeCopy),
             ContentSource.Instance { Content: var content } => Calls.Of(content.MakeGroupInstance),
             ContentSource.Basic { Material: var material } => Calls.Of<RenderContent>(() => RenderMaterial.CreateBasicMaterial(material, doc)),
@@ -158,46 +149,26 @@ public static class Contents {
                     .Bind(native => native ? Calls.Of(material.MakeCopy)
                         : Scopes.Acquired(Calls.Of(() => material.ConvertToPhysicallyBased(textures)?.Material))
                             .Bind(physical => Calls.Of<RenderContent>(() => RenderMaterial.FromMaterial(physical, doc))).Bracket()),
-            ContentSource.Image { File: var file } => (from simulated in use(() => new SimulatedTexture(doc))
-                                                       from assigned in IO.lift(() => ignore(simulated.Filename = file.To()))
-                                                       from bitmap in Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(simulated, doc))
-                                                       select bitmap).Bracket(),
+            ContentSource.Image { File: var file } => use(() => new SimulatedTexture(doc) { Filename = file.To() })
+                .Bind(simulated => Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(simulated, doc))).Bracket(),
             ContentSource.Raster { Pixels: var pixels } => Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(pixels, doc)),
             ContentSource.Environment { Simulation: var simulation } => Calls.Of<RenderContent>(() => RenderEnvironment.NewBasicEnvironment(simulation, doc)),
             ContentSource.Sky => Calls.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc)),
-        }, content => Discard(source, content))
-            from associated in IO.lift(() => Optional(created).Filter(static content => content.DocumentAssoc is null).Iter(content => content.DocumentAssoc = doc))
+        }, created =>
+            from associated in IO.lift(() => created.DocumentAssoc ??= doc)
             from named in name.Traverse(title => IO.lift(() => created.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
             from configured in source is ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity }
                 ? from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
                   let slot = environment.TextureChildSlotName
                   from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
-                  from sky in IO.lift(() => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
+                  from sky in IO.lift(Fin<RenderContent> () => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
                   from gain in Gain(sky)
                   from lit in Edit(sky, RenderContent.ChangeContexts.Program,
                       Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write("use-document-sun", sun)),
                       Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity)))
                   select unit
                 : unitIO
-            select created).BracketFail().OnMainThread;
-
-    private static IO<Unit> Discard(ContentSource source, RenderContent content)
-        => IO.lift(Fin<Unit> () => (content.TopLevel, content.DocumentOwner, source is ContentSource.Xml) switch {
-            (true, null, true) when !Custom(content) => DiscardXml(content),
-            (true, null, _) => fun(content.Dispose)(),
-            _ => unit,
-        }).OnMainThread;
-
-    private static unsafe Fin<Unit> DiscardXml(RenderContent content)
-        => Native.Available
-            ? Native.Value<byte>(content.Id, _ => HostNative.rhino_content_discard((void*)content.CppPointer), content).Map(static _ => unit)
-            : fun(() => {
-                SetOwnership(content, owned: true);
-                content.Dispose();
-            })();
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
-    private static extern void SetOwnership(RenderContent content, bool owned);
+            select created).OnMainThread;
 
     internal static IO<(string Parameter, double Value)> Gain(RenderContent texture, Option<Seq<string>> named = default) {
         ParameterOwner.Content owner = new(texture);
@@ -281,7 +252,7 @@ public static class Contents {
 
     public static Step<RenderContent> Child(ContentSource source, string slot, params Seq<Step<RenderContent>> edits)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
-                          from child in Scopes.Acquired(Create(doc, source), content => Discard(source, content))
+                          from child in Scopes.Acquired(Create(doc, source))
                           from ready in edits.IsEmpty ? IO.pure(child) : Changed(child, RenderContent.ChangeContexts.Program, edits)
                           from set in Calls.Accepted(() => target.SetChild(ready, slot))
                           select target).BracketFail().OnMainThread, (Source: source, Slot: slot));

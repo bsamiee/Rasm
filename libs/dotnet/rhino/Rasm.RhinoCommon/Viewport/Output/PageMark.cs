@@ -1,5 +1,5 @@
 using System.Drawing;
-using Rasm.Drafting;
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Host;
@@ -60,13 +60,13 @@ public closed record PdfSource {
     internal IO<Unit> Added(RhinoDoc doc, FilePdf pdf, CaptureOutput.Pdf output)
         => this switch {
             Captured { Source: var source, Marks: var marks } => source.Pages(doc).Bind(pages =>
-                pages.MapM(page => (from settings in page.Decorated(output.Text)
-                                    from added in IO.lift(() => {
-                                        pdf.LayersAsOptionalContentGroups = output.Layers && !settings.RasterMode;
-                                        return new PdfPage(pdf, pdf.AddPage(settings), settings.Resolution, settings.MediaSize.Height, page.Format);
-                                    })
-                                    from drawn in added.Draw(marks)
-                                    select drawn).Bracket())).Map(unit).Bracket(),
+                pages.IterM(page => (from settings in page.Decorated(output.Text)
+                                     from added in IO.lift(() => {
+                                         pdf.LayersAsOptionalContentGroups = output.Layers && !settings.RasterMode;
+                                         return new PdfPage(pdf, pdf.AddPage(settings), settings.Resolution, settings.MediaSize.Height, page.Format);
+                                     })
+                                     from drawn in added.Draw(marks)
+                                     select drawn).Bracket())).Bracket(),
             Blank { Sheet: var sheet, Density: var density, Marks: var marks } =>
                 from extent in IO.lift(() => sheet.Extent)
                 from size in IO.lift(CaptureRequest.Pixels(extent.Width.Inches.ToDouble(), extent.Height.Inches.ToDouble(), density, MidpointRounding.ToEven))
@@ -84,5 +84,5 @@ internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, 
 
     internal float Dots(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * Dpi);
 
-    internal IO<Unit> Draw(Seq<PageMark> marks) => IO.lift(Fault.Unless(Number >= 0, RhinoReason.Declined, nameof(FilePdf.AddPage))).Bind(_ => marks.MapM(mark => mark.Draw(this))).Map(unit);
+    internal IO<Unit> Draw(Seq<PageMark> marks) => IO.lift(Fault.Unless(Number >= 0, RhinoReason.Declined, nameof(FilePdf.AddPage))) >> marks.IterM(mark => mark.Draw(this));
 }

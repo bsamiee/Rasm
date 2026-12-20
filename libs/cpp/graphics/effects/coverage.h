@@ -11,6 +11,10 @@
 #include "../shading/primitives.h"
 #include "../shading/scatter.h"
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum shader_texture_channel : uint32_t {
@@ -91,3 +95,24 @@ static_assert(sizeof(shader_scatter) == 272U && alignof(shader_scatter) == 16U);
 static_assert(sizeof(shader_limit) == 64U && alignof(shader_limit) == 16U);
 static_assert(sizeof(shader_luma_sampling) == 16U && alignof(shader_luma_sampling) == 8U);
 static_assert(sizeof(shader_luma_reduce_result) == 8U && alignof(shader_luma_reduce_result) == 4U);
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
+
+#ifdef __METAL_VERSION__
+template <typename T>
+static inline auto interval_coverage(const T local, const T extent, const T footprint) -> T {
+    const T reciprocal = T(1.0F) / metal::max(footprint, T(FLT_MIN));
+    return metal::clamp(T(0.5F) + metal::min(local, extent - local) * reciprocal, T(0.0F), metal::saturate(extent * reciprocal));
+}
+
+static inline auto box_coverage(const float2 point, const float4 bounds, const float2 footprint) -> float {
+    const float2 overlap = interval_coverage(point - bounds.xy, bounds.zw, footprint);
+    return overlap.x * overlap.y;
+}
+
+static inline auto coverage_falloff(const float coverage, const float power) -> float {
+    return coverage <= 0.0F ? 0.0F : coverage >= 1.0F ? 1.0F : power == 1.0F ? coverage : metal::fast::powr(coverage, power);
+}
+#endif

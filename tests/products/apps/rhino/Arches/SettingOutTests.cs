@@ -1,10 +1,13 @@
 using System.Numerics;
-using Arches.Masonry;
-using Arches.Profiles;
-using Arches.Widgets;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
+using Arches.Viewport;
+using Arches.Viewport.Drawing;
 using CsCheck;
-using Rasm.UI.Editing.Quantities;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.Skia.Editing.Quantities;
 using Xunit;
 
 namespace Arches.Tests;

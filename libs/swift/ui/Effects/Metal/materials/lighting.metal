@@ -2,8 +2,9 @@
 
 #include <metal_stdlib>
 
-#include "blur/blur.h"
 #include "effect.h"
+#include "graphics/effects/blur.h"
+#include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
 #include "graphics/imaging/optics/flares.h"
 #include "graphics/imaging/procedural/patterns.h"
@@ -104,10 +105,11 @@ struct Flare_colors {
     auto read(const uint2 index) const -> float4 { return colors[index.x]; }
 };
 
+template <bool Texture_visibility>
 struct Lens_flare {
     shader_lens_flare record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto light(const Site at) const -> float3 {
         const float2 extent = at.extent() / at.pixel;
         const float side = metal::min(extent.x, extent.y);
         const float unit = 1.0F / side;
@@ -156,8 +158,14 @@ struct Lens_flare {
             const float4 light = ramp_sample(colors, ramp.first, ramp.count, ramp.offset, t);
             return float4(light.rgb * tint.rgb, tint.a);
         };
-        const float3 lit = flare_light(lens, float3(at.uv() * extent, side), spectrum).rgb * record.intensity;
-        return at.shown(emitted(at.linear(at.color), lit));
+        return flare_light(lens, float3(at.uv() * extent, side), spectrum).rgb;
+    }
+
+    auto operator()(const Site at) const -> half4 {
+        const float4 aperture = Texture_visibility && !metal::is_null_texture(at.image) ? float4(at.image.read(uint2(0U))) : float4(0.0F);
+        const float visible = aperture.a > 0.0F ? metal::saturate(safe_div(aperture.r, aperture.g, aperture.r)) : 1.0F;
+        const float intensity = record.intensity * visible;
+        return intensity > 0.0F ? at.shown(emitted(at.linear(at.color), light(at) * intensity)) : at.color;
     }
 };
 
@@ -211,7 +219,7 @@ struct Layer_styles {
             return radius > 0.0F ? half(blur_spiral(tap, Blur_footprint{at.site.position + offset, radius, record.taps, 1.0F / 3.0F}, at.site.pixel).x) : alpha(offset);
         };
         const auto layer = [&](const shader_layer_effect_flags flag, const half4 color, const float falloff, const auto amount) {
-            return enabled(flag) ? color * half(layer_coverage_falloff(float(amount()), falloff)) : half4(0.0H);
+            return enabled(flag) ? color * half(coverage_falloff(float(amount()), falloff)) : half4(0.0H);
         };
         const auto behind = [&] {
             const half4 drop =
@@ -385,7 +393,8 @@ struct Indirect_light {
 
 INSTANTIATE_IMAGE_EFFECT("bloom", SwiftUI::Layer, Bloom);
 INSTANTIATE_IMAGE_EFFECT("halation", SwiftUI::Layer, Halation);
-INSTANTIATE_IMAGE_EFFECT("lens_flare", half4, Lens_flare);
+INSTANTIATE_EFFECT("lens_flare", half4, Lens_flare<false>);
+INSTANTIATE_KERNEL("image_lens_flare", image_effect, Lens_flare<true>);
 INSTANTIATE_IMAGE_EFFECT("god_rays", SwiftUI::Layer, God_rays);
 INSTANTIATE_IMAGE_EFFECT("rim_light", SwiftUI::Layer, Rim_light);
 INSTANTIATE_EFFECT("layer_styles", SwiftUI::Layer, Layer_styles);

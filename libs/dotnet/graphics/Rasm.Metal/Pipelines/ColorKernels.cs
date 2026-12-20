@@ -4,6 +4,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
+using Rasm.Metal.Passes;
+using Wacton.Unicolour;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -38,8 +40,7 @@ internal static class ColorKernels {
                 offset = cdl.Offset, power = Directed(cdl.Style, cdl.Power),
                 saturation = Directed(cdl.Style, new Vector3(cdl.Saturation)).X, luma = CdlStyle.Luma,
             })),
-            ColorTransform.Transfer transfer => transfer.Function is Transfer.Linear ? []
-                : [Transferred(transfer.Function, transfer.Inverted).Called(ShaderCalls.Named(transfer, transfer.Function))],
+            ColorTransform.Transfer transfer => Transferred(transfer),
             ColorTransform.GamutCompression compression => Call(Parameters.Of(new Gamut_compression_parameters {
                 threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             })),
@@ -76,27 +77,57 @@ internal static class ColorKernels {
                     opacity = bind(opacity),
                 };
             })),
-            ColorTransform.ToneCurve curve => [Shaped(curve, input).Called(ShaderCalls.Named(curve, curve.Shape))],
+            ColorTransform.ToneCurve curve => [Shaped(curve, input).Called(curve, curve.Shape)],
             ColorTransform.Aces aces => [AcesTables.Encode(aces)],
             ColorTransform.Eetf eetf => Call(Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
             })),
             ColorTransform.NegativeDesaturation or ColorTransform.PbrNeutral or ColorTransform.AcesFitted or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
-            ColorTransform.Photoreceptor receptor => Call(Adapted(receptor, input)),
-            ColorTransform.Film film => Call(Parameters.Of(Developed(film))),
+            ColorTransform.Photoreceptor receptor => Call(Parameters.Of(bind => {
+                Seq<FrameStatistic> statistics = receptor.Statistics;
+                return new Photoreceptor_parameters {
+                    intensity = receptor.Intensity, has_contrast = receptor.Contrast.IsSome.Flag, contrast = receptor.Contrast.IfNone(0f),
+                    light = receptor.Light, chromatic = receptor.Chromatic, luminance = receptor.Working.Luminance,
+                    log_mean = Read(FrameStatistic.LogMean), log_maximum = Read(FrameStatistic.LogMaximum),
+                    log_minimum = Read(FrameStatistic.LogMinimum), mean_color = Read(FrameStatistic.MeanColor),
+                };
+
+                metal_table_texture Read(FrameStatistic statistic) => statistics.Exists(stat => stat.Equals(statistic))
+                    ? bind(Statistic(input, statistic, receptor.Working)) : default;
+            })),
+            ColorTransform.Film film => Call(Parameters.Of(film.Parameters())),
             ColorTransform.Sequence sequence => sequence.Steps.Bind(step => Encode(step, input)),
         };
 
-        Seq<KernelDispatch> Call(Parameters parameters) => [parameters.Called(ShaderCalls.Named(transform))];
+        Seq<KernelDispatch> Call(Parameters parameters) => [parameters.Called(transform)];
     }
 
-    private static Parameters Transferred(Transfer function, bool inverted)
-        => (function, new Transfer_parameters { inverted = inverted.Flag }) switch {
+    private static Seq<KernelDispatch> Transferred(ColorTransform.Transfer step) {
+        return step.Function switch {
+            Transfer.Linear => [],
+            Transfer.Hlg hlg => Encoded(hlg.BlackSignalAdjustment(step.Inverted)),
+            Transfer.Gamma or Transfer.Pq or Transfer.AcesCc or Transfer.Log => Encoded((1f, 0f)),
+        };
+
+        Seq<KernelDispatch> Encoded((float Scale, float Offset) adjustment) {
+            KernelDispatch transfer = TransferRecord(step).Called(step, step.Function);
+            return adjustment is (1f, 0f) ? [transfer] : Lifted();
+
+            Seq<KernelDispatch> Lifted() {
+                ColorTransform.Affine affine = new(Matrix4x4.CreateScale(adjustment.Scale) with { Translation = new(adjustment.Offset) });
+                KernelDispatch adjust = Parameters.Of(affine.Parameters()).Called(affine);
+                return step.Inverted ? [adjust, transfer] : [transfer, adjust];
+            }
+        }
+    }
+
+    private static Parameters TransferRecord(ColorTransform.Transfer step)
+        => (step.Function, new Transfer_parameters { inverted = step.Inverted.Flag }) switch {
             (Transfer.Linear or Transfer.AcesCc, var transfer) => Parameters.Of(transfer),
             (Transfer.Gamma gamma, var transfer) => Parameters.Of(new Transfer_gamma_parameters { transfer = transfer, exponent = gamma.Exponent, offset = gamma.Offset }),
             (Transfer.Pq pq, var transfer) => Parameters.Of(new Transfer_pq_parameters { transfer = transfer, range = pq.Range.Parameters() }),
             (Transfer.Hlg hlg, var transfer) => Parameters.Of(new Transfer_hlg_parameters {
-                transfer = transfer, range = hlg.Range.Parameters(), luminance = Gamut.Rec2020.Luminance,
+                transfer = transfer, range = hlg.Range.Parameters(), luminance = step.Working.Luminance,
             }),
             (Transfer.Log log, var transfer) => Parameters.Of(log.Lower.Map(static segment => (segment switch {
                 LowerSegment.Logarithmic logarithmic => new Transfer_log_parameters {
@@ -149,33 +180,6 @@ internal static class ColorKernels {
 
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
-    private static Parameters Adapted(ColorTransform.Photoreceptor receptor, PixelPass input)
-        => Parameters.Of(bind => {
-            Seq<FrameStatistic> statistics = receptor.Statistics;
-            return new Photoreceptor_parameters {
-                intensity = receptor.Intensity, has_contrast = receptor.Contrast.IsSome.Flag, contrast = receptor.Contrast.IfNone(0f),
-                light = receptor.Light, chromatic = receptor.Chromatic, luminance = receptor.Working.Luminance,
-                log_mean = Read(FrameStatistic.LogMean), log_maximum = Read(FrameStatistic.LogMaximum),
-                log_minimum = Read(FrameStatistic.LogMinimum), mean_color = Read(FrameStatistic.MeanColor),
-            };
-
-            metal_table_texture Read(FrameStatistic statistic) => statistics.Exists(read => ReferenceEquals(read, statistic))
-                ? bind(Statistic(input, statistic, receptor.Working)) : default;
-        });
-
-    private static Film_parameters Developed(ColorTransform.Film film)
-        => new() {
-            negative = Developed(film.Negative), print = Developed(film.Print), backlight = film.Backlight, print_scale = film.PrintScale,
-            weights = film.Weights, black_point = film.BlackPoint, midtone_saturation = film.MidtoneSaturation, midtone_window = film.MidtoneWindow,
-            exposure = film.Exposure, returned = film.Return,
-        };
-
-    private static Film_density_parameters Developed(FilmDensity film)
-        => new() {
-            fog = film.Fog, log_floor = film.LogFloor, inverse_latitude = film.InverseLatitude, toe = film.Toe, shoulder = film.Shoulder,
-            toe_power = film.ToePower, shoulder_power = film.ShoulderPower, slope = film.Slope, density = film.Density,
-        };
-
     private static Parameters Shaped(ColorTransform.ToneCurve curve, PixelPass input)
         => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue }, input) switch {
             (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
@@ -206,4 +210,18 @@ internal static class ColorKernels {
         };
 
     private static PixelPass.Measured Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new(input, new Measurement.Luminance(statistic, working));
+
+    // --- [LIGHT]
+
+    private static readonly ConditionalWeakTable<SignalLight, PixelPass> s_lights = [];
+
+    internal static PixelPass Lit(SignalLight light)
+        => s_lights.GetValue(light, static signal => new PixelPass.Point(
+            new PixelPass.Kernel(new PixelKernel<Signal_color>(new Signal_color { color = new Vector4(signal.Linear.AsVector3(), 1f) }), [], Statistics.Texel),
+            signal.Encoding));
+
+    internal static PixelPass Table(ReadOnlySpan<Vector4> lights, Transfer signal)
+        => PixelPass.Table(lights).Map(straight => new PixelPass.Point(straight.Opaque, signal.Encode).WithAlpha(straight)).ThrowIfFail();
+
+    internal static PixelPass Table(ColorEncoding encoding, params Seq<Unicolour> colors) => Table(colors.Map(encoding.Gamut.Linear).AsSpan(), encoding.Transfer);
 }

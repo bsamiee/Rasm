@@ -27,10 +27,15 @@ TEST_CASE("A foreign failure clears caller storage before entry and crosses the 
     CAPTURE(fault.index());
     int output = 37;
     std::optional<int> seen;
-    const auto status = boundary(std::optional<int&>{output}, [&] -> std::expected<int, Rhino_error> {
+    const auto status = boundary(borrowed(&output), [&] -> std::expected<int, Rhino_error> {
         seen = output;
-        return fault.visit(
-            Overloaded{[](NSUInteger index) static { return [[NSArray<NSNumber*> array] objectAtIndex:index].intValue; }, [] [[noreturn]] (const auto& exception) static -> int { throw exception; }});
+        return fault.visit(Overloaded{
+            [](NSUInteger index) static {
+                NSArray<NSNumber*>* const empty = @[];
+                return empty[index].intValue;
+            },
+            [] [[noreturn]] (const auto& exception) static -> int { throw exception; }
+        });
     });
     CHECK(status == expected);
     CHECK(seen == 0);
@@ -41,7 +46,7 @@ TEST_CASE("Missing input clears a stale result before refusing to enter the oper
     int output = 37;
     bool entered = false;
     const auto status = boundary(
-        std::optional<int&>{output},
+        borrowed(&output),
         [&](int& input) -> std::expected<int, Rhino_error> {
             entered = true;
             return input;

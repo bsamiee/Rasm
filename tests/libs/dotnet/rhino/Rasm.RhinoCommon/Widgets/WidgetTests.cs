@@ -1,4 +1,6 @@
 #if !WINDOWS
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Globalization;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
@@ -6,8 +8,8 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

@@ -2,7 +2,6 @@ using System.Drawing;
 using System.IO.Compression;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Unicode;
@@ -22,31 +21,59 @@ namespace Rasm.Imaging.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Interleaved, int Planes, Seq<(int Sample, int Component)> Lanes, AlphaConvention Alpha) {
+file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stride, int Interleaved, int Planes, Seq<(int Sample, int Component)> Lanes, AlphaConvention Alpha) {
     public static Fin<TiffLayout> Of(Tiff tiff, string path) {
         int Field(TiffTag tag) => tiff.GetFieldDefaulted(tag)[0].ToInt();
-        (int width, int height, int samples, Photometric photometric) =
-            (Field(TiffTag.IMAGEWIDTH), Field(TiffTag.IMAGELENGTH), Field(TiffTag.SAMPLESPERPIXEL), (Photometric)Field(TiffTag.PHOTOMETRIC));
+        (int samples, Photometric photometric) = (Field(TiffTag.SAMPLESPERPIXEL), (Photometric)Field(TiffTag.PHOTOMETRIC));
         bool separate = (PlanarConfig)Field(TiffTag.PLANARCONFIG) is PlanarConfig.SEPARATE;
-        (Size cell, int bytes) = tiff.IsTiled()
-            ? (new Size(Field(TiffTag.TILEWIDTH), Field(TiffTag.TILELENGTH)), tiff.TileSize())
-            : (new Size(width, tiff.StripSize() / int.Max(tiff.ScanlineSize(), 1)), tiff.StripSize());
         return
-            from extent in PixelExtent.Validated(width, height)
+            from extent in TiffFiles.Extent(tiff)
+            let tiled = tiff.IsTiled()
+            let bytes = tiled ? tiff.TileSize() : tiff.StripSize()
+            let stride = tiled ? tiff.TileRowSize() : tiff.ScanlineSize()
+            let cell = tiled ? new Size(Field(TiffTag.TILEWIDTH), Field(TiffTag.TILELENGTH)) : new Size(extent.Width, bytes / int.Max(stride, 1))
             from sized in Fault.Unless(cell is { Width: > 0, Height: > 0 } && bytes > 0, ImagingReason.Refused, path)
             from colors in (photometric, samples) switch {
                 (Photometric.RGB or (Photometric)TiffPhotometricInterpretation.LinearRaw, >= 3) => Fin.Succ(3),
                 (Photometric.MINISBLACK, >= 1) => 1,
                 _ => Fault.Of(ImagingReason.Unsupported, (path, photometric, samples)),
             }
-            let alpha = (tiff.GetField(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] extras }] ? toSeq(extras) : [])
-                .Map((kind, index) => (Kind: kind, Sample: colors + index))
-                .Find(held => held.Sample < samples && held.Kind is ExtraSample.ASSOCALPHA or ExtraSample.UNASSALPHA)
+            let alpha = TiffFiles.AlphaSample(tiff, samples).Filter(held => held.Sample >= colors)
             select new TiffLayout(
-                extent, cell, bytes, separate ? 1 : samples, separate ? samples : 1,
+                extent, cell, bytes, stride, separate ? 1 : samples, separate ? samples : 1,
                 Seq(0, 1, 2).Map(component => (Sample: component % colors, Component: component)) + alpha.Map(static held => (held.Sample, Component: 3)).ToSeq(),
-                alpha.Exists(static held => held.Kind is ExtraSample.ASSOCALPHA) ? AlphaConvention.Associated : AlphaConvention.Straight);
+                alpha.Map(static held => held.Convention).IfNone(AlphaConvention.Opaque));
     }
+
+    internal IO<Unit> Read(Tiff tiff, Memory2D<Vector4> canvas, Action<ReadOnlySpan<byte>, Span<float>> decode)
+        => IO.lift(Fin<Unit> (environment) => {
+            using MemoryOwner<byte> bytes = MemoryOwner<byte>.Allocate(Bytes);
+            using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(Cell.Width * Interleaved));
+            ArraySegment<byte> buffer = bytes.DangerousGetArray();
+            bool tiled = tiff.IsTiled();
+            canvas.Span.Fill(Vector4.UnitW);
+            return (from plane in Enumerable.Range(0, Planes)
+                    let lanes = Lanes.Filter(lane => lane.Sample / Interleaved == plane).Strict()
+                    where !lanes.IsEmpty
+                    from top in Enumerable.Sequence(0, canvas.Height - 1, Cell.Height)
+                    from left in Enumerable.Sequence(0, canvas.Width - 1, Cell.Width)
+                    select Block((short)plane, lanes, top, left)).FirstOrDefault(static result => result.IsFail, unit);
+
+            Fin<Unit> Block(short plane, Seq<(int Sample, int Component)> lanes, int top, int left) {
+                environment.Token.ThrowIfCancellationRequested();
+                int width = int.Min(Cell.Width, canvas.Width - left);
+                int height = int.Min(Cell.Height, canvas.Height - top);
+                int read = tiled
+                    ? tiff.ReadEncodedTile(tiff.ComputeTile(left, top, 0, plane), buffer.Array, buffer.Offset, buffer.Count)
+                    : tiff.ReadEncodedStrip(tiff.ComputeStrip(top, plane), buffer.Array, buffer.Offset, buffer.Count);
+                return Fault.Unless(read >= (long)Stride * height, ImagingReason.Refused, (plane, top, left, read)).Map(_ =>
+                    Range(0, height).Iter(row => {
+                        decode(bytes.Span.Slice(row * Stride, Stride), samples.Span);
+                        _ = lanes.Iter(lane => samples.Span[..(width * Interleaved)].AsSpan2D(width, Interleaved).GetColumn(lane.Sample % Interleaved)
+                            .CopyTo(MemoryMarshal.Cast<Vector4, float>(canvas.Span.GetRowSpan(top + row).Slice(left, width)).AsSpan2D(width, 4).GetColumn(lane.Component)));
+                    }));
+            }
+        });
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -105,6 +132,9 @@ internal static class TiffFiles {
     internal static IO<Tiff> Opened(Stream stream, string name, string mode)
         => use(IO.lift(() => Optional(Tiff.ClientOpen(name, mode, stream, s_stream)).ToFin(Fault.Of(ImagingReason.Refused, name))));
 
+    internal static Fin<PixelExtent> Extent(Tiff tiff)
+        => PixelExtent.Validated(tiff.GetFieldDefaulted(TiffTag.IMAGEWIDTH)[0].ToInt(), tiff.GetFieldDefaulted(TiffTag.IMAGELENGTH)[0].ToInt());
+
     private static void Extend(Tiff tiff) {
         s_previous?.Invoke(tiff);
         _ = when(tiff.GetStream() is BorrowedTiffStream, IO.lift(() => tiff.MergeFieldInfo(s_fields, s_fields.Length))).Run();
@@ -132,12 +162,21 @@ internal static class TiffFiles {
 
     internal static IO<PixelFrame> Decoded(Stream stream, string path)
         => Opened(stream, path, "r").Bind(tiff => {
-            IO<PixelFrame> sampled = Pixels(tiff, path).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path)));
+            int samples = tiff.GetFieldDefaulted(TiffTag.SAMPLESPERPIXEL)[0].ToInt();
+            AlphaConvention alpha = AlphaSample(tiff, samples).IsSome ? AlphaConvention.Straight : AlphaConvention.Opaque;
+            IO<PixelFrame> sampled = Pixels(tiff, path).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path, alpha)));
             return (SampleFormat)tiff.GetFieldDefaulted(TiffTag.SAMPLEFORMAT)[0].ToInt() switch {
                 SampleFormat.IEEEFP => sampled,
-                _ => ImageFile.Decoded(stream, path) | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => sampled),
+                _ => ImageFile.Decoded(stream, path, alpha) | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => sampled),
             };
         }).Bracket();
+
+    internal static Option<(int Sample, AlphaConvention Convention)> AlphaSample(Tiff tiff, int samples)
+        => tiff.GetField(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] extras }] && extras.Length <= samples
+            ? toSeq(extras).Map(static (kind, index) => (Kind: kind, Index: index))
+                .Find(static held => held.Kind is ExtraSample.ASSOCALPHA or ExtraSample.UNASSALPHA)
+                .Map(held => (samples - extras.Length + held.Index, held.Kind is ExtraSample.ASSOCALPHA ? AlphaConvention.Associated : AlphaConvention.Straight))
+            : None;
 
     internal static IO<Option<PixelFrame>> Pixels(Tiff tiff, string path)
         => from layout in IO.lift(TiffLayout.Of(tiff, path))
@@ -146,11 +185,11 @@ internal static class TiffFiles {
            let encoding = EncodingOf(tiff)
            from frame in encoding.Traverse(held => PixelFrame.Filled(layout.Extent, new PixelContent.Colors(layout.Alpha, Some(held)), canvas =>
                (format, bits) switch {
-                   (SampleFormat.UINT, 8) => Blocks<byte>(tiff, layout, canvas, byte.MaxValue),
-                   (SampleFormat.UINT, 16) => Blocks<ushort>(tiff, layout, canvas, ushort.MaxValue),
-                   (SampleFormat.IEEEFP, 16) => Blocks<Half>(tiff, layout, canvas),
-                   (SampleFormat.IEEEFP, 32) => Blocks<float>(tiff, layout, canvas),
-                   (SampleFormat.IEEEFP, 64) => Blocks<double>(tiff, layout, canvas),
+                   (SampleFormat.UINT, 8) => layout.Read(tiff, canvas, static (row, samples) => Decoded<byte>(row, samples, byte.MaxValue)),
+                   (SampleFormat.UINT, 16) => layout.Read(tiff, canvas, static (row, samples) => Decoded<ushort>(row, samples, ushort.MaxValue)),
+                   (SampleFormat.IEEEFP, 16) => layout.Read(tiff, canvas, static (row, samples) => Decoded<Half>(row, samples)),
+                   (SampleFormat.IEEEFP, 32) => layout.Read(tiff, canvas, static (row, samples) => Decoded<float>(row, samples)),
+                   (SampleFormat.IEEEFP, 64) => layout.Read(tiff, canvas, static (row, samples) => Decoded<double>(row, samples)),
                    _ => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, (path, format, bits))),
                })).As()
            from oriented in frame.Traverse(held => Oriented(held, (ushort)tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt())).As()
@@ -185,39 +224,11 @@ internal static class TiffFiles {
                from turned in ImageFile.Framed(image, frame.Content)
                select turned).Bracket();
 
-    private static IO<Unit> Blocks<T>(Tiff tiff, TiffLayout layout, Memory2D<Vector4> canvas, float scale = 1f) where T : unmanaged, INumberBase<T>
-        => IO.lift(Fin<Unit> (environment) => {
-            using MemoryOwner<byte> bytes = MemoryOwner<byte>.Allocate(layout.Bytes);
-            using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(layout.Bytes / Unsafe.SizeOf<T>());
-            ArraySegment<byte> buffer = bytes.DangerousGetArray();
-            bool tiled = tiff.IsTiled();
-            canvas.Span.Fill(Vector4.UnitW);
-            return (from plane in Enumerable.Range(0, layout.Planes)
-                    let lanes = layout.Lanes.Filter(lane => lane.Sample / layout.Interleaved == plane).Strict()
-                    where !lanes.IsEmpty
-                    from top in Enumerable.Sequence(0, canvas.Height - 1, layout.Cell.Height)
-                    from left in Enumerable.Sequence(0, canvas.Width - 1, layout.Cell.Width)
-                    select Read((short)plane, lanes, top, left)).FirstOrDefault(static result => result.IsFail, unit);
-
-            Fin<Unit> Read(short plane, Seq<(int Sample, int Component)> lanes, int top, int left) {
-                environment.Token.ThrowIfCancellationRequested();
-                int width = int.Min(layout.Cell.Width, canvas.Width - left);
-                int height = int.Min(layout.Cell.Height, canvas.Height - top);
-                int stride = checked(layout.Cell.Width * layout.Interleaved);
-                int count = checked(stride * height);
-                int read = tiled
-                    ? tiff.ReadEncodedTile(tiff.ComputeTile(left, top, 0, plane), buffer.Array, buffer.Offset, buffer.Count)
-                    : tiff.ReadEncodedStrip(tiff.ComputeStrip(top, plane), buffer.Array, buffer.Offset, buffer.Count);
-                return Fault.Unless(read >= (long)count * Unsafe.SizeOf<T>(), ImagingReason.Refused, (plane, top, left, read)).Map(_ => {
-                    TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(bytes.Span)[..count], samples.Span[..count]);
-                    Span<float> integers = scale is 1f ? [] : samples.Span[..count];
-                    TensorPrimitives.Divide(integers, scale, integers);
-                    return lanes.Iter(lane => Range(0, height).Iter(row =>
-                        samples.Span.Slice(row * stride, width * layout.Interleaved).AsSpan2D(width, layout.Interleaved).GetColumn(lane.Sample % layout.Interleaved)
-                            .CopyTo(MemoryMarshal.Cast<Vector4, float>(canvas.Span.GetRowSpan(top + row).Slice(left, width)).AsSpan2D(width, 4).GetColumn(lane.Component))));
-                });
-            }
-        });
+    private static void Decoded<T>(ReadOnlySpan<byte> bytes, Span<float> samples, float maximum = 1f) where T : unmanaged, INumberBase<T> {
+        TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(bytes)[..samples.Length], samples);
+        Span<float> integers = maximum is 1f ? [] : samples;
+        TensorPrimitives.Divide(integers, maximum, integers);
+    }
 
     // --- [STRIPS]
 

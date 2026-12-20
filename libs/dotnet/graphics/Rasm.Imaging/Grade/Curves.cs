@@ -1,13 +1,13 @@
 using System.Numerics;
 using MathNet.Numerics.Interpolation;
 using Rasm.Imaging.Color;
-using Rasm.UI.Editing.Values;
+using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Grade;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CurveKnots(ImmutableArray<float> X, ImmutableArray<float> Y, ImmutableArray<float> Slopes, Option<float> Period);
+public sealed record CurveKnots(Arr<float> X, Arr<float> Y, Arr<float> Slopes, Option<float> Period);
 
 public sealed record CurveFrame(Vector2 Low, Vector2 High);
 
@@ -64,11 +64,12 @@ public sealed partial class HueCurveKind {
             ? toSeq(mapped.Map(point => point - turn * float.Floor(point.X)).DistinctBy(static point => point.X).OrderBy(static point => point.X))
             : mapped;
         Seq<Vector2> knots = Periodic ? points.Last.Map(last => last - turn).ToSeq() + points + points.Head.Map(first => first + turn).ToSeq() : points;
-        double[] x = [.. knots.Map(static knot => (double)knot.X)];
-        double[] y = [.. knots.Map(static knot => (double)knot.Y)];
+        Arr<float> axis = [.. knots.Map(static knot => knot.X)];
+        Arr<float> levels = [.. knots.Map(static knot => knot.Y)];
+        double[] x = [.. axis.Select(static value => (double)value)];
+        double[] y = [.. levels.Select(static value => (double)value)];
         IInterpolation spline = x.Length > 2 ? CubicSpline.InterpolatePchipSorted(x, y) : LinearSpline.InterpolateSorted(x, y);
-        return new([.. x.Select(static value => (float)value)], [.. y.Select(static value => (float)value)],
-            [.. x.Select(value => (float)spline.Differentiate(Periodic ? value - double.Floor(value) : value))], Periodic ? Some(_slope) : None);
+        return new(axis, levels, [.. x.Select(value => (float)spline.Differentiate(Periodic ? value - double.Floor(value) : value))], Periodic ? Some(_slope) : None);
     }
 
     private Fraction Level(Fraction at, CurveFrame frame) => Fraction.Clamped((_slope * float.Lerp(frame.Low.X, frame.High.X, (float)at) + _level - frame.Low.Y) / (frame.High.Y - frame.Low.Y));

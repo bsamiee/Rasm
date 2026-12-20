@@ -4,6 +4,8 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Runtime;
 
@@ -11,21 +13,17 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum StripStyle { Single, Double, HalfLeft, HalfRight }
+public enum StripStyle { Unset, Single, Double, HalfLeft, HalfRight }
 
 public readonly union StripOffset(double, Interval);
 
-public readonly union EdgeSharpness(SubDEdgeSharpness, Seq<(uint Edge, SubDEdgeSharpness Sharpness)>);
+public readonly union EdgeSharpness(SubDEdgeSharpness, Seq<(uint Edge, SubDEdgeSharpness Sharpness)>, (SubDChain Chain, Interval Range));
 
-public closed record SubDCorrespondence {
-    public sealed record Exact(Seq<(ComponentIndex Source, ComponentIndex Target)> Pairs) : SubDCorrespondence;
+public sealed record SubDEditResult(SubD Value, Seq<ComponentIndex> Added, Option<(bool Complete, Seq<(ComponentIndex Source, ComponentIndex Target)> Pairs)> Correspondence = default) : IDisposable {
+    public Option<uint> Affected { get; init; }
 
-    public sealed record Partial(Seq<(ComponentIndex Source, ComponentIndex Target)> Pairs) : SubDCorrespondence;
-
-    public sealed record Unknown : SubDCorrespondence;
+    public void Dispose() => Value.Dispose();
 }
-
-public sealed record SubDEditResult(SubD Value, Seq<ComponentIndex> Added, SubDCorrespondence Correspondence);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -80,6 +78,8 @@ public closed record SubDEdit : GeometryEdit<SubD> {
     public sealed record Weld(SubDChain Kept, SubDChain Dropped) : SubDEdit {
         [Range(0d, 1d)] public double Location { get; init; } = 0.5;
 
+        public bool RequireAll { get; init; }
+
         public SubDEdgeTag EdgeTag { get; init; } = SubDEdgeTag.Smooth;
     }
 
@@ -128,6 +128,8 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         public SubDComponentLocation At { get; init; } = SubDComponentLocation.ControlNet;
     }
 
+    public sealed record ControlPoints(params Seq<(uint At, ControlChange Change)> Changes) : SubDEdit;
+
     public sealed record Interpolate(Seq<(uint Vertex, Point3d To)> Points) : SubDEdit;
 
     public sealed record Flip : SubDEdit;
@@ -152,23 +154,23 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
     public override Step<SubD> Stepped(Conditions conditions) => Step.Then<SubD>(staged => Staged(conditions, staged).Map(static result => result.Value));
 
-    public IO<SubDEditResult> Tracked(Conditions conditions, SubD subject)
-        => this switch {
-            Offset or Subdivide { Faces.IsEmpty: true } => Run(conditions, subject).Bind(static made => made.Only)
-                .Map(static value => new SubDEditResult(value, Every(value), new SubDCorrespondence.Unknown())),
-            Subdivide { Faces.IsEmpty: false } or MergeCoplanar or Dissolve => EditStage.Geometry<SubD>().Apply(subject, staged =>
-                from before in IO.lift(() => toHashSet(Every(staged)))
-                from changed in Staged(conditions, staged)
-                select (Added: Every(changed.Value).Filter(component => !before.Contains(component)).Strict(),
-                    Correspondence: (SubDCorrespondence)new SubDCorrespondence.Unknown()))
-                .Map(static outcome => new SubDEditResult(outcome.Value, outcome.Result.Added, outcome.Result.Correspondence)),
-            not (Offset or Subdivide or MergeCoplanar or Dissolve) => EditStage.Geometry<SubD>().Apply(subject, staged =>
-                Staged(conditions, staged, report: true).Map(static changed => (changed.Added, changed.Correspondence)))
-                .Map(static outcome => new SubDEditResult(outcome.Value, outcome.Result.Added, outcome.Result.Correspondence)),
-        };
+    public override IO<Shapes<SubD>> Run(Conditions conditions, SubD subject)
+        => Detached(conditions, subject, report: false).Map(static result => new Shapes<SubD>(result.Value));
 
-    public IO<(SubD Value, Seq<ComponentIndex> Added)> Adding(Conditions conditions, SubD subject)
-        => Tracked(conditions, subject).Map(static result => (result.Value, result.Added));
+    public IO<SubDEditResult> Tracked(Conditions conditions, SubD subject) => Detached(conditions, subject, report: true);
+
+    private IO<SubDEditResult> Detached(Conditions conditions, SubD subject, bool report)
+        => Calls.OnGeometry([subject], IO.lift(() => Fault.Unless(Chains.ForAll(chain => chain.BelongsTo(subject)), RhinoReason.Mismatched, this))
+            .Bind(_ => Staged(conditions, subject, report, detached: true)));
+
+    private Seq<SubDChain> Chains => this switch {
+        Bridge bridge => [bridge.From, bridge.To],
+        Weld weld => [weld.Kept, weld.Dropped],
+        Sharpen { By: ValueTuple<SubDChain, Interval>(var chain, _) } => [chain],
+        Patch or Extrude or Expand or SplitFace or FanFace or Subdivide or MergeCoplanar or PackFaces or Offset or Separate or Merge or SplitEdge or SpinEdge
+            or MergeConsecutive or CullDegenerate or Tag or TagVertices or Sharpen or Delete or Dissolve or Move or ControlPoints or Interpolate or Flip
+            or Symmetric or ProjectToPlane or DeleteOnPlane or FollowSymmetry => [],
+    };
 
     private static Seq<ComponentIndex> Every(SubD subd)
         => (toSeq(subd.Vertices).Map(static vertex => vertex.ComponentIndex())
@@ -180,17 +182,38 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         staged.UpdateSurfaceMeshCache(lazyUpdate: true);
     }
 
-    private IO<SubDEditResult> Staged(Conditions conditions, SubD staged, bool report = false) {
-        IO<SubDEditResult> Unchanged<T>(IO<T> edit) => edit.Map(_ => new SubDEditResult(staged, [], new SubDCorrespondence.Exact([])));
+    private IO<SubDEditResult> Staged(Conditions conditions, SubD staged, bool report = false, bool detached = false) {
+        IO<SubDEditResult> Unchanged<T>(IO<T> edit) => edit.Map(_ => new SubDEditResult(staged, [], Some((true, Seq<(ComponentIndex, ComponentIndex)>()))));
 
-        IO<SubDEditResult> Unmapped<T>(IO<T> edit) => edit.Map(_ => new SubDEditResult(staged, [], new SubDCorrespondence.Unknown()));
+        IO<SubDEditResult> Unmapped<T>(IO<T> edit)
+            => from before in IO.lift(() => report && this is not Subdivide { Faces.IsEmpty: true } ? toHashSet(Every(staged)) : HashSet<ComponentIndex>())
+               from changed in edit
+               select new SubDEditResult(staged, report ? Every(staged).Filter(component => !before.Contains(component)).Strict() : []);
 
         IO<SubDEditResult> Applied(rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
             Seq<(ComponentIndex Component, bool Reversed)> rows = default)
-            => IO.lift(() => staged.Within(rows.Map(static row => row.Component)).Bind(_ => Natively(staged, kind, parameters, rows, report)))
-                .Map(result => new SubDEditResult(staged, result.Added, result.Correspondence));
+            => IO.lift(() => staged.Within(rows.Map(static row => row.Component))).Bind(_ => Natively(staged, kind, parameters, rows, detached, report));
+
+        IO<SubDEditResult> Joined(rhino_subd_edit_kind kind, SubDChain first, SubDChain second, rhino_subd_edit_parameters parameters)
+            => IO.lift(() => Paired(staged, first, second)).Bind(_ => {
+                bool complete = this is Weld { RequireAll: true };
+                IO<SubDEditResult> edit = Natively(staged, kind, parameters, Directed(first.Edges + second.Edges), detached || complete, report || complete);
+                return complete ? Scopes.Transfer(edit, made => IO.lift(Fault.Unless(made.Affected.Exists(count => count == first.Edges.Count),
+                    RhinoReason.Declined, (Expected: first.Edges.Count, made.Affected)).Map(_ => made))) : edit;
+            });
 
         IO<Seq<int>> Held(ComponentIndexType kind, Seq<uint> ids) => IO.lift(() => staged.Within(kind, ids.Map(static id => unchecked((int)id))));
+
+        IO<Unit> Retag(params Seq<(Seq<SubDEdge> Edges, SubDEdgeTag Tag)> groups)
+            => IO.lift(() => {
+                groups.Iter(row => staged.Edges.SetEdgeTags(row.Edges, row.Tag));
+                staged.ClearEvaluationCache();
+            });
+
+        SubDEditResult Linked(Seq<(ComponentIndex Target, Seq<ComponentIndex> Sources)> rows)
+            => report
+                ? new(staged, rows.Map(static row => row.Target).Strict(), Some((true, rows.Bind(static row => row.Sources.Map(source => (source, row.Target))).Strict())))
+                : new(staged, []);
 
         static bool Tagged(SubDEdgeTag value) => value is not SubDEdgeTag.Unset && Enum.IsDefined(value);
 
@@ -203,75 +226,20 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             Patch patch when Native.Available => Applied(rhino_subd_edit_kind.patch, new() {
                 patch = new() { style = (byte)patch.Style, edge_tag = (byte)patch.EdgeTag },
             }, Ids(ComponentIndexType.SubdEdge, patch.Edges)),
-            Patch patch => IO.lift(() => SubDChain.Sorted(staged, patch.Edges).Bind(chains => patch.Style switch {
-                SubDPatchStyle.SingleFace when chains is [var loop] && SubDChain.Looped(loop) && loop.Count == patch.Edges.Count && loop.ForAll(static edge => edge.FaceCount is 1)
-                    => Fin.Succ(SubDChain.Bounding(loop)),
-                SubDPatchStyle.SingleFace => Fault.Of(RhinoReason.Invalid, (patch.Edges, Chains: chains.Count)),
-                _ => Fault.Of(RhinoReason.Unavailable, patch.Style),
-            })).Bind(loop =>
-                from face in Calls.Of(() => staged.Faces.Add(loop))
-                from tagged in IO.lift(() => {
-                    staged.Edges.SetEdgeTags(loop, patch.EdgeTag);
-                    staged.ClearEvaluationCache();
-                    return unit;
-                })
-                let faceIndex = face.ComponentIndex()
-                select new SubDEditResult(
-                    staged,
-                    Seq(faceIndex),
-                    new SubDCorrespondence.Exact(loop.Map(edge => (edge.ComponentIndex(), faceIndex)).Strict()))),
-            Bridge bridge => IO.lift(() => Paired(staged, bridge.From, bridge.To).Bind<SubDEditResult>(pair => {
-                HashSet<uint> existingEdges = report
-                    ? toHashSet((pair.First + pair.Second)
-                        .SelectMany(static edge => Seq(edge.VertexFrom, edge.VertexTo))
-                        .DistinctBy(static vertex => vertex.Id)
-                        .SelectMany(static vertex => Enumerable.Range(0, vertex.EdgeCount).Select(vertex.EdgeAt))
-                        .Select(static edge => edge.Id))
-                    : HashSet<uint>();
-                Seq<SubDEdge> opposite = bridge.To.Closed ? pair.Second.Take(1) + pair.Second.Tail.Rev() : pair.Second.Rev();
-                return Calls.Each(pair.First, (edge, index) => Rung(staged, (edge, opposite[index], index))).Map(rungs => {
-                    Seq<SubDEdge> bridges = toSeq(rungs.Bind(static rung => Seq(rung.Up, rung.Down)).DistinctBy(static edge => edge.Id)).Strict();
-                    staged.Edges.SetEdgeTags(bridges, bridge.EdgeTag);
-                    staged.Edges.SetEdgeTags(pair.First + pair.Second, bridge.BoundaryTag);
-                    staged.ClearEvaluationCache();
-                    return report ? Mapped() : new SubDEditResult(staged, [], new SubDCorrespondence.Exact([]));
-
-                    SubDEditResult Mapped() {
-                        Seq<SubDEdge> addedBridges = bridges.Filter(edge => !existingEdges.Contains(edge.Id)).Strict();
-                        HashSet<uint> addedBridgeIds = toHashSet(addedBridges.Map(static edge => edge.Id));
-                        Seq<ComponentIndex> added = (addedBridges.Map(static edge => edge.ComponentIndex()) + rungs.Map(static rung => rung.Face.ComponentIndex())).Strict();
-                        Seq<(ComponentIndex Source, ComponentIndex Target)> facePairs = rungs
-                            .Bind(static rung => Seq((rung.From.ComponentIndex(), rung.Face.ComponentIndex()), (rung.To.ComponentIndex(), rung.Face.ComponentIndex())));
-                        Seq<(ComponentIndex Source, ComponentIndex Target)> edgePairs = toSeq(rungs
-                            .Bind(rung => (addedBridgeIds.Contains(rung.Up.Id)
-                                    ? Seq((rung.From.RelativeVertexTo.ComponentIndex(), rung.Up.ComponentIndex()), (rung.To.RelativeVertexFrom.ComponentIndex(), rung.Up.ComponentIndex()))
-                                    : Seq<(ComponentIndex, ComponentIndex)>())
-                                + (addedBridgeIds.Contains(rung.Down.Id)
-                                    ? Seq((rung.To.RelativeVertexTo.ComponentIndex(), rung.Down.ComponentIndex()), (rung.From.RelativeVertexFrom.ComponentIndex(), rung.Down.ComponentIndex()))
-                                    : Seq<(ComponentIndex, ComponentIndex)>()))
-                            .Distinct());
-                        return new SubDEditResult(staged, added, new SubDCorrespondence.Exact((facePairs + edgePairs).Strict()));
-                    }
-                });
-            })),
-            Weld weld => IO.lift(() => Paired(staged, weld.Kept, weld.Dropped)
-                    .Bind(_ => Fault.Unless(weld.Location is >= 0d and <= 1d, RhinoReason.OutOfRange, weld.Location))
-                    .Bind(_ => Natively(staged, rhino_subd_edit_kind.weld, new() {
-                        join = new() { first_count = (nuint)weld.Kept.Edges.Count, weld_location = weld.Location, edge_tag = (byte)weld.EdgeTag },
-                    }, Directed(weld.Kept.Edges + weld.Dropped.Edges), report)))
-                .Map(result => new SubDEditResult(staged, result.Added, result.Correspondence)),
+            Bridge { EdgeTag: SubDEdgeTag.Smooth } bridge when Native.Available => Joined(rhino_subd_edit_kind.bridge, bridge.From, bridge.To, new() {
+                bridge = new() { first_count = (nuint)bridge.From.Edges.Count, edge_tag = (byte)bridge.BoundaryTag },
+            }),
+            Weld weld when weld.Location is not (>= 0d and <= 1d) => IO.fail<SubDEditResult>(Fault.Of(RhinoReason.OutOfRange, weld.Location)),
+            Weld weld => Joined(rhino_subd_edit_kind.weld, weld.Kept, weld.Dropped, new() {
+                join = new() { first_count = (nuint)weld.Kept.Edges.Count, weld_location = weld.Location, edge_tag = (byte)weld.EdgeTag },
+            }),
             Extrude extrude => Applied(rhino_subd_edit_kind.extrude, new() {
                 extrusion = new() { transform = extrude.By, boundary_edges = extrude.BoundaryEdges, permit_non_manifold = extrude.PermitNonManifold },
             }, extrude.Components.Map(static component => (component, false))),
-            Expand expand when !Enum.IsDefined(expand.Style) => Invalid(expand.Style),
+            Expand expand when expand.Style is StripStyle.Unset || !Enum.IsDefined(expand.Style) || expand.OffsetBy is null => Invalid(expand),
             Expand expand => Applied(rhino_subd_edit_kind.expand, new() {
                 expansion = new() {
-                    style = expand.Style switch {
-                        StripStyle.Single => 1,
-                        StripStyle.Double => 2,
-                        StripStyle.HalfLeft => 3,
-                        StripStyle.HalfRight => 4,
-                    },
+                    style = (byte)expand.Style,
                     offsets = expand.OffsetBy switch { double at => new Interval(at, at), Interval range => range },
                     variable = expand.OffsetBy is Interval,
                     has_color = expand.FaceColor.IsSome,
@@ -299,6 +267,31 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             }),
             Symmetric symmetric => Applied(rhino_subd_edit_kind.symmetry, new() { symmetry = symmetric.Symmetry.Lowered }),
             FollowSymmetry follow => Applied(rhino_subd_edit_kind.follow_symmetry, new() { permit_topology_change = follow.PermitTopologyChange }, Ids(ComponentIndexType.SubdVertex, follow.Moved)),
+            Tag { Edges.IsEmpty: true, Value: SubDEdgeTag.Smooth } when Native.Available => Applied(rhino_subd_edit_kind.remove_creases, default),
+            Offset offset => Calls.Of(() => staged.Offset(offset.Distance, offset.Solid)).Map(made => new SubDEditResult(made, report ? Every(made) : [])),
+            _ when detached => Recipe<SubD>.Stage.Apply(staged, copy => Staged(conditions, copy, report)).Map(static outcome => outcome.Result),
+            Patch patch => IO.lift(() => SubDChain.Sorted(staged, patch.Edges).Bind(chains => patch.Style switch {
+                SubDPatchStyle.SingleFace when chains is [var loop] && SubDChain.Looped(loop) && loop.Count == patch.Edges.Count && loop.ForAll(static edge => edge.FaceCount is 1)
+                    => Fin.Succ(SubDChain.Bounding(loop)),
+                SubDPatchStyle.SingleFace => Fault.Of(RhinoReason.Invalid, (patch.Edges, Chains: chains.Count)),
+                _ => Fault.Of(RhinoReason.Unavailable, patch.Style),
+            })).Bind(loop =>
+                from face in Calls.Of(() => staged.Faces.Add(loop))
+                from tagged in Retag((loop, patch.EdgeTag))
+                select Linked([(face.ComponentIndex(), loop.Map(static edge => edge.ComponentIndex()))])),
+            Bridge bridge =>
+                from pair in IO.lift(() => Paired(staged, bridge.From, bridge.To))
+                let existing = report
+                    ? toHashSet(pair.First.Bind(static edge => Seq(edge.VertexFrom, edge.VertexTo)).DistinctBy(static vertex => vertex.Id)
+                        .SelectMany(static vertex => vertex.Edges).Select(static edge => edge.Id))
+                    : HashSet<uint>()
+                let opposite = bridge.To.Closed ? pair.Second.Take(1) + pair.Second.Tail.Rev() : pair.Second.Rev()
+                from rungs in pair.First.Map((edge, index) => (From: edge, To: opposite[index], Index: index)).MapM(sides => IO.lift(() => Rung(staged, sides)))
+                let bridges = toSeq(rungs.Bind(static rung => Seq(rung.Up, rung.Down)).DistinctBy(static edge => edge.Id)).Strict()
+                from tagged in Retag((bridges, bridge.EdgeTag), (pair.First + pair.Second, bridge.BoundaryTag))
+                select Linked(bridges.Filter(edge => !existing.Contains(edge.Id)).Map(static edge =>
+                        (edge.ComponentIndex(), Seq(edge.VertexFrom.ComponentIndex(), edge.VertexTo.ComponentIndex())))
+                    + rungs.Map(static rung => (rung.Face.ComponentIndex(), Seq(rung.From.ComponentIndex(), rung.To.ComponentIndex())))),
             Subdivide divide => Unmapped(Held(ComponentIndexType.SubdFace, divide.Faces).Bind(ids => (ids, divide.Level) switch {
                 (_, <= 0) => IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, divide.Level)),
                 ([], var level) => Calls.Accepted(() => staged.Subdivide(level)),
@@ -307,8 +300,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             })),
             MergeCoplanar => Unmapped(IO.lift(() => staged.MergeAllCoplanarFaces(conditions.Tolerances.Absolute, conditions.Tolerances.Angle))),
             PackFaces => Unchanged(IO.lift(staged.PackFaces)),
-            Offset offset => Calls.Of(() => staged.Offset(offset.Distance, offset.Solid)).Map(static made => new SubDEditResult(made, [], new SubDCorrespondence.Unknown())),
-            Tag { Edges.IsEmpty: true, Value: SubDEdgeTag.Smooth } when Native.Available => Applied(rhino_subd_edit_kind.remove_creases, default),
             Tag tag when !Tagged(tag.Value) => Invalid(tag.Value),
             TagVertices tag when tag.Value is SubDVertexTag.Unset || !Enum.IsDefined(tag.Value) => Invalid(tag.Value),
             Tag tag => Unchanged(Held(ComponentIndexType.SubdEdge, tag.Edges).Bind(ids => ids.IsEmpty
@@ -318,32 +309,43 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 ? IO.lift(() => staged.Vertices.SetVertexTags(staged.Vertices, tag.Value))
                 : IO.lift(() => staged.Vertices.SetVertexTags(ids, tag.Value)))),
             Sharpen sharpen => Unchanged(sharpen.By switch {
+                null => IO.fail<uint>(Fault.Of(RhinoReason.Missing, nameof(EdgeSharpness))),
                 SubDEdgeSharpness { IsZero: true } => IO.lift(staged.ClearEdgeSharpness),
                 SubDEdgeSharpness sharpness => IO.lift(Fault.Unless(sharpness.IsValidOrCrease, RhinoReason.OutOfRange, sharpness))
                     .Bind(_ => IO.lift(() => staged.SetEdgeSharpness(staged.Edges, sharpness, sharpen.PreserveSymmetry))),
-                Seq<ValueTuple<uint, SubDEdgeSharpness>> edges =>
-                    from ids in Held(ComponentIndexType.SubdEdge, edges.Map(static row => row.Item1))
-                    from values in IO.lift(Calls.Each(edges, static (row, index) =>
-                        Fault.Unless(row.Item2.IsValidOrCrease, RhinoReason.OutOfRange, row.Item2, index).Map(_ => row.Item2)))
-                    from changed in IO.lift(() => staged.SetEdgeSharpness(ids.Map(id => staged.Edges.Find(id)), values, sharpen.PreserveSymmetry))
+                ValueTuple<SubDChain, Interval>(var chain, var range) =>
+                    from links in IO.lift(() => chain.On(staged))
+                    let values = SubDEdgeSharpness.CreateEdgeChainSharpness(range, links.Count)
+                    from paired in IO.lift(Fault.Unless(values.Length == links.Count, RhinoReason.OutOfRange, range))
+                    from changed in IO.lift(() => staged.SetEdgeSharpness(links, values, sharpen.PreserveSymmetry))
                     select changed,
+                Seq<ValueTuple<uint, SubDEdgeSharpness>> edges =>
+                    IO.lift(() => Calls.Each(edges, (row, index) =>
+                        (SubDChain.Resolved(staged, row.Item1, index), Fault.Unless(row.Item2.IsValidOrCrease, RhinoReason.OutOfRange, row.Item2, index))
+                            .Apply(static (edge, _) => edge).As()))
+                    .Map(links => staged.SetEdgeSharpness(links, edges.Map(static row => row.Item2), sharpen.PreserveSymmetry)),
             }),
             Delete delete => Unmapped(IO.lift(() => staged.Within(delete.Components)).Bind(held => Calls.Accepted(() => staged.DeleteComponents(held, delete.MarkDeletedFaceEdges)))),
             Dissolve dissolve => Unmapped(IO.lift(() => staged.Within(dissolve.Components)).Bind(held => Calls.Accepted(() => staged.DissolveOrDeleteComponents(held) > 0))),
             Move move when !move.By.IsValid || move.At is SubDComponentLocation.Unset || !Enum.IsDefined(move.At) => Invalid((move.By, move.At)),
-            Move move => Unchanged(IO.lift(() => staged.Within(move.Components)).Bind(held => IO.lift(() => {
-                if (move.At is SubDComponentLocation.Surface) SettleEvaluation(staged);
-                return staged.TransformComponents(held, move.By, move.At);
-            }))),
+            ControlPoints points =>
+                from moved in ControlChange.Moved(points.Changes,
+                    id => Conversions.Required(staged.Vertices.Find(id), subject: id).Map(static vertex => vertex.ControlNetPoint),
+                    (id, point) => Fault.Unless(staged.Vertices.Find(id).SetControlNetPoint(point, bClearNeighborhoodCache: false), RhinoReason.Declined, id))
+                from cleared in when(moved > 0, IO.lift(staged.ClearEvaluationCache)).As()
+                select new SubDEditResult(staged, [], Some((true, Seq<(ComponentIndex, ComponentIndex)>()))) { Affected = moved },
+            Move move => Unchanged(
+                from held in IO.lift(() => staged.Within(move.Components))
+                from settled in when(move.At is SubDComponentLocation.Surface, IO.lift(() => SettleEvaluation(staged))).As()
+                from moved in IO.lift(() => staged.TransformComponents(held, move.By, move.At))
+                from cleared in when(moved > 0, IO.lift(staged.ClearEvaluationCache)).As()
+                select cleared),
             Interpolate interpolate => Unchanged(
                 from rows in IO.lift(Conversions.Unique(interpolate.Points, static point => point.Vertex))
                 from ids in Held(ComponentIndexType.SubdVertex, rows.Map(static row => row.Vertex))
                 from points in IO.lift(Calls.Each(rows, static (row, index) =>
                     Fault.Unless(row.To.IsValid, RhinoReason.Invalid, row.To, index).Map(_ => row.To)))
-                from settled in IO.lift(() => {
-                    SettleEvaluation(staged);
-                    return unit;
-                })
+                from settled in IO.lift(() => SettleEvaluation(staged))
                 from solved in Calls.Accepted(() => staged.InterpolateSurfacePoints([.. rows.Map(static row => row.Vertex)], [.. points]))
                 select solved),
             Flip => Unchanged(Calls.Accepted(staged.Flip)),
@@ -371,33 +373,37 @@ public closed record SubDEdit : GeometryEdit<SubD> {
     private static Seq<(ComponentIndex Component, bool Reversed)> Directed(Seq<(uint Edge, bool Reversed)> edges)
         => edges.Map(static row => (new ComponentIndex(ComponentIndexType.SubdEdge, unchecked((int)row.Edge)), row.Reversed));
 
-    private unsafe Fin<(Seq<ComponentIndex> Added, SubDCorrespondence Correspondence)> Natively(SubD staged, rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
-        Seq<(ComponentIndex Component, bool Reversed)> components, bool report) {
+    private unsafe IO<SubDEditResult> Natively(SubD subject, rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
+        Seq<(ComponentIndex Component, bool Reversed)> components, bool detached, bool report) {
         rhino_subd_component[] rows = [.. components.Map(static row => new rhino_subd_component {
             type = (int)row.Component.ComponentIndexType, id = row.Component.Index, reversed = row.Reversed,
         })];
-        rhino_status Apply(rhino_rows changes, rhino_subd_correspondence_kind* correspondence) {
+
+        rhino_status Apply(void** result, rhino_rows* changes = null, rhino_subd_edit_report* receipt = null) {
             fixed (rhino_subd_component* first = rows) {
                 rhino_subd_edit edit = new() { kind = kind, parameters = parameters, components = first, count = (nuint)rows.Length };
-                return ModelingNative.rhino_subd_edit_apply_tracked((void*)Interop.NativeGeometryNonConstPointer(staged), &edit, changes, correspondence);
+                return detached
+                    ? ModelingNative.rhino_subd_edit_create((void*)Interop.NativeGeometryConstPointer(subject), &edit, changes, receipt, result)
+                    : ModelingNative.rhino_subd_edit_apply((void*)Interop.NativeGeometryNonConstPointer(subject), &edit, default);
             }
         }
 
         return report
-            ? Native.Rows<rhino_subd_correspondence_kind, rhino_subd_change, rhino_subd_change>(
-                    this, static row => row, (correspondence, changes) => Apply(changes, correspondence), staged)
-                .Bind(static outcome => Conversions.Known(outcome.Value).Map(kind => {
-                    Seq<ComponentIndex> added = outcome.Rows.Filter(static row => row.added).Map(static row => row.target).Strict();
-                    Seq<(ComponentIndex Source, ComponentIndex Target)> pairs = outcome.Rows.Filter(static row => row.paired).Map(static row => (row.source, row.target)).Strict();
-                    SubDCorrespondence correspondence = kind switch {
-                        rhino_subd_correspondence_kind.exact => new SubDCorrespondence.Exact(pairs),
-                        rhino_subd_correspondence_kind.partial => new SubDCorrespondence.Partial(pairs),
-                        rhino_subd_correspondence_kind.unknown => new SubDCorrespondence.Unknown(),
+            ? Shapes<SubD>.Reported(result => Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(
+                this, static row => row, (receipt, changes) => Apply(result, &changes, receipt), subject)
+                .Bind(answer => Conversions.Known(answer.Value.correspondence).Map(quality => (answer.Rows, Receipt: answer.Value, Quality: quality))))
+                .Map(static outcome => {
+                    (Seq<rhino_subd_change> changes, rhino_subd_edit_report receipt, rhino_subd_correspondence_kind quality) = outcome.Report;
+                    Seq<ComponentIndex> added = changes.Filter(static row => row.added).Map(static row => row.target).Strict();
+                    Seq<(ComponentIndex Source, ComponentIndex Target)> pairs = changes.Filter(static row => row.paired).Map(static row => (row.source, row.target)).Strict();
+                    return new SubDEditResult(outcome.Value, added, quality is rhino_subd_correspondence_kind.unknown ? None : Some((quality is rhino_subd_correspondence_kind.exact, pairs))) {
+                        Affected = Conversions.Present(receipt.has_affected_count, receipt.affected),
                     };
-                    return (added, correspondence);
-                }))
-            : Native.Value<byte>(this, _ => Apply(default, correspondence: null), staged)
-                .Map(static _ => (Seq<ComponentIndex>(), (SubDCorrespondence)new SubDCorrespondence.Unknown()));
+                })
+            : IO.lift(() => detached
+                    ? Native.Geometry<SubD>(this, result => Apply((void**)result), subject)
+                    : Native.Value<byte>(this, _ => Apply(result: null), subject).Map(_ => subject))
+                .Map(static value => new SubDEditResult(value, []));
     }
 }
 

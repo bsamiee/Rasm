@@ -8,12 +8,6 @@
         "resolved": "0.9.0-beta.4",
         "contentHash": "YTYfAB8r5VuAJLuQF/sgTy+iRVM5AW0vXyVWp+BRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
-      "LanguageExt.Core": {
-        "type": "Direct",
-        "requested": "[5.0.0-beta-78.2, )",
-        "resolved": "5.0.0-beta-78.2",
-        "contentHash": "j3bR5rT5n5P7KwrdmhxA4mpVBBiJkz7lI8SjA6CiieSxg5kzncXrHMAUh5KhVb6mbiVaQATCcVYbFgCrjNkU9g=="
-      },
       "Meziantou.Analyzer": {
         "type": "Direct",
         "requested": "[3.0.357, )",

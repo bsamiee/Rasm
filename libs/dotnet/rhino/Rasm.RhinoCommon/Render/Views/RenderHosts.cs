@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using Rasm.Eto.Styling;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -61,59 +62,55 @@ internal static class SectionModels {
     // --- [DATA]
 
     public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
-        => Model(section).Bind(model => Data(model, provider, forWrite: false)).Bind(read).OnMainThread;
+        => With(section, provider, read, write: false);
 
     public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class
-        => (from model in use(Model(section), held => IO.lift(() => held.Discard(provider.Id)))
-            from data in Data(model, provider, forWrite: true)
-            from edited in edit(data)
-            from committed in IO.lift(() => model.Commit(provider.Id))
-            select edited).BracketFail().OnMainThread;
+        => With(section, provider, edit, write: true);
+
+    private static IO<TResult> With<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> useData, bool write) where T : class
+        => (from model in Calls.Of(() => section.ViewModel)
+            from data in IO.lift(() => Conversions.Required(model.GetData(provider.Id, write, bAutoChangeBracket: true), subject: provider.Id))
+            from discard in when(write, Scopes.Released(() => model.Discard(provider.Id))).As()
+            from typed in IO.lift(() => Conversions.Cast<T>(data, provider.Id))
+            from result in useData(typed)
+            from committed in when(write, IO.lift(() => model.Commit(provider.Id))).As()
+            select result).BracketFail().OnMainThread;
 
     public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
         => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));
-
-    private static IO<IRdkViewModel> Model(ICollapsibleSection section) => Calls.Of(() => section.ViewModel);
-
-    private static IO<T> Data<T>(IRdkViewModel model, ProviderId<T> provider, bool forWrite) where T : class
-        => IO.lift(() => Conversions.Required(model.GetData(provider.Id, forWrite, bAutoChangeBracket: true), subject: provider.Id)
-            .Bind(data => Conversions.Cast<T>(data, provider.Id)));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public abstract class DefinedTab<TSelf>(RhinoDoc document) : HostedPanel<TSelf, HostView.Tab>(document, HostedView.Styled)
-    where TSelf : DefinedTab<TSelf>, IDefined<HostView.Tab> {
-    public IO<Option<RenderFrame>> Frame
-        => IO.lift(() => Conversions.Present(RenderTabs.SessionIdFromTab(this))
-                .Bind(static session => Optional(RenderWindow.FromSessionId(session)))
-                .Map(RenderFrame.Of))
-            .OnMainThread;
+public abstract class RenderPanel<TSelf, TView> : HostedPanel<TSelf, TView> where TSelf : RenderPanel<TSelf, TView>, IDefined<TView> where TView : HostView {
+    private protected RenderPanel(RhinoDoc document, Func<object, Fin<Option<Guid>>> session) : base(document, Styled)
+        => Frame = IO.lift(() => session(this)).Map(static id => id.Bind(static key => Optional(RenderWindow.FromSessionId(key))).Map(RenderFrame.Of)).OnMainThread;
+
+    public IO<Option<RenderFrame>> Frame { get; }
 
     public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Hosted.Showing(visible)));
 
-    public void TabActivated(uint state) => ignore(Session.Run(Hosted.Showing(state is not 0)));
+    public void Destroy() => Dispose();
+
+    private static IO<Mounted> Styled(IO<Mounted> open)
+        => HostedView.Styled(open).Map(static mounted => mounted with {
+            Listen = mounted.Listen >> Scopes.Acquired(EtoAppearance.Watch(mounted.Content, mounted.Reread.OnMainThread)).Map(unit),
+        });
+}
+
+public abstract class DefinedTab<TSelf>(RhinoDoc document) : RenderPanel<TSelf, HostView.Tab>(document, static tab => Conversions.Present(RenderTabs.SessionIdFromTab(tab)))
+    where TSelf : DefinedTab<TSelf>, IDefined<HostView.Tab> {
+    public void TabActivated(uint state) => OnVisibilityChanged(state is not 0);
 
     public void DisplayData() => Hosted.Reread();
 
     public void DoHelp() => ignore(Session.Run(HelpTopic.Shown(TSelf.Definition.Help)));
-
-    public void Destroy() => Dispose();
 }
 
-public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf, HostView.Pane>(document, HostedView.Styled)
-    where TSelf : DefinedPane<TSelf>, IDefined<HostView.Pane> {
-    public IO<Option<RenderFrame>> Frame
-        => IO.lift(() => Session.Product.Map(product => Optional(RenderHosts.FindExistingPanelData(owner: null, product, typeof(TSelf).GUID))
-                .Bind(data => Conversions.Present(RenderHosts.SidePaneUiIdFromPanelObject(data, this)))
-                .Bind(static session => Optional(RenderWindow.FromSessionId(session)))
-                .Map(RenderFrame.Of)))
-            .OnMainThread;
-
-    public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Hosted.Showing(visible)));
-
-    public void Destroy() => Dispose();
-}
+public abstract class DefinedPane<TSelf>(RhinoDoc document) : RenderPanel<TSelf, HostView.Pane>(document, static pane =>
+    Session.Product.Map(product => Optional(RenderHosts.FindExistingPanelData(owner: null, product, typeof(TSelf).GUID))
+        .Bind(data => Conversions.Present(RenderHosts.SidePaneUiIdFromPanelObject(data, pane)))))
+    where TSelf : DefinedPane<TSelf>, IDefined<HostView.Pane>;
 
 internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
 

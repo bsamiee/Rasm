@@ -159,19 +159,25 @@ file sealed class IterationSampleExporter(string source, Func<BenchmarkReport, O
 
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class IterationEngineFactory : IEngineFactory {
-    public IEngine Create(EngineParameters engineParameters)
-        => new IterationEngine(new EngineFactory().Create(engineParameters), BenchProfile.UsesHostThread(engineParameters.TargetJob));
+    public IEngine Create(EngineParameters engineParameters) => new IterationEngine(engineParameters, interactive: false);
 }
 
-file sealed class IterationEngine(IEngine engine, bool usesHostThread) : IEngine {
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class InteractiveEngineFactory : IEngineFactory {
+    public IEngine Create(EngineParameters engineParameters) => new IterationEngine(engineParameters, interactive: true);
+}
+
+file sealed class IterationEngine(EngineParameters parameters, bool interactive) : IEngine {
     private static readonly AsyncLocal<IterationEngine?> s_active = new();
+    private readonly IEngine _engine = new EngineFactory().Create(parameters);
+    private readonly bool _usesHostThread = BenchProfile.UsesHostThread(parameters.TargetJob);
     private readonly List<IDisposable> _recorders = [];
 
     internal static IterationEngine? Current => s_active.Value;
 
     internal void Track(IDisposable recorder) => _recorders.Add(recorder);
 
-    public ValueTask<RunResults> RunAsync() => usesHostThread ? ValueTask.FromResult(RunOnHostThread()) : RunCoreAsync();
+    public ValueTask<RunResults> RunAsync() => _usesHostThread ? ValueTask.FromResult(RunOnHostThread()) : RunCoreAsync();
 
     private RunResults RunOnHostThread() {
         using BenchmarkSynchronizationContext context = BenchmarkSynchronizationContext.CreateAndSetCurrent();
@@ -179,10 +185,11 @@ file sealed class IterationEngine(IEngine engine, bool usesHostThread) : IEngine
     }
 
     private async ValueTask<RunResults> RunCoreAsync() {
+        using IDisposable? qos = interactive && OperatingSystem.IsMacOS() ? DarwinKernel.OverrideThreadQos() : null;
         IterationEngine? parent = s_active.Value;
         s_active.Value = this;
         try {
-            return await engine.RunAsync().ConfigureAwait(false);
+            return await _engine.RunAsync().ConfigureAwait(false);
         } finally {
             s_active.Value = parent;
             _recorders.ForEach(static recorder => recorder.Dispose());
@@ -194,34 +201,63 @@ file sealed class IterationEngine(IEngine engine, bool usesHostThread) : IEngine
 internal sealed class EngineListener(Action<EventWrittenEventArgs> written) : EventListener {
     private volatile EngineEventSource? _engine;
 
-    internal bool Available => _engine is not null;
+    internal void Listen() => EnableEvents(_engine ?? throw new InvalidOperationException(
+        $"{EngineEventSource.SourceName} is unavailable. The runtime must enable diagnostics."), EventLevel.Informational);
 
-    internal Unit Listen() => Optional(_engine).Iter(engine => EnableEvents(engine, EventLevel.Informational));
-
-    internal Unit Mute() => Optional(_engine).Iter(DisableEvents);
-
-    protected override void OnEventSourceCreated(EventSource eventSource) => _engine = eventSource as EngineEventSource ?? _engine;
+    protected override void OnEventSourceCreated(EventSource eventSource) {
+        if (eventSource is EngineEventSource engine)
+            _engine = engine;
+    }
 
     protected override void OnEventWritten(EventWrittenEventArgs eventData) => written(eventData);
 }
 
-internal sealed class IterationRecorder<TMark> : IDisposable {
-    private readonly Func<Fin<TMark>> _mark;
-    private readonly Func<Seq<(TMark Start, TMark Stop, long Operations)>, CancellationToken, ValueTask<CaseReading>> _closed;
-    private readonly Func<CancellationToken, ValueTask> _opened;
+internal interface IIterationRecorder : IDisposable {
+    public ValueTask HandleAsync(BenchmarkSignal signal, CancellationToken cancellationToken);
 
+    public string SerializeResults();
+}
+
+[EditorBrowsable(EditorBrowsableState.Never)]
+public abstract class IterationHandler : IInProcessDiagnoserHandler, IDisposable {
+    private IIterationRecorder? _recorder;
+
+    private protected IterationHandler() { }
+
+    private protected abstract IIterationRecorder? Open(string? serializedConfig);
+
+    public void Initialize(string? serializedConfig) {
+        _recorder?.Dispose();
+        _recorder = Open(serializedConfig);
+    }
+
+    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken)
+        => _recorder?.HandleAsync(signal, cancellationToken) ?? ValueTask.CompletedTask;
+
+    public string SerializeResults() => _recorder?.SerializeResults() ?? new CaseReading().Encode();
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        if (disposing)
+            Interlocked.Exchange(ref _recorder, value: null)?.Dispose();
+    }
+}
+
+internal sealed class IterationRecorder<TMark>(
+    Func<Fin<TMark>> mark,
+    Func<Seq<(TMark Start, TMark Stop, long Operations)>, CancellationToken, ValueTask<CaseReading>> closed,
+    Func<CancellationToken, ValueTask>? opened = null
+) : IIterationRecorder {
     private Fin<(Option<(TMark Mark, long Operations)> Open, Seq<(TMark Start, TMark Stop, long Operations)> Windows)> _iterations = (None, []);
     private (EngineListener Listener, CancellationTokenRegistration Cancellation)? _active;
     private CaseReading? _stopped;
     private (CaseReading Reading, CancellationToken Cancellation)? _completed;
 
-    internal IterationRecorder(
-        Func<Fin<TMark>> mark,
-        Func<Seq<(TMark Start, TMark Stop, long Operations)>, CancellationToken, ValueTask<CaseReading>> closed,
-        Func<CancellationToken, ValueTask>? opened = null)
-        => (_mark, _closed, _opened) = (mark, closed, opened ?? (static _ => ValueTask.CompletedTask));
-
-    internal ValueTask HandleAsync(BenchmarkSignal signal, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(BenchmarkSignal signal, CancellationToken cancellationToken)
         => signal switch {
             BenchmarkSignal.BeforeActualRun => StartAsync(cancellationToken),
             BenchmarkSignal.AfterActualRun => StopAsync(cancellationToken),
@@ -229,7 +265,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
             _ => ValueTask.CompletedTask,
         };
 
-    internal string SerializeResults() {
+    public string SerializeResults() {
         (CaseReading reading, CancellationToken cancellation) = _completed ?? throw new InvalidOperationException("The iteration recorder has no completed launch.");
         cancellation.ThrowIfCancellationRequested();
         return reading.Encode();
@@ -249,7 +285,8 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
             throw new InvalidOperationException("The iteration recorder received more than one actual workload start.");
 
         cancellationToken.ThrowIfCancellationRequested();
-        await _opened(cancellationToken).ConfigureAwait(false);
+        if (opened is not null)
+            await opened(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         IterationEngine? owner = IterationEngine.Current;
         EngineListener listener = new(written => {
@@ -257,9 +294,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
                 Record(written);
         });
         try {
-            _ = listener.Available
-                ? listener.Listen()
-                : throw new InvalidOperationException($"{EngineEventSource.SourceName} is unavailable. The runtime must enable diagnostics.");
+            listener.Listen();
             owner?.Track(this);
             _active = (listener, cancellationToken.Register(listener.Dispose));
         } catch {
@@ -279,7 +314,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
             { Windows.IsEmpty: true } => throw new InvalidDataException("The actual stage emitted no iteration windows."),
             { Windows: var recorded } => recorded,
         };
-        CaseReading reading = await _closed(windows, cancellationToken).ConfigureAwait(false);
+        CaseReading reading = await closed(windows, cancellationToken).ConfigureAwait(false);
         _stopped = reading.Series.IsEmpty && reading.Host.IsEmpty
             ? reading
             : reading with { Operations = [.. windows.Map(static window => window.Operations)] };
@@ -297,11 +332,11 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
             (EngineEventSource.WorkloadActualStartEventId, [long operations]) when operations > 0L =>
                 _iterations.Bind(held => held.Open.IsSome
                     ? Error.New("An iteration started before the preceding iteration stopped.")
-                    : _mark().Map(mark => (Some((mark, operations)), held.Windows))),
+                    : mark().Map(start => (Some((start, operations)), held.Windows))),
             (EngineEventSource.WorkloadActualStopEventId, [long operations]) when operations > 0L =>
                 _iterations.Bind(held => held.Open.Match(
                     Some: open => open.Operations == operations
-                        ? _mark().Map(mark => (Option<(TMark, long)>.None, held.Windows.Add((open.Mark, mark, operations))))
+                        ? mark().Map(stop => (Option<(TMark, long)>.None, held.Windows.Add((open.Mark, stop, operations))))
                         : Error.New("The actual iteration started and stopped with different operation counts."),
                     None: static () => Error.New("An iteration stopped without a matching start."))),
             (EngineEventSource.WorkloadActualStartEventId or EngineEventSource.WorkloadActualStopEventId, _) =>

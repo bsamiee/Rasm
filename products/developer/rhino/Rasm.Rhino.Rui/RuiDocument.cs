@@ -6,14 +6,13 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
-using LanguageExt.ClassInstances;
-using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Storage.Files;
 using Rhino.FileIO;
 using SuperLinq;
 using UUIDNext;
@@ -22,50 +21,101 @@ namespace Rasm.Rhino.Rui;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Translations(Seq<(XName Locale, HashMap<EqStringOrdinal, string, string> Rows)> Tables) {
+internal sealed record RuiScript(Guid Id, Option<string> Text, Option<Macro> Macro, CommandPresentation Presentation);
+
+internal sealed record RuiElement(XElement Element, HostPlatforms Scope, Seq<RuiScript> Scripts = default, Option<IconResource> Art = default) {
+    internal static Seq<HostPlatforms> Hosts { get; } = toSeq(HostPlatforms.Items).Filter(static platform => platform != HostPlatforms.All).Strict();
+
+    internal static HostPlatforms Coverage(IEnumerable<HostPlatforms> platforms) => platforms.Distinct().Take(2).ToArray() is [var only] ? only : HostPlatforms.All;
+
+    internal static XElement Node(string name, Guid id, params object?[] content) => new(name, new XAttribute("guid", id), content);
+
+    internal static Seq<XAttribute> Platforms(HostPlatforms scope) => scope == HostPlatforms.All ? [] : [new XAttribute("platforms", scope.Key)];
+
+    internal static Seq<RuiElement> Separated(Seq<(Guid Gap, Seq<RuiElement> Rows)> sections, Func<Guid, HostPlatforms, XElement> separator) {
+        HashMap<Guid, HostPlatforms> gaps = toHashMap(toSeq(
+            from platform in Hosts.AsEnumerable()
+            from section in sections.Filter(part => part.Rows.Exists(row => row.Scope.Within(platform).IsSome)).Skip(1)
+            group platform by section.Gap into gap
+            select (gap.Key, Coverage(gap))));
+        return sections.Bind(section => gaps.Find(section.Gap).Map(scope => new RuiElement(separator(section.Gap, scope), scope)).ToSeq() + section.Rows).Strict();
+    }
+}
+
+internal sealed class RuiDocument(Guid plugInId, Assembly source) {
+
+    internal Guid Id { get; } = plugInId;
+    internal Option<IconResource> DefaultIcon { get; } = IconResource.PlugIn(source);
 
     // --- [LOCALIZATION]
 
     private static readonly int s_english = CultureInfo.GetCultureInfo("en-US", predefinedOnly: true).LCID;
     private static readonly XName s_source = Locale(s_english);
 
-    public XElement Of(string name, string english) => new(name, new XElement(s_source, english), Tables.Choose(table => table.Rows.Find(english).Map(local => new XElement(table.Locale, local))));
+    private readonly ILookup<string, (XName Locale, string Text)> _localized = (
+        from name in source.GetManifestResourceNames()
+        where name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+        let segment = Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')
+        from culture in Try.lift(() => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
+            ? CultureInfo.GetCultureInfo(id) : CultureInfo.GetCultureInfo(segment, predefinedOnly: true)).Run().ToOption().ToSeq()
+        let lcid = culture.LCID
+        where lcid != CultureInfo.InvariantCulture.LCID && lcid != s_english
+        let locale = Locale(lcid)
+        from stream in Optional(source.GetManifestResourceStream(name)).ToSeq()
+        from row in SuperEnumerable.Using(() => stream, static owned => XDocument.Load(owned).Descendants("RMASTRING"))
+        from english in Optional(row.Attribute("English")?.Value).ToSeq()
+        from local in Optional(row.Attribute("Localized")?.Value).ToSeq()
+        let parts = english.Split("[[", 2)
+        orderby lcid, parts.Length
+        select (Key: parts[0], Locale: locale, Text: local))
+        .DistinctBy(static row => (row.Key, row.Locale))
+        .ToLookup(static row => row.Key, static row => (row.Locale, row.Text), StringComparer.Ordinal);
 
     private static XName Locale(int lcid) => string.Create(CultureInfo.InvariantCulture, $"locale_{lcid}");
 
-    // --- [RESOURCES]
+    internal XElement Text(string element, string english)
+        => new(element, new XElement(s_source, english), _localized[english].Select(static row => new XElement(row.Locale, row.Text)));
 
-    public static Translations Read(Assembly plugIn)
-        => new([
-            .. from name in plugIn.GetManifestResourceNames()
-               where name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
-               let segment = Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')
-               from lcid in Try.lift(() => CultureInfo.GetCultureInfo(int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
-                   ? id : CultureInfo.GetCultureInfo(segment, predefinedOnly: true).LCID).LCID).Run().ToOption().ToSeq()
-               where lcid != CultureInfo.InvariantCulture.LCID && lcid != s_english
-               from stream in Optional(plugIn.GetManifestResourceStream(name)).ToSeq()
-               from row in SuperEnumerable.Using(() => stream, static owned => XDocument.Load(owned).Descendants("RMASTRING"))
-               from english in Optional(row.Attribute("English")?.Value).ToSeq()
-               from local in Optional(row.Attribute("Localized")?.Value).ToSeq()
-               let parts = english.Split("[[", 2)
-               group (Key: parts[0], Contextual: parts.Length > 1, Local: local) by lcid into locale
-               orderby locale.Key
-               select (Locale(locale.Key), HashMap<EqStringOrdinal, string, string>().TryAddRange(
-                   locale.OrderBy(static row => row.Contextual).Select(static row => (row.Key, row.Local)))),
-        ]);
-}
+    // --- [ICONS]
 
-internal sealed record RuiScript(Guid Id, Option<string> Text, Option<Macro> Macro, Presentation Presentation);
+    private readonly HostPlatforms _target = RuiElement.Coverage(source.GetCustomAttributes<SupportedOSPlatformAttribute>()
+        .SelectMany(os => RuiElement.Hosts.Filter(platform => os.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))));
 
-internal sealed record RuiElement(XElement Element, Seq<RuiScript> Scripts, Seq<IconResource> Art);
+    internal Seq<XAttribute> Bitmap(Option<IconResource> icon) => icon.Map(held => new XAttribute("bitmap_id", IconId(held))).ToSeq();
 
-internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Target, Option<IconResource> DefaultIcon) {
+    private Guid IconId(IconResource icon)
+        => icon switch {
+            IconResource.Embedded { Assembly: var assembly, Id: var id } => Uuid.NewNameBased(Id, $"icon/{assembly.GetName().Name}/{id}"),
+            IconResource.Host { Id: var id } => Uuid.NewNameBased(Id, $"icon/{id:D}"),
+            IconResource.Inline art => Uuid.NewNameBased(Id, $"icon/{art.Id:D}"),
+        };
 
-    // --- [IDENTIFIERS]
+    private Fin<XElement> Icon(IconResource icon)
+        => icon switch {
+            IconResource.Embedded { Assembly: var assembly, Id: var id }
+                => Svg(assembly, Seq(Variant(id, _target.ResourceSuffix), id)).ToFin(Fault.Of(RuiReason.Missing, id)).Map(light =>
+                RuiElement.Node("icon", IconId(icon),
+                    new XAttribute("name", id),
+                    new XElement("light", light.Drawing),
+                    Svg(assembly, Seq(light.Key, id).Bind(static key => Seq(Variant(key, "_darkmode"), Variant(key, ".dark"))))
+                        .Map(static dark => new XElement("dark", dark.Drawing)).ToSeq())),
+            IconResource.Host { Id: var id } => RuiElement.Node("icon", IconId(icon), new XAttribute("resource", id)),
+            IconResource.Inline art => Try.lift(() => RuiElement.Node("icon", IconId(art), new XAttribute("name", art.Id),
+                    new XElement("light", XElement.Parse(art.Svg)), art.Dark.Map(static svg => new XElement("dark", XElement.Parse(svg))).ToSeq())).Run()
+                .MapFail(error => Fault.Of(RuiReason.Failed, art.Id, inner: error)),
+        };
 
-    public Guid ToolbarId(ToolbarDefinition toolbar, HostPlatforms scope) => scope == toolbar.Presentation.Platforms ? toolbar.Id(Id) : Uuid.NewNameBased(toolbar.Id(Id), scope.Key);
+    private static string Variant(string id, string suffix) => Path.ChangeExtension(id, extension: null) + suffix + Path.GetExtension(id);
 
-    public Fin<RuiScript> Script(Option<Macro> macro, Presentation presentation)
+    private static Option<(string Key, XElement Drawing)> Svg(Assembly assembly, Seq<string> keys)
+        => keys.Distinct().Choose(key => {
+            using Stream? stream = assembly.GetManifestResourceStream(key);
+            return Optional(stream).Map(held => (Key: key, Drawing: XElement.Load(held)));
+        }).Head;
+
+    // --- [MACROS]
+
+    internal Fin<RuiScript> Script(Option<Macro> macro, CommandPresentation presentation)
         => macro.Traverse(static held => held.Text).As().Map(text => new RuiScript(
             Uuid.NewNameBased(Id, "macro_item/" + string.Concat(
                 Seq<Option<string>>(presentation.Name, text, presentation.Caption, presentation.Help.Map(static help => "/" + help),
@@ -73,11 +123,33 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
                 .Map(static part => part.Match(static field => string.Create(CultureInfo.InvariantCulture, $"{field.Length}:{field}"), static () => "0:")))),
             text, macro, presentation));
 
-    public Guid IconId(IconResource icon)
-        => icon switch {
-            IconResource.Embedded { Assembly: var assembly, Id: var id } => Uuid.NewNameBased(Id, $"icon/{assembly.GetName().Name}/{id}"),
-            IconResource.Host { Id: var id } => Uuid.NewNameBased(Id, $"icon/{id:D}"),
-        };
+    private XElement MacroItem(RuiScript script) {
+        CommandPresentation presentation = script.Presentation;
+        return RuiElement.Node("macro_item", script.Id,
+            Bitmap(presentation.Icon),
+            RuiElement.Platforms(presentation.Platforms),
+            Text("text", presentation.Caption),
+            presentation.Help.ToSeq().Bind(help => Seq(Text("tooltip", help), Text("help_text", help))),
+            Text("button_text", presentation.Caption),
+            Text("menu_text", presentation.Caption),
+            script.Text.Map(static text => new XElement("script", text)).ToSeq());
+    }
+
+    private static Fin<Unit> Checked(Seq<CommandDefinition> registered, Seq<RuiScript> macros) {
+        ILookup<string, CommandDefinition> commands = registered.ToLookup(static command => command.EnglishName, StringComparer.OrdinalIgnoreCase);
+        return macros.Choose(static held => held.Macro)
+            .Bind(static root => root.Chain)
+            .Distinct()
+            .Filter(static macro => macro.Definition.IsSome)
+            .Traverse(macro =>
+                from command in toSeq(commands[macro.Command]).Head.ToFin(Fault.Of(RuiReason.Unregistered, macro.Command))
+                from accepted in toSeq(macro.Steps.OfType<MacroStep.Assign>())
+                    .Traverse(step => command.Accepts(step).MapFail(error => Fault.Of(RuiReason.Refused, (macro.Command, step.Option), inner: error)))
+                    .As()
+                select unit)
+            .As()
+            .Map(static _ => unit);
+    }
 
     // --- [FILES]
 
@@ -111,7 +183,7 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
         => (from loaded in Try.lift(() => (AssemblyLoadContext.GetLoadContext(typeof(RuiDocument).Assembly) ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(plugIn.To())).Run()
             from definition in Try.lift(() => Declared(loaded)).Run()
             select (loaded, definition))
-        .MapFail(error => error.IsType<Fault<RuiReason>>() ? error : Fault.Of(RuiReason.Unloadable, Path.GetFileName(plugIn.To()), inner: error));
+        .MapFail(error => Fault.Wrap(error, RuiReason.Unloadable, Path.GetFileName(plugIn.To())));
 
     private static (Type Contract, Func<object?, Option<PlugInDefinition>> Read) Defining<TDefinition>(Func<TDefinition, PlugInDefinition> plugIn)
         => (typeof(IDefined<TDefinition>), held => held is TDefinition definition ? Some(plugIn(definition)) : None);
@@ -132,85 +204,94 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
     // --- [DOCUMENTS]
 
     public static Fin<XDocument> Of(Assembly plugIn, RuiFile declared, Seq<CommandDefinition> registered)
-        => from file in Conversions.Identified(plugIn).MapFail(error => Fault.Of(RuiReason.Unidentified, plugIn.GetName().Name, inner: error))
-           let target = ToolbarElements.Hosts.Filter(platform => plugIn.GetCustomAttributes<SupportedOSPlatformAttribute>()
-               .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) is [var only] ? only : HostPlatforms.All
-           let document = new RuiDocument(file, Translations.Read(plugIn), target, IconResource.PlugIn(plugIn))
-           let containers = Containers(file, declared.Containers).Strict()
-           let tabs = containers.Bind(static held => held.Tabs.Map(static tab => (tab.Id, tab.Tab.Toolbar, tab.Scope))).Strict()
-           from identified in Fault.Unless(tabs.ForAll(static tab => tab.Id != Guid.Empty), RhinoReason.Invalid, nameof(ToolbarTab.Identity))
-           let repeated = toSeq(tabs.GroupBy(static tab => tab.Id)).Find(static rows => rows.Skip(1).Any())
-           from distinct in Fault.Unless(repeated.IsNone, RuiReason.Repeated, repeated.Map(static rows => rows.Key))
-           let copies = toSeq(tabs.GroupBy(tab => document.ToolbarId(tab.Toolbar, tab.Scope)).SelectMany(static held =>
-               held.Skip(1).Select(tab => (Tab: tab.Id, Copy: Uuid.NewNameBased(held.Key, tab.Id.ToString("D")), tab.Toolbar, tab.Scope))))
-           let copied = toHashMap(copies.Map(static held => (held.Tab, held.Copy)))
-           let roots = (declared.Toolbars.Map(static toolbar => (Toolbar: toolbar, Scope: toolbar.Presentation.Platforms))
-               + tabs.Map(static tab => (tab.Toolbar, tab.Scope))).Distinct()
-               .Map(held => (Id: document.ToolbarId(held.Toolbar, held.Scope), held.Toolbar, held.Scope)).Strict()
-           let toolbars = Reached(roots).Map(static held => (held.Id, Owner: held.Id, held.Toolbar, held.Scope))
-               + copies.Map(held => (Id: held.Copy, Owner: document.ToolbarId(held.Toolbar, held.Scope), held.Toolbar, held.Scope))
-           from layout in (
-               toolbars.Traverse(held => ToolbarElements.Toolbar(document, held.Id, held.Owner, held.Toolbar, held.Scope)).As(),
-               Optional(declared.Extensions).Filter(static extensions => !extensions.IsEmpty).Traverse(extensions => MenuElements.Extended(document, extensions)).As(),
-               declared.Menus.Traverse(menu => MenuElements.Menu(document, menu)).As())
-               .Apply(static (bars, extended, menus) => (Bars: bars, Extended: extended, Menus: menus)).As()
-           let rows = (layout.Bars + layout.Extended.ToSeq() + layout.Menus.Somes()).Strict()
-           let scripts = rows.Bind(static row => row.Scripts).Strict()
-           from checkedScripts in MenuElements.Checked(registered, scripts)
-           let art = toSeq((rows.Bind(static row => row.Art) + scripts.Choose(static script => script.Presentation.Icon)).DistinctBy(document.IconId))
-           from elements in (
-               art.Traverse(icon => ToolbarElements.Icon(document, icon)).As(),
-               Unique(layout.Bars.Map(static row => row.Element)),
-               Unique(containers.Map(held => ToolbarElements.Container(document, held.Container, held.Tabs, copied))),
-               Unique(scripts.Distinct().Map(script => MenuElements.MacroItem(document, script))),
-               Unique(layout.Menus.Somes().Map(static row => row.Element)))
-               .Apply(static (icons, bars, groups, macros, menus) => (Icons: icons, Bars: bars, Groups: groups, Macros: macros, Menus: menus)).As()
-           select new XDocument(new XElement("RhinoUI",
-               new XAttribute("major_ver", 5), new XAttribute("minor_ver", 0), new XAttribute("guid", file), new XAttribute("plug_in_guid", file),
-               new XElement("extend_rhino_menus", layout.Extended.Map(static row => row.Element).ToSeq()),
-               new XElement("menus", elements.Menus),
-               new XElement("tool_bar_groups", elements.Groups),
-               new XElement("tool_bars", elements.Bars),
-               new XElement("macros", elements.Macros),
-               new XElement("icons", elements.Icons),
-               new XElement("bitmaps")));
+        => Conversions.Identified(plugIn).MapFail(error => Fault.Of(RuiReason.Unidentified, plugIn.GetName().Name, inner: error))
+            .Bind(file => new RuiDocument(file, plugIn).Compose(declared, registered));
 
-    private static Fin<Seq<XElement>> Unique(Seq<XElement> elements)
-        => toSeq(elements.GroupBy(static element => element.Attribute("guid")?.Value, StringComparer.Ordinal)).Traverse(static held
-            => held.Distinct<XElement>(XNode.EqualityComparer).ToArray() switch {
-                [var only] => (Fin<XElement>)only,
-                var repeated => Fault.Of(RuiReason.Repeated, repeated[0].Elements("text").First().Value),
-            }).As();
-
-    // --- [REACH]
-
-    private static Seq<(ToolbarContainer Container, HostPlatforms Scope, Seq<RuiTab> Tabs)> Containers(Guid file, Seq<ToolbarContainer> declared)
-        => toSeq(declared.SelectMany(root => SuperEnumerable.TraverseDepthFirst(Scoped(file, root, root.Presentation.Platforms),
-                held => held.Tabs.Choose(static tab => tab.Sidebar).Map(sidebar => Scoped(file, sidebar.Container, sidebar.Scope))))
-            .Where(static held => !held.Tabs.IsEmpty)
-            .GroupBy(static held => held.Container, ReferenceEqualityComparer.Instance)
-            .Select(rows => rows.DistinctBy(static held => held.Scope).Take(2).ToArray() switch {
-                [var only] => only,
-                _ => Scoped(file, rows.First().Container, HostPlatforms.All),
-            }));
-
-    private static (ToolbarContainer Container, HostPlatforms Scope, Seq<RuiTab> Tabs) Scoped(Guid file, ToolbarContainer owner, HostPlatforms allowed) {
-        Guid container = owner.Id(file);
-        return (owner, allowed, (
-            from held in toSeq(owner.Tabs).Map(static (tab, index) => (Tab: tab, Index: index))
-            from scope in held.Tab.Toolbar.Presentation.Platforms.Within(allowed).ToSeq()
-            let sidebar = from row in held.Tab.Sidebar
-                          from platform in row.Presentation.Platforms.Within(scope)
-                          where toSeq(row.Tabs).Exists(tab => tab.Toolbar.Presentation.Platforms.Within(platform).IsSome)
-                          select (Container: row, Scope: platform)
-            select new RuiTab(held.Tab.Id(container, held.Index), held.Tab, scope, sidebar)).Strict());
+    private Fin<XDocument> Compose(RuiFile declared, Seq<CommandDefinition> registered) {
+        MenuElements menuElements = new(this);
+        return from layout in (
+                   Toolbars(declared),
+                   Optional(declared.Extensions).Filter(static extensions => !extensions.IsEmpty).Traverse(menuElements.Extended).As(),
+                   declared.Menus.Traverse(menuElements.Menu).As())
+                   .Apply(static (bars, extensions, menus) => (bars.Groups, bars.Bars, Extended: extensions, Menus: menus.Somes())).As()
+               let rows = (layout.Bars + layout.Extended.ToSeq() + layout.Menus).Strict()
+               let scripts = rows.Bind(static row => row.Scripts).Strict()
+               from accepted in Checked(registered, scripts)
+               let art = toSeq((rows.Choose(static row => row.Art) + scripts.Choose(static script => script.Presentation.Icon)).DistinctBy(IconId))
+               from elements in (
+                   art.Traverse(Icon).As(),
+                   Unique(layout.Bars.Map(static row => row.Element)),
+                   Unique(layout.Groups),
+                   Unique(scripts.Distinct().Map(MacroItem)),
+                   Unique(layout.Menus.Map(static row => row.Element)))
+                   .Apply(static (icons, bars, groups, macros, menus) => (Icons: icons, Bars: bars, Groups: groups, Macros: macros, Menus: menus)).As()
+               select new XDocument(new XElement("RhinoUI",
+                   new XAttribute("major_ver", 5), new XAttribute("minor_ver", 0), new XAttribute("guid", Id), new XAttribute("plug_in_guid", Id),
+                   new XElement("extend_rhino_menus", layout.Extended.Map(static row => row.Element).ToSeq()),
+                   new XElement("menus", elements.Menus),
+                   new XElement("tool_bar_groups", elements.Groups),
+                   new XElement("tool_bars", elements.Bars),
+                   new XElement("macros", elements.Macros),
+                   new XElement("icons", elements.Icons),
+                   new XElement("bitmaps")));
     }
 
-    private static Seq<(Guid Id, ToolbarDefinition Toolbar, HostPlatforms Scope)> Reached(
-        Seq<(Guid Id, ToolbarDefinition Toolbar, HostPlatforms Scope)> toolbars)
-        => toolbars.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static held => ToolbarElements.Slots(held.Toolbar).Choose(slot =>
-            from flyout in ToolbarElements.Flyout(slot.Item)
-            from scope in flyout.Presentation.Platforms.Within(held.Scope)
-            where ToolbarElements.Reachable(flyout, scope)
-            select (ToolbarElements.FlyoutId(held.Id, slot.Name, slot.Occurrence), flyout, scope)))));
+    private static Fin<Seq<XElement>> Unique(Seq<XElement> elements)
+        => toSeq(elements.GroupBy(static element => element.Attribute("guid")?.Value, StringComparer.Ordinal)).Traverse(static group => {
+            XElement first = group.First();
+            return group.Skip(1).All(other => XNode.DeepEquals(first, other))
+                ? (Fin<XElement>)first
+                : Fault.Of(RuiReason.Repeated, first.Element("text")?.Elements().FirstOrDefault()?.Value ?? group.Key);
+        }).As();
+
+    // --- [LAYOUT]
+
+    private sealed record Layout(int Index, HostPlatforms Scope, Seq<RuiTab> Tabs);
+
+    private Fin<(Seq<XElement> Groups, Seq<RuiElement> Bars)> Toolbars(RuiFile declared) {
+        Func<(ToolbarDefinition Toolbar, HostPlatforms Scope), ToolbarLayout> layoutOf = memo(((ToolbarDefinition Toolbar, HostPlatforms Scope) row) => {
+            Guid bar = row.Toolbar.Id(Id);
+            return new ToolbarLayout(row.Scope == row.Toolbar.Presentation.Platforms ? bar : Uuid.NewNameBased(bar, row.Scope.Key), row.Toolbar, row.Scope);
+        });
+
+        Seq<(ToolbarContainer Container, Seq<RuiTab> Tabs)> containers = toSeq(declared.Containers.Map(static owner => (Container: owner, Scope: owner.Presentation.Platforms))
+            .Fold(ImmutableDictionary.Create<ToolbarContainer, Layout>(ReferenceEqualityComparer.Instance), Visit)
+            .Where(static row => !row.Value.Tabs.IsEmpty).OrderBy(static row => row.Value.Index).Select(static row => (row.Key, row.Value.Tabs))).Strict();
+        Seq<RuiTab> tabs = containers.Bind(static held => held.Tabs).Strict();
+        return from identified in Fault.Unless(tabs.ForAll(static tab => tab.Id != Guid.Empty), RhinoReason.Invalid, nameof(ToolbarTab.Identity))
+               let repeated = toSeq(tabs.CountBy(static tab => tab.Id)).Find(static row => row.Value > 1)
+               from distinct in Fault.Unless(repeated.IsNone, RuiReason.Repeated, repeated.Map(static row => row.Key))
+               let copies = toSeq(tabs.GroupBy(static tab => tab.Layout.Id).SelectMany(static same =>
+                   same.Skip(1).Select(tab => (Tab: tab.Id, Copy: Uuid.NewNameBased(same.Key, tab.Id.ToString("D")), tab.Layout)))).Strict()
+               let copied = toHashMap(copies.Map(static held => (held.Tab, held.Copy)))
+               let roots = (declared.Toolbars.Map(toolbar => layoutOf((toolbar, toolbar.Presentation.Platforms))) + tabs.Map(static tab => tab.Layout)).Distinct()
+               let bars = roots.Bind(static root => root.Reachable).Map(static bar => (bar.Id, Layout: bar)) + copies.Map(static held => (Id: held.Copy, held.Layout))
+               from rendered in bars.Traverse(held => held.Layout.Write(this, held.Id)).As()
+               select (containers.Map(held => ToolbarLayout.Container(this, held.Container, held.Tabs, copied)), rendered);
+
+        ImmutableDictionary<ToolbarContainer, Layout> Visit(ImmutableDictionary<ToolbarContainer, Layout> graph, (ToolbarContainer Container, HostPlatforms Scope) next) {
+            Layout? prior = graph.GetValueOrDefault(next.Container);
+            return prior is not null && (prior.Scope == next.Scope || prior.Scope == HostPlatforms.All) ? graph : Expand(prior is null ? next.Scope : HostPlatforms.All);
+
+            ImmutableDictionary<ToolbarContainer, Layout> Expand(HostPlatforms scope) {
+                Seq<RuiTab> visible = Tabs(next.Container, scope);
+                return visible.Choose(static tab => tab.Sidebar).Fold(graph.SetItem(next.Container, new Layout(prior?.Index ?? graph.Count, scope, visible)), Visit);
+            }
+        }
+
+        Seq<RuiTab> Tabs(ToolbarContainer owner, HostPlatforms allowed) {
+            Guid container = owner.Id(Id);
+            return (
+                from held in toSeq(owner.Tabs).Map(static (tab, index) => (Tab: tab, Index: index))
+                from layout in Available(held.Tab, allowed).ToSeq()
+                let sidebar = from row in held.Tab.Sidebar
+                              from platform in row.Presentation.Platforms.Within(layout.Scope)
+                              where toSeq(row.Tabs).Exists(tab => Available(tab, platform).IsSome)
+                              select (Container: row, Scope: platform)
+                select new RuiTab(held.Tab.Id(container, held.Index), held.Tab, layout, sidebar)).Strict();
+        }
+
+        Option<ToolbarLayout> Available(ToolbarTab tab, HostPlatforms allowed)
+            => tab.Toolbar.Presentation.Platforms.Within(allowed).Map(scope => layoutOf((tab.Toolbar, scope))).Filter(static layout => layout.Visible);
+    }
 }

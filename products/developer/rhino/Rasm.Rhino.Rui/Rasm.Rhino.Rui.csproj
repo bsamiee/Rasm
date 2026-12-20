@@ -4,8 +4,8 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>Writes the Rhino toolbar file of a plug-in at build time from the toolbars and menus it declares</Description>
-        <PackageTags>rhino;rhinocommon;toolbar;rui;msbuild</PackageTags>
+        <Description>Writes localized Rhino toolbar and menu files from plug-in definitions and embedded icons during the build.</Description>
+        <PackageTags>rhino;rhinocommon;toolbar;menu;rui;msbuild</PackageTags>
     </PropertyGroup>
 
     <PropertyGroup Label="Application">
@@ -49,10 +49,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

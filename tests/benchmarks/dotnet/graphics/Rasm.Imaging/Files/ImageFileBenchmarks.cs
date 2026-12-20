@@ -73,10 +73,11 @@ public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
     }
 
     private void ValidateLayers(ImageFile.Exr image, PixelFrame beauty) {
-        DigestValidator.Require($"{Format} layer names", ImageFile.Layers(SavedPath).Run().Order(StringComparer.Ordinal)
+        Seq<ExrPlane> planes = ImageFile.ExrPlanes(SavedPath).Run();
+        DigestValidator.Require($"{Format} layer names", planes.Choose(static plane => plane.Name).Order(StringComparer.Ordinal)
             .SequenceEqual(image.Layers.Choose(static layer => layer.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal));
         _ = image.Layers.Iter(layer => {
-            PixelFrame decoded = layer.Name == Some(Plates.Beauty) ? beauty : ImageFile.Read(SavedPath, layer.Name).Run();
+            PixelFrame decoded = layer.Name == Some(Plates.Beauty) ? beauty : ImageFile.ReadPlane(SavedPath, planes.Single(plane => plane.Name == layer.Name)).Run();
             string label = $"{Format} {layer.Name.IfNone("")}";
             DigestValidator.Require($"{label} content", layer.Pixels.Content == decoded.Content);
             DigestValidator.Require($"{label} samples", Holds(layer.Pixels, decoded,

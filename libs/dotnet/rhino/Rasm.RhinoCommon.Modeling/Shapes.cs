@@ -1,53 +1,138 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Analysis;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract record Shapes : IDisposable {
+    private readonly StrongBox<int> _released = new();
+
     public abstract Seq<GeometryBase> Geometry { get; }
 
     public Seq<Finding> Findings { get; init; }
     public virtual Seq<(int Source, Error Error)> Refusals => [];
+
+    protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
 
     public void Dispose() {
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) => Release(disposing ? Geometry : []);
+    protected virtual void Dispose(bool disposing) => Claim(disposing).Iter(static owned => Calls.Disposed(owned));
 
-    protected static void Release(Seq<GeometryBase> pieces) => toSeq(pieces.Distinct<GeometryBase>(ReferenceEqualityComparer.Instance)).Iter(static piece => piece.Dispose());
+    private protected Option<Seq<IDisposable>> Claim(bool disposing = true)
+        => disposing && Interlocked.Exchange(ref _released.Value, 1) is 0 ? Some(toSeq(Owned)) : None;
+
+    internal static Fin<Seq<Seq<int>>> Owners(IEnumerable<int[]>? map, int count, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => from groups in Conversions.Required(map, member: member, line: line)
+           from inputs in Calls.Each(toSeq(groups), static (owners, index) => Conversions.Required(owners, index).Map(static ids => toSeq(ids)))
+           from paired in Fault.Unless(inputs.Count == count, RhinoReason.Mismatched, (Inputs: inputs.Count, Rows: count))
+           select inputs;
+
+    internal static IO<TState> Successive<TState, TStep>(TState initial, Seq<TStep> steps, Func<TState, TStep, IO<TState>> apply, Func<TState, IEnumerable<IDisposable>> replaced)
+        => (from scope in IO.env
+            let current = Ref(Option<Owned<TState>>.None)
+            from result in steps.FoldM(initial, (prior, step) => Scopes.Replace(current, Scopes.Captured(apply(prior, step).Scoped(Some(scope)), replaced)))
+            select result).BracketFail();
 }
 
 public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
+    internal delegate Fin<TReport> Creation<TReport>(void** value);
+
     public Seq<Seq<int>> Sources { get; init; }
 
-    public override Seq<GeometryBase> Geometry => Values.Map(static GeometryBase (value) => value).Strict();
+    public bool HasSources => Sources.Count == Values.Count;
 
-    public IO<T> Only
-        => IO.lift(Fin<T> () => {
-            T? retained = Values is [var only] ? only : null;
-            Release(retained is null ? Geometry : Geometry.Filter(piece => !ReferenceEquals(piece, retained)));
-            return retained is null ? Fault.Of(RhinoReason.Mismatched, Values.Count) : retained;
-        });
+    public override Seq<GeometryBase> Geometry => [.. Values];
+
+    public IO<T> Only => IO.lift(() => Claim().Match<Fin<T>>(
+        Some: owned => Values switch {
+            [T only] => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
+            _ => Calls.Disposed(owned).Return(Fault.Of(RhinoReason.Mismatched, Values.Count)),
+        },
+        None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
 
     internal Seq<Finding> Unused(int inputs)
-        => toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {
+        => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {
             [] => [],
             var unused => [new Finding.Unused(unused)],
         };
 
     internal static TShapes Sourced<TShapes>(Seq<Seq<T>> pieces, Func<Seq<T>, TShapes> shaped) where TShapes : Shapes<T>
         => shaped(pieces.Flatten().Strict()) with { Sources = pieces.Map(static (made, subject) => made.Map(_ => Seq(subject))).Flatten().Strict() };
+
+    internal static Shapes<T> Corresponding(Seq<T> pieces) => new(pieces) { Sources = pieces.Map(static (_, index) => Seq(index)).Strict() };
+
+    internal static unsafe IO<(T Value, TReport Report)> Reported<TReport>(Creation<TReport> create)
+        => (from answer in Scopes.Captured(() => {
+            void* value = null;
+            Fin<TReport> report = create(&value);
+            return (Value: Native.AdoptedGeometry((nint)value), Report: report);
+        }, static answer => [answer.Value])
+            from report in IO.lift(answer.Report)
+            from made in IO.lift(Calls.Validated<T>(answer.Value, nameof(Reported)))
+            select (made, report)).BracketFail();
+
+    internal static IO<Shapes<T>> Framed(Plane frame, Func<IO<T>> make)
+        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => make()).Map(static piece => new Shapes<T>(piece));
+
+    internal static IO<T> Computed(Func<CancellationToken, T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => (from token in cancelToken
+            from made in Scopes.Captured(() => call(token), static value => [value])
+            from complete in token.Active
+            from valid in Calls.Of(() => made, member, line)
+            select valid).BracketFail();
+
+    internal static IO<Shapes<T>> Converted<TSource>(Seq<TSource> sources, Func<TSource, T?> create, int minimum = 1)
+        => IO.lift(Fault.Unless(sources.Count >= minimum, RhinoReason.Missing, (sources.Count, minimum)))
+            .Bind(_ => Scopes.Transfer(sources.Map((source, index) => Calls.Of(() => create(source))
+                | @catch(error => IO.fail<T>(error.Indexed(index)))))).Map(Corresponding);
+
+    internal static IO<Shapes<T>> Mapped(Func<(T[]? Rows, IEnumerable<int[]>? Map)> call, int minimum = 0, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => (from answered in Scopes.Captured(call, static result => result.Rows ?? [])
+            from rows in Calls.Many(() => answered.Rows, minimum, member, line)
+            from inputs in IO.lift(answered.Map is null ? Seq<Seq<int>>() : Owners(answered.Map, rows.Count, member, line))
+            select new Shapes<T>(rows) { Sources = inputs }).BracketFail();
+
+    internal static IO<Shapes<T>> Mapped(int inputs, Func<(T[]? Rows, int[]? Keys)> call, int minimum = 0)
+        => (from answered in Scopes.Captured(call, static result => result.Rows ?? [])
+            from rows in Calls.Many(() => answered.Rows, minimum)
+            from keys in IO.lift(Conversions.Required(answered.Keys))
+            from paired in IO.lift(Fault.Unless(keys.Length == inputs || (rows.IsEmpty && keys.Length is 0), RhinoReason.Mismatched, (inputs, keys.Length)))
+            let missing = System.Array.FindIndex(keys, key => key < -1 || key >= rows.Count)
+            from matched in IO.lift(Fault.Unless(missing < 0, RhinoReason.OutOfRange, rows.Count, missing))
+            let sources = keys.Index().ToLookup(static row => row.Item, static row => row.Index)
+            select new Shapes<T>(rows) { Sources = rows.Map((_, output) => toSeq(sources[output]).Strict()).Strict() }).BracketFail();
+
+    internal static IO<Seq<T>> Accepted(Func<(bool Accepted, Seq<T?> Pieces)> call, object subject, int minimum = 1, Option<int> index = default)
+        => (from result in Scopes.Captured(call, static answer => answer.Pieces.AsEnumerable())
+            from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, subject, index))
+            from pieces in Calls.Many(() => result.Pieces, minimum)
+            select pieces).BracketFail();
+
+    internal static IO<Seq<T>> Created<TResult>(Func<Fin<TResult>> call, Func<GeometryBase[]> read, int minimum = 1)
+        => (from made in Scopes.Captured(() => (Result: call(), Pieces: read()), static answer => answer.Pieces ?? [])
+            from result in IO.lift(made.Result)
+            from pieces in Calls.Many(() => made.Pieces, minimum)
+            from typed in IO.lift(Typed(pieces))
+            select typed).BracketFail();
+
+    internal static Fin<Seq<T>> Typed(Seq<GeometryBase> pieces)
+        => Calls.Each(pieces, static (piece, index) => piece is T held ? Fin.Succ(held) : Fault.Of(RhinoReason.Mismatched, piece?.ObjectType, index));
 }
 
 public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : Shapes where TShapes : Shapes {
     public override Seq<GeometryBase> Geometry => Made.Bind(static row => row.Made.Geometry).Strict();
 
     public override Seq<(int Source, Error Error)> Refusals => Refused;
+
+    protected override IEnumerable<IDisposable> Owned => Made.Select(static row => row.Made).AsEnumerable();
 }
 
 public closed record Finding {
@@ -64,6 +149,9 @@ public closed record Finding {
     public sealed record Strain(Seq<(Line Flat, Line Source)> Lengths, Seq<MeshFace> Areas) : Finding;
 
     public sealed record Located(DefectKind Kind, Seq<Point3d> At) : Finding;
+
+    internal static Seq<Finding> Locations(params Seq<(DefectKind Kind, Seq<Point3d> At)> rows)
+        => rows.Filter(static row => !row.At.IsEmpty).Map(static Finding (row) => new Located(row.Kind, row.At)).Strict();
 
     public sealed record Unused(Seq<int> Inputs) : Finding;
 

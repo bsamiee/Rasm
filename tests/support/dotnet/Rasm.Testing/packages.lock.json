@@ -71,7 +71,7 @@
           "Microsoft.Bcl.AsyncInterfaces": "6.0.0"
         }
       },
-      "rasm.telemetry.api": {
+      "rasm.diagnostics": {
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",

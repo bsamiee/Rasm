@@ -16,10 +16,16 @@ struct Surface_location {
 
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
 
+    auto span() const -> float3 { return metal::abs(dx) + metal::abs(dy); }
+
     auto footprint() const -> float {
-        const float a = metal::length_squared(dx);
-        const float c = metal::length_squared(dy);
-        return metal::fast::sqrt(0.5F * (a + c + metal::fast::length(float2(a - c, 2.0F * metal::dot(dx, dy)))));
+        const float3 bounds = metal::max(metal::abs(dx), metal::abs(dy));
+        const float width = metal::max3(bounds.x, bounds.y, bounds.z);
+        const float3 x = safe_div(dx, float3(width));
+        const float3 y = safe_div(dy, float3(width));
+        const float a = metal::length_squared(x);
+        const float c = metal::length_squared(y);
+        return width * metal::sqrt(0.5F * (a + c + metal::length(float2(a - c, 2.0F * metal::dot(x, y)))));
     }
 };
 
@@ -53,13 +59,24 @@ static inline auto surface_frame(const metal::float3x3 axes, const float3 view) 
     return metal::any(normal != 0.0F) ? metal::float3x3(axes[0], axes[1], normal) : metal::float3x3(1.0F);
 }
 
+static inline auto surface_chart(const Surface_location at) -> metal::float3x3 { return surface_frame(surface_axes(at), float3(0.0F)); }
+
 static inline auto surface_relief(const Surface_location geometry, const metal::float3x3 frame, const metal::float2x2 change) -> Surface_relief {
-    const float2 along = geometry.differential(frame[0]);
-    const float across = metal::dot(geometry.dy, frame[1]);
+    const float2 x = geometry.differential(frame[0]);
+    const float2 y = geometry.differential(frame[1]);
+    const float2 bounds = metal::max(metal::abs(x), metal::abs(y));
+    const float width = metal::max(bounds.x, bounds.y);
+    const float2 u = safe_div(x, float2(width));
+    const float2 v = safe_div(y, float2(width));
+    const float area = metal::fma(u.x, v.y, -u.y * v.x);
+    const float power = metal::length_squared(u) + metal::length_squared(v);
+    const bool plane = metal::abs(area) > FLT_EPSILON * power;
+    const metal::float2x2 inverse = plane ? metal::copysign(1.0F, area) * metal::float2x2(float2(v.y, -u.y), float2(-v.x, u.x)) : metal::transpose(metal::float2x2(u, v));
+    const float depth = plane ? metal::abs(area) : power;
     const auto resolved = [&](const float2 rise) {
-        const float u = safe_div(rise.x, along.x);
-        const float v = safe_div(metal::fma(-u, along.y, rise.y), across);
-        return safe_normalize(frame * float3(-u, -v, 1.0F));
+        const float scale = metal::max3(width, metal::abs(rise.x), metal::abs(rise.y));
+        const float3 local = safe_normalize(float3(-(inverse * safe_div(rise, float2(scale))), safe_div(width, scale) * depth));
+        return metal::any(local != 0.0F) ? frame * local : frame[2];
     };
     return {frame, resolved(change[0]), resolved(change[1])};
 }
@@ -74,7 +91,7 @@ static inline auto chart_moment(const float2 axis, const metal::float3x3 frame) 
 template <typename Connected>
 static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel, const float4 point, const Connected connected) -> Traced_location {
     const auto sampled = [&]() -> Traced_location {
-        const uint2 last = texture_extent(positions) - 1U;
+        const uint2 extent = texture_extent(positions);
         const auto step = [&](const uint2 axis) {
             const auto delta = [&](const uint2 neighbor, const float sign) {
                 const float4 sample = positions.read(neighbor);
@@ -82,8 +99,9 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
                 const bool joined = metal::any(offset != 0.0F) && sample.w > 0.0F && present(sample) && connected(neighbor);
                 return joined ? float4(sign * offset, sign) : float4(0.0F);
             };
-            const float4 forward = delta(metal::min(pixel + axis, last), 1.0F);
-            return forward.w > 0.0F ? forward : delta(pixel - metal::min(pixel, axis), -1.0F);
+            const uint2 next = pixel + axis;
+            const float4 forward = metal::all(next < extent) ? delta(next, 1.0F) : float4(0.0F);
+            return forward.w > 0.0F ? forward : metal::all(pixel >= axis) ? delta(pixel - axis, -1.0F) : float4(0.0F);
         };
         const float4 right = step(uint2(1U, 0U));
         const float4 below = step(uint2(0U, 1U));
@@ -104,12 +122,13 @@ static inline auto traced(const metal::texture2d<float, metal::access::read> pos
     const auto place = surface_steps(positions, pixel, positions.read(pixel), same_chart(charts, pixel));
     const auto geometry = place.geometry * float3(finish.projected_scale);
     const auto turn = metal_packed_quaternion(safe_normalize(finish.projection));
-    return {{rotated(turn, geometry.point) + finish.origin.xyz, rotated(turn, geometry.dx), rotated(turn, geometry.dy)}, geometry, place.source, place.coverage, place.neighbor};
+    const auto pattern = Surface_location{rotated(turn, geometry.point) + finish.origin.xyz, rotated(turn, geometry.dx), rotated(turn, geometry.dy)};
+    return {pattern, geometry, place.source, place.coverage, place.neighbor};
 }
 
-static inline auto material_plane(const float3 origin, const float scale, const uint2 pixel, const float4 source) -> Traced_location {
+static inline auto material_plane(const float3 origin, const float scale, const uint2 pixel) -> Traced_location {
     const Surface_location at{origin + float3((float2(pixel) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)};
-    return {at, at, source, 1.0F, int2(1)};
+    return {at, at, float4(0.0F, 0.0F, 0.0F, 1.0F), 1.0F, int2(1)};
 }
 
 #endif

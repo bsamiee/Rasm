@@ -1,15 +1,15 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -21,7 +21,6 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/arguments.hpp"
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
@@ -30,22 +29,21 @@ namespace rhino::interactive::hosts {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Indexed_field {
-    scene::Field field;
-    std::size_t index;
-};
-
 struct Binding {
     ON_UUID owner;
     unsigned int document;
     unsigned int viewport;
 
     friend auto operator==(const Binding&, const Binding&) -> bool = default;
+
+    auto shows(const CRhinoViewport& port) const -> bool;
+
+    auto outputs(const CRhinoDisplayPipeline& pipeline) const -> bool;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Canvas final : public CRhinoUserInterfaceObject {
+class Canvas final : public CRhinoUserInterfaceObject, public values::Protected_region::Retire_node {
 public:
     explicit Canvas(std::weak_ptr<Overlay> overlay) noexcept;
     Canvas(Canvas&&) = delete("canvas is a UI object Rhino holds at its address");
@@ -88,6 +86,8 @@ public:
 
     auto redefined(Overlay& overlay, scene::Clock::time_point now) -> void;
 
+    auto clear_hover() -> void;
+
     auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void { SetKeyboardFocus(&document, reason); }
 
     auto capture_mouse(CRhinoDoc& document) -> void { SetMouseCapture(&document); }
@@ -98,8 +98,9 @@ private:
     struct Mouse_key {
         std::uint64_t revision;
         unsigned int viewport;
-        unsigned int frame;
         ON_2fPoint at;
+        ON_SHA1_Hash projection;
+        std::array<float, 1> scale;
 
         auto operator==(const Mouse_key&) const -> bool = default;
     };
@@ -109,24 +110,31 @@ private:
         std::optional<Pointer_hit> hit;
     };
 
+    static auto key_of(const Overlay& owner, const CRhinoViewport& viewport, const Pointer_position& pointer) -> Mouse_key;
+
     auto hit(const Overlay& owner, const CRhinoViewport& viewport, const Pointer_position& pointer, scene::Clock::time_point now) -> std::optional<Pointer_hit>;
 
-    auto on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, auto work, std::invocable auto... built_in) -> void;
+    auto unpoint(Overlay& owner, scene::Clock::time_point now, bool interrupt) -> void;
 
-    auto scroll(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, std::invocable auto built_in, std::invocable<NSEvent*, Scroll_phase> auto decode) -> void;
+    auto on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, bool continuing, auto work, std::invocable auto built_in) -> void;
+
+    auto scroll(const CRhinoMouseEventArgs& mouse, NSEvent* _Nullable event, scene::Clock::time_point now, std::invocable auto built_in, std::invocable<NSEvent*, Scroll_phase> auto decode) -> void;
 
     auto on_key(Key_delivery delivery, unsigned int key, unsigned int flags, scene::Clock::time_point now) -> bool;
 
     std::weak_ptr<Overlay> overlay_;
     std::optional<Mouse_hit> last_hit_;
     Hover_state hovered_;
+    __weak NSEvent* _Nullable consumed_key_{};
+    bool refreshing_{};
 };
 
 // --- [ENTRIES]
 
 class Entry final : public CRhinoUserInterfaceTextBox, public values::Protected_region::Retire_node {
 public:
-    Entry(std::weak_ptr<Overlay> overlay, Part part, gestures::Hold held, scene::Field field, std::optional<std::size_t> index = std::nullopt) noexcept;
+    Entry(std::weak_ptr<Overlay> overlay, const Held_part& part, gestures::Hold held, scene::Field field, rhino_display_pointer port,
+        const std::shared_ptr<Pointer_drag>& drag);
     Entry(Entry&&) = delete("an entry is a UI object Rhino holds at its address");
     auto operator=(Entry&&) -> Entry& = delete("an entry is a UI object Rhino holds at its address");
     ~Entry() override = default;
@@ -143,36 +151,72 @@ public:
 
     auto OnEditCanceled() -> void override;
 
-    auto restyle(scene::Clock::time_point now) -> void;
+    auto start(std::optional<wchar_t> typed, scene::Clock::time_point now) -> void;
 
-    auto close(Overlay& overlay) -> void;
+    auto refresh(Overlay& overlay, scene::Clock::time_point now) -> void;
 
-    auto target() const noexcept -> Part { return target_; }
+    auto close(Overlay& overlay, scene::Clock::time_point now, bool keep = false) -> void;
+
+    auto finish_pointer(Overlay& overlay, scene::Clock::time_point now) -> void;
+
+    auto authority() const noexcept -> std::shared_ptr<gestures::Authority> { return capture_; }
+
+    auto target() const noexcept -> Part_reference { return target_; }
 
 private:
     struct Reading {
-        double value;
+        double value{};
         ON_wString refusal{};
     };
 
-    auto place(const ON_BoundingBox& bounds) -> void;
+    struct Checkpoint {
+        gestures::Edit_sample values;
+        std::optional<gestures::Capture> magnet;
+        std::optional<Accepted_pointer> pointer;
+        rhino_display_pointer sampled;
+        bool clamped;
+        bool moved;
+    };
 
-    auto refused_plate(CRhinoDisplayPipeline& pipeline, const Held_part& held, scene::Clock::time_point now) -> void;
+    static auto checkpoint(const Pointer_drag& drag) -> Checkpoint;
+
+    auto restore(Pointer_drag& drag, scene::Clock::time_point now) -> void;
+
+    auto notify_field(rhino_display_event_kind kind) const -> void;
+
+    auto shown_in(const Overlay& owner, const CRhinoViewport& port) const -> std::optional<Held_part>;
+
+    auto place(const Overlay& owner, const Held_part& held, scene::Clock::time_point now) -> bool;
 
     auto read() const -> std::expected<Reading, ON_wString>;
 
-    auto refuse(ON_wString reason, scene::Clock::time_point now) -> void;
+    auto describe(double value) const -> Reading;
 
-    auto accept(Overlay& overlay, scene::Clock::time_point now) -> void;
+    auto sample(std::expected<Reading, ON_wString> input, scene::Clock::time_point now) -> void;
 
-    auto step(double steps) -> void;
+    auto accept(Overlay& overlay, scene::Clock::time_point now, bool confirm = true) -> bool;
 
-    Part target_;
+    auto step(double steps, scene::Clock::time_point now) -> void;
+
+    auto advance(Overlay& owner, Part target, Direction direction, scene::Clock::time_point now) -> bool;
+
+    auto refusal() const noexcept -> const ON_wString& { return reading_ ? reading_->refusal : reading_.error(); }
+
+    const Part_reference target_;
     gestures::Hold held_;
+    std::weak_ptr<Pointer_drag> drag_;
+    const std::shared_ptr<gestures::Authority> capture_;
+    const std::shared_ptr<scene::List> list_;
+    const std::shared_ptr<const scene::Rows> source_;
     scene::Field field_;
-    std::optional<std::size_t> index_;
     std::weak_ptr<Overlay> overlay_;
-    ON_wString refusal_;
+    std::expected<Reading, ON_wString> reading_;
+    std::optional<gestures::Caption> refusal_caption_{};
+    const rhino_display_pointer port_;
+    std::optional<Checkpoint> checkpoint_;
+    bool changed_{};
+    bool sampling_{};
+    bool reported_{};
     bool asked_{};
 };
 
@@ -185,83 +229,96 @@ public:
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     ~Overlay() noexcept;
 
-    auto attach(const std::shared_ptr<scene::List>& list) -> std::expected<void, values::Rhino_error>;
+    auto mount() -> std::expected<void, values::Rhino_error>;
 
-    auto detach(rhino_handle list, scene::Clock::time_point now) -> void;
+    auto attach(const std::shared_ptr<scene::List>& list, rhino_handle host) -> void;
+
+    auto detach(rhino_handle list, rhino_handle host, scene::Clock::time_point now) -> void;
 
     auto shows(const CRhinoViewport& viewport) const -> bool;
 
-    auto lists() const [[clang::lifetimebound]] { return attached | std::views::transform(&Attached::list); }
+    auto lists() const {
+        const auto snapshot = attached;
+        const auto state = display.lock();
+        return std::views::indices(state && snapshot ? snapshot->size() : 0UZ)
+               | std::views::transform([snapshot, state](std::size_t index) -> std::optional<std::shared_ptr<scene::List>> {
+                     const auto& held = *(*snapshot)[index];
+                     const auto registered = [&](rhino_handle host) { return state->hosts.find(host).has_value(); };
+                     const auto current = [&](const std::shared_ptr<scene::List>& list) { return list == held.list && std::ranges::any_of(held.hosts, registered); };
+                     return held.list && state->lists.find(held.list->handle).transform(current).value_or(false) ? std::optional{held.list} : std::nullopt;
+                 })
+               | std::views::join;
+    }
+
+    auto interrupt_scroll(rhino_handle list, std::uint64_t hold) -> void;
 
     auto list_of(rhino_handle list) const -> std::shared_ptr<scene::List>;
 
     auto navigated() const -> bool {
-        return std::ranges::any_of(lists(), [](const std::shared_ptr<scene::List>& list) { return list->interaction.focused.has_value(); });
+        return focus_viewport != 0U && canvas && canvas->HasKeyboardFocus() && std::ranges::any_of(focused_part(), [this](const Held_part& part) {
+            const auto& interaction = part.list->interaction;
+            return interaction.focused == part.index && (interaction.focus_viewport == 0U || interaction.focus_viewport == focus_viewport);
+        });
     }
 
     auto part_of(Part part) const -> std::optional<Held_part> { return Held_part::at(list_of(part.list), part.part); }
 
+    auto part_of(const Part_reference& part) const -> std::optional<Held_part> {
+        const auto list = list_of(part.at.list);
+        return list ? part.index_in(*list).and_then([&](std::uint32_t index) { return Held_part::at(list, index); }) : std::nullopt;
+    }
+
+    auto focused() const -> std::optional<Part> { return focused_part().transform(&Held_part::part); }
+
+    auto blur(scene::Clock::time_point now) -> void;
+
     auto has_secondary(const std::optional<Pointer_hit>& hit) const -> bool {
-        return hit.and_then([this](const Pointer_hit& at) { return part_of(at.target); }).transform([](const Held_part& held) { return held.row().secondary.count != 0U; }).value_or(false);
+        const auto part = hit ? part_of(hit->target) : std::nullopt;
+        return part && part->row().secondary.count != 0U;
     }
 
-    auto fields(Part part) const [[clang::lifetimebound]] {
-        const auto held = part_of(part);
-        const auto serial = viewport_for(*this, focus_document).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(binding.viewport);
-        const auto view = held.and_then([serial](const Held_part& row) { return row.list->evaluation(serial); });
-        const auto labels = view ? std::span<const scene::Candidate>{view->candidates} : std::span<const scene::Candidate>{};
-        const double scale = view ? 1.0 / view->dpi : 1.0;
-        const auto visible = [part](const scene::Candidate& candidate) { return candidate.part == part.part && candidate.verdict == scene::Verdict::accepted; };
-        return labels
-               | std::views::filter(visible)
-               | std::views::transform(&scene::Candidate::anchor)
-               | std::views::transform(&scene::Anchor::fields)
-               | std::views::join
-               | std::views::filter([held](const scene::Field& field) { return !scene::is_locked(*held->rows, field.component); })
-               | std::views::enumerate
-               | std::views::transform([unscaled = ON_Xform::DiagonalTransformation(scale, scale, 1.0)](const auto& indexed) {
-                     const auto& [index, field] = indexed;
-                     auto scaled = field;
-                     scaled.box = ON_BoundingBox{unscaled * field.box.m_min, unscaled * field.box.m_max};
-                     return Indexed_field{.field = std::move(scaled), .index = static_cast<std::size_t>(index)};
-                 });
-    }
-
-    auto field_at(Part part, std::size_t index) const -> std::optional<Indexed_field>;
+    auto fields(Part part, unsigned int viewport = 0U) const -> std::vector<scene::Field>;
 
     auto with_list(rhino_handle list, std::invocable<scene::List&> auto work) const -> void {
-        const std::shared_ptr<scene::List> held = list_of(list);
-        std::ranges::for_each(values::borrowed(held.get()), std::move(work));
+        const auto member = [snapshot = attached](const scene::List_access& held) { return snapshot && std::ranges::contains(*snapshot, held.list, &Attached::list); };
+        std::ranges::for_each(scene::access_of(display, list) | std::views::filter(member), [&](const scene::List_access& held) { std::invoke(std::move(work), *held.list); });
     }
 
     struct Attached {
         std::shared_ptr<scene::List> list;
-        std::size_t count;
+        std::vector<rhino_handle> hosts;
+        std::unique_ptr<gestures::Gestures> gestures;
     };
 
-    std::weak_ptr<scene::Scene> display;
-    std::weak_ptr<const Overlays> siblings;
-    Binding binding;
-    std::uint64_t layout_revision{};
+    const std::weak_ptr<scene::Scene> display;
+    const std::weak_ptr<const Overlays> siblings;
+    const Binding binding;
+    std::shared_ptr<const std::vector<std::shared_ptr<Attached>>> attached{};
     std::shared_ptr<Canvas> canvas;
     std::shared_ptr<Entry> entry;
     Gesture gesture;
-    std::optional<Part> focus;
+    std::optional<Part_reference> focus;
+    std::optional<Part_reference> opener;
     std::optional<Pointer_position> pointer;
-    __weak NSEvent* _Nullable consumed_key{};
+    std::optional<Pointer_position> navigated_at;
     scene::Clock::time_point last_at{};
     unsigned int focus_document{};
-    std::vector<Attached> attached;
+    unsigned int focus_viewport{};
+
+private:
+    auto focused_part() const -> std::optional<Held_part> { return focus ? part_of(*focus) : std::nullopt; }
 };
 
 // --- [HOSTS]
 
 class Attachment final : public scene::Host {
 public:
-    Attachment(rhino_handle list, std::shared_ptr<Overlay> overlay);
+    Attachment(const std::shared_ptr<scene::List>& list, std::shared_ptr<Overlay> overlay, rhino_handle host);
     ~Attachment() noexcept override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
+
+    auto attached(const CRhinoViewport& viewport) const -> bool override;
 
     auto outputs(const CRhinoDisplayPipeline& pipeline) const -> bool override;
 
@@ -271,12 +328,16 @@ public:
 
 private:
     std::shared_ptr<Overlay> overlay_;
-    gestures::Gestures gestures_;
+    rhino_handle host_;
 };
 
 struct Overlays : std::enable_shared_from_this<Overlays> {
     auto typing() const -> bool {
-        return std::ranges::any_of(overlays | std::views::transform(&std::weak_ptr<Overlay>::lock), [](const std::shared_ptr<Overlay>& held) { return held != nullptr && held->entry != nullptr; });
+        const auto editing = [](const std::shared_ptr<Overlay>& owner) static {
+            const auto entry = owner ? owner->entry : nullptr;
+            return entry && entry->authority()->active() && owner->part_of(entry->target()).has_value();
+        };
+        return std::ranges::any_of(overlays, editing, &std::weak_ptr<Overlay>::lock);
     }
 
     std::vector<std::weak_ptr<Overlay>> overlays;
@@ -288,7 +349,10 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
 
 auto retire(CRhinoUserInterfaceObject& object) -> bool;
 
-auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<Indexed_field> offered = std::nullopt)
+auto contains(const CRhinoViewport& viewport, ON_2fPoint device) -> bool;
+
+auto enter_value(
+    Overlay& overlay, const CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<scene::Field> offered = std::nullopt, unsigned int viewport = 0U)
     -> std::expected<void, values::Rhino_error>;
 
 auto add_ui_object(scene::Scene& display, Overlays& overlays, rhino_handle list, const rhino_overlay& overlay, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;

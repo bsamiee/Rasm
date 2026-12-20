@@ -34,3 +34,29 @@ typedef struct Camera_velocity {
 static_assert(sizeof(Depth_relight) == 184U && alignof(Depth_relight) == 4U);
 static_assert(sizeof(Camera_blur) == 20U && alignof(Camera_blur) == 4U);
 static_assert(sizeof(Camera_velocity) == 324U && alignof(Camera_velocity) == 4U);
+
+#ifdef __METAL_VERSION__
+struct Metric_camera {
+    metal_projection_parameters lens;
+    Window window;
+    metal::float3x3 axes;
+    float3 origin;
+
+    static auto from(const metal_camera_parameters camera) -> Metric_camera {
+        const metal::float4x4 world = transform(camera.view_to_world);
+        return {camera.lens, window_of(camera.lens), metal::float3x3(world[0].xyz, world[1].xyz, world[2].xyz), world[3].xyz};
+    }
+
+    auto view(const float3 world) const -> float3 { return (world - origin) * axes; }
+
+    auto point(const uint2, const float2 pixel, const float depth) const -> float3 { return axes * projection_point(lens, pixel, depth) + origin; }
+
+    auto ray(const uint2, const float2 pixel) const -> float3 { return safe_normalize(axes * direction(lens, window, pixel)); }
+
+    auto project(const uint2, const float3 world) const -> Projected { return projected(lens, window, view(world)); }
+
+    auto project_direction(const float3 world) const -> float2 { return present(located(lens, window, world * axes), lens.kind != metal_projection_code_orthographic); }
+
+    static auto covers(const float depth) -> bool { return surface_depth(depth); }
+};
+#endif

@@ -37,7 +37,7 @@ public sealed class FaceFilletTests {
                 Blend = BlendType.Chamfer,
                 Rail = RailType.DistanceFromEdge,
             };
-            using Brep cut = await RhinoHost.RunAsync(chamfer.Run(ModelGrid.Model, box).Bind(static made => made.Only));
+            using Brep cut = await RhinoHost.RunAsync(chamfer.Single(ModelGrid.Model, box));
             double volume = 30d * 20d * height;
             double removed = 0.5d * setback * setback * height;
             Assert.True(cut.IsSolid);

@@ -16,6 +16,7 @@
 
 #include "catch2/string_makers.hpp"
 #include "rhino/modeling/deformation/morphs.h"
+#include "rhino/values/geometry.hpp"
 
 namespace {
 
@@ -25,23 +26,28 @@ constexpr double tolerance = 1.0e-6;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto morph_of(const rhino_morph_definition& definition) -> std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> {
+auto morph_of(const rhino_morph_definition& definition) {
     std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;
     REQUIRE(rhino_morph_create(&definition, std::out_ptr(morph)) == rhino_status_done);
     return morph;
 }
 
-auto lattice_of(std::invocable<double, double, double> auto place) -> std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> {
-    const auto points = std::views::indices(8) | std::views::transform([&place](int index) {
-        const auto [x, y, z] = std::array{index % 2, index / 2 % 2, index / 4};
+auto lattice_of(std::invocable<double, double, double> auto place) {
+    constexpr int side = 2;
+    std::array<rhino_point, side * side * side> points{};
+    std::ranges::transform(std::views::indices(side * side * side), points.begin(), [&place](int index) {
+        const auto [x, y, z] = std::array{index % side, index / side % side, index / (side * side)};
         return place(x, y, z);
-    }) | std::ranges::to<std::vector>();
+    });
     return morph_of(
         {.kind = rhino_morph_kind_lattice,
             .reserved = 0U,
             .source = {
                 .lattice = {
-                    .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(points.size()), .points = points.data()
+                    .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation),
+                    .cv_count = {side, side, side},
+                    .count = static_cast<std::uint32_t>(points.size()),
+                    .points = points.data()
                 }
             }});
 }
@@ -78,26 +84,21 @@ TEST_CASE("An unset source point or an overflowing morphed point refuses at its 
     const auto [scale, last] = GENERATE(table<double, double>({{0.0, ON_UNSET_VALUE}, {0x1p600, 0x1p600}}));
     CAPTURE(scale, last);
     const auto morph = lattice_of([scale](double x, double y, double z) { return rhino_point{.x = x * scale, .y = y, .z = z}; });
-    const auto original =
-        std::views::indices(9UZ) | std::views::transform([last](std::size_t index) { return rhino_point{.x = index == 8U ? last : 0x1p-600, .y = 0.25, .z = 0.75}; }) | std::ranges::to<std::vector>();
-    auto points = original;
+    std::array<rhino_point, 9> points{};
+    points.fill(rhino_point{.x = 0x1p-600, .y = 0.25, .z = 0.75});
+    points.back().x = last;
+    const auto original = points;
     const rhino_morph_subjects batch{.kind = rhino_morph_subject_kind_points, .reserved = 0U, .data = {.points = points.data()}, .count = points.size()};
     std::size_t refused{};
     CHECK(rhino_morph_apply(morph.get(), {}, &batch, &refused) == rhino_status_invalid);
-    CHECK(refused == 8U);
+    CHECK(refused == points.size() - 1U);
     CHECK(std::ranges::equal(std::as_bytes(std::span{points}), std::as_bytes(std::span{original})));
 }
 
 TEST_CASE("A twist refuses invalid settings before any subject and reports the first malformed plane", "[modeling][morphs]") {
     const auto morph = morph_of(
         {.kind = rhino_morph_kind_twist, .reserved = 0U, .source = {.twist = {.axis = {.from = {}, .to = {.x = 0.0, .y = 0.0, .z = 2.0}}, .angle = ON_PI, .infinite = false, .reserved = {}}}});
-    constexpr rhino_plane plane{
-        .origin = {.x = 3.0, .y = 0.0, .z = 1.0},
-        .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
-        .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
-        .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
-        .equation = {0.0, 0.0, 1.0, -1.0}
-    };
+    const auto plane = rhino::values::plane_record(ON_Plane{ON_3dPoint{3.0, 0.0, 1.0}, ON_3dVector::XAxis, ON_3dVector::YAxis});
     SECTION("Invalid tolerance refuses every subject kind without starting the batch") {
         const auto accuracy = GENERATE(ON_UNSET_VALUE, ON_DBL_QNAN);
         const rhino_morph_settings settings{.tolerance = accuracy, .preserve_structure = false, .quick_preview = false, .reserved = {}};
@@ -118,7 +119,7 @@ TEST_CASE("A twist refuses invalid settings before any subject and reports the f
             CHECK(refused == batch.count);
         });
         CHECK(std::bit_cast<ON_3dPoint>(point) == origin);
-        CHECK(std::bit_cast<ON_3dPoint>(frame.origin) == origin);
+        CHECK(std::ranges::equal(std::as_bytes(std::span{&frame, 1U}), std::as_bytes(std::span{&plane, 1U})));
         CHECK(geometry.point == origin);
     }
     SECTION("The first unfinished plane and its suffix remain recoverable") {

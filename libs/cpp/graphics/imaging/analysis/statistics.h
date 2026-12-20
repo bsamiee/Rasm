@@ -163,22 +163,74 @@ static_assert(sizeof(Chart_patches) == 84U && alignof(Chart_patches) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <typename T, typename Reduce, typename Combine>
+[[gnu::always_inline]] static inline auto group_reduced(
+    const T value, const T identity, threadgroup T* const subtotals, threadgroup T& total, const uint wave, const uint waves, const Reduce reduce, const Combine combine) -> T {
+    const T subtotal = reduce(value);
+    const auto across = [&] {
+        static_cast<void>(metal::simd_is_first() ? (subtotals[wave] = subtotal) : subtotal);
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        each(wave, 1U, 1U, [&](const uint) {
+            const uint width = metal::simd_sum(1U);
+            const uint index = metal::simd_prefix_exclusive_sum(1U);
+            const T partial = fold(index, waves, width, identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); });
+            const T merged = reduce(partial);
+            static_cast<void>(metal::simd_is_first() ? (total = merged) : merged);
+        });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return total;
+    };
+    return waves == 1U ? subtotal : across();
+}
+
 template <typename Read, typename Write>
-[[gnu::always_inline]] static inline auto histogram_prefix(const uint bins, const uint lane, const Read read, const Write write) -> void {
+[[gnu::always_inline]] static inline auto histogram_prefix(const uint bins, const Read read, const Write write) -> void {
     const uint width = metal::simd_sum(1U);
+    const uint lane = metal::simd_prefix_exclusive_sum(1U);
     const auto zero = decltype(read(0U))(0U);
     static_cast<void>(fold(0U, bins, width, zero, [&](const uint base, const auto prior) {
         const uint bin = base + lane;
-        const auto through = prior + metal::simd_prefix_inclusive_sum(bin < bins ? read(bin) : zero);
-        const auto total = metal::simd_shuffle(through, ushort(width - 1U));
+        const auto count = bin < bins ? read(bin) : zero;
+        const auto through = prior + metal::simd_prefix_inclusive_sum(count);
+        const auto total = prior + metal::simd_sum(count);
         return bin < bins ? (write(bin, through), total) : total;
     }));
+}
+
+template <typename Histogram>
+[[gnu::always_inline]] static inline auto histogram_vote(const Histogram counts, const uint bin, const uint votes) -> uint {
+    const bool uniform = metal::simd_all(bin == metal::simd_broadcast_first(bin));
+    const uint tally = uniform ? metal::simd_sum(votes) : votes;
+    return !uniform || metal::simd_is_first() ? metal::atomic_fetch_add_explicit(&counts[bin], tally, metal::memory_order_relaxed) : 0U;
+}
+
+template <uint Bins, typename Count, typename Observe>
+[[gnu::always_inline]] static inline auto cumulative_histogram(
+    threadgroup metal::atomic_uint (&counts)[Bins], threadgroup Count (&cumulative)[Bins], const uint index, const uint stride, const uint wave, const Observe observe) {
+    each(index, Bins, stride, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto recorded = observe([&](const uint bin, const uint votes) { return histogram_vote(&counts[0], bin, votes); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(wave, 1U, 1U, [&](const uint) {
+        histogram_prefix(
+            Bins,
+            [&](const uint bin) { return metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed); },
+            [&](const uint bin, const uint through) { cumulative[bin] = as_type<Count>(through); });
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    return recorded;
 }
 
 template <typename Read>
 static inline auto histogram_rank(const uint bins, const float share, const Read read) -> uint {
     const uint count = read(bins - 1U);
-    const uint rank = metal::min(count, metal::max(1U, uint(metal::ceil(share * float(count)))));
+    constexpr uint fraction_bits = FLT_MANT_DIG - 1U;
+    constexpr uint leading = 1U << fraction_bits;
+    const uint bits = as_type<uint>(metal::saturate(share));
+    const uint exponent = bits >> fraction_bits;
+    const uint shift = metal::min(FLT_MAX_EXP - 1U + fraction_bits - exponent, uint(sizeof(ulong) * 8U - 1U));
+    const ulong product = ulong(leading | (bits & (leading - 1U))) * ulong(count);
+    const uint rank = 1U + uint((metal::max(product, 1UL) - 1UL) >> shift);
     return partition_point(0U, bins, [&](const uint at) { return read(at) < rank; });
 }
 

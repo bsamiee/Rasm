@@ -1,8 +1,8 @@
 using System.Xml.Linq;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
+using Rasm.Skia.Editing.Properties;
 using Rasm.Testing;
-using Rasm.UI.Editing.Properties;
 using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;
@@ -15,7 +15,7 @@ public sealed class MenuElementsTests {
 
     [Fact]
     public void FilteringOutEntireGroupsLeavesOneSeparatorBetweenSurvivingCommandsAndNoneAtTheEnds() {
-        CommandItem<Macro>.Run hidden = new(new Presentation("Plot") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
+        CommandItem<Macro>.Run hidden = new(new CommandPresentation("Plot") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
         CommandItem<Macro>.Run open = new("Open", new Macro("Open", []));
         CommandItem<Macro>.Run close = new("Close", new Macro("Close", []));
         MenuExtension extension = MenuExtension.Of(["Tools", "File"], [[hidden], [open], [hidden], [close], [hidden]]).ThrowIfFail() with { Platforms = HostPlatforms.Mac };

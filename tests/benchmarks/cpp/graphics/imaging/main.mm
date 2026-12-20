@@ -1,5 +1,6 @@
+#include <algorithm>
+#include <array>
 #include <chrono>
-#include <functional>
 
 #include "bench/runner.hpp"
 #include "metal/runner.hpp"
@@ -8,13 +9,11 @@
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto bench::register_benchmarks() -> void {
-    record_gpu_context();
-    const std::function<std::chrono::steady_clock::time_point()> clock = std::ref(std::chrono::steady_clock::now);
-    const auto context = open_context(IMAGING_METALLIB, clock);
-    imaging::register_optics(context);
-    imaging::register_procedural(context);
-    imaging::register_finish(context);
-    imaging::register_analysis(context);
-    imaging::register_color(context);
-    imaging::register_present(context);
+    @autoreleasepool {
+        record_gpu_context();
+        const auto context = open_context(IMAGING_METALLIB, std::chrono::steady_clock::now);
+        std::ranges::for_each(
+            std::array{imaging::register_optics, imaging::register_procedural, imaging::register_finish, imaging::register_analysis, imaging::register_color, imaging::register_present},
+            [&](auto register_suite) { register_suite(context); });
+    }
 }

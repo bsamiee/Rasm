@@ -5,6 +5,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.RhinoCommon.Documents.Host;
@@ -91,8 +92,8 @@ public class ComponentSolveBenchmarks {
             return (new StructuralBay(span, depth, load), after);
         }).Items;
         ModularComponent component = Dispatch switch {
-            SolveDispatch.PerItem => new ModularHost<PerItemBay>(),
-            SolveDispatch.WholeTree => new ModularHost<WholeTreeBay>(),
+            SolveDispatch.PerItem => Hosting.Create<PerItemBay, ModularComponent>().ThrowIfFail(),
+            SolveDispatch.WholeTree => Hosting.Create<WholeTreeBay, ModularComponent>().ThrowIfFail(),
         };
         DigestValidator.Require("Grasshopper accepted the benchmark component", document.Objects.Add(component));
         component.Parameters.Input(0).PersistentDataWeak = TreeOf(bays, static bay => bay.Span);
@@ -140,7 +141,7 @@ public class ComponentSolveBenchmarks {
             ];
             DigestValidator.Require("The solve returned the structural result ports", component.Parameters.OutputCount == ports.Length);
             toSeq(ports.Index()).Iter(port => {
-                Tree<double> tree = GrasshopperHost.Output<double>(component.Parameters.Output(port.Index), environment.Token).ThrowIfFail();
+                Tree<double> tree = component.Parameters.Output(port.Index).Solved<double>(environment.Token).ThrowIfFail();
                 DigestValidator.Require($"{port.Item.Name} retained the input branch shape", tree.PathCount == Branches
                     && tree.AllTwigs.All(twig => twig.LeafCount == Items / Branches));
                 DigestValidator.Require($"{port.Item.Name} matched the current load", tree.NonNullItems.SequenceEqual(load.Expected.Select(port.Item.Read)));

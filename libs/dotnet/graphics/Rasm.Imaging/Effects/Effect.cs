@@ -9,8 +9,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
@@ -26,7 +26,7 @@ public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
             _ => None,
         });
 
-    public EffectNeeds Needs => EffectNeeds.None;
+    public EffectNeeds Needs => EffectNeeds.FromSettings(this);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context);
 
@@ -67,7 +67,7 @@ public closed record EffectResult {
         => effect.Where.Masks(input, context, effect.Modulation).Bind(masks => this switch {
             Picture { Pass: PixelPass.Point { Transform: ColorTransform.Affine affine } point }
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
-                => input.Graded(new ColorTransform.Affine(affine.Matrix * Matrix4x4.CreateScale(float.Exp2(effect.Exposure))), effect.Mixed),
+                => input.Graded(new ColorTransform.Affine(affine.Matrix * PixelPass.Exposure(effect.Exposure).Matrix), effect.Mixed),
             Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(input),
             Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Radiated(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
@@ -83,68 +83,6 @@ public closed record EffectResult {
                     None: () => effect.Blend.Mixed(input, warped, 1f, []).IfNone(input))
                 select combined,
         });
-}
-
-public sealed record EffectNeeds {
-    public static EffectNeeds None { get; } = new();
-
-    public Seq<GuideRole> Guides { get; init; }
-    public Seq<Guid> Lights { get; init; }
-    public Seq<Guid> Owners { get; init; }
-    public Seq<string> Images { get; init; }
-    public Seq<string> Luts { get; init; }
-    public bool Subject { get; init; }
-    public bool Time { get; init; }
-
-    private static readonly Walker s_walker = new();
-    private static readonly Func<Type, Func<object, EffectNeeds>> s_walk = memoUnsafe(static (Type type) => StateShape.Of(type) switch {
-        StateShape.Maybe { Inner: var inner } => inner.Read(s_walker),
-        StateShape.Sequence { Element: var element } => element.Read(s_walker),
-        StateShape.Record fields => fields.Read(s_walker),
-        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Mapping => new Func<object, EffectNeeds>(static _ => None),
-    });
-
-    internal static EffectNeeds FromLeaves(object state)
-        => state switch {
-            Starfield field => field.CoverageNeeds,
-            Coverage coverage => coverage.Needs,
-            CoverageLayer layer => layer.Source.Needs,
-            CoverageSource source => source.Needs,
-            _ => s_walk(state.GetType())(state),
-        };
-
-    private sealed class Walker : IShapeReader<Func<object, EffectNeeds>> {
-        public Func<object, EffectNeeds> Read<T>() where T : notnull {
-            Seq<Func<T, EffectNeeds>> leaves = Property.Derived<T>().Choose(static property => property.Open(new Leaf<T>(property))).Strict();
-            return value => value switch {
-                Option<T> option => option.Map(static item => FromLeaves(item)).IfNone(None),
-                Seq<T> items => items.Fold(None, static (needs, item) => needs + FromLeaves(item)),
-                T held => leaves.Fold(None, (needs, read) => needs + read(held)),
-                _ => None,
-            };
-        }
-    }
-
-    private sealed record Leaf<T>(Property<T> Property) : IShapeReader<Option<Func<T, EffectNeeds>>> where T : notnull {
-        public Option<Func<T, EffectNeeds>> Read<TValue>() where TValue : notnull
-            => Property is Property<T, TValue> { Write.IsSome: true } member
-                && StateShape.Of<TValue>() is StateShape.Maybe or StateShape.Sequence or StateShape.Cases
-                ? Some<Func<T, EffectNeeds>>(state => member.Read(state).Map(static value => FromLeaves(value)).IfNone(None))
-                : Option<Func<T, EffectNeeds>>.None;
-    }
-
-    public static EffectNeeds operator +(EffectNeeds left, EffectNeeds right)
-        => ReferenceEquals(left, None) ? right
-            : ReferenceEquals(right, None) ? left
-            : new() {
-                Guides = (left.Guides + right.Guides).Distinct(),
-                Lights = (left.Lights + right.Lights).Distinct(),
-                Owners = (left.Owners + right.Owners).Distinct(),
-                Images = (left.Images + right.Images).Distinct(),
-                Luts = (left.Luts + right.Luts).Distinct(),
-                Subject = left.Subject || right.Subject,
-                Time = left.Time || right.Time,
-            };
 }
 
 [SmartEnum<string>]
@@ -196,6 +134,8 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 
     public string Name => StateShape.Worded(Preset.IfNone(() => StateType.Name));
 
+    public Seq<string> SearchTerms => Seq(Name, Family.Caption) + Synonyms;
+
     public sealed override string ToString() => Name;
 
     public abstract Effect First { get; }
@@ -234,7 +174,7 @@ public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Fami
             Motions = look.Motions,
         }));
 
-    public override Effect First => Opened(Id, State) with { Where = Where };
+    public override Effect<T> First => Opened(Id, State) with { Where = Where };
 
     internal override Fin<Effect> Decoded(Guid id, JsonNode state, JsonSerializerOptions options)
         => Try.lift(() => Optional(Laid(JsonSerializer.SerializeToNode(State, options), state).Deserialize<T>(options))).Run()
@@ -278,6 +218,26 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
     internal float Mixed => Kind.Mixes ? Mix : 1f;
     internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f), ImagingReason.Unsupported, Kind.Id).Map(_ => this);
 
+    private static readonly Seq<Property<Effect>> s_settings = [
+        Property.Of(static (Effect state) => state.On),
+        Property.Of(static (Effect state) => state.Mix),
+        Property.Of(static (Effect state) => state.Exposure),
+        Property.Of(static (Effect state) => state.Blend),
+        Property.Of(static (Effect state) => state.Where),
+        Property.Of(static (Effect state) => state.Modulation),
+        Property.Of(static (Effect state) => state.Motions),
+    ];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Seq<Property<Effect>> Settings => s_settings + Read(new StateSettings());
+
+    private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
+        public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
+            => Property.Derived<T>().Map(static property => property.Under<Effect>(
+                static held => held is Effect<T> typed ? Some(typed.State) : None,
+                static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict();
+    }
+
     public abstract EffectKind Kind { get; }
 
     public abstract EffectNeeds Needs { get; }
@@ -311,7 +271,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => Runs
             ? State.Cons(toSeq(Motions.Bind(static motion => motion.Curve is MotionCurve.Keys { Points: var keys } ? keys.Map(static key => key.Time) : []).Distinct())
                     .Choose(time => Motions.FoldM(State, (held, motion) => motion.Moved(held, time)).As().ToOption()))
-                .Fold(Where.Needs + Modulation.Needs, static (needs, state) => needs + state.Needs + EffectNeeds.FromLeaves(state))
+                .Fold(Where.Needs + Modulation.Needs, static (needs, state) => needs + state.Needs)
                 + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
 

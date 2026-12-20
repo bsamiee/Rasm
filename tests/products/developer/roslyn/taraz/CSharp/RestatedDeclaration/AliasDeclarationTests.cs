@@ -1,25 +1,25 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule, CSharpCodeFix, CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class AliasDeclarationTests : CSharpRuleTest<AliasDeclarationRule> {
     [Fact]
     public Task ReportsAliasesAcrossScopesAndTypeShapes()
         => VerifyAnalyzerAsync(
             """
-        global using {|TRZ3014:Pair|} = (int A, int B);
-        global using {|TRZ3014:Bitmap|} = System.Drawing.Bitmap;
+        global using {|TNET0107:Pair|} = (int A, int B);
+        global using {|TNET0107:Bitmap|} = System.Drawing.Bitmap;
         namespace Shapes {
-            using {|TRZ3014:IO|} = System.IO;
-            using {|TRZ3014:Buffer|} = byte[];
-            using {|TRZ3014:Count|} = int?;
-            using unsafe {|TRZ3014:Transform|} = delegate*<int, int>;
-            using unsafe {|TRZ3014:Pointer|} = int*;
-            using {|TRZ3014:Entries|} = System.Collections.Generic.List<(int Key, byte[] Value)>;
-            using {|TRZ3014:Work|} = System.Action;
+            using {|TNET0107:IO|} = System.IO;
+            using {|TNET0107:Buffer|} = byte[];
+            using {|TNET0107:Count|} = int?;
+            using unsafe {|TNET0107:Transform|} = delegate*<int, int>;
+            using unsafe {|TNET0107:Pointer|} = int*;
+            using {|TNET0107:Entries|} = System.Collections.Generic.List<(int Key, byte[] Value)>;
+            using {|TNET0107:Work|} = System.Action;
 
             internal static class Sources {
                 internal static Pair Size(Bitmap image) => (image.Width, image.Height);
@@ -37,7 +37,7 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
             TestState = { Sources = {
                 ("/Scheduled.cs", """
             global using Scheduled = System.Threading.Timer;
-            using {|TRZ3014:Local|} = System.Threading.Timer;
+            using {|TNET0107:Local|} = System.Threading.Timer;
 
             internal static class Paper {
                 internal static Scheduled? First => null;
@@ -72,7 +72,7 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
         => VerifyAnalyzerAsync(
             """
         using System.Timers;
-        using {|TRZ3014:Scheduled|} = System.Threading.Timer;
+        using {|TNET0107:Scheduled|} = System.Threading.Timer;
 
         internal static class Clocks {
             internal static Scheduled? Foreground => null;
@@ -84,7 +84,7 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
         CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix> test = new() {
             TestCode = """
                 extern alias Grid;
-                using {|TRZ3014:@class|} = Grid::Vendor;
+                using {|TNET0107:@class|} = Grid::Vendor;
 
                 internal static class Shapes {
                     internal static Grid::Vendor.Cell External() => new();
@@ -115,7 +115,7 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
                 }
                 """),
                 ("/Client.cs", """
-                using {|TRZ3014:Local|} = System.IO.FileInfo;
+                using {|TNET0107:Local|} = System.IO.FileInfo;
                 internal static class Client {
                     internal static Local Describe(string path) => SDK.Describe(path);
                 }

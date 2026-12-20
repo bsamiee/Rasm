@@ -34,11 +34,6 @@ static inline auto swiftui_sample_inside(const SwiftUI::Layer layer, const float
     return swiftui_contains(position, bounds) ? layer.sample(position) : half4(0.0H);
 }
 
-static inline auto dithered_bearing(const float2 position) -> float2 {
-    const float turn = 2.0F * ign_dither(position);
-    return float2(metal::fast::cospi(turn), metal::fast::sinpi(turn));
-}
-
 static inline auto cell_draws(const float2 cell, const uint field) -> float3 { return unit_draws(pcg(uint3(as_type<uint2>(int2(metal::floor(cell))), field))); }
 
 static inline auto clamp_premultiplied(const half4 color) -> half4 { return half4(metal::clamp(color.rgb, 0.0H, color.a), color.a); }

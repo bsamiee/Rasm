@@ -1,13 +1,18 @@
+using Microsoft.VisualStudio.Threading;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;
@@ -38,19 +43,41 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
 }
 
 public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<ArchivableDictionary, Fin<Unit>>, IO<Unit>> Edit) {
+    private static readonly ConditionalWeakTable<object, AsyncSemaphore> s_access = [];
+
     public static DictionaryOwner Of<TOwner>(IO<TOwner> acquire, Option<Func<TOwner, IO<Unit>>> commit = default) where TOwner : CommonObject
         => new(
             acquire.Map(static owner => owner.AttachedDictionary),
             edit =>
                 from owner in acquire
-                from edited in IO.lift(() => Optional(owner.UserDictionary).ToFin(Fault.Of(RhinoReason.Unwritable, owner)).Bind(edit))
-                from committed in commit.Traverse(write => write(owner)).As()
+                from target in IO.lift(() => Optional(owner.UserDictionary).ToFin(Fault.Of(RhinoReason.Unwritable, owner)))
+                from edited in Staged(target, edit, static _ => true, commit.Map(write => write(owner)).IfNone(unitIO))
                 select edited);
 
+    internal static IO<T> Staged<T>(ArchivableDictionary live, Func<ArchivableDictionary, Fin<T>> edit, Func<T, bool> changed, IO<Unit> commit) {
+        return Locked(live, Apply().Uninterrupted);
+
+        IO<T> Apply()
+            => from before in IO.lift(live.Clone)
+               from staged in IO.lift(before.Clone)
+               from result in IO.lift(() => edit(staged))
+               from published in when(changed(result), (Replace(staged) >> commit)
+                   .Ensuring(outcome => when(outcome.IsFail, Replace(before)))).As()
+               select result;
+
+        IO<Unit> Replace(ArchivableDictionary source)
+            => IO.lift(() => Fault.Unless(live.ReplaceContentsWith(source), RhinoReason.Declined, source.Name));
+    }
+
+    internal static IO<T> Locked<T>(object key, IO<T> work)
+        => Scopes.Acquired(IO.liftAsync(environment => s_access.GetValue(key, static _ => new AsyncSemaphore(1)).EnterAsync(environment.Token)))
+            .Bind(_ => work).Bracket();
+
     public IO<Option<T>> Load<T>(DictionaryCodec<T> codec)
-        => Read.Bind(source => IO.lift(() => source.Find<ArchivableDictionary>(codec.Name)
-            .Bind(stored => stored.Traverse(codec.FromDictionary).As())
-            .Map(static record => record.Bind(static held => held.Present))));
+        => Read.Bind(source => Locked(source, IO.lift(() => source.Find<ArchivableDictionary>(codec.Name)
+            .Map(static found => found.Map(static stored => stored.Clone())))))
+            .Bind(stored => IO.lift(() => stored.Traverse(codec.FromDictionary).As()
+                .Map(static record => record.Bind(static held => held.Present))));
 
     public IO<Unit> Save<T>(DictionaryCodec<T> codec, T value)
         => Edit(target => codec.Writable(target)
@@ -103,74 +130,80 @@ internal sealed class DictionaryInterpreter(
 
     private IO<T> Hosted<T>(IO<T> work) => IO.lift(() => owner.IsDocumentControlled).Bind(hosted => hosted ? work.OnMainThread : work);
 
-    private Fin<(ArchivableDictionary Dictionary, Option<AttachedDocuments> Document)> Writable
-        => attachment.Match(
-            Some: data => (owner.HasUserData ? owner.UserData.Find(data.GetType()) : null) switch {
-                AttachedDocuments held => (held.Documents, Some(held)),
-                null when !_transferred.Value && owner.UserData.Add(data) => ignore(_transferred.Swap(static _ => true)).Return((data.Documents, Some(data))),
-                _ => Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: name)),
-            },
-            None: () => Optional(owner.UserDictionary).ToFin(Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: name)))
-                .Map(static dictionary => (dictionary, Option<AttachedDocuments>.None)));
+    private IO<T> Write<T>(Func<ArchivableDictionary, Fin<T>> edit)
+        => DictionaryOwner.Locked(owner, IO.lift(Existing).Bind(existing => existing.Match(
+            Some: root => DictionaryOwner.Staged(root.Dictionary, edit, static _ => true, Published(root.Document)),
+            None: () => attachment.Match(
+                Some: fresh => _transferred.Value
+                    ? IO.fail<T>(Fault.Of(StorageReason.AccessDenied, (Owner: owner.GetType(), Slot: name)))
+                    : DictionaryOwner.Staged(fresh.Documents, edit, static _ => true, Attach(fresh)),
+                None: () => IO.lift(() => Optional(owner.UserDictionary).ToFin(Fault.Of(StorageReason.AccessDenied, (Owner: owner.GetType(), Slot: name))))
+                    .Bind(dictionary => DictionaryOwner.Staged(dictionary, edit, static _ => true, Published(None)))))));
+
+    private IO<Unit> Attach(AttachedDocuments fresh)
+        => IO.lift(() => Fault.Unless(owner.UserData.Add(fresh), StorageReason.AccessDenied, (Owner: owner.GetType(), Slot: name)))
+            .Bind(_ => _transferred.SwapIO(static _ => true).Map(unit) >> Published(Some(fresh)).Ensuring(result => when(result.IsFail,
+                IO.lift(() => Fault.Unless(owner.UserData.Remove(fresh), RhinoReason.Declined, name))
+                    >> _transferred.SwapIO(static _ => false).Map(unit)).As()));
 
     // --- [DOCUMENTS]
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => Hosted(IO.lift(() => Bucket(collection)
-                .Bind(bucket => bucket.Map(static held => held.Dictionary).Nested(key))
-                .Bind(found => found.Traverse(entry => Entry(key, entry)).As())))
-            .Map(static found => IO.pure(found));
+    protected override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
+        => Execution.Direct(ReadBucket(collection, bucket => bucket.Find<ArchivableDictionary>(key)
+            .Bind(found => found.Traverse(entry => Entry(key, entry)).As())).Map(static result => result.Flatten()));
 
-    protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (name, collection, key, when))
-           from valid in Fault.Unless(name.Length > 0 && collection.Length > 0 && key.Length > 0, DataReason.Invalid, (name, collection, key))
-           select Hosted(Now.Bind(at => IO.lift(() =>
-                   from entry in content.Dictionary
-                   from stamped in Fault.Unless(entry.Set(AtKey, at.ToUnixTimeTicks()) && version.ForAll(schema => entry.Set(SchemaKey, schema)),
-                       DataReason.AccessDenied, (name, collection, key))
-                   from root in Writable
-                   from slot in root.Dictionary.Child(name)
-                   from bucket in slot.Child(collection)
-                   from stored in Fault.Unless(bucket.Set(key, entry), DataReason.AccessDenied, (name, collection, key))
-                   select ignore(root.Document.Iter(static held => held.MarkChanged())).Return(content.Digest)))
-               .Bind(revision => commit.Traverse(write => write(owner)).As().Map(_ => revision)))
-               .Map(static revision => IO.pure(revision));
+    protected override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
+        => from supported in Fault.Unless(when.IsNone, StorageReason.Unsupported, (name, collection, key, when))
+           from valid in Fault.Unless(name.Length > 0 && collection.Length > 0 && key.Length > 0, StorageReason.Invalid, (name, collection, key))
+           select Execution.Direct(Now.Bind(at => Hosted(Write(staged => Put(staged, collection, key, content, version, at)))));
 
-    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => Fault.Unless(when.IsNone, DataReason.Unsupported, (name, collection, key, when))
-            .Map(_ => Hosted(IO.lift(() => Bucket(collection).Map(bucket => bucket.Exists(held => {
-                bool removed = held.Dictionary.Remove(key);
-                if (removed) _ = held.Document.Iter(static document => document.MarkChanged());
-                return removed;
-            })))
-                .Bind(removed => (removed ? commit.Traverse(write => write(owner)).As().Map(static _ => unit) : unitIO).Map(_ => removed)))
-                .Map(static removed => IO.pure(removed)));
+    protected override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when)
+        => Fault.Unless(when.IsNone, StorageReason.Unsupported, (name, collection, key, when)).Map(_ => Execution.Direct(Hosted(
+            from existing in IO.lift(Existing)
+            from removed in existing.Traverse(root => DictionaryOwner.Staged(root.Dictionary,
+                staged => Bucket(staged, collection).Map(bucket => bucket.Exists(held => held.Remove(key))),
+                identity, Published(root.Document))).As()
+            select removed.IfNone(noneValue: false))));
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
-        => Hosted(IO.lift(() => Bucket(collection).Bind(bucket => bucket.Traverse(held => Listed(held.Dictionary, page)).As()).Map(static rows => rows.IfNone([]))))
-            .Map(static rows => IO.pure(rows));
+    protected override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
+        => ListDocumentValues(collection, page).Map(static plan => plan.Map(static rows => rows.Map(static row => row.Metadata).Strict()));
+
+    protected override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
+        => Execution.Direct(ReadBucket(collection, held => page.Over(held.Keys, identity)
+            .Traverse(key => held.Required<ArchivableDictionary>(key).Bind(entry => Entry(key, entry))).As()).Map(static rows => rows.IfNone([])));
+
+    private IO<Option<T>> ReadBucket<T>(string collection, Func<ArchivableDictionary, Fin<T>> read)
+        => Hosted(IO.lift(Existing).Bind(found => found.Traverse(root =>
+            DictionaryOwner.Locked(root.Dictionary, IO.lift(() => Bucket(root.Dictionary, collection).Bind(bucket => bucket.Traverse(read).As()))))
+            .As().Map(static result => result.Flatten())));
 
     // --- [ENTRIES]
 
-    private Fin<Option<(ArchivableDictionary Dictionary, Option<AttachedDocuments> Document)>> Bucket(string collection)
+    private IO<Unit> Published(Option<AttachedDocuments> document)
+        => commit.Map(write => write(owner)).IfNone(unitIO) >> IO.lift(() => document.Iter(static held => held.MarkChanged()));
+
+    private Fin<Revision> Put(ArchivableDictionary staged, string collection, string key, EncodedBytes content, Option<int> version, Instant at)
+        => from entry in content.Dictionary
+           from stamped in Fault.Unless(entry.Set(AtKey, at.ToUnixTimeTicks()) && version.ForAll(schema => entry.Set(SchemaKey, schema)),
+               StorageReason.AccessDenied, (name, collection, key))
+           from slot in staged.Child(name)
+           from bucket in slot.Child(collection)
+           from stored in Fault.Unless(bucket.Set(key, entry), StorageReason.AccessDenied, (name, collection, key))
+           select content.Digest;
+
+    private Option<(ArchivableDictionary Dictionary, Option<AttachedDocuments> Document)> Existing()
         => attachment.Match(
             Some: data => (owner.HasUserData ? Optional(owner.UserData.Find(data.GetType()) as AttachedDocuments) : None)
-                .Match<Fin<Option<(ArchivableDictionary Dictionary, Option<AttachedDocuments> Document)>>>(
-                    Some: held => Some(held.Documents).Nested(name).Bind(slot => slot.Nested(collection))
-                        .Map(found => found.Map(bucket => (bucket, Some(held)))),
-                    None: static () => Option<(ArchivableDictionary, Option<AttachedDocuments>)>.None),
-            None: () => owner.TryAttachedDictionary.Nested(name).Bind(slot => slot.Nested(collection))
-                .Map(static found => found.Map(static bucket => (bucket, Option<AttachedDocuments>.None))));
+                .Map(static held => (held.Documents, Some(held))),
+            None: () => owner.TryAttachedDictionary.Map(static dictionary => (dictionary, Option<AttachedDocuments>.None)));
 
-    private static Fin<Seq<Stored<Unit>>> Listed(ArchivableDictionary held, Page page)
-        => page.Over(held.Keys, identity)
-            .Traverse(key => held.Required<ArchivableDictionary>(key).Bind(entry => Entry(key, entry)).Map(static stored => stored.Metadata))
-            .As();
+    private Fin<Option<ArchivableDictionary>> Bucket(ArchivableDictionary root, string collection)
+        => Some(root).Nested(name).Bind(slot => slot.Nested(collection));
 
     private static Fin<Stored<EncodedBytes>> Entry(string key, ArchivableDictionary entry)
         => from content in entry.Encoded
            from ticks in entry.Required<long>(AtKey)
-           from at in Try.lift(() => Instant.FromUnixTimeTicks(ticks)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (key, ticks), inner: error))
+           from at in Try.lift(() => Instant.FromUnixTimeTicks(ticks)).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (key, ticks), inner: error))
            from schema in entry.Find<int>(SchemaKey)
            select content.Stored(key, at, schema);
 }
@@ -250,7 +283,7 @@ public static class ArchivableDictionaries {
                 .ToArray() switch {
                     [var content] => content,
                     [] => Fault.Of(RhinoReason.Missing, (dictionary.Name, dictionary.Keys)),
-                    _ => Fault.Of(DataReason.Unreadable, (dictionary.Name, dictionary.Keys)),
+                    _ => Fault.Of(StorageReason.Unreadable, (dictionary.Name, dictionary.Keys)),
                 };
 
         internal Fin<ArchivableDictionary> Child(string key)
@@ -258,7 +291,7 @@ public static class ArchivableDictionaries {
                 Some: static held => held,
                 None: () => new ArchivableDictionary() is var child && dictionary.Set(key, child)
                     ? child
-                    : Fault.Of(DataReason.AccessDenied, (dictionary.Name, key))));
+                    : Fault.Of(StorageReason.AccessDenied, (dictionary.Name, key))));
 
         // --- [VALUES]
 

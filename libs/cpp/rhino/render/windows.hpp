@@ -1,18 +1,21 @@
 #pragma once
 
 #include <RhRdkPlugIn.h>
+#include <boost/scope/unique_resource.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
+#include <type_traits>
 #include <utility>
 
 #include "rhino/render/holds.hpp"
 #include "rhino/render/windows.h"
 #include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
@@ -21,17 +24,26 @@ namespace rhino::render {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr auto focal_blurs = values::Correspondence{
-    values::Row{.encoded = rhino_focal_blur_none, .decoded = ON_FocalBlurModes::None},
-    values::Row{.encoded = rhino_focal_blur_automatic, .decoded = ON_FocalBlurModes::Automatic},
-    values::Row{.encoded = rhino_focal_blur_manual, .decoded = ON_FocalBlurModes::Manual}
-};
+template <typename Flags>
+inline constexpr auto flag_mask = std::ranges::fold_left(magic_enum::enum_values<Flags, magic_enum::as_flags<>>(),
+    std::make_unsigned_t<std::underlying_type_t<Flags>>{},
+    [](auto mask, Flags flag) static { return mask | std::bit_cast<std::make_unsigned_t<std::underlying_type_t<Flags>>>(flag); });
 
-inline constexpr auto mirrors = [](const auto& rows) static {
-    return std::ranges::all_of(rows, [](const auto& row) static { return std::to_underlying(row.encoded) == std::to_underlying(row.decoded); });
+template <typename Encoded, typename Native>
+inline constexpr bool matching_flags = std::cmp_equal(flag_mask<Encoded>, flag_mask<Native>);
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+struct Dispose_session {
+    static auto operator()(const ON_UUID& session) noexcept -> void { rhino_render_window_destroy(std::bit_cast<rhino_uuid>(session)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Code>
+constexpr auto encoded(auto native) {
+    return values::present(magic_enum::enum_cast<Code>(std::to_underlying(native)), values::Rhino_error::unsupported);
+}
 
 // --- [SESSIONS]
 
@@ -39,23 +51,32 @@ inline auto session_of(const rhino_uuid& id) -> std::expected<std::reference_wra
     return require_rdk(values::Rhino_error::missing).and_then([&id] { return values::present(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); });
 }
 
+auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
+    -> std::expected<boost::scope::unique_resource<ON_UUID, Dispose_session>, values::Rhino_error>;
+
 // --- [VIEWS]
 
 auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values::Rhino_error>;
 
-auto read_focal_blur(const ON_3dmView& source, rhino_focal_blur mode, auto& read) -> void {
-    read.blur = mode;
-    read.blur_distance = source.FocalBlurDistance();
-    read.blur_aperture = source.FocalBlurAperture();
-    read.blur_jitter = source.FocalBlurJitter();
-    read.blur_samples = source.FocalBlurSampleCount();
+auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destination, auto& read) -> std::expected<void, values::Rhino_error> {
+    return values::build_from(
+        [&](ON_Viewport& viewport, rhino_focal_blur mode) {
+            viewport = source.m_vp;
+            read.blur = mode;
+            read.blur_distance = source.FocalBlurDistance();
+            read.blur_aperture = source.FocalBlurAperture();
+            read.blur_jitter = source.FocalBlurJitter();
+            read.blur_samples = source.FocalBlurSampleCount();
+        },
+        values::present(destination, values::Rhino_error::invalid),
+        encoded<rhino_focal_blur>(source.FocalBlurMode()));
 }
 
 // --- [PIXELS]
 
-inline auto fits(const rhino_region& region, ON_2iSize extent, int minimum = 1) -> bool {
+inline auto fits(const rhino_region& region, ON_2iSize extent) -> bool {
     const auto [left, top, width, height] = region;
-    return left >= 0 && top >= 0 && width >= minimum && height >= minimum && std::int64_t{left} + width <= extent.cx && std::int64_t{top} + height <= extent.cy;
+    return left >= 0 && top >= 0 && width > 0 && height > 0 && std::int64_t{left} + width <= extent.cx && std::int64_t{top} + height <= extent.cy;
 }
 
 }

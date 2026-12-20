@@ -20,6 +20,7 @@
 
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
+#include "rhino/values/buffers.h"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -39,28 +40,23 @@ auto valid_prefix(std::span<const rhino_point> points) -> std::size_t {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Control_morph final : ON_CageMorph {
+struct Control_morph {
     ON_MorphControl control;
+    ON_CageMorph morph;
 
     explicit Control_morph(const ON_MorphControl& source)
-        : control{source} {}
+        : control{source}, morph{} {}
 };
 
-struct Lattice_morph final : ON_SpaceMorph {
+struct Lattice_morph final : ON_BezierCageMorph {
     static constexpr int dimension = sizeof(ON_3dPoint) / sizeof(double);
-    ON_BezierCage cage;
-    ON_Xform world_to_unit;
-
-    explicit Lattice_morph(const ON_Xform& transform)
-        : world_to_unit{transform} {}
-
-    auto MorphPoint(ON_3dPoint point) const -> ON_3dPoint override { return cage.PointAt(world_to_unit * point); }
 
     auto Ev1Der(ON_3dPoint at, ON_3dPoint& point, ON_3dVector& dr, ON_3dVector& ds, ON_3dVector& dt) const -> bool override {
+        const auto& world_to_unit = WorldToUnitCube();
         const auto unit = world_to_unit * at;
         std::array<double, dimension*(dimension + 1UZ)> samples{};
         const auto derivative = [&](std::size_t axis) { return ON_3dVector{std::span{samples}.subspan(axis * dimension).data()}; };
-        const auto evaluated = cage.Evaluate(unit.x, unit.y, unit.z, 1, dimension, samples.data());
+        const auto evaluated = BezierCage().Evaluate(unit.x, unit.y, unit.z, 1, dimension, samples.data());
         const ON_Xform jacobian = ON_Xform{ON_3dPoint::Origin, derivative(1), derivative(2), derivative(3)} * world_to_unit;
         point = ON_3dPoint{samples.data()};
         dr = jacobian * ON_3dVector::XAxis;
@@ -154,8 +150,13 @@ struct Configured final : ON_SpaceMorph {
             return valid_prefix(output);
         };
         const auto serial = [&] {
-            std::ranges::transform(points, output.begin(), place);
-            return valid_prefix(output);
+            const auto indices = std::views::indices(points.size());
+            const auto refused = std::ranges::find_if_not(indices, [&](std::size_t index) {
+                const auto placed = place(points[index]);
+                output[index] = placed;
+                return std::bit_cast<ON_3dPoint>(placed).IsValid();
+            });
+            return static_cast<std::size_t>(refused - indices.begin());
         };
         return points.size() > 1U && std::ranges::all_of(steps, &Step::independent) ? parallel() : serial();
     }
@@ -241,16 +242,20 @@ auto lattice(const rhino_morph_lattice& args) -> std::expected<Morph, values::Rh
         .and_then([&](int capacity) { return values::require(std::cmp_equal(capacity / Lattice_morph::dimension, args.count), values::Rhino_error::mismatched); })
         .and_then([&] { return values::elements_of(args.points, args.count); })
         .and_then([&](std::span<const rhino_point> points) {
-            return configure<Lattice_morph>(
-                [&](Lattice_morph& morph) {
-                    return values::require(morph.cage.Create(Lattice_morph::dimension, false, columns, rows, layers), values::Rhino_error::out_of_memory).and_then([&] {
+            return configure<Lattice_morph>([&](Lattice_morph& morph) {
+                ON_BezierCage cage;
+                return values::require(cage.Create(Lattice_morph::dimension, false, columns, rows, layers), values::Rhino_error::out_of_memory)
+                    .and_then([&] {
                         return values::each(std::views::indices(static_cast<int>(points.size())), [&](int index) {
                             const auto point = std::bit_cast<ON_3dPoint>(points[static_cast<std::size_t>(index)]);
-                            return values::require(point.IsValid() && morph.cage.SetCV(index % columns, index / columns % rows, index / columns / rows, point), values::Rhino_error::invalid);
+                            return values::require(point.IsValid() && cage.SetCV(index % columns, index / columns % rows, index / columns / rows, point), values::Rhino_error::invalid);
                         });
+                    })
+                    .and_then([&] {
+                        static_cast<void>(morph.SetXform(transform));
+                        return values::require(morph.SetBezierCage(cage), values::Rhino_error::failed);
                     });
-                },
-                transform);
+            });
         });
 }
 
@@ -275,7 +280,11 @@ auto make(const rhino_morph_definition& definition) -> std::expected<Morph, valu
             [&](magic_enum::enum_constant<rhino_morph_kind_flow>) { return flow(source.flow); },
             [&](magic_enum::enum_constant<rhino_morph_kind_control>) {
                 return values::as<ON_MorphControl>(source.control).and_then([](const ON_MorphControl& control) static {
-                    return configure<Control_morph>([](Control_morph& morph) static { return values::require(morph.control.GetCageMorph(morph), values::Rhino_error::invalid); }, control);
+                    auto owned = std::make_shared<Control_morph>(control);
+                    return values::require(owned->control.GetCageMorph(owned->morph), values::Rhino_error::invalid).transform([&] {
+                        const auto* const morph = &owned->morph;
+                        return Morph{std::shared_ptr<const ON_CageMorph>{std::move(owned), morph}};
+                    });
                 });
             },
             [&](magic_enum::enum_constant<rhino_morph_kind_lattice>) { return lattice(source.lattice); },
@@ -313,6 +322,15 @@ auto make(const rhino_morph_definition& definition) -> std::expected<Morph, valu
 
 // --- [SUBJECTS]
 
+auto refusal_at(std::optional<std::size_t&> refused) {
+    return [refused](std::size_t at) {
+        return [refused, at](values::Rhino_error refusal) {
+            std::ranges::for_each(refused, [at](std::size_t& out) { out = at; });
+            return refusal;
+        };
+    };
+}
+
 auto morph_geometry(const ON_SpaceMorph& morph, std::span<void* const> objects, std::invocable<std::size_t> auto refusal_at) -> std::expected<void, values::Rhino_error> {
     const auto indices = std::views::indices(objects.size());
     return values::traverse(indices, [&](std::size_t at) {
@@ -326,35 +344,55 @@ auto morph_geometry(const ON_SpaceMorph& morph, std::span<void* const> objects, 
 
 auto morph_subjects(const Morph& source, rhino_morph_settings settings, const rhino_morph_subjects& given, std::optional<std::size_t&> refused) -> std::expected<void, values::Rhino_error> {
     const Configured morph{source, settings};
-    const auto refusal_at = [refused](std::size_t at) {
-        return [refused, at](values::Rhino_error refusal) {
-            std::ranges::for_each(refused, [at](std::size_t& out) { out = at; });
-            return refusal;
-        };
+    const auto report = refusal_at(refused);
+    const auto transport = [&](auto* records, auto move) {
+        return values::elements_of(records, given.count).and_then([&](auto rows) {
+            return values::each(std::views::enumerate(rows), [&](const auto& entry) {
+                const auto& [index, subject] = entry;
+                return std::invoke(move, subject)
+                    .transform([&](const auto& moved) { subject = moved; })
+                    .transform_error(report(static_cast<std::size_t>(index)));
+            });
+        });
     };
     return values::visit_enumerator(given.kind,
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_morph_subject_kind_points>) {
                 return values::elements_of(given.data.points, given.count).and_then([&](std::span<rhino_point> points) {
-                    const auto complete = [&](std::size_t count) { return values::require(count == points.size(), values::Rhino_error::invalid).transform_error(refusal_at(count)); };
+                    const auto complete = [&](std::size_t count) { return values::require(count == points.size(), values::Rhino_error::invalid).transform_error(report(count)); };
                     const auto publish = [&](auto staged) { return complete(morph.apply(points, staged)).transform([&] { std::ranges::copy(staged, points.begin()); }); };
                     return complete(valid_prefix(points)).and_then([&] { return points.size() == 1U ? publish(std::array<rhino_point, 1>{}) : publish(std::vector<rhino_point>(points.size())); });
                 });
             },
             [&](magic_enum::enum_constant<rhino_morph_subject_kind_planes>) {
-                return values::elements_of(given.data.planes, given.count).and_then([&](std::span<rhino_plane> planes) {
-                    return values::each(std::views::indices(planes.size()), [&](std::size_t at) {
-                        return values::plane_of(planes[at])
-                            .and_then([&](const ON_Plane& plane) { return morph_plane(morph, plane); })
-                            .transform([&](const ON_Plane& reconstructed) { planes[at] = values::plane_record(reconstructed); })
-                            .transform_error(refusal_at(at));
-                    });
+                return transport(given.data.planes, [&](const rhino_plane& plane) {
+                    return values::plane_of(plane).and_then(std::bind_front(morph_plane, std::cref(morph))).transform(values::plane_record);
+                });
+            },
+            [&](magic_enum::enum_constant<rhino_morph_subject_kind_vectors>) {
+                return transport(given.data.vectors, [&](const rhino_morph_vector& vector) {
+                    return values::build_from([&](ON_3dPoint tail, ON_3dVector direction) { return values::check(morph.MorphVector(tail, direction)); },
+                        values::point_of(vector.tail),
+                        values::check(std::bit_cast<ON_3dVector>(vector.direction)))
+                        .transform([&](ON_3dVector direction) { return rhino_morph_vector{.tail = vector.tail, .direction = std::bit_cast<rhino_vector>(direction)}; });
                 });
             },
             [&](magic_enum::enum_constant<rhino_morph_subject_kind_geometries>) {
-                return values::elements_of(given.data.geometries, given.count).and_then([&](std::span<void* const> objects) { return morph_geometry(morph, objects, refusal_at); });
+                return values::elements_of(given.data.geometries, given.count).and_then([&](std::span<void* const> objects) { return morph_geometry(morph, objects, report); });
             }
         });
+}
+
+auto morph_copies(const Configured& morph, std::span<const void* const> objects, const rhino_owned_rows& receiver, std::optional<std::size_t&> refused) -> std::expected<void, values::Rhino_error> {
+    const auto report = refusal_at(refused);
+    const auto indices = std::views::indices(objects.size());
+    return values::traverse(indices, [&](std::size_t at) {
+        return values::as<ON_Geometry>(objects[at])
+            .and_then([&](const ON_Geometry& geometry) {
+                return values::modify(std::unique_ptr<ON_Geometry>{geometry.Duplicate()}, [&morph](ON_Geometry& copy) { return values::require(copy.Morph(morph), values::Rhino_error::declined); });
+            })
+            .transform_error(report(at));
+    }).and_then([&](std::vector<std::unique_ptr<ON_Geometry>> copies) { return values::deliver_owned(receiver, indices | std::ranges::to<std::vector>(), std::span{copies}); });
 }
 
 }
@@ -378,6 +416,20 @@ extern "C" rhino_status rhino_morph_apply(const void* morph, rhino_morph_setting
         [&](const Morph& source, const rhino_morph_subjects& given) { return values::valid(settings.tolerance).and_then([&](double) { return morph_subjects(source, settings, given, reported); }); },
         values::borrowed(static_cast<const Morph*>(morph)),
         batch);
+}
+
+extern "C" rhino_status rhino_morph_apply_copies(
+    const void* morph, rhino_morph_settings settings, const void* _Nullable const* _Nullable geometries, size_t count, rhino_owned_rows copies, size_t* _Nullable refused) noexcept {
+    const auto reported = values::borrowed(refused);
+    std::ranges::for_each(reported, [count](std::size_t& out) { out = count; });
+    return values::boundary(
+        [&](const Morph& source, const rhino_owned_rows& receiver) {
+            return values::build_from([&](std::span<const void* const> given, double) { return morph_copies(Configured{source, settings}, given, receiver, reported); },
+                values::elements_of(geometries, count),
+                values::valid(settings.tolerance));
+        },
+        values::borrowed(static_cast<const Morph*>(morph)),
+        values::receiver_of(copies));
 }
 
 }

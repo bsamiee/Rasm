@@ -8,8 +8,10 @@
 #include <flat_set>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 #include "rhino/interactive/lists.h"
@@ -24,10 +26,23 @@ namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+enum class Operand : std::uint8_t { leaf, component, placed, part, binary };
+
+struct Observation {
+    enum class Subject : std::uint8_t { none, point, seen, taken };
+
+    bool measures{};
+    bool sights{};
+    bool per_reader{};
+    bool pointer{};
+    Subject subject{};
+};
+
 struct Step {
     rhino_operation_kind kind;
     Operand operand;
     auto (*run)(const Reader& reader, std::span<double> stack, std::size_t top, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> std::size_t;
+    Observation observation{};
 };
 
 struct Stack {
@@ -39,17 +54,20 @@ struct Stack {
 
 // --- [COORDINATES]
 
+auto row_at(std::span<const double, coordinates + 1U> row, const std::array<double, coordinates>& point) noexcept [[clang::nonallocating]] -> double {
+    const auto& [x, y, z] = point;
+    return (row[0] * x) + (row[1] * y) + (row[2] * z) + row.back();
+}
+
 auto along(const ON_Xform& xform, const std::array<double, coordinates>& point, std::size_t axis) noexcept [[clang::nonallocating]] -> double {
-    const auto rows = std::bit_cast<std::array<std::array<double, 4>, 4>>(xform.m_xform);
-    const auto row = [&rows, &point](std::size_t index) noexcept {
-        const auto [first, second, third, offset] = rows[index];
-        return (first * point[0]) + (second * point[1]) + (third * point[2]) + offset;
-    };
-    return row(axis) / row(coordinates);
+    const std::span rows{xform.m_xform};
+    return row_at(rows[axis], point) / row_at(rows[coordinates], point);
 }
 
 auto transformed(const ON_Xform& xform, const std::array<double, coordinates>& point) noexcept [[clang::nonallocating]] -> std::array<double, coordinates> {
-    return {along(xform, point, 0U), along(xform, point, 1U), along(xform, point, 2U)};
+    const auto& [across, up, depth, weights] = xform.m_xform;
+    const double weight = row_at(weights, point);
+    return {row_at(across, point) / weight, row_at(up, point) / weight, row_at(depth, point) / weight};
 }
 
 auto placement_of(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> const Placement& { return reader.evaluation().placements[operation.component]; }
@@ -72,7 +90,7 @@ auto fold(const Reader&, std::span<double> stack, std::size_t top, const rhino_o
 
 auto proximity(const Reader& reader, std::span<double> stack, std::size_t top, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> std::size_t {
     const auto& evaluation = reader.evaluation();
-    const auto pointer = reader.pointer();
+    const auto pointer = evaluation.complete ? std::nullopt : reader.pointer();
     const Placement& placement = placement_of(reader, operation);
     const std::size_t first = top - operation.second;
     const auto distance = [&] noexcept {
@@ -83,20 +101,38 @@ auto proximity(const Reader& reader, std::span<double> stack, std::size_t top, c
     return first + 1U;
 }
 
+auto in_group_of(const Rows& rows, std::uint32_t part, std::optional<std::uint32_t> target) noexcept [[clang::nonallocating]] -> bool {
+    const std::uint32_t group = rows.parts[part].group;
+    return target == group || in_group(rows, group, target);
+}
+
+auto hovered_in(const Reader& reader, std::uint32_t part) noexcept [[clang::nonallocating]] -> bool {
+    const Evaluation& evaluation = reader.evaluation();
+    return !evaluation.complete && evaluation.placements[part].state != rhino_style_state_disabled && in_group_of(reader.rows(), part, reader.list().interaction.hovered);
+}
+
+auto focused_in(const Reader& reader, std::uint32_t part) noexcept [[clang::nonallocating]] -> bool {
+    const Evaluation& evaluation = reader.evaluation();
+    const Interaction& interaction = reader.list().interaction;
+    return !evaluation.complete && evaluation.placements[part].state != rhino_style_state_disabled && (interaction.focus_viewport == 0U || interaction.focus_viewport == evaluation.viewport)
+           && in_group_of(reader.rows(), part, interaction.focused);
+}
+
 auto in_state(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const auto state = placement_of(reader, operation).state;
-    const auto group = reader.rows().parts[operation.component].group;
-    const auto& interaction = reader.list().interaction;
     return operation.second == 0U ? static_cast<double>(state)
-                                  : static_cast<double>(operation.second == 1U + rhino_style_state_hover     ? in_group(reader.rows(), group, interaction.hovered)
-                                                        : operation.second == 1U + rhino_style_state_focused ? in_group(reader.rows(), group, interaction.focused)
+                                  : static_cast<double>(operation.second == 1U + rhino_style_state_hover     ? hovered_in(reader, operation.component)
+                                                        : operation.second == 1U + rhino_style_state_focused ? focused_in(reader, operation.component)
                                                                                                              : operation.second == 1U + std::to_underlying(state));
 }
 
 auto state_weight(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const Placement& part = placement_of(reader, operation);
-    const auto weight = [&](rhino_style_state state) { return (operation.second & (1U << std::to_underlying(state))) != 0U ? 1.0 : 0.0; };
-    return std::lerp(weight(part.previous_state), weight(part.state), part.entry);
+    const auto has = [mask = operation.second](rhino_style_state state) noexcept { return (mask & (1U << std::to_underlying(state))) != 0U; };
+    const auto weight = [&has](rhino_style_state state) noexcept { return has(state) ? 1.0 : 0.0; };
+    const bool focused = has(rhino_style_state_focused) && focused_in(reader, operation.component);
+    const bool hovered = has(rhino_style_state_hover) && part.state == rhino_style_state_selected && hovered_in(reader, operation.component);
+    return focused || hovered ? 1.0 : std::lerp(weight(part.previous_state), weight(part.state), part.entry);
 }
 
 auto screen_axis(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
@@ -106,13 +142,13 @@ auto screen_axis(const Reader& reader, const rhino_operation& operation) noexcep
 }
 
 auto viewport_point(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
-    const ON_4iRect& port = reader.evaluation().port;
+    const ON_4iRect& port = reader.evaluation().view.port;
     const auto [first, last] = operation.axis == 0U ? std::minmax(port.left, port.right) : std::minmax(port.top, port.bottom);
     return std::lerp(static_cast<double>(first), static_cast<double>(last), operation.constant) / reader.evaluation().dpi;
 }
 
-template <rhino_operation_kind Kind, Operand Named, auto Read>
-constexpr Step pushed{.kind = Kind, .operand = Named, .run = &push<Read>};
+template <rhino_operation_kind Kind, Operand Named, auto Read, Observation Observed = {}>
+constexpr Step pushed{.kind = Kind, .operand = Named, .run = &push<Read>, .observation = Observed};
 
 template <rhino_operation_kind Kind, auto Combine>
 constexpr Step folded{.kind = Kind, .operand = Operand::binary, .run = &fold<Combine>};
@@ -124,16 +160,23 @@ constexpr std::array steps{
     pushed<rhino_operation_kind_requested, Operand::component, [](const Reader& reader, const rhino_operation& read) static noexcept { return reader.list().values[read.component].requested; }>,
     pushed<rhino_operation_kind_placed,
         Operand::placed,
-        [](const Reader& reader, const auto& read) static noexcept { return along(reader.placement().frame.inverse, origin_of(placement_of(reader, read)), read.axis); }>,
-    pushed<rhino_operation_kind_point_at, Operand::placed, [](const Reader& reader, const rhino_operation& operation) static noexcept { return placement_of(reader, operation).frame.point; }>,
+        [](const Reader& reader, const auto& read) static noexcept { return along(reader.placement().frame.inverse, origin_of(placement_of(reader, read)), read.axis); },
+        Observation{.per_reader = true}>,
+    pushed<rhino_operation_kind_point_at,
+        Operand::placed,
+        [](const Reader& reader, const rhino_operation& operation) static noexcept { return placement_of(reader, operation).frame.point; },
+        Observation{.measures = true, .subject = Observation::Subject::point}>,
     pushed<rhino_operation_kind_state, Operand::part, in_state>,
-    pushed<rhino_operation_kind_seen, Operand::part, [](const Reader& reader, const rhino_operation& operation) static noexcept { return placement_of(reader, operation).seen; }>,
+    pushed<rhino_operation_kind_seen,
+        Operand::part,
+        [](const Reader& reader, const rhino_operation& operation) static noexcept { return placement_of(reader, operation).seen; },
+        Observation{.sights = true, .subject = Observation::Subject::seen}>,
     pushed<rhino_operation_kind_modifier,
         Operand::leaf,
         [](const Reader& reader, const rhino_operation& operation) static noexcept {
-            return operation.component != 0U && (reader.list().interaction.modifiers & operation.component) == operation.component;
+            return !reader.evaluation().complete && operation.component != 0U && (reader.list().interaction.modifiers & operation.component) == operation.component;
         }>,
-    pushed<rhino_operation_kind_point_size, Operand::leaf, [](const Reader& reader, const rhino_operation&) static noexcept { return reader.evaluation().point_size; }>,
+    pushed<rhino_operation_kind_point_size, Operand::leaf, [](const Reader& reader, const rhino_operation&) static noexcept { return reader.evaluation().view.point_size; }>,
     folded<rhino_operation_kind_add, std::plus{}>,
     folded<rhino_operation_kind_subtract, std::minus{}>,
     folded<rhino_operation_kind_multiply, std::multiplies{}>,
@@ -147,18 +190,24 @@ constexpr std::array steps{
     folded<rhino_operation_kind_cosine, [](double left, double right) static noexcept { return left * std::cos(right); }>,
     folded<rhino_operation_kind_sine, [](double left, double right) static noexcept { return left * std::sin(right); }>,
     folded<rhino_operation_kind_arctangent, [](double left, double right) static noexcept { return std::atan2(left, right); }>,
-    pushed<rhino_operation_kind_screen, Operand::leaf, screen_axis>,
-    Step{.kind = rhino_operation_kind_proximity, .operand = Operand::placed, .run = &proximity},
+    pushed<rhino_operation_kind_screen, Operand::leaf, screen_axis, Observation{.measures = true, .per_reader = true}>,
+    Step{.kind = rhino_operation_kind_proximity, .operand = Operand::placed, .run = &proximity, .observation = {.measures = true, .pointer = true}},
     pushed<rhino_operation_kind_taken,
         Operand::part,
-        [](const Reader& reader, const rhino_operation& read) static noexcept { return reader.evaluation().taken.contains({read.component, read.second}); }>,
+        [](const Reader& reader, const rhino_operation& read) static noexcept { return reader.evaluation().taken.contains({read.component, read.second}); },
+        Observation{.sights = true, .subject = Observation::Subject::taken}>,
     pushed<rhino_operation_kind_projected,
         Operand::placed,
-        [](const Reader& reader, const auto& read) static noexcept { return along(reader.evaluation().screen, origin_of(placement_of(reader, read)), read.axis); }>,
-    pushed<rhino_operation_kind_viewport_point, Operand::leaf, viewport_point>,
+        [](const Reader& reader, const auto& read) static noexcept { return along(reader.evaluation().screen, origin_of(placement_of(reader, read)), read.axis); },
+        Observation{.measures = true}>,
+    pushed<rhino_operation_kind_viewport_point, Operand::leaf, viewport_point, Observation{.measures = true}>,
     pushed<rhino_operation_kind_state_weight, Operand::part, state_weight>
 };
 static_assert(indexed(steps, &Step::kind));
+
+auto operand_of(rhino_operation_kind kind) noexcept -> Operand { return steps[std::to_underlying(kind)].operand; }
+
+auto addresses_part(Operand operand) noexcept -> bool { return operand == Operand::placed || operand == Operand::part; }
 
 auto run(const Reader& reader, rhino_range program) noexcept [[clang::nonallocating]] -> double {
     const std::span<double> stack{reader.evaluation().stack};
@@ -173,15 +222,17 @@ auto run(const Reader& reader, rhino_range program) noexcept [[clang::nonallocat
 auto advance(const Rows& rows, const rhino_operation& operation, Stack stack) -> std::expected<Stack, values::Rhino_error> {
     return values::require(std::to_underlying(operation.kind) < steps.size(), values::Rhino_error::invalid).and_then([&] {
         const Operand operand = operand_of(operation.kind);
-        const bool parted = operand == Operand::placed || operand == Operand::part;
+        const bool parted = addresses_part(operand);
         const bool paired = operation.kind != rhino_operation_kind_taken || operation.second < rows.parts.size();
         const bool named = parted ? operation.component < rows.parts.size() && paired : operand != Operand::component || operation.component < rows.components.size();
         const bool framed = operand == Operand::placed || operation.kind == rhino_operation_kind_screen;
+        const auto states = static_cast<std::uint32_t>(std::extent_v<decltype(rhino_style::states)>);
         const bool valid =
             operation.kind == rhino_operation_kind_viewport_point ? operation.axis < 2U && operation.constant >= 0.0 && operation.constant <= 1.0 : !framed || operation.axis < coordinates;
         const bool offset = operation.kind != rhino_operation_kind_proximity || operation.second == 0U || operation.second == coordinates;
+        const bool stated = (operation.kind != rhino_operation_kind_state || operation.second <= states) && (operation.kind != rhino_operation_kind_state_weight || (operation.second >> states) == 0U);
         const std::size_t inputs = operation.kind == rhino_operation_kind_proximity ? operation.second : operand == Operand::binary ? pair : 0U;
-        return values::all(values::require(valid && offset, values::Rhino_error::invalid),
+        return values::all(values::require(valid && offset && stated, values::Rhino_error::invalid),
             values::require(named, values::Rhino_error::out_of_range),
             values::require(stack.current >= inputs, values::Rhino_error::invalid))
             .transform([=] {
@@ -191,45 +242,107 @@ auto advance(const Rows& rows, const rhino_operation& operation, Stack stack) ->
     });
 }
 
-auto stack_of(const Rows& rows, rhino_range program) -> std::expected<Stack, values::Rhino_error> {
-    const auto step = [&rows](std::expected<Stack, values::Rhino_error> stack, const rhino_operation& operation) {
-        return stack.and_then(std::bind_front(advance, std::cref(rows), std::cref(operation)));
+auto words_of(const Rows& rows, const Step& step, const rhino_operation& operation) {
+    const auto reference = [](const auto& pool, std::uint32_t index) static {
+        const std::uint64_t id = pool[index].id;
+        return std::array{id, id == 0U ? std::uint64_t{index} : std::uint64_t{}};
     };
-    return values::require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
-        .and_then([&] { return std::ranges::fold_left(slice(rows.operations, program), std::expected<Stack, values::Rhino_error>{Stack{}}, step); })
-        .and_then([program](Stack stack) { return values::require(stack.current == std::min(program.count, 1U), values::Rhino_error::invalid).transform([stack] { return stack; }); });
+    const auto [first_id, first_index] = step.operand == Operand::component ? reference(rows.components, operation.component)
+                                         : addresses_part(step.operand)     ? reference(rows.parts, operation.component)
+                                                                            : std::array<std::uint64_t, 2>{0U, operation.component};
+    const auto [second_id, second_index] = step.observation.subject == Observation::Subject::taken ? reference(rows.parts, operation.second) : std::array<std::uint64_t, 2>{0U, operation.second};
+    return std::array{
+        std::bit_cast<std::uint64_t>(operation.constant),
+        std::bit_cast<std::uint64_t>(operation.ordinate),
+        std::uint64_t{operation.axis},
+        std::uint64_t{std::to_underlying(operation.kind)},
+        first_id,
+        first_index,
+        second_id,
+        second_index
+    };
 }
 
 }
 
 // --- [PROGRAMS]
 
-auto operand_of(rhino_operation_kind kind) noexcept -> Operand { return steps[std::to_underlying(kind)].operand; }
-
-auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
-    rows.programs.clear();
-    const Scalar_walk walk{rows, [&rows](const rhino_scalar& scalar) { rows.programs.insert(std::bit_cast<std::uint64_t>(scalar.program)); }};
-    walk(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts);
-    const auto programs = rows.programs | std::views::transform([](std::uint64_t key) static { return std::bit_cast<rhino_range>(key); });
-    const auto measure = [&](rhino_range program) {
-        return stack_of(rows, program).transform([&](Stack stack) { rows.stack = std::max(rows.stack, stack.deepest); }).transform_error(refused_in(rhino_display_pool_operations, program.first));
+auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool {
+    const auto words = [](const Rows& rows, rhino_range range) static {
+        return slice(rows.operations, range) | std::views::transform([&rows](const rhino_operation& operation) { return words_of(rows, steps[std::to_underlying(operation.kind)], operation); });
     };
-    return values::each(programs, measure).transform([&] {
-        const auto operations = [&rows](rhino_range program) { return slice(rows.operations, program); };
-        const auto read = [&](rhino_operation_kind kind) {
-            return programs | std::views::transform(operations) | std::views::join | std::views::filter([kind](const rhino_operation& operation) { return operation.kind == kind; });
+    return std::ranges::equal(words(before, left), words(after, right));
+}
+
+auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
+    Programs programs{};
+    std::flat_set<std::uint32_t> sighted;
+    rows.programs.clear();
+    rows.places.clear();
+    rows.stack = 0U;
+    rows.tracks_pointer = false;
+    const Scalar_walk walk{rows, [&programs](const rhino_scalar& scalar) { programs.reads.try_emplace(std::bit_cast<std::uint64_t>(scalar.program)); }};
+    walk(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts);
+    return values::each(programs.reads, [&](auto& entry) {
+        auto& [key, reads] = entry;
+        const auto program = std::bit_cast<rhino_range>(key);
+        Stack stack{};
+        bool relative = false;
+        const auto step = [&](std::uint32_t at) {
+            const auto& operation = rows.operations[at];
+            return advance(rows, operation, stack).transform_error(refused_in(rhino_display_pool_operations, at)).transform([&](Stack above) {
+                stack = above;
+                const Step& stated = steps[std::to_underlying(operation.kind)];
+                const auto component = operation.component;
+                switch (stated.operand) {
+                case Operand::placed:
+                    reads.parts.insert(component);
+                    break;
+                case Operand::component:
+                    reads.components.insert(component);
+                    break;
+                case Operand::leaf:
+                case Operand::part:
+                case Operand::binary:
+                    break;
+                }
+                const Observation observation = stated.observation;
+                relative = relative || observation.per_reader;
+                reads.measures = reads.measures || observation.measures;
+                reads.sights = reads.sights || observation.sights;
+                rows.tracks_pointer = rows.tracks_pointer || observation.pointer;
+                switch (observation.subject) {
+                case Observation::Subject::point:
+                    programs.measured.insert(component);
+                    break;
+                case Observation::Subject::seen:
+                    sighted.insert(component);
+                    break;
+                case Observation::Subject::taken:
+                    rows.places.insert(std::array{component, operation.second});
+                    break;
+                case Observation::Subject::none:
+                    break;
+                }
+                reads.digest = std::ranges::fold_left(words_of(rows, stated, operation), reads.digest, mixed);
+            });
         };
-        const auto endpoints = [](const rhino_operation& operation) static { return std::array{operation.component, operation.second}; };
-        rows.sighted = std::flat_set<std::uint32_t>{std::from_range, read(rhino_operation_kind_seen) | std::views::transform(&rhino_operation::component)}.extract();
-        rows.places = std::flat_set<std::array<std::uint32_t, 2>>{std::from_range, read(rhino_operation_kind_taken) | std::views::transform(endpoints)};
+        const auto reason = refused_in(rhino_display_pool_operations, program.first);
+        return values::require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
+            .transform_error(reason)
+            .and_then([&] { return values::each(indices_of(program), step); })
+            .and_then([&] { return values::require(stack.current == std::min(program.count, 1U), values::Rhino_error::invalid).transform_error(reason); })
+            .transform([&] {
+                rows.stack = std::max(rows.stack, stack.deepest);
+                reads.varies = program.count != 0U;
+                if (program.count > 1U && !relative) {
+                    rows.programs.insert(key);
+                }
+            });
+    }).transform([&] {
+        rows.sighted = std::move(sighted).extract();
         rows.anchors = std::flat_set<std::uint32_t>{std::from_range, rows.places | std::views::join}.extract();
-        const auto relative = [](const rhino_operation& operation) static { return operand_of(operation.kind) == Operand::placed || operation.kind == rhino_operation_kind_screen; };
-        std::erase_if(rows.programs, [&](std::uint64_t key) {
-            const auto program = std::bit_cast<rhino_range>(key);
-            return program.count < 2U || std::ranges::any_of(operations(program), relative);
-        });
-        rows.programs.rehash(rows.programs.size());
-        return std::move(rows);
+        return std::move(programs);
     });
 }
 

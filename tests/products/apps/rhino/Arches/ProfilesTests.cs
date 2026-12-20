@@ -1,9 +1,12 @@
 using System.Numerics;
-using Arches.Masonry;
-using Arches.Profiles;
-using Arches.Widgets;
+using Arches.Modeling;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
+using Arches.Viewport;
+using Arches.Viewport.Controls;
 using CsCheck;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
 using Xunit;
 
 namespace Arches.Tests;
@@ -50,7 +53,7 @@ public sealed class ProfilesTests {
             ArchShape turned = shape.Risen(-shape.Rise);
             Assert.Equal(ArchType.Get(type), turned.Type);
             Arch arch = new(turned, ArchSpan.Validated(middle - half, middle + half, Vector3d.XAxis).ThrowIfFail());
-            using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
+            using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, arch));
             Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
             Assert.True(line.IsValidWithLog(out string log), log);
             RhinoHost.PointsClose(middle - half, line.PointAtStart, ModelGrid.Model.Absolute);
@@ -146,7 +149,7 @@ public sealed class ProfilesTests {
             (double height, double falling) = ordinate(x, drop);
             ArchShape shape = ArchShape.First(ArchType.Get(type)).Risen(drop / 2d);
             Arch arch = new(shape, ArchSpan.Validated(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis).ThrowIfFail());
-            using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
+            using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, arch));
             Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
             Point3d on = new(radius * x, radius * height, 0d);
             Assert.True(line.ClosestPoint(on, out double parameter));
@@ -160,8 +163,8 @@ public sealed class ProfilesTests {
     [Fact]
     public async Task AnEvenLobedHorseshoeKeepsTheCrownGripOnTheCuspInsteadOfItsEnclosingCircle() {
         ArchState state = new(new Arch(ArchShape.First(ArchType.LobedHorseshoe), Springings.Span), [], 1d);
-        Arch even = ArchGuides.Lobes.Written(state, 6).ThrowIfFail().Arch;
-        using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, even));
+        Arch even = ArchParameters.Lobes.Written(state, 6).ThrowIfFail().Arch;
+        using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, even));
         Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
         Point3d cusp = line.PointAtNormalizedLength(0.5);
         Assert.True(cusp.Y < line.GetBoundingBox(accurate: true).Max.Y - ModelGrid.Model.Absolute);

@@ -18,7 +18,9 @@ public static class Calls {
     public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class => IO.lift(() => Checked<T>(call(), (member, line)));
 
     public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => IO.lift(call).Bind(made => IO.lift(Checked<T>(made.Value, (member, line)).Map(held => (held, made.Out))));
+        => IO.lift(() => call() switch {
+            (var value, var output) => Checked<T>(value, (member, line)).Map(held => (held, output)),
+        });
 
     public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => IO.lift(() => Optional(call()).Traverse(held => Checked<T>(held, (member, line))).As());
@@ -28,17 +30,20 @@ public static class Calls {
 
     public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(
         Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => from valid in IO.lift(Fault.Unless(minimum >= 0, RhinoReason.OutOfRange, minimum))
-           from made in IO.lift(call)
-           from source in IO.lift(Conversions.Required(made.Values, subject: (member, line)))
-           let rows = toSeq(source).Strict()
-           from values in IO.lift(Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (member, line, minimum, rows.Count))
-               .Bind(_ => Each(rows, (row, index) => Validated<T>(row, (member, line), index)))
-               .MapFail(error => Disposed(rows).Return(error)))
-           select (values, made.Out);
+        => IO.lift(() =>
+            from valid in Fault.Unless(minimum >= 0, RhinoReason.OutOfRange, minimum)
+            let made = call()
+            from source in Conversions.Required(made.Values, subject: (member, line))
+            let rows = toSeq(source).Strict()
+            from values in Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (member, line, minimum, rows.Count))
+                .Bind(_ => Each<T?, T>(rows, (row, index) => Validated<T>(row, (member, line), index)))
+                .MapFail(error => Disposed(rows).Return(error))
+            select (values, made.Out));
 
     public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => IO.lift(call).Bind(made => IO.lift(Fault.Unless(made.Accepted, RhinoReason.Declined, (member, line)).Map(_ => made.Out)));
+        => IO.lift(() => call() switch {
+            (var accepted, var output) => Fault.Unless(accepted, RhinoReason.Declined, (member, line)).Map(_ => output),
+        });
 
     public static IO<Unit> Accepted(Func<bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));
@@ -60,7 +65,7 @@ public static class Calls {
     internal static Fin<T> Checked<T>(object? value, object subject, Option<int> index = default) where T : class
         => Validated<T>(value, subject, index).MapFail(error => Disposed(Seq(value)).Return(error));
 
-    private static Fin<T> Validated<T>(object? value, object subject, Option<int> index) where T : class
+    public static Fin<T> Validated<T>(object? value, object subject, Option<int> index = default) where T : class
         => value switch {
             null => Fault.Of(RhinoReason.Missing, subject, index),
             CommonObject geometry when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, subject, index, Error.New(log)),
@@ -68,9 +73,9 @@ public static class Calls {
             var other => Fault.Of(RhinoReason.Mismatched, (subject, other.GetType(), typeof(T)), index),
         };
 
-    internal static Unit Disposed<T>(Seq<T> values)
+    public static Unit Disposed<T>(Seq<T> values)
         => toSeq(values.OfType<IDisposable>().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))
-            .Filter(static value => value is not CommonObject { IsDocumentControlled: true })
+            .Filter(static value => value is not CommonObject { Disposed: true } and not CommonObject { IsDocumentControlled: true })
             .Iter(static value => value.Dispose());
 
     // --- [SCOPES]

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
 
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
@@ -22,6 +23,16 @@ auto as_mutable(void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<
 inline auto is_editable(const CRhinoObject& object) -> bool { return !object.IsReference() && object.IsNormal(); }
 
 inline auto is_grip_replaceable(const CRhinoObject& object) -> bool { return object.GripsOn() == 0 || object.DocumentRuntimeSerialNumber() == CRhinoDoc::ModelessUserInterfaceDocSerialNumber(); }
+
+inline auto replacement_control(const ON_MorphControl& shape, std::optional<const ON_MorphControl&> previous) -> ON_MorphControl {
+    ON_MorphControl replacement{shape};
+    if (previous) {
+        replacement.m_captive_id = previous->m_captive_id;
+    } else {
+        replacement.m_captive_id.Empty();
+    }
+    return replacement;
+}
 
 auto attributes_crc(const ON_3dmObjectAttributes& attributes, std::uint32_t seed) -> std::uint32_t;
 

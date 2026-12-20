@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Mime;
+using System.Net;
 using System.Text;
-using Darkroom.Queue;
+using Darkroom.Queue.Runs;
 using NodaTime;
 using Rhino.Runtime.Notifications;
 using SkiaSharp;
@@ -25,7 +25,7 @@ public sealed class NoticeTests {
         using SKData encoded = swatch.Encode(SKEncodedImageFormat.Jpeg, 87);
         ReadOnlyMemory<byte> bytes = encoded.ToArray();
         const string Filename = "Courtyard.jpg";
-        QueueNotice.Complete finished = new(3, 3, 92, NodaTime.Duration.FromMinutes(8), [], None, None);
+        QueueNotice.Complete finished = new(3, 3, [], None);
 
         _ = await RhinoHost.RunAsync(sender.Notify(settings, finished));
         _ = await RhinoHost.RunAsync(sender.Notify(settings, finished with { FirstPrint = Some((Filename, bytes)) }));
@@ -60,9 +60,9 @@ public sealed class NoticeTests {
         });
 
     [Fact]
-    public void TheNoticeUsesViewCountsEvenForManyFramesAndNamesTheOmittedViewAndCause() {
+    public void TheNoticeCountsReadyViewsAndNamesTheOmittedViewAndCause() {
         CultureInfo culture = CultureInfo.GetCultureInfo("en-US");
-        QueueNotice.Complete all = new(13, 13, 827, NodaTime.Duration.FromHours(2), [], None, None);
+        QueueNotice.Complete all = new(13, 13, [], None);
         QueueNotice.Complete partial = all with { CompletedViews = 12, Skipped = [("L'été {5}", "Façade.exr")] };
 
         Assert.Equal(Notification.Severity.Info, all.Severity);

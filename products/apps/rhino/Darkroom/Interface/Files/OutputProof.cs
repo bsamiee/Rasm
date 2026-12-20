@@ -1,0 +1,194 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
+using Darkroom.Output;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
+using Rasm.Metal.Frames;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Storage.Files;
+using Rasm.Storage.Serialization;
+using Rasm.Traversals;
+using Rhino;
+
+namespace Darkroom.Interface.Files;
+
+internal closed record OutputProof(FilePath Path) {
+    internal sealed record Planned(FilePath Path, FileIdentity File) : OutputProof(Path) {
+        internal Option<(LayerKey Layer, float Exposure)> Focus { get; init; }
+    }
+    internal sealed record Reading(FilePath Path, Guid Request, Option<PublishedFile> Publication) : OutputProof(Path);
+    internal sealed record Read(FilePath Path, Guid Request, Option<PublishedFile> Publication, Fin<Inspection> Result) : OutputProof(Path) {
+        internal Option<Detail> Focus { get; init; }
+    }
+
+    internal Option<PlannedFile> Locate(DeliveryPlan plan) => this switch {
+        Planned planned => plan.Files.Find(file => file.Identity == planned.File),
+        Reading reading => reading.Publication.Bind(publication => publication.Locate(plan, Path)),
+        Read read => read.Publication.Bind(publication => publication.Locate(plan, Path)),
+    };
+
+    internal sealed record PublishedFile(Guid Plan, FileIdentity File, FolderPath Folder, FileReceipt Receipt) {
+        internal Option<PlannedFile> Locate(DeliveryPlan plan, FilePath path) => plan.Key == Plan
+            ? plan.Files.Find(file => file.Identity == File && file.Destination == path && file.Receipt == Some(Receipt))
+            : None;
+
+        internal IO<Unit> Confirm(FilePath path) => new FolderAddress(Folder).Use(IO.lift(static () => DarkroomPlugIn.Now),
+            store => store.Run(Receipt.Confirm()).Bind(found => IO.lift(Fault.Unless(found, StorageReason.Contended, path))));
+    }
+
+    internal closed record SheetSource {
+        internal sealed record Picture : SheetSource;
+        internal sealed record Exr(int Part, Option<string> Layer, Seq<string> Channels) : SheetSource;
+        internal sealed record Document(int Layer, Seq<string> Path, bool Mask = false) : SheetSource;
+    }
+
+    internal sealed record Detail(SheetSource Sheet, Option<string> Channel = default, float Exposure = 0f);
+    internal sealed record Sheet(SheetSource Source, string Label, IO<PixelFrame> Image, Option<DisplayMapping> Mapping = default) {
+        internal Seq<(string Name, IO<PixelFrame> Image)> Components { get; init; }
+        internal Option<ExrPlane> Plane { get; init; }
+        internal Option<PixelExtent> Extent => Plane.Bind(static plane => plane.DisplayExtent);
+        internal bool Deep => Plane.Exists(static plane => plane.Deep);
+    }
+    internal sealed record Inspection(FileStamp Stamp, Option<CameraView> Camera, Option<double> Density, UnitSystem PrintUnit, Seq<Sheet> Sheets) {
+        internal Option<PixelExtent> Extent => Sheets.Choose(static sheet => sheet.Extent).Distinct().Strict() is [var only] ? Some(only) : None;
+    }
+
+    private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
+    private static readonly ConditionalWeakTable<RhinoDoc, Inspector> s_inspectors = [];
+
+    private sealed class Inspector {
+        private readonly Lock _gate = new();
+        private CancellationTokenSource? _active;
+
+        internal CancellationTokenSource Start() {
+            CancellationTokenSource next = new();
+            lock (_gate) {
+                _active?.Cancel();
+                _active = next;
+            }
+
+            return next;
+        }
+
+        internal void Finish(CancellationTokenSource finished) {
+            lock (_gate) {
+                _active = ReferenceEquals(_active, finished) ? null : _active;
+                finished.Dispose();
+            }
+        }
+
+        internal void Cancel() {
+            lock (_gate) _active?.Cancel();
+        }
+    }
+
+    internal sealed record FileStamp(Option<(ulong VolumeId, ulong FileId)> Identity, long Length, DateTime Changed) {
+        internal static IO<FileStamp> Read(FilePath path) => from identity in FilePublication.Identity(path, follow: true)
+                                                             from metadata in IO.lift(() => new FileInfo(path.To()))
+                                                             from result in IO.lift(() => new FileStamp(identity, metadata.Length, metadata.LastWriteTimeUtc))
+                                                             select result;
+
+        internal IO<Unit> Check(FilePath path)
+            => Read(path).Bind(current => IO.lift(Fault.Unless(current == this, StorageReason.Contended, path)));
+
+        internal IO<T> Held<T>(FilePath path, IO<T> read)
+            => Check(path) >> read.Bind(value => Check(path).Map(_ => value));
+    }
+
+    internal static IO<Unit> Open(DarkroomState room, FilePath path) => Inspect(room, path);
+
+    internal static IO<Unit> Open(DarkroomState room, DeliveryPlan plan, PlannedFile file)
+        => file.Receipt.Map(receipt => Inspect(room, file.Destination, Some(new PublishedFile(plan.Key, file.Identity, plan.Folder, receipt))))
+            .IfNone(unitIO);
+
+    internal static IO<Unit> Retry(DarkroomState room, Read proof) => Inspect(room, proof.Path, proof.Publication);
+
+    private static IO<Unit> Inspect(DarkroomState room, FilePath path, Option<PublishedFile> publication = default)
+        => IO.lift(() => s_inspectors.GetOrCreateValue(room.Document)).Bind(inspector =>
+            IO.lift(() => inspector.Start()).Bind(source => {
+                Reading pending = new(path, Guid.CreateVersion7(), publication);
+                Option<Read> prior = room.View.OutputProof.Bind(proof => proof is Read opened && opened.Path == path && opened.Publication == publication
+                    ? Some(opened) : None);
+                IO<Unit> inspection = ReadFile(room.Document, pending, prior, LocalText.Culture, source.Token);
+                return IO.lift(() => ignore(Session.StartAsync(inspection, nameof(OutputProof)).ContinueWith(
+                    _ => inspector.Finish(source), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)));
+            }).Uninterrupted);
+
+    private static IO<Unit> ReadFile(RhinoDoc doc, Reading pending, Option<Read> prior, CultureInfo culture, CancellationToken token)
+        => from announced in DarkroomState.Write(doc, view => token.IsCancellationRequested ? view : view with { OutputProof = Some<OutputProof>(pending) })
+           from started in Session.Detached(IO.liftVAsync(async scope => {
+               using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, scope.Token);
+               return await ReadInspection(pending.Path, pending.Publication, culture).RunAsync(linked.Token).ConfigureAwait(false);
+           }))
+           from result in IO.liftAsync(() => started).Uninterrupted
+           let focus = from next in result.ToOption()
+                       from previous in prior
+                       from saved in previous.Result.ToOption()
+                       where saved.Stamp == next.Stamp
+                       from held in previous.Focus
+                       where next.Sheets.Exists(sheet => sheet.Source == held.Sheet && held.Channel.ForAll(channel =>
+                           sheet.Components.Exists(component => string.Equals(component.Name, channel, StringComparison.Ordinal))))
+                       select held
+           from adopted in DarkroomState.Write(doc, view => view.OutputProof == Some<OutputProof>(pending) ? view with {
+               OutputProof = Conversions.Present<OutputProof>(!token.IsCancellationRequested,
+                   new Read(pending.Path, pending.Request, pending.Publication, result) { Focus = focus }),
+           } : view)
+           select unit;
+
+    private static IO<Inspection> ReadInspection(FilePath path, Option<PublishedFile> published, CultureInfo culture)
+        => from stamp in FileStamp.Read(path)
+           from accepted in published.Traverse(receipt => receipt.Confirm(path)).As()
+           from metadata in ImageDecoding.Metadata(path.To())
+           let camera = metadata.Fields.Find(nameof(CameraView)).Bind(text =>
+               s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))).ToOption())
+           let units = metadata.Fields.Find(nameof(Rhino.Render.RenderSettings.ImageUnitSystem)).Bind(static text =>
+               Enum.TryParse(text, out UnitSystem held) ? Some(held) : None)
+           from sheets in ProofImages.Read(path, metadata.Fields.ContainsKey(nameof(OutputExport.StMap)), culture)
+           from stable in stamp.Check(path)
+           select new OutputProof.Inspection(stamp, camera, metadata.Density, units.IfNone(UnitSystem.Inches),
+               sheets.Map(sheet => sheet with {
+                   Image = stamp.Held(path, sheet.Image),
+                   Components = sheet.Components.Map(component => (component.Name, stamp.Held(path, component.Image))).Strict(),
+               }).Strict());
+
+    internal static IO<Unit> Cancel(RhinoDoc doc)
+        => IO.lift(() => {
+            _ = s_inspectors.TryGetValue(doc, out Inspector? inspector);
+            inspector?.Cancel();
+        });
+
+    internal static IO<Unit> Select(DarkroomState room, DeliveryPlan plan, PlannedFile file, bool inspectWritten = true)
+        => (inspectWritten && file.Receipt.IsSome,
+            room.View.OutputProof.Exists(proof => (proof is Reading or Read { Result.IsSucc: true }) && proof.Locate(plan) == Some(file))) switch {
+                (true, true) => unitIO,
+                (true, false) => Open(room, plan, file),
+                _ => Cancel(room.Document) >> Plan(room, file),
+            };
+
+    internal static IO<Unit> Plan(DarkroomState room, PlannedFile file, Option<(LayerKey Layer, float Exposure)> focus = default)
+        => DarkroomState.Write(room.Document, view => view.OutputProof == room.View.OutputProof ? view with {
+            OutputProof = Some<OutputProof>(new Planned(file.Destination, file.Identity) { Focus = focus }),
+        } : view);
+
+    internal static IO<Unit> SetFocus(RhinoDoc doc, Read proof, Func<Option<Detail>, Option<Detail>> change)
+        => DarkroomState.Write(doc, view => view.OutputProof.Map<OutputProof>(current => current is Read live && live.Request == proof.Request
+            ? live with { Focus = change(live.Focus) } : current).Map(next => view with { OutputProof = Some(next) }).IfNone(view));
+
+    internal static IO<Unit> Close(RhinoDoc doc)
+        => Cancel(doc) >> DarkroomState.Write(doc, static view => view with { OutputProof = None });
+
+    internal static IO<Unit> Back(Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
+        => write(static view => view with {
+            OutputProof = view.OutputProof.Bind(static proof => proof switch {
+                OutputProof.Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
+                OutputProof.Read { Focus.IsSome: true } opened => Some<OutputProof>(opened with { Focus = None }),
+                OutputProof.Planned or OutputProof.Read or OutputProof.Reading => None,
+            })
+        });
+
+}

@@ -63,6 +63,11 @@ typedef struct rhino_radial_request {
     rhino_text radius_prompt;
 } rhino_radial_request;
 
+typedef struct rhino_circle_preview {
+    rhino_status (*_Nullable update)(void* _Nullable context, const rhino_circle* circle);
+    void* _Nullable context;
+} rhino_circle_preview;
+
 typedef struct rhino_shape_request {
     rhino_text prompt;
     uint32_t document;
@@ -95,6 +100,7 @@ typedef struct rhino_shape_request {
             const bool* _Nullable enable_vertical_circle;
             rhino_circle_mode mode;
             uint32_t reserved;
+            rhino_circle_preview preview;
         } circle;
 
         struct {
@@ -128,6 +134,11 @@ typedef struct rhino_shape_answer {
     int32_t point_count;
     bool deformable;
     uint8_t reserved[3];
+
+    union {
+        rhino_arc_mode arc;
+        rhino_circle_mode circle;
+    } mode;
 } rhino_shape_answer;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

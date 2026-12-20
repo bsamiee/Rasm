@@ -43,7 +43,7 @@ public sealed class CurveCombinationTests {
         using LineCurve lower = new(Point3d.Origin, new Point3d(10, 0, 0));
         using LineCurve upper = new(new Point3d(start, 2, 0), new Point3d(end, 2, 0));
         await Assert.AllAsync<TweenMatch>([new TweenMatch.ControlPoints(), new TweenMatch.Refit(), new TweenMatch.Sampled(8)], async match => {
-            using Curve middle = await RhinoHost.RunAsync(new CurveCombination.Tween(1) { Match = match }.Run(ModelGrid.Model, [lower, upper]).Bind(static made => made.Only));
+            using Curve middle = await RhinoHost.RunAsync(new CurveCombination.Tween(1) { Match = match }.Single(ModelGrid.Model, [lower, upper]));
             RhinoHost.PointsClose(new Point3d(0, 1, 0), middle.PointAtStart, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(10, 1, 0), middle.PointAtEnd, ModelGrid.Model.Absolute);
             Assert.Equal(10d, middle.GetLength(), ModelGrid.Model.Absolute);

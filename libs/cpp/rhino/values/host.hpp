@@ -3,7 +3,6 @@
 #include <ankerl/unordered_dense.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
-#include <stdckdint.h>
 
 #include <algorithm>
 #include <array>
@@ -18,9 +17,11 @@
 #include <memory>
 #include <memory_resource>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -69,8 +70,6 @@ private:
 
 // --- [TEXT]
 
-inline constexpr unsigned int text_unrecoverable_errors = 1U | 2U;
-
 inline auto view_of(const ON_wString& text [[clang::lifetimebound]]) -> std::wstring_view { return std::wstring_view{text.Array(), text.UnsignedLength()}; }
 
 template <auto Convert, typename To, typename From, typename Allocate>
@@ -79,36 +78,37 @@ auto transcode_text(std::span<const From> input, std::size_t max_output, Allocat
     constexpr std::size_t stride = static_cast<std::size_t>(std::numeric_limits<int>::max()) / expansion - 1UZ;
     const auto boundary = [input](std::size_t index) {
         const auto at = std::min(input.size(), index * stride);
-        return at > 0UZ && at < input.size() && ON_IsValidUTF16SurrogatePair(input[at - 1UZ], input[at]) ? at - 1UZ : at;
+        return at > 0UZ && at < input.size() && ON_IsValidUTF16SurrogatePair(static_cast<unsigned int>(input[at - 1UZ]), static_cast<unsigned int>(input[at])) ? at - 1UZ : at;
     };
     const auto chunks = std::views::indices(input.size() / stride + (input.size() % stride != 0UZ)) | std::views::transform([input, boundary](std::size_t index) {
         const auto start = boundary(index);
         return input.subspan(start, boundary(index + 1UZ) - start);
     });
-    const auto fold = [&chunks](auto step) {
-        return std::ranges::fold_left(
-            chunks, std::expected<std::size_t, Rhino_error>{0UZ}, [&step](auto count, auto chunk) { return count.and_then([&](std::size_t offset) { return std::invoke(step, offset, chunk); }); });
-    };
-    const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
-    const auto convert_chunk = [mask, replacement](std::span<const From> chunk, std::span<To> target) -> std::expected<std::size_t, Rhino_error> {
-        const auto capacity = static_cast<int>(std::min<std::size_t>(target.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+    const auto convert_chunk = [](std::span<const From> chunk, std::span<To> target) static -> std::expected<std::size_t, Rhino_error> {
+        constexpr unsigned int malformed_arguments = 1U;
+        constexpr unsigned int insufficient_capacity = 2U;
+        const auto capacity = static_cast<int>(std::min(target.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
         unsigned int status{};
         const From* next{};
-        const int produced = std::invoke(Convert, 0, chunk.data(), static_cast<int>(chunk.size()), target.empty() ? nullptr : target.data(), capacity, &status, mask, replacement, &next);
-        return require((status & text_unrecoverable_errors) == 0U && produced >= 0 && (target.empty() || static_cast<std::size_t>(produced) <= target.size()) && next == std::to_address(chunk.end()),
-            Rhino_error::invalid)
+        const int produced = std::invoke(Convert, 0, chunk.data(), static_cast<int>(chunk.size()), target.data(), capacity, &status,
+            ON_UnicodeErrorParameters::MaskErrors.m_error_mask, ON_UnicodeErrorParameters::MaskErrors.m_error_code_point, &next);
+        return require(
+            (status & (malformed_arguments | insufficient_capacity)) == 0U && produced >= 0 && (target.empty() || produced <= capacity) && next == std::to_address(chunk.end()), Rhino_error::invalid)
             .transform([produced] { return static_cast<std::size_t>(produced); });
     };
-    const auto measure = [&](std::size_t total, std::span<const From> chunk) {
-        return convert_chunk(chunk, std::span<To>{}).and_then([total, max_output](std::size_t needed) {
-            return filled(std::size_t{}, Rhino_error::out_of_range, [total, needed, max_output](std::size_t& sum) { return !ckd_add(&sum, total, needed) && sum <= max_output; });
+    const auto transcode = [&](std::optional<std::span<To>> target) {
+        const auto limit = target ? target->size() : max_output;
+        return std::ranges::fold_left(chunks, std::expected<std::size_t, Rhino_error>{0UZ}, [&](auto total, std::span<const From> chunk) {
+            return total.and_then([&](std::size_t offset) {
+                return convert_chunk(chunk, target ? target->subspan(offset) : std::span<To>{}).and_then([=](std::size_t produced) {
+                    return require(produced <= limit - offset, target ? Rhino_error::failed : Rhino_error::out_of_range).transform([=] { return offset + produced; });
+                });
+            });
         });
     };
-    return fold(measure).and_then([&](std::size_t total) {
+    return transcode(std::nullopt).and_then([&](std::size_t total) {
         return std::invoke(allocate, total, [&](std::span<To> buffer) {
-            return fold([&](std::size_t written, std::span<const From> chunk) {
-                return convert_chunk(chunk, buffer.subspan(written)).transform([written](std::size_t produced) { return written + produced; });
-            }).and_then([total](std::size_t written) { return require(written == total, Rhino_error::failed); });
+            return transcode(buffer).and_then([total](std::size_t written) { return require(written == total, Rhino_error::failed); });
         });
     });
 }
@@ -117,17 +117,27 @@ auto transcode_text(std::span<const From> input, std::size_t max_output, Allocat
 
 class Text_rows {
 public:
-    auto try_units(std::wstring_view text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
-        static_assert(std::same_as<ON__UINT16, std::uint16_t>);
-        constexpr std::size_t max_units = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(ON__UINT16);
-        const auto points = text | std::views::transform([](wchar_t unit) static { return std::bit_cast<ON__UINT32>(unit); }) | std::ranges::to<std::vector>();
-        return transcode_text<&ON_ConvertUTF32ToUTF16, ON__UINT16>(std::span{points}, max_units, [this](std::size_t total, auto write) -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
-            const auto fill = [&] {
-                const auto buffer = std::views::counted(std::pmr::polymorphic_allocator<>{&units_}.allocate_object<ON__UINT16>(total), static_cast<std::ptrdiff_t>(total));
-                return std::invoke(write, buffer).transform([buffer] -> std::span<const std::uint16_t> { return buffer; });
-            };
-            return total == 0UZ ? std::expected<std::span<const std::uint16_t>, Rhino_error>{std::span{empty_text}.first(0UZ)} : fill();
+    auto try_units(std::wstring_view text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> try {
+        const auto stage = [this](std::size_t count, auto write) {
+            codepoints_.resize(count);
+            const std::span buffer{codepoints_};
+            return std::invoke(write, buffer).transform([buffer] -> std::span<const ON__UINT32> { return buffer; });
+        };
+        const auto output = [this](std::size_t count, auto write) -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
+            if (count == 0UZ) {
+                return std::span{empty_text}.first(0UZ);
+            }
+            const auto buffer = std::views::counted(std::pmr::polymorphic_allocator<std::uint16_t>{&units_}.allocate(count), static_cast<std::ptrdiff_t>(count));
+            return std::invoke(write, buffer).transform([buffer] -> std::span<const std::uint16_t> { return buffer; });
+        };
+        constexpr auto max_units = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(std::uint16_t);
+        return transcode_text<&ON_ConvertWideCharToUTF32, ON__UINT32>(std::span{text}, codepoints_.max_size(), stage).and_then([&](std::span<const ON__UINT32> codepoints) {
+            return transcode_text<&ON_ConvertUTF32ToUTF16, std::uint16_t>(codepoints, max_units, output);
         });
+    } catch (const std::bad_alloc&) {
+        return std::unexpected{Rhino_error::out_of_memory};
+    } catch (const std::length_error&) {
+        return std::unexpected{Rhino_error::out_of_range};
     }
 
     auto try_units(const ON_wString& text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> { return try_units(view_of(text)); }
@@ -136,12 +146,18 @@ public:
         return try_units(text).transform([](std::span<const std::uint16_t> held) static noexcept { return rhino_text{.units = held.data(), .count = held.size()}; });
     }
 
-    auto units(const auto& text) [[clang::lifetimebound]] -> std::span<const std::uint16_t> { return try_units(text).value_or(std::span{empty_text}.first(0UZ)); }
+    auto try_view(const wchar_t* _Nullable text) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
+        return try_view(borrowed(text), [](const wchar_t& first) static { return std::wstring_view{&first}; });
+    }
 
-    auto view(const auto& text) [[clang::lifetimebound]] -> rhino_text { return try_view(text).value_or(rhino_text{.units = empty_text.data(), .count = 0UZ}); }
+    template <typename Text, std::invocable<const Text&> Project = std::identity>
+    auto try_view(const std::optional<Text>& text, Project project = {}) [[clang::lifetimebound]] -> std::expected<rhino_text, Rhino_error> {
+        return text ? try_view(std::invoke(project, *text)) : std::expected<rhino_text, Rhino_error>{std::in_place};
+    }
 
 private:
     static constexpr std::array<std::uint16_t, 1> empty_text{};
+    std::vector<ON__UINT32> codepoints_{};
     std::pmr::monotonic_buffer_resource units_{};
 };
 
@@ -212,15 +228,23 @@ inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) 
 
 // --- [COMPONENTS]
 
+inline auto component_index_of(const rhino_component_index& component) -> std::expected<ON_COMPONENT_INDEX, Rhino_error> {
+    const auto type = ON_COMPONENT_INDEX::Type(component.type);
+    return require(static_cast<std::int32_t>(type) == component.type, Rhino_error::invalid).transform([&] { return ON_COMPONENT_INDEX{type, component.index}; });
+}
+
+inline auto reference_to(const CRhinoObject& object, ON_COMPONENT_INDEX component) -> CRhinoObjRef {
+    CRhinoObjRef reference{object.DocumentRuntimeSerialNumber(), object.ModelObjectId()};
+    reference.m_runtime_sn = object.RuntimeSerialNumber();
+    reference.SetSelectionComponent(component);
+    return reference;
+}
+
 inline auto reference_of(const rhino_object_component& stated) -> std::expected<std::optional<CRhinoObjRef>, Rhino_error> {
-    return decode_optional(ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.object.id)) ? std::nullopt : std::optional<const rhino_object_component&>{stated}, [](const rhino_object_component& held) static {
-        const auto type = ON_COMPONENT_INDEX::Type(held.component.type);
-        return require(std::cmp_equal(std::to_underlying(type), held.component.type), Rhino_error::invalid).and_then([&held, type] {
-            return object_of(held.object).transform([&held, type](const CRhinoObject& object) {
-                CRhinoObjRef reference{&object};
-                reference.SetSelectionComponent(ON_COMPONENT_INDEX{type, held.component.index});
-                return reference;
-            });
+    const auto subject = ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.object.id)) ? std::nullopt : std::optional<const rhino_object_component&>{stated};
+    return decode_optional(subject, [](const rhino_object_component& held) static {
+        return component_index_of(held.component).and_then([&](ON_COMPONENT_INDEX index) {
+            return object_of(held.object).transform([index](const CRhinoObject& object) { return reference_to(object, index); });
         });
     });
 }
@@ -235,20 +259,16 @@ inline auto component_of(const CRhinoObjRef& reference) -> rhino_object_componen
 // --- [TEXT]
 
 inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
-    static_assert(std::same_as<ON__UINT16, std::uint16_t>);
     return elements_of(text.units, text.count).and_then([](std::span<const std::uint16_t> units) static {
-        constexpr std::size_t max_wide =
-            std::min<std::size_t>(static_cast<std::size_t>(ON_wString::MaximumStringLength), static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(wchar_t));
+        constexpr auto max_wide = static_cast<std::size_t>(std::numeric_limits<int>::max());
         return transcode_text<&ON_ConvertUTF16ToWideChar, wchar_t>(units, max_wide, [](std::size_t total, auto write) static -> std::expected<ON_wString, Rhino_error> {
-            const auto populate = [&] {
-                ON_wString wide;
-                return present(wide.ReserveArray(total), Rhino_error::out_of_memory).and_then([&](wchar_t& first) {
-                    return std::invoke(write, std::views::counted(&first, static_cast<std::ptrdiff_t>(total)))
-                        .and_then([&] { return require(wide.SetLength(total) != nullptr, Rhino_error::failed); })
-                        .transform([&wide] { return std::move(wide); });
-                });
-            };
-            return total == 0UZ ? std::expected<ON_wString, Rhino_error>{} : populate();
+            ON_wString wide;
+            if (total == 0UZ) {
+                return wide;
+            }
+            return present(wide.SetLength(total), Rhino_error::out_of_memory)
+                .and_then([&](wchar_t& first) { return std::invoke(write, std::views::counted(&first, static_cast<std::ptrdiff_t>(total))); })
+                .transform([&wide] { return std::move(wide); });
         });
     });
 }
@@ -271,31 +291,42 @@ static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA16F) == r
 static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA8) == rhino_pixel_format_rgba8);
 static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8) == rhino_pixel_format_bgra8);
 
-auto writable_dib_pixels(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rhino_pixels, Rhino_error>;
+auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& write) -> std::expected<void, Rhino_error>;
 
 auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::expected<void, Rhino_error>;
 
-struct Dib_pixels {
-    rhino_pixels pixels;
-    std::vector<std::byte> converted;
-};
+auto read_dib_pixels(const CRhinoDib& dib, std::optional<rhino_pixel_format> layout, const std::function<std::expected<void, Rhino_error>(const rhino_pixels&)>& read)
+    -> std::expected<void, Rhino_error>;
 
-auto dib_pixels_of(CRhinoDib& dib [[clang::lifetimebound]], std::optional<rhino_pixel_format> layout) -> std::expected<Dib_pixels, Rhino_error>;
-
-auto read_dib_pixels(CRhinoDib& dib, std::invocable<const rhino_pixels&> auto read, std::optional<rhino_pixel_format> layout = std::nullopt) -> std::expected<void, Rhino_error> {
-    return dib_pixels_of(dib, layout).and_then([&read](const Dib_pixels& view) { return std::invoke(read, view.pixels); });
+auto read_dib_pixels(const CRhinoDib& dib, std::invocable<const rhino_pixels&> auto&& read, std::optional<rhino_pixel_format> layout = std::nullopt) -> std::expected<void, Rhino_error> {
+    return read_dib_pixels(dib, layout, std::ref(read));
 }
 
-inline auto rows_of(const rhino_pixels& pixels) {
-    return require(pixels.data != nullptr && pixels.region.width >= 0 && pixels.region.height >= 0, Rhino_error::invalid)
-        .and_then([&pixels] { return strided_bounds(static_cast<std::size_t>(pixels.region.height), static_cast<std::size_t>(pixels.region.width), pixels.pixel_size, pixels.stride, pixels.length); })
+struct Pixel_buffer {
+    std::span<std::byte> bytes;
+    Strided_bounds bounds;
+    bool bottom_up;
+
+    auto rows() const {
+        return std::views::indices(bounds.rows) | std::views::transform([image = *this](std::size_t index) {
+            const auto& [storage, layout, reversed] = image;
+            return layout.row_bytes == 0UZ ? storage.first(0UZ) : storage.subspan((reversed ? layout.rows - 1UZ - index : index) * layout.stride, layout.row_bytes);
+        });
+    }
+};
+
+inline auto pixel_buffer(const rhino_pixels& pixels) noexcept -> std::expected<Pixel_buffer, Rhino_error> {
+    return require(pixels.region.width >= 0 && pixels.region.height >= 0, Rhino_error::invalid)
+        .and_then([&pixels] {
+            return strided_bounds(static_cast<std::size_t>(pixels.region.height), static_cast<std::size_t>(pixels.region.width), pixels.pixel_size, pixels.stride, pixels.length);
+        })
         .and_then([&pixels](const Strided_bounds& bounds) {
-            return writable_bytes_of(pixels.data, pixels.length).transform([bounds, bottom_up = pixels.bottom_up](std::span<std::byte> bytes) {
-                return std::views::indices(bounds.rows) | std::views::transform([bytes, bounds, bottom_up](std::size_t index) {
-                    return bytes.subspan((bottom_up ? bounds.rows - 1U - index : index) * bounds.stride, bounds.row_bytes);
-                });
+            return writable_bytes_of(pixels.data, bounds.total_bytes).transform([&](std::span<std::byte> bytes) {
+                return Pixel_buffer{.bytes = bytes, .bounds = bounds, .bottom_up = pixels.bottom_up};
             });
         });
 }
+
+inline auto rows_of(const rhino_pixels& pixels) { return pixel_buffer(pixels).transform(&Pixel_buffer::rows); }
 
 }

@@ -1,336 +1,201 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Rasm.RhinoCommon.Shells;
 
-// --- [CONTRACT] ------------------------------------------------------------------------
+// --- [BINDINGS] ------------------------------------------------------------------------
 
-internal sealed record Hosting(string Label, ITypeSymbol Host, bool Exposed, SourceSite Site);
+internal sealed record Binding(string Name, IMethodSymbol Method, bool Exposed, Location Site) {
+    internal const string Skin = "Rhino.Runtime.Skin";
 
-internal sealed record Quota(string Metadata, int Least, int Most) {
-    private static readonly Quota s_skin = new("Rhino.Runtime.Skin", Least: 1, Most: 1);
+    internal ITypeSymbol Host => Method.Parameters[0].Type;
+}
 
-    internal static (ImmutableArray<Quota> Quotas, bool Exclusive) Of(HostOutputKind kind)
-        => kind switch {
-            HostOutputKind.Skin => ([s_skin], Exclusive: true),
-            HostOutputKind.PlugIn => ([s_skin with { Least = 0, Most = 0 }, new("Rhino.PlugIns.PlugIn", Least: 0, Most: 1), new("Grasshopper2.Framework.Plugin", Least: 0, Most: 1)], Exclusive: false),
-            _ => ([], Exclusive: false),
+internal sealed class ShellReader(Compilation compilation, ShellOptions options, CancellationToken token) {
+    internal const string Entry = "PlugInEntry";
+    private const string Registered = "Registered";
+
+    internal ShellPlan Read()
+        => options switch {
+            { Body.Length: 0, Registrations.IsEmpty: true, Kind: HostOutputKind.None } => ShellPlan.Empty,
+            { BodyName.Length: > 0 } when !string.Equals(compilation.AssemblyName, options.BodyName, StringComparison.OrdinalIgnoreCase)
+                && compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly =>
+                    string.Equals(assembly.Identity.Name, options.BodyName, StringComparison.OrdinalIgnoreCase)) is { } body
+                => body.GetTypeByMetadataName(Entry) is { } entry ? Hosted(entry) : ShellPlan.Empty,
+            _ => Body(),
         };
 
-    internal bool Holds(Compilation compilation, ITypeSymbol host)
-        => compilation.GetTypeByMetadataName(Metadata) is { } role && Spelling.Bases(host).Any(type => SymbolEqualityComparer.Default.Equals(type, role));
-
-    internal static (ImmutableArray<T> Kept, ImmutableArray<ShellFinding> Findings) Checked<T>(
-        Compilation compilation, HostOutputKind kind, string subject, ImmutableArray<T> items, Func<T, Hosting> hosting) {
-        (ImmutableArray<Quota> quotas, bool exclusive) = Of(kind);
-        ImmutableArray<(T Item, Hosting Hosting, Quota? Quota)> rows = [
-            .. items.Select(item => (Item: item, Hosting: hosting(item)))
-                .Select(row => (row.Item, row.Hosting, row.Hosting.Exposed ? null : quotas.FirstOrDefault(quota => quota.Holds(compilation, row.Hosting.Host)))),
+    private (ImmutableArray<Binding> Kept, ImmutableArray<Diagnostic> Errors) Constrained(ImmutableArray<Binding> bindings, string subject) {
+        token.ThrowIfCancellationRequested();
+        ImmutableArray<(string Name, int Least, int Most)> roles = options.Kind switch {
+            HostOutputKind.Skin => [(Binding.Skin, 1, 1)],
+            HostOutputKind.PlugIn => [(Binding.Skin, 0, 0), ("Rhino.PlugIns.PlugIn", 0, 1), ("Grasshopper2.Framework.Plugin", 0, 1)],
+            _ => [],
+        };
+        ImmutableArray<(string Name, INamedTypeSymbol? Type)> hosts = [.. roles.Select(role => (role.Name, compilation.GetTypeByMetadataName(role.Name)))];
+        ILookup<string?, Binding> groups = bindings.ToLookup(binding => binding.Exposed ? null : hosts.FirstOrDefault(
+            role => role.Type is not null && Spelling.Bases(binding.Host).Any(type => Spelling.Same(type, role.Type))).Name, StringComparer.Ordinal);
+        ImmutableArray<(ImmutableArray<Binding> Members, string Detail)> violations = [
+            .. from role in roles
+               let members = groups[role.Name].ToImmutableArray()
+               where members.Length < role.Least || members.Length > role.Most
+               let names = string.Join(", ", members.Select(static held => held.Name).OrderBy(static name => name, StringComparer.Ordinal))
+               select (members, FormattableString.Invariant($"{role.Name} shells must number {role.Least} to {role.Most}, found {members.Length}: {names}")),
         ];
-        ILookup<Quota?, Hosting> held = rows.ToLookup(static row => row.Quota, static row => row.Hosting);
-        ImmutableArray<(Quota Role, int Count)> census = [.. quotas.Select(quota => (quota, held[quota].Count()))];
-        ImmutableArray<Quota> exceeded = [.. census.Where(static row => row.Count > row.Role.Most).Select(static row => row.Role)];
+        ImmutableArray<Binding> excluded = options.Kind is HostOutputKind.Skin ? [.. groups[null]] : [];
         return (
-            [.. rows.Where(row => row.Quota is null ? !exclusive : !exceeded.Contains(row.Quota)).Select(static row => row.Item)],
+            bindings.RemoveAll(binding => excluded.Contains(binding) || violations.Any(row => row.Members.Contains(binding))),
             [
-                .. rows.Where(row => exclusive && row.Quota is null)
-                    .Select(row => new ShellFinding.OutputContract(kind, row.Hosting.Label,
-                        $"{Roles(quotas)} are the only shells this output emits, not {Spelling.Name(row.Hosting.Host)}", row.Hosting.Site)),
-                .. census.Where(static row => row.Count < row.Role.Least)
-                    .Select(row => new ShellFinding.OutputContract(kind, subject, row.Role.Counted(held[row.Role]), SourceSite.None)),
-                .. exceeded.SelectMany(quota => held[quota].Select(row => new ShellFinding.OutputContract(kind, row.Label, quota.Counted(held[quota]), row.Site))),
+                .. excluded.Select(binding => Contract(binding.Site, binding.Name, $"Only {Binding.Skin} shells are allowed, received {Spelling.Name(binding.Host)}")),
+                .. violations.SelectMany(row => row.Members.IsEmpty ? [Contract(Location.None, subject, row.Detail)] : row.Members.Select(binding => Contract(binding.Site, binding.Name, row.Detail))),
             ]);
     }
 
-    private string Counted(IEnumerable<Hosting> held)
-        => FormattableString.Invariant(
-            $"{Metadata} shells must number {Least} to {Most}, found {held.Count()}: {string.Join(", ", held.Select(static row => row.Label).OrderBy(static label => label, StringComparer.Ordinal))}");
-
-    private static string Roles(ImmutableArray<Quota> quotas) => string.Join(", ", quotas.Select(static quota => quota.Metadata));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class ShellReader {
-    internal const string Entry = "PlugInEntry";
-    internal const string Registered = "Registered";
-
-    private sealed record Shell(INamedTypeSymbol Definition, ShellName Name, ImmutableArray<IMethodSymbol> Specific) {
-        internal IMethodSymbol Bind => Specific[0].Construct(Definition);
-
-        internal SourceSite Site => SourceSite.Of(Definition);
-
-        internal string Text => Name.For(Definition);
-
-        internal bool Exposed => Name is ShellName.Exposed;
-
-        internal Hosting Hosting => new(Spelling.Name(Definition), Bind.Parameters[0].Type, Exposed, Site);
-    }
-
-    private sealed record Family(ITypeSymbol Element, ITypeSymbol Container, string Property, ImmutableArray<(INamedTypeSymbol Type, ImmutableArray<IMethodSymbol> Specific)> Matched) {
-        internal string Access => $"{Registered}.{Spelling.Identifier(Property)}";
-
-        internal static ITypeSymbol Holding(Compilation compilation, INamedTypeSymbol? array, ITypeSymbol element)
-            => array is null ? compilation.CreateArrayTypeSymbol(element) : array.Construct(element);
-    }
-
-    private sealed record Argument(ImmutableArray<string> Declarations, string Value, ImmutableArray<IParameterSymbol> Inputs);
-
-    internal static bool IsCandidateDeclaration(SyntaxNode node)
-        => node is TypeDeclarationSyntax { TypeParameterList: null } declaration
-            and (ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax)
-            && !declaration.Modifiers.Any(SyntaxKind.StaticKeyword)
-            && !HasGenericAncestor(declaration.Parent);
-
-    private static bool HasGenericAncestor(SyntaxNode? parent)
-        => parent switch {
-            null => false,
-            TypeDeclarationSyntax { TypeParameterList.Parameters.Count: > 0 } => true,
-            _ => HasGenericAncestor(parent.Parent),
-        };
-
-    internal static SyntaxCandidate? ReadSyntaxCandidate(GeneratorSyntaxContext context, CancellationToken token)
-        => context.Node is TypeDeclarationSyntax declaration
-            && context.SemanticModel.GetDeclaredSymbol(declaration, token) is INamedTypeSymbol { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct } symbol
-            ? new(MetadataName(symbol), declaration.SyntaxTree.FilePath, declaration.Identifier.SpanStart, declaration.Identifier.ValueText, FileLocal(symbol))
-            : null;
-
-    internal static EquatableArray<SyntaxCandidate> NormalizeCandidates(ImmutableArray<SyntaxCandidate> collected)
-        => [
-            .. collected.Where(static candidate => !candidate.IsFileLocal)
-                .GroupBy(static candidate => candidate.MetadataName, StringComparer.Ordinal)
-                .Select(static group => group.OrderBy(static candidate => candidate.TreePath, StringComparer.Ordinal).ThenBy(static candidate => candidate.IdentifierStart).First())
-                .Concat(collected.Where(static candidate => candidate.IsFileLocal)
-                    .GroupBy(static candidate => (candidate.TreePath, candidate.IdentifierStart, candidate.SimpleName))
-                    .Select(static group => group.First()))
-                .OrderBy(static candidate => candidate.IsFileLocal)
-                .ThenBy(static candidate => candidate.MetadataName, StringComparer.Ordinal)
-                .ThenBy(static candidate => candidate.TreePath, StringComparer.Ordinal)
-                .ThenBy(static candidate => candidate.IdentifierStart)
-                .ThenBy(static candidate => candidate.SimpleName, StringComparer.Ordinal),
-        ];
-
-    private static bool FileLocal(INamedTypeSymbol symbol) => symbol.IsFileLocal || (symbol.ContainingType is { } owner && FileLocal(owner));
-
-    private static string MetadataName(INamedTypeSymbol symbol)
-        => symbol.ContainingType is { } owner
-            ? $"{MetadataName(owner)}+{symbol.MetadataName}"
-            : NamespacePrefix(symbol.ContainingNamespace) is { Length: > 0 } space
-                ? $"{space}.{symbol.MetadataName}"
-                : symbol.MetadataName;
-
-    private static string NamespacePrefix(INamespaceSymbol? space)
-        => space is null or { IsGlobalNamespace: true }
-            ? ""
-            : NamespacePrefix(space.ContainingNamespace) is { Length: > 0 } parent
-                ? $"{parent}.{space.MetadataName}"
-                : space.MetadataName;
-
-    internal static ShellPlan Plan(Compilation compilation, ShellOptions options, EquatableArray<SyntaxCandidate> candidates, CancellationToken token)
-        => options switch {
-            { Body.Length: 0, Registrations.Items.IsEmpty: true, Kind: HostOutputKind.None } => ShellPlan.Empty,
-            { BodyName.Length: > 0 } when !string.Equals(compilation.AssemblyName, options.BodyName, StringComparison.OrdinalIgnoreCase)
-                && compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => string.Equals(assembly.Identity.Name, options.BodyName, StringComparison.OrdinalIgnoreCase)) is { } body
-                => body.GetTypeByMetadataName(Entry) is { } entry ? Hosted(compilation, options, entry, token) : ShellPlan.Empty,
-            _ => Bodied(compilation, options, candidates, token),
-        };
+    private Diagnostic Contract(Location site, string subject, string detail) => ShellDiagnostics.s_outputContract.At(site, options.Kind.ToString(), subject, detail);
 
     // --- [BODY]
 
-    private static ShellPlan Bodied(Compilation compilation, ShellOptions options, EquatableArray<SyntaxCandidate> candidates, CancellationToken token) {
-        ImmutableArray<ShellRow> rows = options is { Body.Length: 0, Kind: HostOutputKind.None } ? [] : options.Shells.Items;
-        ImmutableDictionary<string, ImmutableArray<INamedTypeSymbol>> owners = rows.Select(static row => row.TypeId)
-            .Concat(options.Registrations.Items)
-            .Distinct(StringComparer.Ordinal)
-            .ToImmutableDictionary(static id => id, id => Owners(compilation, id), StringComparer.Ordinal);
-        ImmutableArray<INamedTypeSymbol> types = owners.IsEmpty ? [] : ResolveCandidates(compilation, candidates, token);
-        token.ThrowIfCancellationRequested();
-        ImmutableArray<Shell> shells = [
-            .. from row in rows
-               let binds = Operations(owners[row.TypeId]).RemoveAll(static method => method.Parameters.IsEmpty)
-               where !binds.IsEmpty
-               from type in types
-               let specific = Constraints.MostSpecific(compilation, type, binds)
-               where !specific.IsEmpty
-               select new Shell(type, row.Name, specific),
-        ];
-        (ImmutableArray<Shell> kept, ImmutableArray<ShellFinding> contract) = Quota.Checked(
-            compilation, options.Kind, compilation.AssemblyName ?? Entry, [.. shells.Where(static shell => shell.Specific.Length is 1)], static shell => shell.Hosting);
-        ImmutableArray<Family> families = Families(compilation, options.Registrations.Items.SelectMany(id => Operations(owners[id])), types);
-        token.ThrowIfCancellationRequested();
-        ImmutableHashSet<INamedTypeSymbol> unreachable = kept.Select(static shell => shell.Definition)
-            .Concat(families.SelectMany(static family => family.Matched.Where(static row => row.Specific.Length is 1).Select(static row => row.Type)))
-            .Where(type => !Reachable(compilation, type))
-            .ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        ImmutableArray<IGrouping<string, Shell>> named = [
-            .. kept.Where(shell => !unreachable.Contains(shell.Definition))
-                .GroupBy(static shell => shell.Text, StringComparer.Ordinal)
-                .OrderBy(static group => group.Key, StringComparer.Ordinal),
-        ];
-        ImmutableArray<(BodyEntry? Entry, ImmutableArray<ShellFinding> Findings)> built = [
-            .. named.Where(static group => !group.Skip(1).Any()).Select(group => Bound(compilation, options.Kind, group.Single(), families)),
-        ];
-        ImmutableArray<BodyEntry> entries = [.. built.Select(static row => row.Entry).OfType<BodyEntry>()];
-        ImmutableArray<RegistrationSet> sets = [
-            .. families.Select(family => new RegistrationSet(
-                Spelling.Name(family.Container),
-                family.Property,
-                [
-                    .. family.Matched.Where(row => row.Specific.Length is 1 && !unreachable.Contains(row.Type))
-                        .Select(static row => $"{Spelling.Name(row.Specific[0].ContainingType)}.{Spelling.Identifier(row.Specific[0].Name)}<{Spelling.Name(row.Type)}>()")
-                        .OrderBy(static call => call, StringComparer.Ordinal),
-                ])),
-        ];
-        return new(
-            entries.IsEmpty && sets.IsEmpty ? new ShellOutput.Nothing() : new ShellOutput.Body([.. entries], [.. sets]),
-            ShellFinding.Sorted([
-                .. owners.Where(static owner => owner.Value.IsEmpty).Select(static owner => new ShellFinding.MissingType(owner.Key)),
-                .. shells.Where(static shell => shell.Specific.Length > 1)
-                    .Select(static shell => new ShellFinding.AmbiguousRegistration(Spelling.Name(shell.Definition), Spelling.Listed(shell.Specific), shell.Site)),
-                .. families.SelectMany(static family => family.Matched.Where(static row => row.Specific.Length > 1)
-                    .Select(static row => new ShellFinding.AmbiguousRegistration(Spelling.Name(row.Type), Spelling.Listed(row.Specific), SourceSite.Of(row.Type)))),
-                .. contract,
-                .. unreachable.Select(static type => new ShellFinding.UnreachableType(Spelling.Name(type), SourceSite.Of(type))),
-                .. named.Where(static group => group.Skip(1).Any())
-                    .SelectMany(static group => group.Select(shell => new ShellFinding.DuplicateShell(Spelling.Name(shell.Definition), group.Key, shell.Site))),
-                .. built.SelectMany(static row => row.Findings),
-            ]));
+    private sealed record Match(IMethodSymbol? Method, Diagnostic? Error);
+    private sealed record Family(ITypeSymbol Element, ITypeSymbol Collection, string Property, ImmutableArray<Match> Matches) {
+        internal string Access => $"{Registered}.{Spelling.Identifier(Property)}";
+
+        internal string Declaration {
+            get {
+                IEnumerable<string> calls = Matches.Select(static match => match.Method).OfType<IMethodSymbol>().Select(static method => $"{Spelling.Call(method)}()")
+                    .OrderBy(static call => call, StringComparer.Ordinal);
+                return $"    public static {Spelling.Name(Collection)} {Spelling.Identifier(Property)} {{ get; }} = [{string.Join(", ", calls)}];";
+            }
+        }
     }
 
-    private static ImmutableArray<INamedTypeSymbol> Owners(Compilation compilation, string id)
-        => [.. DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation).OfType<INamedTypeSymbol>()];
+    private ShellPlan Body() {
+        ImmutableArray<ShellRow> rows = options is { Body.Length: 0, Kind: HostOutputKind.None } ? [] : options.Shells;
+        ImmutableArray<string> fields = options.Body.Length is 0 ? [] : options.Fields;
+        ImmutableDictionary<string, ImmutableArray<INamedTypeSymbol>> owners = rows.Select(static row => row.TypeId).Concat(options.Registrations).Concat(fields)
+            .Distinct(StringComparer.Ordinal).ToImmutableDictionary(static id => id,
+                id => DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation).OfType<INamedTypeSymbol>().ToImmutableArray(), StringComparer.Ordinal);
+        ImmutableArray<INamedTypeSymbol> types = owners.IsEmpty ? [] : [
+            .. compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, token).OfType<INamedTypeSymbol>()
+                .Where(static type => type is { IsImplicitlyDeclared: false, IsGenericType: false, TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface })
+                .OrderBy(Spelling.Name, StringComparer.Ordinal),
+        ];
+        ImmutableArray<INamedTypeSymbol> candidates = [.. types.Where(static type => type is { IsStatic: false, TypeKind: not TypeKind.Interface })];
+        ImmutableArray<(ShellRow Row, Match Choice)> shells = [
+            .. from row in rows
+               let methods = Operations(owners[row.TypeId]).RemoveAll(static method => method.Parameters.IsEmpty)
+               from choice in Matches(candidates, methods)
+               select (row, choice),
+        ];
+        (ImmutableArray<Binding> kept, ImmutableArray<Diagnostic> violations) = Constrained([
+            .. from shell in shells
+               where shell.Choice.Method is not null
+               let method = shell.Choice.Method
+               let definition = method.TypeArguments[0]
+               select new Binding(shell.Row.Exposed ? shell.Row.Name : definition.Name + shell.Row.Name, method, shell.Row.Exposed, definition.Site()),
+        ], compilation.AssemblyName ?? Entry);
+        ImmutableArray<Family> families = Families(options.Registrations.SelectMany(id => Operations(owners[id])), candidates);
+        ImmutableArray<(string? Code, ImmutableArray<Diagnostic> Errors)> entries = [
+            .. kept.GroupBy(static binding => binding.Name, StringComparer.Ordinal).OrderBy(static group => group.Key, StringComparer.Ordinal)
+                .Select(group => group.Skip(1).Any()
+                    ? (null, [.. group.Select(static binding => binding.Method.TypeArguments[0]).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default)
+                        .Select(type => ShellDiagnostics.s_duplicate.At(type.Site(), Spelling.Name(type), group.Key))])
+                    : Bound(group.First(), families)),
+        ];
+        return new([
+            .. ShellWriter.Unit(Entry, [.. entries.Select(static entry => entry.Code).OfType<string>(), .. Projections(types, [.. fields.SelectMany(id => owners[id])], kept)]),
+            .. ShellWriter.Unit(Registered, [.. families.Select(static family => family.Declaration)]),
+        ], [
+            .. owners.Where(static owner => owner.Value.IsEmpty).Select(static owner => ShellDiagnostics.s_missingType.At(Location.None, owner.Key)),
+            .. shells.Select(static shell => shell.Choice.Error).OfType<Diagnostic>(),
+            .. families.SelectMany(static family => family.Matches).Select(static match => match.Error).OfType<Diagnostic>(),
+            .. violations,
+            .. entries.SelectMany(static entry => entry.Errors),
+        ]);
+    }
 
     private static ImmutableArray<IMethodSymbol> Operations(ImmutableArray<INamedTypeSymbol> owners)
-        => [
-            .. owners.SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
-                .Where(static method => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: false })
-                .OrderBy(Spelling.Described, StringComparer.Ordinal),
-        ];
+        => [.. owners.SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
+            .Where(static method => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: false })];
 
-    private static ImmutableArray<INamedTypeSymbol> ResolveCandidates(Compilation compilation, EquatableArray<SyntaxCandidate> candidates, CancellationToken token) {
-        if (candidates.Items.IsEmpty)
-            return [];
+    private IEnumerable<Match> Matches(ImmutableArray<INamedTypeSymbol> types, ImmutableArray<IMethodSymbol> methods)
+        => methods.IsEmpty ? [] : types.Select(type => {
+            token.ThrowIfCancellationRequested();
+            return Constraints.MostSpecific(compilation, type, methods) switch {
+                [] => null,
+                [var only] when Reachable(type) => new Match(only.Construct(type), Error: null),
+                [_] => new Match(Method: null, ShellDiagnostics.s_unreachable.At(type.Site(), Spelling.Name(type))),
+                var ties => new Match(Method: null, ShellDiagnostics.s_ambiguousRegistration.At(type.Site(), Spelling.Name(type), Spelling.Listed(ties))),
+            };
+        }).OfType<Match>();
 
-        Lazy<ImmutableDictionary<string, ImmutableArray<SyntaxTree>>> treesByPath = new(() => compilation.SyntaxTrees
-            .GroupBy(static tree => tree.FilePath, StringComparer.Ordinal)
-            .ToImmutableDictionary(static group => group.Key, static group => group.ToImmutableArray(), StringComparer.Ordinal));
-        return [
-            .. candidates.Items
-                .Select(candidate => {
-                    token.ThrowIfCancellationRequested();
-                    return (!candidate.IsFileLocal ? compilation.Assembly.GetTypeByMetadataName(candidate.MetadataName) : null)
-                        ?? ResolveFromSyntaxTree(compilation, candidate, treesByPath.Value, token);
-                })
-                .OfType<INamedTypeSymbol>()
-                .Where(static type => type is { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct })
-                .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-                .OrderBy(Spelling.Name, StringComparer.Ordinal)
-                .ThenBy(static type => SourceSite.Of(type).SortPath, StringComparer.Ordinal)
-                .ThenBy(static type => SourceSite.Of(type).Span.Start),
-        ];
-    }
+    private bool Reachable(INamedTypeSymbol type)
+        => !type.IsFileLocal && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly) && (type.ContainingType is null || Reachable(type.ContainingType));
 
-    private static INamedTypeSymbol? ResolveFromSyntaxTree(
-        Compilation compilation,
-        SyntaxCandidate candidate,
-        ImmutableDictionary<string, ImmutableArray<SyntaxTree>> treesByPath,
-        CancellationToken token)
-        => treesByPath.TryGetValue(candidate.TreePath, out ImmutableArray<SyntaxTree> trees)
-            ? trees.Select(tree => {
-                SyntaxNode root = tree.GetRoot(token);
-                return candidate.IdentifierStart >= 0
-                    && candidate.IdentifierStart < root.FullSpan.End
-                    && root.FindToken(candidate.IdentifierStart).Parent is TypeDeclarationSyntax declaration
-                    && declaration.Identifier.SpanStart == candidate.IdentifierStart
-                    && string.Equals(declaration.Identifier.ValueText, candidate.SimpleName, StringComparison.Ordinal)
-                    && compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration, token) is INamedTypeSymbol named
-                    ? named
-                    : null;
-            })
-                .OfType<INamedTypeSymbol>()
-                .FirstOrDefault()
-            : null;
-
-    private static bool Reachable(Compilation compilation, INamedTypeSymbol type)
-        => !type.IsFileLocal && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly) && (type.ContainingType is null || Reachable(compilation, type.ContainingType));
-
-    private static ImmutableArray<Family> Families(Compilation compilation, IEnumerable<IMethodSymbol> operations, ImmutableArray<INamedTypeSymbol> types) {
-        ImmutableArray<IGrouping<ITypeSymbol, IMethodSymbol>> grouped = [
+    private ImmutableArray<Family> Families(IEnumerable<IMethodSymbol> operations, ImmutableArray<INamedTypeSymbol> candidates) {
+        ImmutableArray<IGrouping<ITypeSymbol, IMethodSymbol>> groups = [
             .. operations.Where(static method => method.Parameters.IsEmpty)
                 .GroupBy<IMethodSymbol, ITypeSymbol>(static method => method.ReturnType, SymbolEqualityComparer.Default)
                 .OrderBy(static group => Spelling.Name(group.Key), StringComparer.Ordinal),
         ];
-        ImmutableArray<ImmutableArray<string>> spelled = [.. grouped.Select(static group => Spellings(group.Key))];
+        ILookup<string, ITypeSymbol> names = groups.ToLookup(static group => group.Key.Name, static group => group.Key, StringComparer.Ordinal);
+        ImmutableHashSet<string> reserved = names.Where(static group => !group.Skip(1).Any()).Select(static group => group.Key).Append(Registered).ToImmutableHashSet(StringComparer.Ordinal);
         INamedTypeSymbol? array = compilation.GetTypeByMetadataName(typeof(ImmutableArray<>).FullName);
-        return [
-            .. grouped.Zip(spelled, (group, spellings) => new Family(
-                group.Key,
-                Family.Holding(compilation, array, group.Key),
-                spellings.Select((spelling, level) => (Spelling: spelling, Unique: spelled.Count(other => string.Equals(other[level], spelling, StringComparison.Ordinal)) is 1))
-                    .Where(static row => row.Unique)
-                    .Select(static row => row.Spelling)
-                    .DefaultIfEmpty(spellings[^1])
-                    .First(),
-                [
-                    .. types.Where(static type => !type.IsAbstract)
-                        .Select(type => (Type: type, Specific: Constraints.MostSpecific(compilation, type, group)))
-                        .Where(static row => !row.Specific.IsEmpty),
-                ]))
-                .OrderBy(static family => family.Property, StringComparer.Ordinal),
+        ImmutableArray<INamedTypeSymbol> concrete = [.. candidates.Where(static type => !type.IsAbstract)];
+        return [.. groups.Aggregate(ImmutableArray<Family>.Empty, (families, group) => {
+            ITypeSymbol type = group.Key;
+            string property = names[type.Name].Skip(1).Any() || type.Name is Registered or ""
+                ? Spelling.Unique(name => reserved.Contains(name) || families.Any(family => string.Equals(family.Property, name, StringComparison.Ordinal)),
+                    string.Concat(Spelling.Name(type).Where(SyntaxFacts.IsIdentifierPartCharacter)))
+                : type.Name;
+            ITypeSymbol collection = array is null ? compilation.CreateArrayTypeSymbol(type) : array.Construct(type);
+            return families.Add(new Family(type, collection, property, [.. Matches(concrete, [.. group])]));
+        }).OrderBy(static family => family.Property, StringComparer.Ordinal)];
+    }
+
+    private IEnumerable<string> Projections(ImmutableArray<INamedTypeSymbol> types, ImmutableArray<INamedTypeSymbol> contracts, ImmutableArray<Binding> bindings)
+        => contracts.IsEmpty ? [] : (from type in types
+                                     from field in type.GetMembers().OfType<IFieldSymbol>()
+                                     where field.IsStatic
+                                     let contract = contracts.FirstOrDefault(candidate => Spelling.Accepts(compilation, field.Type, candidate))
+                                     where contract is not null
+                                     select (Field: field, Contract: contract))
+            .Select((held, index) => {
+                string name = Spelling.Unique(candidate => bindings.Any(binding => string.Equals(binding.Name, candidate, StringComparison.Ordinal)
+                    || string.Equals(binding.Name, $"get_{candidate}", StringComparison.Ordinal)), FormattableString.Invariant($"Field{index}"));
+                bool direct = held.Field.CanBeReferencedByName && Reachable(held.Field.ContainingType) && compilation.IsSymbolAccessibleWithin(held.Field, compilation.Assembly);
+                return ShellWriter.Projection(held.Field, held.Contract, name, direct);
+            });
+
+    // --- [ARGUMENTS]
+
+    private sealed record Argument(ImmutableArray<string> Declarations, string Value, ImmutableArray<IParameterSymbol> Inputs);
+
+    private (string? Code, ImmutableArray<Diagnostic> Errors) Bound(Binding binding, ImmutableArray<Family> families) {
+        IMethodSymbol bind = binding.Method;
+        HostSurface surface = HostSurface.Of(compilation, binding);
+        Boundary boundary = Boundary.Of(compilation, binding.Host, bind.ContainingAssembly);
+        ImmutableArray<Argument> arguments = [.. bind.Parameters.Skip(1).Select(parameter => Argued(boundary, parameter, families))];
+        ImmutableArray<Callback> callbacks = [.. Callback.Read(bind.ReturnType, boundary: boundary)];
+        ImmutableArray<Diagnostic> errors = [
+            .. SyntaxFacts.IsValidIdentifier(binding.Name) && binding.Name is not Entry && !(binding.Exposed && binding.Name is "Attach") ? [] :
+                ImmutableArray.Create(Contract(binding.Site, binding.Name, $"Shell names must be valid identifiers distinct from {Entry} and any exported Attach member")),
+            .. arguments.SelectMany(static argument => argument.Inputs).Select(input => surface.Input(input).Error).OfType<Diagnostic>(),
+            .. callbacks.Where(static callback => callback.Unrepresentable is not null).Select(callback => Contract(binding.Site, callback.Source, callback.Unrepresentable!)),
+            .. Callback.Collisions(binding.Name, callbacks, binding.Site),
+            .. binding.Exposed || callbacks.Any(static callback => callback.Unrepresentable is not null) ? [] : surface.Overrides(callbacks, "").Errors,
         ];
+        string receiver = callbacks is [{ Projected: true } single] ? single.Member : bind.Parameters[0].Name;
+        string local = Spelling.Unique(name => string.Equals(name, receiver, StringComparison.Ordinal)
+            || arguments.SelectMany(static argument => argument.Inputs).Any(input => string.Equals(input.Name, name, StringComparison.Ordinal)), "members");
+        return (errors.IsEmpty ? ShellWriter.Entry(binding, Spelling.Identifier(receiver), local, arguments.SelectMany(static argument => argument.Declarations),
+            arguments.Select(static argument => argument.Value), callbacks) : null, errors);
     }
 
-    private static ImmutableArray<string> Spellings(ITypeSymbol element) {
-        ImmutableArray<string> parts = [.. element.ContainingNamespace is { IsGlobalNamespace: false } space ? space.ToDisplayString().Split('.') : [], element.Name];
-        return [element.Name, string.Concat(parts), string.Join("_", parts)];
-    }
-
-    private static (BodyEntry? Entry, ImmutableArray<ShellFinding> Findings) Bound(Compilation compilation, HostOutputKind kind, Shell shell, ImmutableArray<Family> families) {
-        IMethodSymbol bind = shell.Bind;
-        ITypeSymbol host = bind.Parameters[0].Type;
-        HostSurface surface = HostSurface.Of(compilation, host);
-        Boundary boundary = Boundary.Of(compilation, host, bind.ContainingAssembly);
-        ImmutableArray<Argument> arguments = [.. bind.Parameters.Skip(1).Select(parameter => Argued(compilation, boundary, parameter, families))];
-        ImmutableHashSet<string> taken = arguments.SelectMany(static argument => argument.Inputs)
-            .Select(static input => input.Name)
-            .Concat(Callback.Projections(bind.ReturnType, boundary, member: null, bind.Name).Select(static callback => callback.Member))
-            .Append(bind.Parameters[0].Name)
-            .ToImmutableHashSet(StringComparer.Ordinal);
-        string local = Spelling.Unique(taken.Contains, "members");
-        ImmutableArray<Callback> callbacks = [.. Callback.Projections(bind.ReturnType, boundary, member: null, local)];
-        ImmutableArray<ShellFinding> findings = [
-            .. SyntaxFacts.IsValidIdentifier(shell.Text) && !string.Equals(shell.Text, Entry, StringComparison.Ordinal)
-                ? []
-                : ImmutableArray.Create<ShellFinding>(new ShellFinding.OutputContract(kind, shell.Text, $"Shell names are C# identifiers other than {Entry}", shell.Site)),
-            .. arguments.SelectMany(static argument => argument.Inputs).SelectMany(input => surface.Refusals(bind.Name, input, surface.Input(input), shell.Site)),
-            .. callbacks.Where(static callback => callback.Unrepresentable is not null)
-                .Select(callback => new ShellFinding.OutputContract(kind, callback.Source, callback.Unrepresentable!, shell.Site)),
-            .. Callback.Collisions(bind.Name, callbacks, shell.Site),
-            .. shell.Exposed || callbacks.Any(static callback => callback.Unrepresentable is not null)
-                ? []
-                : surface.Overrides(bind.Name, callbacks.Where(static callback => callback.Projected), shell.Site).Findings,
-        ];
-        string receiver = Spelling.Identifier(callbacks is [{ Projected: true } single] ? single.Member : bind.Parameters[0].Name);
-        return findings.IsEmpty
-            ? (new BodyEntry(
-                shell.Text,
-                receiver,
-                Spelling.Name(host),
-                Spelling.Name(bind.ReturnType),
-                $"{Spelling.Name(bind.ContainingType)}.{Spelling.Identifier(bind.Name)}<{Spelling.Name(shell.Definition)}>({string.Join(", ", arguments.Select(static argument => argument.Value).Prepend(receiver))})",
-                local,
-                [.. arguments.SelectMany(static argument => argument.Declarations)],
-                callbacks is [{ Projected: false }] ? [] : [.. callbacks.Select(static callback => new Projection(callback.Member, callback.TypeText, callback.Path))]), [])
-            : (null, findings);
-    }
-
-    private static Argument Argued(Compilation compilation, Boundary boundary, IParameterSymbol parameter, ImmutableArray<Family> families) {
+    private Argument Argued(Boundary boundary, IParameterSymbol parameter, ImmutableArray<Family> families) {
         Family? registered = families.FirstOrDefault(family => Enumerates(parameter.Type, family.Element));
         return (registered, Constructor(parameter.Type)) switch {
-            (Family family, _) when compilation.ClassifyCommonConversion(family.Container, parameter.Type).IsImplicit => new([], family.Access, []),
+            (Family family, _) when compilation.ClassifyCommonConversion(family.Collection, parameter.Type).IsImplicit => new([], family.Access, []),
             (Family family, _) => new([], $"[.. {family.Access}]", []),
             (null, IMethodSymbol constructor) => Lowered(boundary, constructor.Parameters, values => $"new {Spelling.Name(parameter.Type)}({values})"),
             _ => Lowered(boundary, [parameter], static values => values),
@@ -358,58 +223,39 @@ internal static class ShellReader {
 
     // --- [HOST]
 
-    private static ShellPlan Hosted(Compilation compilation, ShellOptions options, INamedTypeSymbol entry, CancellationToken token) {
-        ImmutableHashSet<string> exposed = options.Shells.Items.Select(static row => row.Name).OfType<ShellName.Exposed>().Select(static name => name.Text).ToImmutableHashSet(StringComparer.Ordinal);
-        ImmutableArray<(IMethodSymbol Method, ShellFinding? Refusal)> methods = [
-            .. entry.GetMembers().OfType<IMethodSymbol>()
-                .Where(static method => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public })
-                .GroupBy(static method => method.Name, StringComparer.Ordinal)
-                .OrderBy(static group => group.Key, StringComparer.Ordinal)
-                .Select(group => (group.First(), Refusal(compilation, options.Kind, group, exposed.Contains(group.Key)))),
+    private ShellPlan Hosted(INamedTypeSymbol entry) {
+        ImmutableHashSet<string> exposed = options.Shells.Where(static row => row.Exposed).Select(static row => row.Name).ToImmutableHashSet(StringComparer.Ordinal);
+        ImmutableArray<(Binding Binding, Diagnostic? Error)> methods = [
+            .. from overloads in entry.GetMembers().OfType<IMethodSymbol>()
+                   .Where(static method => method is { IsStatic: true, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public })
+                   .GroupBy(static method => method.Name, StringComparer.Ordinal).OrderBy(static family => family.Key, StringComparer.Ordinal)
+               let binding = new Binding(overloads.Key, overloads.First(), exposed.Contains(overloads.Key), Location.None)
+               select (binding, overloads.Skip(1).Any()
+                   ? ShellDiagnostics.s_duplicate.At(Location.None, Entry, binding.Name)
+                   : Detail(compilation, binding.Method, binding.Exposed) is { } detail ? Contract(Location.None, Spelling.Described(binding.Method), detail) : null),
         ];
-        (ImmutableArray<IMethodSymbol> kept, ImmutableArray<ShellFinding> contract) = Quota.Checked(
-            compilation, options.Kind, Entry, [.. methods.Where(static row => row.Refusal is null).Select(static row => row.Method)],
-            method => new Hosting(method.Name, method.Parameters[0].Type, exposed.Contains(method.Name), SourceSite.None));
-        token.ThrowIfCancellationRequested();
-        ImmutableArray<(HostExport? Export, ImmutableArray<ShellFinding> Findings)> built = [
-            .. kept.Select(method => Export(compilation, method, exposed.Contains(method.Name))),
+        (ImmutableArray<Binding> kept, ImmutableArray<Diagnostic> violations) = Constrained(
+            [.. methods.Where(static row => row.Error is null).Select(static row => row.Binding)], Entry);
+        ImmutableArray<HostSurface> surfaces = [.. kept.Select(binding => HostSurface.Of(compilation, binding))];
+        string context = Spelling.Unique(name => surfaces.Any(surface => string.Equals(surface.Binding.Name, name, StringComparison.Ordinal) || surface.Taken(name)), "Context");
+        ImmutableArray<(string? Code, ImmutableArray<Diagnostic> Errors)> exports = [.. surfaces.Select(surface => Export(surface, context))];
+        ImmutableArray<IMethodSymbol> fields = options.Fields.IsEmpty ? [] : [
+            .. entry.GetMembers().OfType<IPropertySymbol>().Select(static property => property.GetMethod).OfType<IMethodSymbol>()
+                .Where(getter => getter is { IsStatic: true, DeclaredAccessibility: Accessibility.Public }
+                    && getter.ReturnType.GetDocumentationCommentId() is { } id && options.Fields.Contains(id, StringComparer.Ordinal)),
         ];
-        ImmutableArray<HostExport> exports = [.. built.Select(static row => row.Export).OfType<HostExport>()];
-        ImmutableArray<HostSurface> surfaces = [.. kept.Select(method => HostSurface.Of(compilation, method.Parameters[0].Type))];
         AssemblyIdentity identity = entry.ContainingAssembly.Identity;
-        ImmutableArray<ShellFinding> findings = [
-            .. methods.Select(static row => row.Refusal).OfType<ShellFinding>(),
-            .. contract,
-            .. built.SelectMany(static row => row.Findings),
-        ];
-        return new(
-            exports.IsEmpty
-                ? new ShellOutput.Nothing()
-                : new ShellOutput.Host(
-                    new HostIdentity(
-                        options.Body,
-                        identity.Name,
-                        identity.Version.Equals(new Version(0, 0, 0, 0)) ? "" : identity.Version.ToString(),
-                        string.Concat(identity.PublicKeyToken.Select(static value => value.ToString("X2", CultureInfo.InvariantCulture))),
-                        [
-                            .. kept.SelectMany(method => Boundary.HostAssemblies(compilation, method.Parameters[0].Type)
-                                    .Concat(method.Parameters.SelectMany(static parameter => Assemblies(parameter.Type)))
-                                    .Concat(Assemblies(method.ReturnType)))
-                                .Where(name => !string.Equals(name, identity.Name, StringComparison.OrdinalIgnoreCase)
-                                    && !string.Equals(name, compilation.AssemblyName, StringComparison.OrdinalIgnoreCase))
-                                .Distinct(StringComparer.OrdinalIgnoreCase)
-                                .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase),
-                        ]),
-                    Spelling.Unique(name => exports.Any(export => string.Equals(export.ClassName, name, StringComparison.Ordinal)) || surfaces.Any(surface => surface.Taken(name)), "Context"),
-                    [.. exports.OrderBy(static export => export.ClassName, StringComparer.Ordinal)]),
-            ShellFinding.Sorted(findings));
+        IEnumerable<string> shared = kept.SelectMany(binding => Boundary.HostAssemblies(compilation, binding.Host)
+                .Concat(binding.Method.Parameters.SelectMany(static parameter => Assemblies(parameter.Type))).Concat(Assemblies(binding.Method.ReturnType)))
+            .Concat(fields.SelectMany(static field => Assemblies(field.ReturnType)))
+            .Where(name => !string.Equals(name, identity.Name, StringComparison.OrdinalIgnoreCase) && !string.Equals(name, compilation.AssemblyName, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static name => name, StringComparer.OrdinalIgnoreCase);
+        return new(ShellWriter.Hosted(options.Body, identity, shared, context, [.. exports.Select(static export => export.Code).OfType<string>()], fields), [
+            .. methods.Select(static row => row.Error).OfType<Diagnostic>(),
+            .. violations,
+            .. exports.SelectMany(static row => row.Errors),
+        ]);
     }
-
-    private static ShellFinding? Refusal(Compilation compilation, HostOutputKind kind, IGrouping<string, IMethodSymbol> overloads, bool exposed)
-        => (overloads.First(), overloads.Skip(1).Any()) switch {
-            (_, true) => new ShellFinding.DuplicateShell(Entry, overloads.Key, SourceSite.None),
-            (var method, _) => Detail(compilation, method, exposed) is { } detail ? new ShellFinding.OutputContract(kind, Spelling.Described(method), detail, SourceSite.None) : null,
-        };
 
     private static string? Detail(Compilation compilation, IMethodSymbol method, bool exposed)
         => method switch {
@@ -442,66 +288,96 @@ internal static class ShellReader {
             _ => [],
         };
 
-    private static (HostExport? Export, ImmutableArray<ShellFinding> Findings) Export(Compilation compilation, IMethodSymbol method, bool exposed)
-        => exposed ? (new HostExport.Exposed(Spelling.Identifier(method.Name), method.Name, Spelling.Delegate(method)), []) : Derived(compilation, method);
+    private static (string? Code, ImmutableArray<Diagnostic> Errors) Export(HostSurface surface, string context) {
+        Binding binding = surface.Binding;
+        IMethodSymbol method = binding.Method;
+        return binding.Exposed ? (ShellWriter.Exposed(method, context), []) : Derived();
 
-    private static (HostExport? Export, ImmutableArray<ShellFinding> Findings) Derived(Compilation compilation, IMethodSymbol method) {
-        ITypeSymbol host = method.Parameters[0].Type;
-        HostSurface surface = HostSurface.Of(compilation, host);
-        string className = Spelling.Identifier(method.Name);
-        (ImmutableArray<(IParameterSymbol Parameter, InputMatch Match, string Mirror)> inputs, ImmutableHashSet<string> reserved) = method.Parameters.Skip(1).Aggregate(
-            (Items: ImmutableArray<(IParameterSymbol Parameter, InputMatch Match, string Mirror)>.Empty,
-                Reserved: ImmutableHashSet.Create(StringComparer.Ordinal, method.Name)),
-            (state, parameter) => {
-                InputMatch match = surface.Input(parameter);
-                bool needsMirror = parameter.Type.SpecialType is SpecialType.System_Delegate && match is InputMatch.Matched { Member: IMethodSymbol };
-                string mirror = needsMirror
-                    ? Spelling.Identifier(Spelling.Unique(name => surface.Taken(name) || state.Reserved.Contains(name), method.Name + parameter.Name))
-                    : "";
-                return (
-                    state.Items.Add((parameter, match, mirror)),
-                    needsMirror ? state.Reserved.Add(mirror) : state.Reserved);
-            });
-        Func<string, bool> taken = name => surface.Taken(name) || reserved.Contains(name);
-        string property = Spelling.Unique(taken, "Shell");
-        string field = Spelling.Unique(name => taken(name) || string.Equals(name, property, StringComparison.Ordinal), "_shell");
-        ImmutableArray<Callback> leaves = [.. Callback.Leaves(method.ReturnType, method.Parameters[0].Name, property)];
-        (ImmutableArray<OverrideMatch.Matched> matched, ImmutableArray<ShellFinding> refused) = surface.Overrides(className, leaves, SourceSite.None);
-        ImmutableArray<ShellFinding> findings = [
-            .. inputs.SelectMany(input => surface.Refusals(className, input.Parameter, input.Match, SourceSite.None)),
-            .. Callback.Collisions(className, leaves, SourceSite.None),
-            .. refused,
+        (string? Code, ImmutableArray<Diagnostic> Errors) Derived() {
+            ImmutableArray<(IParameterSymbol Parameter, ISymbol? Member, Diagnostic? Error)> inputs = [
+                .. from parameter in method.Parameters.Skip(1)
+                   let match = surface.Input(parameter)
+                   select (parameter, match.Member, match.Error),
+            ];
+            bool Taken(string name) => surface.Taken(name) || string.Equals(name, binding.Name, StringComparison.Ordinal);
+            string property = Spelling.Unique(Taken, "Shell");
+            string field = Spelling.Unique(Taken, "_shell");
+            ImmutableArray<Callback> leaves = [.. Callback.Read(method.ReturnType, method.Parameters[0].Name)];
+            (ImmutableArray<string> overrides, ImmutableArray<Diagnostic> refused) = surface.Overrides(leaves, property);
+            ImmutableArray<Diagnostic> errors = [
+                .. inputs.Select(static input => input.Error).OfType<Diagnostic>(),
+                .. Callback.Collisions(binding.Name, leaves, Location.None),
+                .. refused,
+            ];
+            return (errors.IsEmpty ? ShellWriter.Derived(method, context, property, field, overrides, inputs.Select(input =>
+                ShellWriter.Input(input.Parameter, input.Member!, Spelling.Unique(Taken, FormattableString.Invariant($"Reader{input.Parameter.Ordinal}"))))) : null, errors);
+        }
+    }
+}
+
+// --- [CONSTRAINTS] ---------------------------------------------------------------------
+
+internal static class Constraints {
+    internal static ImmutableArray<IMethodSymbol> MostSpecific(Compilation compilation, INamedTypeSymbol type, IEnumerable<IMethodSymbol> operations) {
+        ImmutableArray<IMethodSymbol> matched = [.. operations.Where(operation => Satisfies(compilation, operation.TypeParameters[0], type))];
+        return [
+            .. matched
+                .Where(held => !matched.Any(other => !SymbolEqualityComparer.Default.Equals(other, held)
+                    && Implies(compilation, type, other.TypeParameters[0], held.TypeParameters[0])
+                    && !Implies(compilation, type, held.TypeParameters[0], other.TypeParameters[0]))),
         ];
-        return findings.IsEmpty
-            ? (new HostExport.Hosted(
-                className,
-                method.Name,
-                Spelling.Delegate(method),
-                Spelling.Name(host),
-                Spelling.Name(method.ReturnType),
-                property,
-                field,
-                [
-                    .. inputs.Select(static input => (input.Parameter.Type, input.Match, input.Mirror) switch {
-                        ({ SpecialType: SpecialType.System_Delegate }, InputMatch.Matched { Member: IMethodSymbol reader }, var mirror)
-                            => new Mirror(mirror, Spelling.Name(reader.ReturnType), [.. reader.Parameters.Select(static parameter => parameter.ToDisplayString(Spelling.Signature))]),
-                        _ => null,
-                    }).OfType<Mirror>(),
-                ],
-                [
-                    "this",
-                    .. inputs.Select(static input => (input.Parameter.Type, input.Match) switch {
-                        ({ SpecialType: SpecialType.System_Delegate }, InputMatch.Matched { Member: var member }) => $"new {input.Mirror}({Spelling.Identifier(member.Name)})",
-                        ({ TypeKind: TypeKind.Delegate }, InputMatch.Matched { Member: IPropertySymbol property }) => $"() => {Spelling.Identifier(property.Name)}",
-                        (_, InputMatch.Matched { Member: var member }) => Spelling.Identifier(member.Name),
-                        _ => null,
-                    }).OfType<string>(),
-                ],
-                [
-                    .. matched.Select(static row => row.Plan)
-                        .OrderBy(static plan => plan.Name, StringComparer.Ordinal)
-                        .ThenBy(static plan => plan.Signature, StringComparer.Ordinal),
-                ]), [])
-            : (null, findings);
+    }
+
+    private static bool Implies(Compilation compilation, INamedTypeSymbol type, ITypeParameterSymbol narrow, ITypeParameterSymbol wide)
+        => (wide.AllowsRefLikeType || !narrow.AllowsRefLikeType)
+            && (!wide.HasConstructorConstraint || narrow.HasConstructorConstraint || narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint)
+            && (!wide.HasValueTypeConstraint || narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint)
+            && (!wide.HasUnmanagedTypeConstraint || narrow.HasUnmanagedTypeConstraint)
+            && (!wide.HasNotNullConstraint
+                || narrow.HasNotNullConstraint
+                || narrow.HasValueTypeConstraint
+                || narrow.HasUnmanagedTypeConstraint
+                || (narrow.HasReferenceTypeConstraint && narrow.ReferenceTypeConstraintNullableAnnotation is not NullableAnnotation.Annotated))
+            && (!wide.HasReferenceTypeConstraint
+                || narrow.HasReferenceTypeConstraint
+                || narrow.ConstraintTypes.Any(static constraint => constraint is {
+                    TypeKind: TypeKind.Class, SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum),
+                }))
+            && wide.ConstraintTypes.All(wanted => wanted.SpecialType switch {
+                SpecialType.System_Object => true,
+                SpecialType.System_ValueType when narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint => true,
+                _ => narrow.ConstraintTypes.Any(held => Fits(compilation, Substitute(compilation, held, narrow, type), Substitute(compilation, wanted, wide, type))),
+            });
+
+    private static bool Satisfies(Compilation compilation, ITypeParameterSymbol parameter, INamedTypeSymbol type)
+        => (!type.IsRefLikeType || parameter.AllowsRefLikeType)
+            && (!parameter.HasReferenceTypeConstraint || type.IsReferenceType)
+            && (!parameter.HasValueTypeConstraint || type is { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T })
+            && (!parameter.HasUnmanagedTypeConstraint || type.IsUnmanagedType)
+            && (!parameter.HasNotNullConstraint || type.OriginalDefinition.SpecialType is not SpecialType.System_Nullable_T)
+            && (!parameter.HasConstructorConstraint || type.IsValueType || (!type.IsAbstract && type.InstanceConstructors.Any(static constructor =>
+                constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public })))
+            && parameter.ConstraintTypes.All(constraint => Fits(compilation, type, Substitute(compilation, constraint, parameter, type)));
+
+    private static bool Fits(Compilation compilation, ITypeSymbol supplied, ITypeSymbol wanted)
+        => compilation.ClassifyConversion(supplied, wanted) is { IsIdentity: true } or { IsImplicit: true, IsReference: true } or { IsImplicit: true, IsBoxing: true };
+
+    private static ITypeSymbol Substitute(Compilation compilation, ITypeSymbol type, ITypeParameterSymbol parameter, ITypeSymbol argument) {
+        ITypeSymbol Applied(ITypeSymbol symbol)
+            => symbol switch {
+                ITypeParameterSymbol held when Spelling.Same(held, parameter) => argument,
+                INamedTypeSymbol { IsGenericType: true } named => Closed(named),
+                IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Applied(array.ElementType), array.Rank),
+                _ => symbol,
+            };
+
+        INamedTypeSymbol Closed(INamedTypeSymbol named) {
+            INamedTypeSymbol open = named.ContainingType is { IsGenericType: true } owner
+                ? Closed(owner).GetTypeMembers(named.Name, named.Arity).First(member => Spelling.Same(member.OriginalDefinition, named.OriginalDefinition))
+                : named.ConstructedFrom;
+            return named.Arity is 0 ? open : open.Construct([.. named.TypeArguments.Select(Applied)]);
+        }
+
+        return Applied(type);
     }
 }

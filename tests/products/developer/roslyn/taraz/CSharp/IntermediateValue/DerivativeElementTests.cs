@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Projections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
-public sealed class DerivativeElementTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DerivativeElementTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task DirectCoefficientReadsKeepBothHessianIndicesInOrder()
         => VerifyCodeFixAsync(
@@ -14,13 +13,13 @@ public sealed class DerivativeElementTests : CodeFixVerifier<IntermediateValueRu
 
         internal static class Derivatives {
             internal static T First<T>(DScalar7<T> jet) where T : IFloatingPointIeee754<T>
-                => {|TRZ3055:jet.GetGradient()[DScalar7<T>.Size - 1]|};
+                => {|TNET0209:jet.GetGradient()[DScalar7<T>.Size - 1]|};
 
-            internal static double FirstFromSecond(DDScalar3<double> jet) => {|TRZ3055:jet.GetGradient()[0]|};
+            internal static double FirstFromSecond(DDScalar3<double> jet) => {|TNET0209:jet.GetGradient()[0]|};
 
-            internal static float Mixed(DDScalar3<float> jet) => {|TRZ3055:(jet.GetHessian())[2, 0]|};
+            internal static float Mixed(DDScalar3<float> jet) => {|TNET0209:(jet.GetHessian())[2, 0]|};
 
-            internal static double ComputedArgument(DDScalar3<double> jet, double adjustment) => Read({|TRZ3055:jet.GetGradient()[0]|} + adjustment);
+            internal static double ComputedArgument(DDScalar3<double> jet, double adjustment) => Read({|TNET0209:jet.GetGradient()[0]|} + adjustment);
 
             private static double Read(in double value) => value;
         }

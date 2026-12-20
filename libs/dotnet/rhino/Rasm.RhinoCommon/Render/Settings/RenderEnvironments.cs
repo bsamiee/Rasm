@@ -1,8 +1,8 @@
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Settings;
@@ -14,7 +14,29 @@ namespace Rasm.RhinoCommon.Render.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record EnvironmentUse(RenderSettings.EnvironmentUsage Usage, Option<Guid> Content, bool Overrides);
+public sealed record EnvironmentUse(RenderSettings.EnvironmentUsage Usage, Option<Guid> Content, bool Overrides) {
+    public Option<BackgroundStyle> Style { get; init; }
+
+    internal static EnvironmentUse Of(RenderSettings settings, RenderSettings.EnvironmentUsage usage, RenderSettings.EnvironmentPurpose purpose)
+        => new(usage, Conversions.Present(settings.RenderEnvironmentId(usage, purpose)), settings.RenderEnvironmentOverride(usage)) {
+            Style = Conversions.Present(usage is RenderSettings.EnvironmentUsage.Background, settings.BackgroundStyle),
+        };
+
+    public Fin<Step<RenderSettings>> Chosen
+        => Fault.Unless(Enum.IsDefined(Usage) && Content.ForAll(static id => id != Guid.Empty)
+                && (Usage is RenderSettings.EnvironmentUsage.Background || !Overrides || Content.IsSome),
+            RhinoReason.Invalid, this).Map(_ => Step.Write<RenderSettings>(Applied));
+
+    internal IO<Unit> Applied(RenderSettings settings)
+        => IO.lift(() => settings.SetRenderEnvironmentId(Usage, Conversions.Unset(Content))) >>
+            (Usage is RenderSettings.EnvironmentUsage.Background
+                ? IO.lift(() => ignore(settings.BackgroundStyle = (Overrides, Style.IfNone(settings.BackgroundStyle)) switch {
+                    (true, _) => BackgroundStyle.Environment,
+                    (false, BackgroundStyle.Environment) => BackgroundStyle.SolidColor,
+                    (_, var style) => style,
+                }))
+                : IO.lift(() => settings.SetRenderEnvironmentOverride(Usage, Overrides)));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,27 +44,13 @@ public static class RenderEnvironments {
 
     // --- [USES]
 
-    public static IO<Seq<EnvironmentUse>> Read(RenderSettingsSource source, RenderSettings.EnvironmentPurpose purpose)
-        => RenderSettingsSource.Read(source, settings => IO.lift(() => toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>())
-            .Map(usage => new EnvironmentUse(usage, Conversions.Present(settings.RenderEnvironmentId(usage, purpose)), settings.RenderEnvironmentOverride(usage)))
-            .Strict()));
+    internal static Seq<RenderSettings.EnvironmentUsage> Usages { get; } = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>());
+
+    public static IO<Seq<EnvironmentUse>> Read(RenderSettingsSource source, RenderSettings.EnvironmentPurpose purpose = RenderSettings.EnvironmentPurpose.Standard)
+        => RenderSettingsSource.Read(source, settings => IO.lift(() => Usages.Map(usage => EnvironmentUse.Of(settings, usage, purpose)).Strict()));
 
     public static IO<Unit> Write(RenderSettingsSource source, params Seq<EnvironmentUse> uses)
-        => IO.lift(() => uses.Traverse(static row => Fault.Unless(
-                Enum.IsDefined(row.Usage) && row.Content.ForAll(static id => id != Guid.Empty)
-                    && (row.Usage is RenderSettings.EnvironmentUsage.Background || !row.Overrides || row.Content.IsSome),
-                RhinoReason.Invalid, row).Map(_ => row)).As())
-            .Bind(valid => RenderSettingsSource.Edit(source, valid.Map(static row => Step.Write<RenderSettings>(settings =>
-                IO.lift(() => settings.SetRenderEnvironmentId(row.Usage, Conversions.Unset(row.Content))) >> Enabled(settings, row)))));
-
-    private static IO<Unit> Enabled(RenderSettings settings, EnvironmentUse row)
-        => row.Usage is RenderSettings.EnvironmentUsage.Background
-            ? IO.lift(() => ignore(settings.BackgroundStyle = (row.Overrides, settings.BackgroundStyle) switch {
-                (true, _) => BackgroundStyle.Environment,
-                (false, BackgroundStyle.Environment) => BackgroundStyle.SolidColor,
-                (_, var style) => style,
-            }))
-            : IO.lift(() => settings.SetRenderEnvironmentOverride(row.Usage, row.Overrides));
+        => IO.lift(uses.Traverse(static row => row.Chosen).As()).Bind(steps => RenderSettingsSource.Edit(source, steps));
 
     // --- [INTENSITY]
 
@@ -67,11 +75,11 @@ public static class RenderEnvironments {
 
     // --- [KEYS]
 
+    internal static Seq<(RenderSettings.EnvironmentUsage Usage, Guid Id)> Assigned(RenderSettings settings, RenderSettings.EnvironmentPurpose purpose = RenderSettings.EnvironmentPurpose.ForRendering)
+        => Usages.Map(usage => (usage, settings.RenderEnvironmentId(usage, purpose)));
+
     internal static Seq<(Guid Id, Option<RenderEnvironment> Environment)> ForRendering(RhinoDoc doc, RenderSettings settings)
-        => toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>()).Map(usage => {
-            Guid id = settings.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering);
-            return (id, Conversions.Present(id).Bind(content => Optional(doc.RenderEnvironments.Find(content))));
-        });
+        => Assigned(settings).Map(row => (row.Id, Conversions.Present(row.Id).Bind(content => Optional(doc.RenderEnvironments.Find(content)))));
 
     public static IO<UInt128> Key(RhinoDoc doc)
         => RenderSettingsSource.Read(doc, settings => (

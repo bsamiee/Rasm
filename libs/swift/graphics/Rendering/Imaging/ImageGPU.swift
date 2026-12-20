@@ -46,18 +46,18 @@ enum ImageGPU {
         return try device.texture(descriptor)
     }
 
-    static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = []) throws(RenderingError) {
-        try requireMatchingExtent(inputs, target, sampling: tables)
+    static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
+        try requireMatchingExtent(inputs, target, sampling: tables, type: type)
         try requireDisjoint(inputs + tables, from: target)
     }
 
-    static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = []) throws(RenderingError) {
-        try requireCompatible(inputs + tables, target)
-        try RenderingError.require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height }, .matchingExtent)
+    static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
+        try requireCompatible(inputs + tables, target, type: type)
+        try RenderingError.require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height && input.arrayLength == target.arrayLength }, .matchingExtent)
     }
 
-    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(target.textureType == .type2D && inputs.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture, type: MTLTextureType = .type2D) throws(RenderingError) {
+        try RenderingError.require(target.textureType == type && inputs.allSatisfy { $0.textureType == type }, .textureType(type))
         try RenderingError.require(inputs.allSatisfy { input in input.device === target.device }, .sameDevice)
     }
 

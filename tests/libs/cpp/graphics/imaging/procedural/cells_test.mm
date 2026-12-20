@@ -21,12 +21,16 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Cell means weight each texel by the share of the cell it covers and drop transparent texels", "[gpu][procedural]") {
-    const auto actual = with_image(2, 1, [](const Image& image) static {
+    with_image(2, 1, [](const Image& image) static {
         constexpr std::array<std::array<float, 4>, 5> row{{{1.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {4.0F, 0.0F, 0.0F, 1.0F}, {8.0F, 0.0F, 0.0F, 1.0F}, {16.0F, 0.0F, 0.0F, 0.0F}}};
-        return image.pass("cell_means", {image.plane(row, row.size())});
+        const auto actual = image.pass("cell_means", {image.plane(row, row.size())});
+        const float span = static_cast<float>(row.size()) / static_cast<float>(image.extent.width);
+        const std::array expected{std::array{(row[0][0] + row[1][0] + 0.5F * row[2][0]) / span, 0.0F, 0.0F, 1.0F}, std::array{(0.5F * row[2][0] + row[3][0]) / span, 0.0F, 0.0F, 1.5F / span}};
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& texel) {
+            CAPTURE(x);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(expected[x], test::Tolerance{1e-5}));
+        });
     });
-    CHECK_THAT(actual[0], Catch::Matchers::RangeEquals(std::array{(1.0F + 2.0F + (0.5F * 4.0F)) / 2.5F, 0.0F, 0.0F, (1.0F + 1.0F + 0.5F) / 2.5F}, test::Tolerance{1e-5}));
-    CHECK_THAT(actual[1], Catch::Matchers::RangeEquals(std::array{((0.5F * 4.0F) + 8.0F) / 2.5F, 0.0F, 0.0F, (0.5F + 1.0F) / 2.5F}, test::Tolerance{1e-5}));
 }
 
 TEST_CASE("Cell means fold a row as wide as a texture into one cell", "[gpu][procedural]") {
@@ -80,7 +84,10 @@ TEST_CASE("Glyph ranks order every glyph of a full-width table by ink, ties by i
         const float ink = means[glyph][3];
         return std::isnan(ink) ? -std::numeric_limits<float>::infinity() : ink;
     });
-    const auto expected = order | std::views::transform([](NSUInteger glyph) static { return std::array{static_cast<float>(glyph % side), static_cast<float>(glyph / side), 0.0F, 1.0F}; });
+    const auto expected = order | std::views::transform([](NSUInteger glyph) static {
+        const auto row = glyph / side;
+        return std::array{static_cast<float>(glyph % side), static_cast<float>(row), 0.0F, 1.0F};
+    });
     CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
 }
 

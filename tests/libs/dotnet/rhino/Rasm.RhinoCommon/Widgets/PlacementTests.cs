@@ -1,9 +1,11 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Values;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.RhinoCommon.Widgets.Pictures;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
 using Rhino;
 using Xunit;
 
@@ -95,6 +97,8 @@ public sealed class PlacementTests {
         Primitive.Path outline = Assert.IsType<Primitive.Path>(Assert.Single(sheet.Area(Held(nameof(area), area)).Parts[0].Primitives));
 
         Assert.True(outline.Closed);
+        Assert.Equal(Some(area.Low), sheet.CoordinatesAt(sheet.PointAt(area.Low)));
+        Assert.Equal(Some(area.High), sheet.CoordinatesAt(sheet.PointAt(area.High)));
         Assert.Equal(Seq(new Point3d(0d, 1d, 1d), new Point3d(0d, 3d, 1d), new Point3d(0d, 3d, 0d), new Point3d(0d, 1d, 0d)),
             outline.Through.Map(static corner => corner.Value(ScalarScope.Still)));
     }

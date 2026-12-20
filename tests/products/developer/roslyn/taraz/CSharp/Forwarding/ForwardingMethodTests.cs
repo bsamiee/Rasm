@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
 
-public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ForwardingMethodTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task ReportsDirectCallsWhenEveryUseBindsTheSameOverload()
         => VerifyAnalyzerAsync(
@@ -22,7 +21,7 @@ public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CS
             internal static int {|#0:Shift|}(int value) => Source.Step(value);
             internal static T {|#1:Identity|}<T>(T value) => Source.Same(value);
             internal static int Mixed(object value) => Source.Choose(value);
-            internal static int Rename(int argument) => Source.Step(argument);
+            internal static int {|#2:Rename|}(int argument) => Source.Step(argument);
             internal static int WithDefault(int value = 3) => Source.Step(value);
             internal static int AsGroup(int value) => Source.Step(value);
             internal static int Adjust(int value) => Source.Step(value + 1);
@@ -48,8 +47,9 @@ public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CS
             internal static int Start(int seed) => Initialized.Shift(seed) + Initialized.Shift(seed + 1);
         }
         """,
-            Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Shift", "Source.Step"),
-            Diagnostic("TRZ3023").WithLocation(1).WithArguments("Forward.Identity", "Source.Same"));
+            Diagnostic("TNET0105").WithLocation(0).WithArguments("Forward.Shift", "Source.Step"),
+            Diagnostic("TNET0105").WithLocation(1).WithArguments("Forward.Identity", "Source.Same"),
+            Diagnostic("TNET0105").WithLocation(2).WithArguments("Forward.Rename", "Source.Step"));
 
     [Fact]
     public Task KeepsCallsWhoseIdentityOrSpellingIsObserved()
@@ -80,7 +80,7 @@ public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CS
             private static string Captured(this int value, [CallerArgumentExpression(nameof(value))] string text = "") => text;
         }
         """,
-            Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Explicit", "Source.Step"));
+            Diagnostic("TNET0105").WithLocation(0).WithArguments("Forward.Explicit", "Source.Step"));
 
     [Fact]
     public Task MutuallyRecursiveForwardersHaveNoDirectTarget()

@@ -22,6 +22,8 @@ public static class MetadataReferences {
 
     public static ImmutableArray<MetadataReference> Packages { get; } = References(nameof(Packages));
 
+    public static ImmutableArray<MetadataReference> Default { get; } = [.. Framework, .. Packages];
+
     public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers(Files(nameof(Analyzers)).Select(Assembly.LoadFrom))];
 
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()

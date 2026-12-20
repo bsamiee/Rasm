@@ -183,7 +183,9 @@ public closed record GuideConstraint {
             OnArc { Arc: var arc } => Some(arc.Plane),
             OnCircle { Circle: var circle } => Some(circle.Plane),
             OnSphere { Sphere: var sphere } => Some(new Plane(at, at - sphere.Center)),
-            OnLine or OnCylinder or OnConstructionPlane or OnTargetPlane => None,
+            OnLine { Line: var line } => Some(new Plane(at, line.Direction)),
+            OnCylinder { Cylinder: var cylinder } => Some(new Plane(at, at - new Line(cylinder.Center, cylinder.Axis).ClosestPoint(at, limitToFiniteSegment: false))),
+            OnConstructionPlane or OnTargetPlane => None,
         }).Filter(static frame => frame.IsValid).Map(frame => frame with { Origin = at });
 
     internal IO<Unit> Applied(GetPoint getter)

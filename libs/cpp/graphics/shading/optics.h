@@ -38,12 +38,10 @@ static_assert(sizeof(metal_light_leak_parameters) == 32U && alignof(metal_light_
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float optical_reference_wavelength_um = 0.550F;
-constexpr constant float optical_cie_d65_lambdas[] = {0.440F, 0.495F, optical_reference_wavelength_um, 0.605F, 0.660F};
-constexpr constant uint optical_band_count = sizeof(optical_cie_d65_lambdas) / sizeof(optical_cie_d65_lambdas[0]);
-constexpr constant float3 optical_cie_d65_weights[optical_band_count] = {
-    float3(0.05F, 0.08F, 0.65F), float3(0.08F, 0.35F, 0.30F), float3(0.25F, 0.45F, 0.05F), float3(0.38F, 0.12F, 0.00F), float3(0.24F, 0.00F, 0.00F)
+constexpr constant float4 optical_bands[] = {
+    float4(0.05F, 0.08F, 0.65F, 0.041F), float4(0.08F, 0.35F, 0.30F, 0.040F), float4(0.25F, 0.45F, 0.05F, 0.041F), float4(0.38F, 0.12F, 0.00F, 0.043F), float4(0.24F, 0.00F, 0.00F, 0.045F)
 };
-constexpr constant float optical_bandwidths[optical_band_count] = {0.041F, 0.040F, 0.041F, 0.043F, 0.045F};
+constexpr constant uint optical_band_count = sizeof(optical_bands) / sizeof(optical_bands[0]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -100,7 +98,7 @@ struct Optical_amplitude {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto relative_illumination(const float axial_squared, const float transverse_squared) -> float {
-    const float cosine_squared = axial_squared / (axial_squared + transverse_squared);
+    const float cosine_squared = safe_div(axial_squared, axial_squared + transverse_squared);
     return cosine_squared * cosine_squared;
 }
 
@@ -111,10 +109,17 @@ static inline auto fresnel_schlick(const float cos_theta, const T f0) -> T {
     return metal::mix(f0, T(1.0F), sq * sq * one_minus);
 }
 
-static inline auto dielectric_fresnel(const float cos_theta, const float refractive_index) -> float {
+static inline auto dielectric_fresnel(const float cos_theta, const float refractive_index, const float incident_index = 1.0F) -> float {
     const float index = metal::max(refractive_index, 1.0F);
-    const float mismatch = (index - 1.0F) / (index + 1.0F);
-    return index > 1.0F ? fresnel_schlick(cos_theta, mismatch * mismatch) : 0.0F;
+    const float cosine = metal::saturate(cos_theta);
+    const float ratio = incident_index / index;
+    const float scaled = ratio * cosine;
+    const float transmitted_squared = metal::fma(scaled, scaled, (1.0F - ratio) * (1.0F + ratio));
+    const float transmitted = metal::sqrt(metal::max(transmitted_squared, 0.0F));
+    const float2 incident = cosine * float2(incident_index, index);
+    const float2 exit = transmitted * float2(index, incident_index);
+    const float2 amplitude = safe_div(incident - exit, incident + exit);
+    return index == incident_index ? 0.0F : transmitted_squared <= 0.0F ? 1.0F : 0.5F * metal::dot(amplitude, amplitude);
 }
 
 static inline auto convex_lens_surface(const Rounded_lens lens, const Field_contour contour, const float pixel_width) -> Optical_surface {
@@ -143,7 +148,7 @@ static inline auto sellmeier_coefficients(const metal_optical_material material)
 
 static inline auto sellmeier_ior(const Sellmeier_coefficients coefficients, const float lambda_um) -> float {
     const float squared = lambda_um * lambda_um;
-    return metal::sqrt(metal::max(1.0F + metal::dot(coefficients.strengths, squared / (squared - coefficients.squared_resonances_um)), 1.0F));
+    return metal::sqrt(1.0F + metal::dot(coefficients.strengths, squared / (squared - coefficients.squared_resonances_um)));
 }
 
 static inline auto sellmeier_ior(const metal_optical_material material, const float lambda_um) -> float { return sellmeier_ior(sellmeier_coefficients(material), lambda_um); }
@@ -158,17 +163,20 @@ static inline auto optical_refraction_position(const float2 position, const Opti
 
 template <typename Sample, uint... Band>
 static inline auto integrate_bands(const Sample sample, metal::integer_sequence<uint, Band...>) {
-    return (... + sample(Band));
+    const auto band = [&](const uint at) {
+        const float wavelength = metal::fma(float(at) - float(optical_band_count - 1U) * 0.5F, 0.055F, optical_reference_wavelength_um);
+        return sample(at, wavelength);
+    };
+    return (... + band(Band));
 }
 
-template <typename T>
-static inline auto film_interface_reflectance(const float cosine, const float2 film, const T index, const T extinction, const T baseline) -> float3 {
+template <typename T, typename Response>
+static inline auto film_reflectance(const float cosine, const float2 film, const T index, const T extinction, const Response response) -> float3 {
     const float incidence = metal::clamp(cosine, FLT_EPSILON, 1.0F);
-    const float transverse = 1.0F - incidence * incidence;
     const float film_index_squared = film.y * film.y;
-    const float film_axial = metal::sqrt(metal::max(film_index_squared - transverse, 0.0F));
+    const float film_axial = metal::sqrt(metal::max(metal::fma(incidence, incidence, (film.y - 1.0F) * (film.y + 1.0F)), 0.0F));
     const Optical_amplitude<T> substrate_squared{index * index - extinction * extinction, 2.0F * index * extinction};
-    const Optical_amplitude<T> squared_axial{substrate_squared.real - transverse, substrate_squared.imaginary};
+    const Optical_amplitude<T> squared_axial{metal::fma(index - 1.0F, index + 1.0F, metal::fma(-extinction, extinction, T(incidence * incidence))), substrate_squared.imaginary};
     const T axial_major = metal::sqrt(0.5F * (metal::sqrt(squared_axial.power()) + metal::abs(squared_axial.real)));
     const T axial_minor = safe_div(squared_axial.imaginary, 2.0F * axial_major);
     const auto real_dominant = squared_axial.real >= 0.0F;
@@ -178,49 +186,59 @@ static inline auto film_interface_reflectance(const float cosine, const float2 f
         return Optical_amplitude<T>{axial * substrate_squared.real, axial * substrate_squared.imaginary}.reflected_from(
             {index_squared * substrate_axial.real, index_squared * substrate_axial.imaginary});
     };
-    const float front_s = (incidence - film_axial) / (incidence + film_axial);
-    const float front_p = (incidence * film_index_squared - film_axial) / (incidence * film_index_squared + film_axial);
-    const Optical_amplitude<T> back_s = s(film_axial);
-    const Optical_amplitude<T> back_p = p(film_axial, film_index_squared);
     const T bare = 0.5F * (s(incidence).power() + p(incidence, 1.0F).power());
-    const auto band = [&](const uint i) {
+    const auto coated = [&] {
+        const float front_s = safe_div(incidence - film_axial, incidence + film_axial);
+        const float front_p = safe_div(incidence * film_index_squared - film_axial, incidence * film_index_squared + film_axial);
+        const Optical_amplitude<T> back_s = s(film_axial);
+        const Optical_amplitude<T> back_p = p(film_axial, film_index_squared);
         const float path = 2.0F * film.x * film_axial;
-        const float wavelength = optical_cie_d65_lambdas[i];
-        const float turns = path / wavelength;
-        const float spread = math_tau * turns * (optical_bandwidths[i] / wavelength);
-        const float coherence = metal::fast::exp(-0.5F * spread * spread);
-        const float coherence_squared = coherence * coherence;
-        const float phase_sine = metal::sinpi(2.0F * turns);
-        const float phase_cosine = metal::cospi(2.0F * turns);
-        const auto reflected = [&](const float front, const Optical_amplitude<T> back) {
-            const T back_power = back.power();
-            const T round_trip = front * front * back_power;
-            const T phase = front * (back.real * phase_cosine - back.imaginary * phase_sine);
-            const T monochromatic = (1.0F - round_trip) / metal::max(1.0F + round_trip + 2.0F * phase, FLT_EPSILON);
-            const T first = -2.0F * phase;
-            const T second = 4.0F * phase * phase - 2.0F * round_trip;
-            const float fourth = coherence_squared * coherence_squared;
-            const T averaged = 1.0F + first * coherence + second * fourth + (monochromatic - 1.0F - first - second) * (fourth * fourth * coherence);
-            const T transmission = (1.0F - front * front) * (1.0F - back_power) / metal::max(1.0F - round_trip, FLT_EPSILON);
-            return metal::saturate(1.0F - transmission * averaged);
+        const auto band = [&](const uint i, const float wavelength) {
+            const float4 sample = optical_bands[i];
+            const float turns = path / wavelength;
+            const float spread = math_tau * turns * (sample.a / wavelength);
+            const float coherence = metal::exp(-0.5F * spread * spread);
+            const float fourth = coherence * coherence * coherence * coherence;
+            const float2 phase = coherence > 0.0F ? bearing(math_tau * metal::precise::fmod(turns, 1.0F)) : float2(0.0F);
+            const auto reflected = [&](const float front, const Optical_amplitude<T> back) {
+                const T back_power = metal::saturate(back.power());
+                const T round_trip = front * front * back_power;
+                const T real = front * (back.real * phase.x - back.imaginary * phase.y);
+                const T imaginary = front * (back.real * phase.y + back.imaginary * phase.x);
+                const T monochromatic = safe_div(1.0F - round_trip, metal::fma(1.0F + real, 1.0F + real, imaginary * imaginary));
+                const T first = -2.0F * real;
+                const T second = metal::fma(first, first, -2.0F * round_trip);
+                const T averaged = 1.0F + first * coherence + second * fourth + (monochromatic - 1.0F - first - second) * (fourth * fourth * coherence);
+                const T transmission = (1.0F - front * front) * (1.0F - back_power) / metal::max(1.0F - round_trip, FLT_EPSILON);
+                return metal::saturate(metal::fma(-transmission, averaged, 1.0F));
+            };
+            return sample.rgb * float3(response(0.5F * (reflected(front_s, back_s) + reflected(front_p, back_p)), bare));
         };
-        const T change = 0.5F * (reflected(front_s, back_s) + reflected(front_p, back_p)) - bare;
+        return integrate_bands(band, metal::make_integer_sequence<uint, optical_band_count>{});
+    };
+    return film.x == 0.0F || film.y == 1.0F ? float3(response(bare, bare)) : coated();
+}
+
+template <typename T>
+static inline auto film_interface_reflectance(const float cosine, const float2 film, const T index, const T extinction, const T baseline) -> float3 {
+    return film_reflectance(cosine, film, index, extinction, [&](const T coated, const T bare) {
+        const T change = coated - bare;
         const auto increased = change >= 0.0F;
         const T headroom = metal::select(bare, 1.0F - bare, increased);
         const T available = metal::select(baseline, 1.0F - baseline, increased);
-        return optical_cie_d65_weights[i] * float3(metal::saturate(baseline + available * safe_div(change, headroom)));
-    };
-    return integrate_bands(band, metal::make_integer_sequence<uint, optical_band_count>{});
+        return metal::saturate(baseline + available * metal::clamp(safe_div(change, headroom), T(-1.0F), T(1.0F)));
+    });
 }
 
 template <typename Ray>
 static inline auto spectral_refraction(const Ray ray, const Optical_spectrum spectrum) -> float4 {
     const auto dispersed = [&] {
-        const float reference = optical_reference_ior(spectrum.material);
+        const Sellmeier_coefficients coefficients = sellmeier_coefficients(spectrum.material);
+        const float reference = sellmeier_ior(coefficients, optical_reference_wavelength_um);
         constexpr float share = 1.0F / float(optical_band_count);
-        const auto tap = [&](const uint band) __attribute__((always_inline)) {
-            const float3 weight = optical_cie_d65_weights[band];
-            const float ior = metal::fma(spectrum.dispersion, sellmeier_ior(spectrum.material, optical_cie_d65_lambdas[band]) - reference, spectrum.base_ior);
+        const auto tap = [&](const uint band, const float wavelength) __attribute__((always_inline)) {
+            const float3 weight = optical_bands[band].rgb;
+            const float ior = metal::fma(spectrum.dispersion, sellmeier_ior(coefficients, wavelength) - reference, spectrum.base_ior);
             const float4 color = ray(ior);
             const float3 light = color.rgb * weight;
             const bool additive = color.a == 0.0F;
@@ -247,10 +265,9 @@ static inline auto planar_lens_refraction(const Sampler sample, const float2 pos
         constexpr float3 view_normal(0.0F, 0.0F, 1.0F);
         const float index = metal::max(ior, 1.0F);
         const float3 inside = metal::refract(-view_normal, surface.normal, 1.0F / index);
-        const float3 exit = metal::refract(inside, view_normal, index);
-        const float transmission = 1.0F - dielectric_fresnel(-exit.z, index);
+        const float transmission = (1.0F - dielectric_fresnel(surface.normal.z, index)) * (1.0F - dielectric_fresnel(-inside.z, 1.0F, index));
         const auto escaped = [&] {
-            const float2 slope = metal::clamp(inside.xy / -inside.z, -1.0F, 1.0F);
+            const float2 slope = inside.xy / -inside.z;
             return metal::mix(float4(base), float4(sample(position + surface.height * slope)), transmission);
         };
         return transmission > 0.0F && index > 1.0F ? escaped() : float4(base);
@@ -263,11 +280,6 @@ static inline auto optical_highlight(const half4 base, const half3 light, const 
     return half4(metal::fma(metal::max(base.a - base.rgb, 0.0H), intensity, base.rgb), base.a);
 }
 
-static inline auto optical_dither(const half4 base, const float2 position) -> half4 {
-    const bool3 in_reference_range = (base.rgb >= 0.0H) && (base.rgb <= base.a);
-    return half4(metal::select(base.rgb, dithered(base, position).rgb, in_reference_range), base.a);
-}
-
 template <typename Sampler>
 static inline auto optical_frost(const Sampler sample, const float2 position, const float radius) -> float4 {
     const auto quarter = [&](const float2 heading) __attribute__((always_inline)) {
@@ -275,7 +287,7 @@ static inline auto optical_frost(const Sampler sample, const float2 position, co
         const auto tap = [&](const float x, const float y) __attribute__((always_inline)) { return float4(sample(position + axes * float2(x, y))); };
         return 8.0F * tap(2.0F, 0.0F) + 10.0F * tap(1.0F, 1.0F) + 2.0F * tap(2.0F, 2.0F) + tap(3.0F, 1.0F) + tap(1.0F, 3.0F);
     };
-    const float2 reach = float2(0.5F + 0.5F * radius, 0.0F);
+    const float2 reach = float2(0.5F * (radius + metal::min(radius, 1.0F)), 0.0F);
     const float4 center = float4(sample(position));
     return radius > 0.0F ? (8.0F * center + quarter(reach.xy) + quarter(reach.yx) + quarter(-reach.xy) + quarter(-reach.yx)) * (1.0F / 96.0F) : center;
 }

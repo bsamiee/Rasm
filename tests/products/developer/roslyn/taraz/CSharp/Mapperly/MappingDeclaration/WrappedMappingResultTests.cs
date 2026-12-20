@@ -4,13 +4,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
-public sealed class WrappedMappingResultTests {
+public sealed class WrappedMappingResultTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
     public Task MapperDiscoveryAppliesToBothInputsAndResultsButExcludesIgnoredMethods()
-        => new CSharpCodeFixTest<WrappedMappingResultRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using LanguageExt;
             using Riok.Mapperly.Abstractions;
 
@@ -26,7 +25,7 @@ public sealed class WrappedMappingResultTests {
             internal static partial class Enabled {
                 internal static partial Response Map(Request source);
 
-                private static {|TRZ1302:Fin<Snapshot>|} Convert(Ready item) => new Snapshot(item.Count);
+                private static {|TNET1202:Fin<Snapshot>|} Convert(Ready item) => new Snapshot(item.Count);
 
                 [UserMapping(Ignore = true)]
                 internal static Fin<Snapshot> Ignored(Snapshot snapshot) => snapshot;
@@ -37,17 +36,16 @@ public sealed class WrappedMappingResultTests {
                 internal static Fin<Snapshot> Helper(Ready item) => new Snapshot(item.Count);
 
                 [UserMapping]
-                internal static {|TRZ1302:Fin<Snapshot>|} Included(Snapshot snapshot) => snapshot;
+                internal static {|TNET1202:Fin<Snapshot>|} Included(Snapshot snapshot) => snapshot;
 
                 [UserMapping]
-                internal static int Execute(Job input) => {|TRZ1302:input.Work.Run()|};
+                internal static int Execute(Job input) => {|TNET1202:input.Work.Run()|};
 
                 [UserMapping]
                 internal static string Inspect(Job input) => input.Work.GetType().Name;
 
                 [UserMapping]
-                internal static int Count({|TRZ1302:Fin<int>|} input) => input.IfFail(0);
+                internal static int Count({|TNET1202:Fin<int>|} input) => input.IfFail(0);
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

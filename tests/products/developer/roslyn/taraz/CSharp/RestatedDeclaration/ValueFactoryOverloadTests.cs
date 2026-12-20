@@ -1,11 +1,11 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class ValueFactoryOverloadTests : CodeFixVerifier<ValueFactoryOverloadRule, CSharpCodeFix, CSharpCodeFixTest<ValueFactoryOverloadRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ValueFactoryOverloadTests : CSharpRuleTest<ValueFactoryOverloadRule> {
     [Fact]
     public Task ReportsAValueAndAFactoryOverloadOverTheSameMethodTypeParameter()
         => VerifyAnalyzerAsync(
@@ -50,12 +50,12 @@ public sealed class ValueFactoryOverloadTests : CodeFixVerifier<ValueFactoryOver
                 int IContract.Apply<T>(Func<T> make, Func<T, int> read) => read(make());
             }
             """,
-            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1),
-            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(2).WithLocation(3),
-            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(4).WithLocation(5),
-            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(6).WithLocation(7),
-            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(8).WithLocation(9),
-            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(10).WithLocation(11));
+            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1),
+            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(2).WithLocation(3),
+            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(4).WithLocation(5),
+            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(6).WithLocation(7),
+            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(8).WithLocation(9),
+            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(10).WithLocation(11));
 
     [Fact]
     public Task TheFactoryMustReplaceExactlyOneInputWithoutChangingTheContract()
@@ -102,5 +102,5 @@ public sealed class ValueFactoryOverloadTests : CodeFixVerifier<ValueFactoryOver
                 internal static int Exchange<T>(Func<T> make, Func<T, int> read) => read(make());
             }
             """,
-            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1));
+            new DiagnosticResult("TNET0204", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1));
 }

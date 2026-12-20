@@ -1,10 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
+using Taraz.CSharp;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class FinInEffectTests : CodeFixVerifier<FinInEffectRule, CSharpCodeFix, CSharpCodeFixTest<FinInEffectRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FinInEffectTests : CSharpRuleTest<FinInEffectRule> {
     [Fact]
     public Task OnlyAnErrorAlternativeDuplicatesTheFailureChannel()
         => VerifyAnalyzerAsync(
@@ -13,8 +13,8 @@ public sealed class FinInEffectTests : CodeFixVerifier<FinInEffectRule, CSharpCo
         using LanguageExt.Common;
 
         internal static class Loaded {
-            internal static IO<Fin<int>> {|TRZ1019:Load|}(Fin<int> value) => IO.pure(value);
-            internal static IO<Either<Error, int>> {|TRZ1019:Read|}(Either<Error, int> value) => IO.pure(value);
+            internal static IO<Fin<int>> {|TNET0812:Load|}(Fin<int> value) => IO.pure(value);
+            internal static IO<Either<Error, int>> {|TNET0812:Read|}(Either<Error, int> value) => IO.pure(value);
             internal static IO<Either<string, int>> Decode(Either<string, int> value) => IO.pure(value);
             internal static IO<Option<int>> Find(Option<int> value) => IO.pure(value);
         }
@@ -35,7 +35,7 @@ public sealed class FinInEffectTests : CodeFixVerifier<FinInEffectRule, CSharpCo
             using LanguageExt;
 
             internal static partial class Parser {
-                internal static partial IO<Fin<int>> {|TRZ1019:Decode|}(IO<Fin<int>> {|TRZ1019:input|});
+                internal static partial IO<Fin<int>> {|TNET0812:Decode|}(IO<Fin<int>> {|TNET0812:input|});
             }
             """),
             }, },

@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -27,7 +23,6 @@ extern "C" {
 namespace {
 
 using Catch::Matchers::WithinAbs;
-using shading::probe;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -120,47 +115,60 @@ constexpr auto brown_conrady = [](metal_lens_distortion_parameters lens, std::ar
     };
 };
 
+template <typename Lens, std::size_t Lenses, std::size_t Points>
+constexpr auto probe_grid(const std::array<Lens, Lenses>& lenses, const std::array<std::array<float, 2>, Points>& points) {
+    struct Grid {
+        std::array<Lens, Lenses * Points> lenses{};
+        std::array<std::array<float, 2>, Lenses * Points> points{};
+
+        constexpr Grid(const std::array<Lens, Lenses>& lens_values, const std::array<std::array<float, 2>, Points>& point_values) {
+            const auto samples = std::views::indices(Lenses * Points);
+            std::ranges::transform(samples, lenses.begin(), [&lens_values](std::size_t at) { return lens_values[at / Points]; });
+            std::ranges::transform(samples, points.begin(), [&point_values](std::size_t at) { return point_values[at % Points]; });
+        }
+    };
+    return Grid{lenses, points};
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Brown-Conrady distortion matches the polynomial and both inverse compositions", "[gpu][shading][distortion]") {
-    const std::array lenses{
+TEST_CASE_METHOD(shading::Probes, "Brown-Conrady distortion matches the polynomial and both inverse compositions", "[gpu][shading][distortion]") {
+    constexpr std::array lenses{
         metal_lens_distortion_parameters{.k1 = -0.15F, .k2 = 0.03F, .p1 = 0, .p2 = 0, .k3 = 0.01F, .fold = 2},
         metal_lens_distortion_parameters{.k1 = 0.2F, .k2 = 0.04F, .p1 = 0, .p2 = 0, .k3 = 0.005F, .fold = inf},
         metal_lens_distortion_parameters{.k1 = 0.05F, .k2 = 0.02F, .p1 = 0.015F, .p2 = -0.025F, .k3 = -0.002F, .fold = 2}
     };
-    const std::array points{std::array<float, 2>{0, 0}, std::array<float, 2>{0.4F, -0.3F}, std::array<float, 2>{-0.6F, 0.25F}, std::array<float, 2>{0.2F, 0.7F}};
-    const auto rows = std::views::indices(lenses.size() * points.size());
-    const auto cases = rows | std::views::transform([&](std::size_t row) { return lenses[row / points.size()]; }) | std::ranges::to<std::vector>();
-    const auto pixels = rows | std::views::transform([&](std::size_t row) { return points[row % points.size()]; }) | std::ranges::to<std::vector>();
+    constexpr std::array points{std::array<float, 2>{0, 0}, std::array<float, 2>{0.4F, -0.3F}, std::array<float, 2>{-0.6F, 0.25F}, std::array<float, 2>{0.2F, 0.7F}};
+    const auto [cases, pixels] = probe_grid(lenses, points);
     const auto actual = probe<std::array<float, 4>, distortion_cases>("distortion_probe", cases.size(), cases, pixels);
-    std::ranges::for_each(rows, [&](std::size_t row) {
-        const auto lens = cases[row];
-        const auto point = pixels[row];
-        const auto result = std::span{actual}.subspan(4 * row, 4);
+    std::ranges::for_each(actual.zip(cases, pixels), [](const auto& observation) static {
+        const auto& [lens, point, warped, restored, round_trip, inverse_round_trip] = observation;
         CAPTURE(lens.k1, lens.k2, lens.p1, lens.p2, lens.k3, point);
-        REQUIRE(std::ranges::all_of(result, [](std::array<float, 4> sample) { return WithinAbs(1, 0).match(double(sample[2])); }));
-        CHECK_THAT(std::span{result[0]}.first(2), Catch::Matchers::RangeEquals(brown_conrady(lens, point), test::Tolerance{2e-6}));
-        CHECK_THAT(std::span{result[2]}.first(2), Catch::Matchers::RangeEquals(point, test::Tolerance{2e-6}));
-        CHECK_THAT(std::span{result[3]}.first(2), Catch::Matchers::RangeEquals(point, test::Tolerance{2e-6}));
+        REQUIRE(std::ranges::all_of(std::array{warped[2], restored[2], round_trip[2], inverse_round_trip[2]}, [](double present) static { return WithinAbs(1, 0).match(present); }));
+        CHECK_THAT(std::span{warped}.first(point.size()), Catch::Matchers::RangeEquals(brown_conrady(lens, point), test::Tolerance{2e-6}));
+        CHECK_THAT(std::span{round_trip}.first(point.size()), Catch::Matchers::RangeEquals(point, test::Tolerance{2e-6}));
+        CHECK_THAT(std::span{inverse_round_trip}.first(point.size()), Catch::Matchers::RangeEquals(point, test::Tolerance{2e-6}));
     });
 }
 
-TEST_CASE("Distortion refuses points beyond a radial fold and a singular tangential inverse with no real solution", "[gpu][shading][distortion]") {
+TEST_CASE_METHOD(shading::Probes, "Distortion refuses points beyond a radial fold and a singular tangential inverse with no real solution", "[gpu][shading][distortion]") {
     const std::array lenses{
         metal_lens_distortion_parameters{.k1 = -1.0F, .k2 = 0, .p1 = 0, .p2 = 0, .k3 = 0, .fold = 1.0F / 3.0F},
         metal_lens_distortion_parameters{.k1 = 0, .k2 = 0, .p1 = 0, .p2 = -1.0F / 6.0F, .k3 = 0, .fold = inf}
     };
     const std::array points{std::array<float, 2>{0.9F, 0}, std::array<float, 2>{1, 0}};
     const auto result = probe<std::array<float, 4>, distortion_cases>("distortion_probe", lenses.size(), lenses, points);
-    CHECK_THAT(result[0][2], WithinAbs(0, 0));
-    CHECK_THAT(result[1][2], WithinAbs(0, 0));
-    CHECK_THAT(result[4][2], WithinAbs(1, 0));
-    CHECK_THAT(result[4][0], WithinAbs(0.5, 1e-6));
-    CHECK_THAT(result[5][2], WithinAbs(0, 0));
+    const auto distorted = result.values<shading_distortion_case_distorted>();
+    const auto undistorted = result.values<shading_distortion_case_undistorted>();
+    CHECK_THAT(distorted[0][2], WithinAbs(0, 0));
+    CHECK_THAT(undistorted[0][2], WithinAbs(0, 0));
+    CHECK_THAT(distorted[1][2], WithinAbs(1, 0));
+    CHECK_THAT(distorted[1][0], WithinAbs(0.5, 1e-6));
+    CHECK_THAT(undistorted[1][2], WithinAbs(0, 0));
 }
 
-TEST_CASE("All nine camera projections match independent double-precision ray directions and recover pixels and depths", "[gpu][shading][projection]") {
-    const std::array lenses{
+TEST_CASE_METHOD(shading::Probes, "All nine camera projections match independent double-precision ray directions and recover pixels and depths", "[gpu][shading][projection]") {
+    constexpr std::array lenses{
         lens_of(metal_projection_code_rectilinear),
         lens_of(metal_projection_code_fitted),
         lens_of(metal_projection_code_orthographic),
@@ -172,30 +180,24 @@ TEST_CASE("All nine camera projections match independent double-precision ray di
         lens_of(metal_projection_code_panini),
         lens_of(metal_projection_code_panini, 0.4F)
     };
-    const std::array pixels{std::array<float, 2>{400, 300}, std::array<float, 2>{512.5F, 225.5F}, std::array<float, 2>{270.5F, 390.5F}};
-    const auto rows = std::views::indices(lenses.size() * pixels.size());
-    const auto cases = rows | std::views::transform([&](std::size_t row) { return lenses[row / pixels.size()]; }) | std::ranges::to<std::vector>();
-    const auto points = rows | std::views::transform([&](std::size_t row) { return pixels[row % pixels.size()]; }) | std::ranges::to<std::vector>();
+    constexpr std::array pixels{std::array<float, 2>{400, 300}, std::array<float, 2>{512.5F, 225.5F}, std::array<float, 2>{270.5F, 390.5F}};
+    const auto [cases, points] = probe_grid(lenses, pixels);
     const auto actual = probe<std::array<float, 4>, projection_cases>("projection_probe", cases.size(), cases, points);
-    std::ranges::for_each(rows, [&](std::size_t row) {
-        const auto lens = cases[row];
-        const auto pixel = points[row];
-        const auto heading = actual[3 * row];
-        const auto projected = actual[(3 * row) + 1];
-        const auto lit = actual[(3 * row) + 2];
+    std::ranges::for_each(actual.zip(cases, points), [](const auto& observation) static {
+        const auto& [lens, pixel, heading, projected, lit] = observation;
         const auto want_dir = expected_direction(lens, pixel);
         CAPTURE(lens.kind, lens.panini.y, pixel);
         REQUIRE_THAT(heading[3], WithinAbs(1, 0));
         REQUIRE_THAT(projected[3], WithinAbs(1, 0));
         REQUIRE_THAT(lit[1], WithinAbs(1, 0));
         CHECK_THAT(heading, Catch::Matchers::RangeEquals(want_dir, test::Tolerance{2e-6}));
-        CHECK_THAT(std::span{projected}.first(2), Catch::Matchers::RangeEquals(pixel, test::Tolerance{2e-4}));
+        CHECK_THAT(std::span{projected}.first(pixel.size()), Catch::Matchers::RangeEquals(pixel, test::Tolerance{2e-4}));
         CHECK_THAT(projected[2], WithinAbs(2.5, 1e-6));
         CHECK_THAT(lit[0], WithinAbs(std::pow(want_dir[2], 4), 2e-6));
     });
 }
 
-TEST_CASE("Projections refuse zero, behind-camera, out-of-sweep, and nonfinite inputs", "[gpu][shading][projection]") {
+TEST_CASE_METHOD(shading::Probes, "Projections refuse zero, behind-camera, out-of-sweep, and nonfinite inputs", "[gpu][shading][projection]") {
     const std::array lens{lens_of(metal_projection_code_rectilinear)};
     const std::array views{
         std::array<float, 4>{1, 2, -3, 0}, std::array<float, 4>{1, 2, 3, 0}, std::array<float, 4>{0, 0, 0, 0}, std::array<float, 4>{nan, 0, -1, 0}, std::array<float, 4>{1, inf, -1, 0}
@@ -212,15 +214,16 @@ TEST_CASE("Projections refuse zero, behind-camera, out-of-sweep, and nonfinite i
     };
     const std::array points{std::array<float, 2>{nan, 300}, std::array<float, 2>{400, inf}, std::array<float, 2>{799, 300}, std::array<float, 2>{1000, 300}};
     const auto rays = probe<std::array<float, 4>, projection_cases>("projection_probe", points.size(), invalid_lenses, points);
-    std::ranges::for_each(std::views::indices(points.size()), [&](const auto index) {
-        CAPTURE(invalid_lenses[index].kind, points[index]);
-        CHECK_THAT(rays[3 * index][3], WithinAbs(0, 0));
-        CHECK_THAT(rays[(3 * index) + 1][3], WithinAbs(0, 0));
-        CHECK_THAT(rays[(3 * index) + 2][1], WithinAbs(0, 0));
+    std::ranges::for_each(rays.zip(invalid_lenses, points), [](const auto& observation) static {
+        const auto& [invalid, point, traced, placed, lit] = observation;
+        CAPTURE(invalid.kind, point);
+        CHECK_THAT(traced[3], WithinAbs(0, 0));
+        CHECK_THAT(placed[3], WithinAbs(0, 0));
+        CHECK_THAT(lit[1], WithinAbs(0, 0));
     });
 }
 
-TEST_CASE("A third of a turn about the body diagonal cycles all three coordinates", "[gpu][shading][projection]") {
+TEST_CASE_METHOD(shading::Probes, "A third of a turn about the body diagonal cycles all three coordinates", "[gpu][shading][projection]") {
     constexpr std::array<std::array<float, 4>, 1> turn{{{0.5F, 0.5F, 0.5F, 0.5F}}};
     constexpr std::array axis{-3.5F, 0.0F, 0.25F, 7.0F};
     constexpr auto plane = axis.size() * axis.size();

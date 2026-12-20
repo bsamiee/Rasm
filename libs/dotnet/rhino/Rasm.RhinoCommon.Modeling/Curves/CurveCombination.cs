@@ -54,11 +54,8 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
     public IO<Shapes<Curve>> Run(Conditions conditions, Seq<Curve> curves)
         => Calls.OnGeometry(curves.Map(static GeometryBase (curve) => curve), (this, curves) switch {
             (Joined { PreserveDirection: var preserve, Simple: var simple, Gap: var gap }, _) =>
-                Calls.Many(() => (Curve.JoinCurves(curves, gap.IfNone(conditions.Tolerances.Absolute), preserve, simple, out int[] key), key), minimum: curves.IsEmpty ? 0 : 1)
-                    .Map(static joined => {
-                        ILookup<int, int> inputs = joined.Out.Index().ToLookup(static row => row.Item, static row => row.Index);
-                        return new Shapes<Curve>(joined.Values) { Sources = joined.Values.Map((_, output) => toSeq(inputs[output]).Strict()).Strict() };
-                    }),
+                Shapes<Curve>.Mapped(curves.Count, () => (Curve.JoinCurves(curves, gap.IfNone(conditions.Tolerances.Absolute), preserve, simple, out int[] key), key),
+                    minimum: curves.IsEmpty ? 0 : 1),
             (Sorted, _) =>
                 from sorted in Calls.Accepted(() => (Curve.SortCurves([.. curves], conditions.Tolerances.Absolute, out IList<IList<Curve.SortedSegment>> groups), groups))
                 let order = toSeq(sorted.SelectMany(static segments => segments)).Strict()
@@ -91,16 +88,9 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
                     .Map(static made => new Shapes<Curve>(made)),
             (Tween or Mean or FromViews, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, curves.Count)),
             (Outline, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Missing, curves.Count)),
-            (Compatible fit, _) => Calls.Many<Curve>(() => {
-                (int method, int points, double accuracy) = fit.Fit switch {
-                    CurveRebuild.AsIs => (0, 0, conditions.Tolerances.Absolute),
-                    CurveRebuild.Points { Count: var count } => (1, count, conditions.Tolerances.Absolute),
-                    CurveRebuild.Refit { Accuracy: var tolerance } => (2, 0, tolerance),
-                };
-                return NurbsCurve.MakeCompatible(
-                    curves, Conversions.Unset(fit.Start), Conversions.Unset(fit.End), method, points, accuracy, conditions.Tolerances.Angle);
-            })
-                .Map(static made => new Shapes<Curve>(made)),
+            (Compatible { Fit.Settings: var fit } compatible, _) => Calls.Many<Curve>(() => NurbsCurve.MakeCompatible(
+                curves, Conversions.Unset(compatible.Start), Conversions.Unset(compatible.End), (int)fit.Mode, fit.Points,
+                fit.Mode is SweepRebuild.Refit ? fit.Accuracy : conditions.Tolerances.Absolute, conditions.Tolerances.Angle)).Map(static made => new Shapes<Curve>(made)),
         });
 
     private static IO<Curve> Directed(Curve curve, bool reverse) => Scopes.Transfer(Calls.Of(curve.DuplicateCurve), copy => when(reverse, Calls.Accepted(copy.Reverse)).As().Map(_ => copy));

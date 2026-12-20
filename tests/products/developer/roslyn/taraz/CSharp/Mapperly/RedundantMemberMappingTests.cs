@@ -5,14 +5,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly;
 
-public sealed class RedundantMemberMappingTests {
+public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
     public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename()
-        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            NumberOfFixAllIterations = 1,
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
@@ -25,8 +23,8 @@ public sealed class RedundantMemberMappingTests {
 
             [Mapper]
             internal static partial class Categories {
-                [{|TRZ1303:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
-                [{|TRZ1303:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
+                [{|TNET1203:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
+                [{|TNET1203:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
                 [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
                 [MapProperty(new[] { nameof(Category.ParentId) }, nameof(CategoryRow.Parent))]
                 internal static partial CategoryRow Map(Category source);
@@ -35,8 +33,7 @@ public sealed class RedundantMemberMappingTests {
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-            FixedCode =
-                """
+            """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
@@ -57,14 +54,13 @@ public sealed class RedundantMemberMappingTests {
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            fixAllIterations: 1);
 
     [Fact]
     public Task UsesTheEffectiveNamingStrategy()
-        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using Riok.Mapperly.Abstractions;
 
             [assembly: MapperDefaults(PropertyNameMappingStrategy = PropertyNameMappingStrategy.CaseInsensitive)]
@@ -74,7 +70,7 @@ public sealed class RedundantMemberMappingTests {
 
             [Mapper]
             internal static partial class UsesAssemblyStrategy {
-                [{|TRZ1303:MapProperty(nameof(Counter.Value), nameof(CounterRow.value))|}]
+                [{|TNET1203:MapProperty(nameof(Counter.Value), nameof(CounterRow.value))|}]
                 internal static partial CounterRow Map(Counter source);
             }
 
@@ -83,39 +79,36 @@ public sealed class RedundantMemberMappingTests {
                 [MapProperty(nameof(Counter.Value), nameof(CounterRow.value))]
                 internal static partial CounterRow Map(Counter source);
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
-    public static TheoryData<PropertyNameMappingStrategy, string, string, string> Strategies
+    public static TheoryData<PropertyNameMappingStrategy, string, string, string, string> Strategies
         => new() {
-            { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure" },
-            { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE" },
+            { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure", "width" },
+            { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE", "WIDTH" },
         };
 
     [Theory]
     [MemberData(nameof(Strategies))]
-    public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member)
-        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
+    public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member, string width)
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
             $$"""
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Exposure(float PrintExposure, int Width);
             internal sealed record Alternate(float {{member}});
             internal sealed record Film(float PrintExposure, int Width, Alternate {{container}});
-            internal struct FilmParameters { public float {{field}}; public int width; }
+            internal struct FilmParameters { public float {{field}}; public int {{width}}; }
 
             [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.{{strategy}})]
             internal static partial class ParameterMaps {
-                [{|TRZ1303:MapProperty(nameof(Exposure.PrintExposure), nameof(FilmParameters.{{field}}))|}]
-                [MapProperty(nameof(Exposure.Width), nameof(FilmParameters.width))]
+                [{|TNET1203:MapProperty(nameof(Exposure.PrintExposure), nameof(FilmParameters.{{field}}))|}]
+                [{|TNET1203:MapProperty(nameof(Exposure.Width), nameof(FilmParameters.{{width}}))|}]
                 internal static partial FilmParameters Map(Exposure source);
 
                 [MapProperty(nameof(Film.PrintExposure), nameof(FilmParameters.{{field}}))]
-                [MapProperty(nameof(Film.Width), nameof(FilmParameters.width))]
+                [{|TNET1203:MapProperty(nameof(Film.Width), nameof(FilmParameters.{{width}}))|}]
                 internal static partial FilmParameters Map(Film source);
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

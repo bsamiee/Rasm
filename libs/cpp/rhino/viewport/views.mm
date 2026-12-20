@@ -27,11 +27,40 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::viewport {
 
 namespace {
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Frame_capture final : public CRhinoDisplayConduit {
+public:
+    Frame_capture(CRhinoDisplayPipeline& exact, const std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)>& capture)
+        : CRhinoDisplayConduit{CSupportChannels::SC_POSTPROCESSFRAMEBUFFER}, pipeline_{exact}, capture_{capture} {
+        EnableConstantBinding(false);
+        Bind(pipeline_);
+    }
+
+    ~Frame_capture() override { Disable(); }
+
+    auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) noexcept -> bool override {
+        const bool outer = &pipeline == &pipeline_ && channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER && pipeline.NestLevel() == 0;
+        if (outer) {
+            outcome_ = values::unpooled_catch(values::outcome_of, [&] { return capture_(pipeline); });
+        }
+        return true;
+    }
+
+    auto outcome() const noexcept -> std::expected<void, values::Rhino_error> { return outcome_; }
+
+private:
+    CRhinoDisplayPipeline& pipeline_;
+    const std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)>& capture_;
+    std::expected<void, values::Rhino_error> outcome_{std::unexpected{values::Rhino_error::missing}};
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,16 +101,13 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
             const auto width = map.Width();
             const auto height = map.Height();
             return values::require(width > 0 && height > 0 && std::in_range<int>(width) && std::in_range<int>(height), values::Rhino_error::declined).transform([&] {
-                const double scale_x = static_cast<double>(width) / client.Width();
-                const double scale_y = static_cast<double>(height) / client.Height();
+                const ON_2iSize logical{client.Width(), client.Height()};
+                const ON_2iSize frame{static_cast<int>(width), static_cast<int>(height)};
                 const auto saved = values::disjoint(locations, output) ? std::vector<rhino_screen_point>{} : std::vector{std::from_range, locations};
                 std::ranges::transform(saved.empty() ? locations : std::span{saved}, output.begin(), [&](rhino_screen_point point) {
                     ON_COMPONENT_INDEX component = ON_COMPONENT_INDEX::UnsetComponentIndex;
-                    const auto hit =
-                        in_client(point)
-                            ? values::borrowed(pipeline.GetObjectAt(static_cast<int>((point.x - client.left + 0.5) * scale_x), static_cast<int>((point.y - client.top + 0.5) * scale_y), component))
-                            : std::nullopt;
-                    return hit
+                    const auto pixel = in_client(point) ? mapped_pixel({point.x - client.left, point.y - client.top}, logical, frame) : std::nullopt;
+                    return pixel.and_then([&](ON_2iPoint at) { return values::borrowed(pipeline.GetObjectAt(at.x, at.y, component)); })
                         .transform(
                             [&](const CRhinoObject& object) { return rhino_object_component{.object = values::identity_of(object), .component = std::bit_cast<rhino_component_index>(component)}; })
                         .value_or(missed);
@@ -99,6 +125,11 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
 }
 
 // --- [CAMERAS]
+
+auto set_camera(CRhinoViewport& viewport, ON_Viewport camera, const ON_UUID& id, const ON_3dPoint& target, bool record) -> std::expected<void, values::Rhino_error> {
+    camera.ChangeViewportId(id);
+    return values::require(viewport.SetVP(camera, BOOL32{0}, static_cast<BOOL32>(record)), values::Rhino_error::declined).transform([&] { viewport.SetTarget(target, BOOL32{0}, BOOL32{0}); });
+}
 
 auto match_perspective(std::uint32_t serial, std::span<const rhino_point> world, std::span<const rhino_screen_point> screen) -> std::expected<ON_Viewport, values::Rhino_error> {
     return values::require(screen.size() >= 6U, values::Rhino_error::out_of_range).and_then([&] {
@@ -126,11 +157,12 @@ auto Offscreen::draw(CRhinoDoc& document,
     const CDisplayPipelineAttributes& attributes,
     std::optional<const ObjectArray&> subjects,
     std::span<const ON_PlaneEquation> sections,
-    std::optional<const rhino_frame_mask&> mask) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
+    std::optional<const rhino_frame_mask&> mask,
+    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> capture) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
     const auto size = camera.ScreenPortSize();
     const auto render = [&](const ON_ClassId& requested) {
         CDisplayPipelineAttributes style{attributes};
-        style.m_bDisableConduits = true;
+        style.m_bDisableConduits = !capture;
         style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
         CRhinoViewport posed;
         posed.CopyFrom(source, true, false);
@@ -143,8 +175,7 @@ auto Offscreen::draw(CRhinoDoc& document,
                 return values::require(ON_CreateUuid(clip.m_plane_id), values::Rhino_error::failed);
             }).transform([&] { posed.SetView(view); });
         };
-        ON_Viewport projection{camera};
-        projection.ChangeViewportId(source.ViewportId());
+        const auto point = camera.TargetPoint();
         const auto parent = values::borrowed(source.DisplayPipeline());
         const bool clone = parent && parent->GetRhinoVP() == &source && parent->ClassId() == &requested;
         std::unique_ptr<CRhinoDisplayPipeline> active;
@@ -153,8 +184,6 @@ auto Offscreen::draw(CRhinoDoc& document,
             values::contain([this] { target_.CopyFrom(CRhinoViewport{}, true, true); });
         });
         const auto prepare = [&] {
-            const ON_3dPoint point = projection.TargetPoint();
-            posed.SetTarget(point.IsValid() ? point : source.Target(), BOOL32{0}, BOOL32{0});
             posed.SetScreenSize(size.cx, size.cy);
             target_.CopyFrom(source, true, true);
             target_.CopyFrom(posed, true, false);
@@ -193,13 +222,21 @@ auto Offscreen::draw(CRhinoDoc& document,
                         values::Rhino_error::unsupported);
                 })
                 .and_then([&] {
-                    return mask ? draw_mask(drawing, bitmap_, style, size, *mask)
-                                : values::require(bitmap_.ReuseDib(size.cx, size.cy, std::numeric_limits<std::uint32_t>::digits, false) && drawing.DrawToDib(bitmap_, size.cx, size.cy, style),
-                                      values::Rhino_error::declined);
+                    const auto paint_frame = [&] {
+                        return mask ? draw_mask(drawing, bitmap_, style, size, *mask)
+                                    : values::require(bitmap_.ReuseDib(size.cx, size.cy, std::numeric_limits<std::uint32_t>::digits, false) && drawing.DrawToDib(bitmap_, size.cx, size.cy, style),
+                                          values::Rhino_error::declined);
+                    };
+                    const auto record = [&] {
+                        Frame_capture observed{drawing, capture};
+                        observed.Enable(document.RuntimeSerialNumber());
+                        return paint_frame().and_then([&] { return observed.outcome(); });
+                    };
+                    return capture ? record() : paint_frame();
                 });
         };
         return (sections.empty() ? values::all() : cut())
-            .and_then([&] { return values::require(posed.SetVP(projection, BOOL32{0}, BOOL32{0}), values::Rhino_error::declined); })
+            .and_then([&] { return set_camera(posed, camera, source.ViewportId(), point.IsValid() ? point : source.Target(), false); })
             .and_then(prepare)
             .and_then(paint)
             .transform([&] {
@@ -234,7 +271,7 @@ auto draw_tile(const CRhinoPrintInfo& info, CDisplayPipelineAttributes used, con
                 return values::require(info.DrawTileToDib(dib, tile, viewport, &pipeline, &used), values::Rhino_error::declined);
             });
         })
-        .and_then([&] { return deliver_image(dib, receiver); });
+        .and_then([&] { return deliver_image(dib, receiver, ON_2iSize{tile.Width(), tile.Height()}); });
 }
 
 }
@@ -274,8 +311,7 @@ extern "C" rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid 
             return values::require_main_thread().and_then([&viewport] { return viewport_of(viewport); }).and_then([&](CRhinoViewport& target) {
                 return values::require(target.DocumentRuntimeSerialNumber() == document, values::Rhino_error::mismatched)
                     .and_then([&] { return values::require(camera.IsValid() && camera.TargetPoint().IsValid(), values::Rhino_error::invalid); })
-                    .and_then([&] { return values::require(target.SetVP(camera, BOOL32{0}, static_cast<BOOL32>(record)), values::Rhino_error::declined); })
-                    .transform([&] { target.SetTarget(camera.TargetPoint(), BOOL32{0}, BOOL32{0}); });
+                    .and_then([&] { return set_camera(target, camera, target.ViewportId(), camera.TargetPoint(), record); });
             });
         },
         values::borrowed(static_cast<const ON_Viewport*>(projection)));

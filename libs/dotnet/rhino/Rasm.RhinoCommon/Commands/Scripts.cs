@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Text;
-using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Interfaces;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Interfaces;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
@@ -53,31 +53,20 @@ public closed record ScriptValue {
         => Fault.Unless(word.Length > 0 && word.EnumerateRunes().All(static rune => Rune.IsLetterOrDigit(rune) || rune.Value == '_'),
             RhinoReason.Unqualified, word).Map(_ => word);
 
-    public static Fin<LocalizeStringPair> Word(string english, Option<string> local = default) {
-        string localized = local.IfNone(english);
+    public static Fin<LocalizeStringPair> Word(string english, Option<string> local = default) => Word(english, local.IfNone(english), isValue: false);
+
+    public static Fin<LocalizeStringPair> ValueWord(string english, Option<string> local = default) => Word(english, local.IfNone(english), isValue: true);
+
+    private static Fin<LocalizeStringPair> Word(string english, string local, bool isValue) {
+        Func<string, bool> valid = isValue ? CommandLineOption.IsValidOptionValueName : CommandLineOption.IsValidOptionName;
         return HostUtils.RunningInRhino
-            ? Optional(RhinoGet.StringToCommandOptionName(english, localized))
-                .Filter(static pair => CommandLineOption.IsValidOptionName(pair.English) && CommandLineOption.IsValidOptionName(pair.Local))
-                .ToFin(Fault.Of(RhinoReason.Invalid, english))
-            : (Sanitized(english, allowLeadingDigit: false), Sanitized(localized, allowLeadingDigit: false))
-                .Apply(static (en, loc) => new LocalizeStringPair(en, loc)).As();
+            ? Optional(RhinoGet.StringToCommandOptionName(english, local)).Filter(pair => valid(pair.English) && valid(pair.Local)).ToFin(Fault.Of(RhinoReason.Invalid, english))
+            : (Sanitized(english, isValue), Sanitized(local, isValue)).Apply(static (en, loc) => new LocalizeStringPair(en, loc)).As();
     }
 
-    public static Fin<LocalizeStringPair> ValueWord(string english, Option<string> local = default) {
-        string localized = local.IfNone(english);
-        return HostUtils.RunningInRhino
-            ? Optional(RhinoGet.StringToCommandOptionName(english, localized))
-                .Filter(static pair => CommandLineOption.IsValidOptionValueName(pair.English) && CommandLineOption.IsValidOptionValueName(pair.Local))
-                .ToFin(Fault.Of(RhinoReason.Invalid, english))
-            : (Sanitized(english, allowLeadingDigit: true), Sanitized(localized, allowLeadingDigit: true))
-                .Apply(static (en, loc) => new LocalizeStringPair(en, loc)).As();
-    }
+    public static Fin<LocalizeStringPair> OptionWord(string english) => Word(english, HostUtils.RunningInRhino ? Some(LocalText.Option(english).Local) : None);
 
-    public static Fin<LocalizeStringPair> OptionWord<TState>(Property<TState> property) where TState : notnull {
-        string raw = RawOptionName(property);
-        Option<string> localized = HostUtils.RunningInRhino ? Some(LocalText.Option(raw).Local) : None;
-        return Word(raw, localized);
-    }
+    public static Fin<LocalizeStringPair> OptionWord<TState>(Property<TState> property) where TState : notnull => OptionWord(RawOptionName(property));
 
     internal static string OptionName<TState>(Property<TState> property) where TState : notnull {
         string raw = RawOptionName(property);
@@ -138,6 +127,15 @@ public closed record MacroStep {
             Enter => $"_{nameof(Enter)}",
         };
 
+    internal Fin<string> AcceptedBy(Option<CommandProperties> options)
+        => this is Assign assign
+            ? from properties in options.ToFin(Fault.Of(RhinoReason.Missing, assign.Option))
+              from option in properties.Resolve(assign.Option)
+              from text in Text
+              from accepted in option.Grammar.Matches(assign.Option, assign.Value)
+              select text
+            : Text;
+
     public static Assign Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull
         => new(ScriptValue.OptionName(property), ScriptValue.Of(value));
 
@@ -162,19 +160,19 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
 
     public Seq<Macro> Chain => toSeq(SuperEnumerable.TraverseDepthFirst(this, static macro => macro.Then.ToSeq())).Strict();
 
-    public Fin<string> Text => Chain.Traverse(static macro => macro.Phrase).As().Map(static phrases => string.Join(' ', phrases));
+    public Fin<string> Text => Render(static macro => macro.Phrase());
 
-    public Fin<string> Admit()
-        => Chain.Traverse(static macro => macro.Definition.Traverse(command =>
-                from valid in command.Input.Properties.Traverse(static properties => properties.Validate()).As()
-                from steps in macro.Steps.Traverse(command.Accepts).As()
-                select unit).As().Bind(_ => macro.Phrase))
-            .As()
-            .Map(static phrases => string.Join(' ', phrases));
+    public Fin<string> Admit() => Render(static macro => macro.Phrase(macro.Definition));
 
-    private Fin<string> Phrase
-        => (ScriptValue.Token(Command), Steps.Traverse(static step => step.Text).As())
-            .Apply((command, steps) => string.Join(' ', (Entry.Prefix + (Scripted ? "_-" : "_") + command).Cons(steps))).As();
+    private Fin<string> Render(Func<Macro, Fin<string>> phrase)
+        => Chain.Traverse(phrase).As().Map(static phrases => string.Join(' ', phrases));
+
+    private Fin<string> Phrase(Option<CommandDefinition> definition = default) {
+        Option<CommandProperties> options = definition.Bind(static command => command.Input.Properties);
+        return options.Traverse(static properties => properties.Validate()).As()
+            .Bind(_ => (ScriptValue.Token(Command), Steps.Traverse(step => definition.IsSome ? step.AcceptedBy(options) : step.Text).As())
+                .Apply((command, steps) => string.Join(' ', (Entry.Prefix + (Scripted ? "_-" : "_") + command).Cons(steps))).As());
+    }
 
     public static Macro Of(CommandDefinition command, params Seq<MacroStep> steps) => new(command.EnglishName, steps) { Definition = command };
 
@@ -190,18 +188,22 @@ public sealed record Assignment<TState>(
     Func<TState, Fin<TState>> Apply,
     Func<TState, bool> Holds) where TState : notnull;
 
-public sealed record NodePort(int Index, string Name, Option<string> Description, Option<string> TypeName, bool Optional);
+public sealed record NodePort(int Index, Option<string> Name, Option<string> Description, Option<string> TypeName, bool Optional);
 
-public sealed record NodeOutput(int Index, string Name, Option<string> Description, Option<string> TypeName, Option<object> Value, NodeTree Tree);
+public sealed record NodeOutput(int Index, Option<string> Name, Option<string> Description, Option<string> TypeName, Option<object> Value, NodeTree Tree);
 
 public sealed record NodeEvaluation(Guid ComponentId, NodeTree Tree, Seq<NodeOutput> Outputs, Seq<string> Warnings) {
-    public Option<NodeOutput> Port(int index) => Outputs.At(index);
+    public Option<NodeOutput> Port(int index) => index < 0 ? None : Outputs.At(index);
 
-    public Seq<NodeOutput> Named(string name) => Outputs.Filter(output => string.Equals(output.Name, name, StringComparison.Ordinal)).Strict();
+    public Seq<NodeOutput> Named(string name)
+        => Outputs.Filter(output => output.Name.Exists(held => string.Equals(held, name, StringComparison.Ordinal))).Strict();
 
     public Fin<HashMap<string, Option<object>>> ByName
-        => Conversions.Unique(Outputs, static output => output.Name, StringComparer.Ordinal)
-            .Map(static rows => toHashMap(rows.Map(static row => (row.Name, row.Value))));
+        => Outputs.Traverse(static output => output.Name
+                .ToFin(Fault.Of(RhinoReason.Missing, output.Index, output.Index))
+                .Map(name => (Name: name, output.Value))).As()
+            .Bind(static named => Conversions.Unique(named, static row => row.Name, StringComparer.Ordinal))
+            .Map(static rows => toHashMap(rows));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -220,11 +222,8 @@ public static class Assignment {
 
 public static class Scripts {
     public static IO<T> Python<T>(RhinoDoc doc, HashMap<string, object?> variables, Func<PythonScript, IO<T>> call)
-        => (from open in IO.lift(() =>
-                from live in Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber), subject: doc.RuntimeSerialNumber)
-                from active in Fault.Unless(!live.IsClosing, RhinoReason.Unavailable, live.RuntimeSerialNumber)
-                from named in variables.Keys.ToSeq().Traverse(static name => Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Unqualified, name)).As()
-                select live)
+        => (from open in CommandInvocation.OpenDocument(doc, includeHeadless: true)
+            from named in IO.lift(variables.Keys.ToSeq().Traverse(static name => Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Unqualified, name)).As())
             from engine in Calls.Of(PythonScript.Create)
             from result in (IO.lift(() => {
                 engine.SetupScriptContext(open);
@@ -240,59 +239,32 @@ public static class Scripts {
             Scripted = true,
         }.Run(doc);
 
-    public static Seq<NodePort> Inputs(ComponentFunctionInfo node) {
-        Seq<string> descriptions = toSeq(node.InputDescriptions).Strict();
-        Seq<string> types = toSeq(node.InputTypeNames).Strict();
-        Seq<bool> optionals = toSeq(node.InputsOptional).Strict();
-        return toSeq(node.InputNames).Map((name, index) => new NodePort(
-            index,
-            Conversions.Unset(Conversions.Present(name)),
-            descriptions.At(index).Bind(Conversions.Present),
-            types.At(index).Bind(Conversions.Present),
-            optionals.At(index).IfNone(noneValue: false))).Strict();
-    }
+    public static Seq<NodePort> Inputs(ComponentFunctionInfo node)
+        => toSeq(node.InputNames).Map((name, index) => new NodePort(index, Conversions.Present(name),
+            Conversions.Present(node.InputDescriptions.ElementAtOrDefault(index)), Conversions.Present(node.InputTypeNames.ElementAtOrDefault(index)),
+            node.InputsOptional.ElementAtOrDefault(index))).Strict();
 
     public static IO<NodeEvaluation> Evaluate(ComponentFunctionInfo node, Seq<Option<object>> inputs, NodeTree tree = NodeTree.Flattened)
         => IO.lift(() =>
             from mode in Conversions.Known(tree)
             let ports = Inputs(node)
             from fitted in Fault.Unless(inputs.Count <= ports.Count, RhinoReason.OutOfRange, (node.ComponentGuid, inputs.Count, ports.Count))
-            from prepared in ports.Traverse(port => inputs.At(port.Index).Flatten().Match<Fin<NodeArgument>>(
-                Some: static value => new NodeArgument.Provided(value),
-                None: () => port.Optional
-                    ? new NodeArgument.Omitted()
-                    : Fault.Of(RhinoReason.Missing, (node.ComponentGuid, port.Name), port.Index))).As()
-            let arguments = prepared.Map(static arg => arg switch {
-                NodeArgument.Provided { Value: var value } => value,
-                NodeArgument.Omitted => null,
-            }).ToArray()
-            let evaluated = fun(() => {
-                object?[]? values = node.Evaluate(arguments, mode is NodeTree.Preserved, out string[]? warnings);
-                return (Values: values, Warnings: warnings);
-            })()
-            let warnings = Conversions.Rows(evaluated.Warnings).Filter(static warning => !string.IsNullOrWhiteSpace(warning)).Strict()
-            from outputs in Optional(evaluated.Values).ToFin(warnings.IsEmpty
-                ? Fault.Of(RhinoReason.Declined, node.ComponentGuid)
-                : Fault.Of(RhinoReason.Declined, node.ComponentGuid, inner: Error.Many(warnings.Map(Error.New))))
-            let names = toSeq(node.OutputNames).Strict()
-            let descriptions = toSeq(node.OutputDescriptions).Strict()
-            let types = toSeq(node.OutputTypeNames).Strict()
-            from count in Fault.Unless(outputs.Length == names.Count, RhinoReason.Mismatched, (node.ComponentGuid, outputs.Length, names.Count))
-            select new NodeEvaluation(
-                node.ComponentGuid,
-                mode,
-                toSeq(outputs).Map((value, index) => new NodeOutput(
-                    index,
-                    Conversions.Unset(names.At(index).Bind(Conversions.Present)),
-                    descriptions.At(index).Bind(Conversions.Present),
-                    types.At(index).Bind(Conversions.Present),
-                    Optional(value),
-                    mode)).Strict(),
-                warnings));
+            from arguments in ports.Traverse(port => {
+                Option<object> value = inputs.At(port.Index).Flatten();
+                return Fault.Unless(port.Optional || value.IsSome, RhinoReason.Missing, (node.ComponentGuid, port.Name), port.Index).Map(_ => value);
+            }).As()
+            from results in Evaluated(node, arguments, mode)
+            select results);
 
-    private closed record NodeArgument {
-        public sealed record Provided(object Value) : NodeArgument;
-
-        public sealed record Omitted : NodeArgument;
+    private static Fin<NodeEvaluation> Evaluated(ComponentFunctionInfo node, Seq<Option<object>> arguments, NodeTree mode) {
+        object?[]? values = node.Evaluate(arguments.Map(static argument => argument.ValueUnsafe()).ToArray(), mode is NodeTree.Preserved, out string[]? messages);
+        Seq<string> warnings = Conversions.Rows(messages).Filter(static warning => !string.IsNullOrWhiteSpace(warning)).Strict();
+        return from outputs in Optional(values).ToFin(warnings.IsEmpty
+                   ? Fault.Of(RhinoReason.Declined, node.ComponentGuid)
+                   : Fault.Of(RhinoReason.Declined, node.ComponentGuid, inner: Error.Many(warnings.Map(Error.New))))
+               from count in Fault.Unless(outputs.Length == node.OutputNames.Count, RhinoReason.Mismatched, (node.ComponentGuid, outputs.Length, node.OutputNames.Count))
+               select new NodeEvaluation(node.ComponentGuid, mode, toSeq(outputs).Map((value, index) => new NodeOutput(
+                   index, Conversions.Present(node.OutputNames[index]), Conversions.Present(node.OutputDescriptions.ElementAtOrDefault(index)),
+                   Conversions.Present(node.OutputTypeNames.ElementAtOrDefault(index)), Optional(value), mode)).Strict(), warnings);
     }
 }

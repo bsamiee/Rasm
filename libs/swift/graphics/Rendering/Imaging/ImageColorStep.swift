@@ -1,3 +1,4 @@
+internal import Darwin
 public import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
@@ -126,7 +127,7 @@ public enum ImageColorStep: Sendable {
     case exponent(ExponentParameters)
     case gamma(GammaTransferParameters)
     case pq(PQTransferParameters)
-    case hlg(HLGTransferParameters)
+    case hlg(HLGTransferParameters, black: Float = 0)
     case acesCC(TransferParameters)
     case transferLog(LogTransferParameters)
     case gamutCompression(GamutCompressionParameters)
@@ -175,6 +176,23 @@ public enum ImageColorStep: Sendable {
 
     public static func film(_ stock: FilmStock) -> Self { .film(stock.parameters) }
 
+    var stages: [Self] {
+        switch self {
+        case .hlg(let parameters, let black) where black > 0:
+            let peak = Double(parameters.range.peak)
+            let relative = peak / 1000
+            let gamma = (0.4...2).contains(relative) ? 1.2.addingProduct(0.42, log10(relative)) : 1.2 * pow(1.111, log2(relative))
+            let lift = (3 * pow(Double(black) / peak, 1 / gamma)).squareRoot()
+            let span = 1 - lift
+            let transfer = Self.hlg(parameters)
+            let decode = parameters.transfer.inverted != 0
+            let (gain, offset) = decode ? (span, lift) : (1 / span, -lift / span)
+            let adjust = Self.range(.init(gain: Float(gain), offset: Float(offset), low: -.infinity, high: .infinity))
+            return decode ? [adjust, transfer] : [transfer, adjust]
+        default: return [self]
+        }
+    }
+
     func encode() throws(RenderingError) -> (function: String, record: ImageRecord) {
         let empty = ImageRecord()
         return switch self {
@@ -203,7 +221,7 @@ public enum ImageColorStep: Sendable {
         case .exponent(let layout): ("exponent", ImageRecord(layout))
         case .gamma(let layout): ("transfer_gamma", ImageRecord(layout))
         case .pq(let layout): ("transfer_pq", ImageRecord(layout))
-        case .hlg(let layout): ("transfer_hlg", ImageRecord(layout))
+        case .hlg(let layout, _): ("transfer_hlg", ImageRecord(layout))
         case .acesCC(let layout): ("transfer_aces_cc", ImageRecord(layout))
         case .transferLog(let layout): ("transfer_log", ImageRecord(layout))
         case .gamutCompression(let layout): ("gamut_compression", ImageRecord(layout))

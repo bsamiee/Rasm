@@ -13,8 +13,9 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Styling;
+using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Styling;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;
@@ -142,15 +143,15 @@ public sealed class WidgetTests(Fixtures fixtures) {
         Assert.Equal(20d, PoseFrame.Delta(turn, 350d, 10d));
         Assert.Equal(360d, PoseFrame.Delta(turn, 0d, 360d));
         Assert.Equal(-340d, PoseFrame.Delta(Scale.Free, 350d, 10d));
-        Assert.Equal(0d, WidgetLink<WidgetState, double>.Measured(turn, 350d, 10d, 0.5d));
+        Assert.Equal(0d, PoseFrame.Measured(turn, 350d, 10d, 0.5d));
         Assert.Equal([0d, 0.5d, 1d, 1d, 0d], Seq(PoseFrame.At(0L, 5L), PoseFrame.At(2L, 5L), PoseFrame.At(4L, 5L), PoseFrame.At(9L, 5L), PoseFrame.At(3L, 1L)));
     }
 
     [Fact]
     public void MeasuredPosesBlendAlongTheScaleCurveAndSettleOnItsStep() {
-        Assert.Equal(10d, WidgetLink<WidgetState, double>.Measured(Scale.Free with { Curve = new ScaleCurve.Log() }, 1d, 100d, 0.5d), 9);
-        Assert.Equal(1.5d, WidgetLink<WidgetState, double>.Measured(Scale.Free, 0d, 3d, 0.5d));
-        Assert.Equal(2d, WidgetLink<WidgetState, double>.Measured(Scale.Count, 0d, 3d, 0.5d));
+        Assert.Equal(10d, PoseFrame.Measured(Scale.Free with { Curve = new ScaleCurve.Log() }, 1d, 100d, 0.5d), 9);
+        Assert.Equal(1.5d, PoseFrame.Measured(Scale.Free, 0d, 3d, 0.5d));
+        Assert.Equal(2d, PoseFrame.Measured(Scale.Count, 0d, 3d, 0.5d));
     }
 
     [Fact]

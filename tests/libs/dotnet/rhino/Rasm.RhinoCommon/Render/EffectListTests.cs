@@ -1,4 +1,4 @@
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
@@ -16,8 +16,9 @@ public sealed class EffectListTests(Fixtures fixtures) {
     public async Task AnEffectInASavedFrameRejectsEditsBeforeTryingToOpenTheFile() {
         FilePath path = FilePath.From(await fixtures.PathAsync("missing.rimage")).ThrowIfFail();
         Guid id = Guid.NewGuid();
-        EffectListSource source = new EffectListSource.File(new FrameFile(path, new System.Drawing.Size(1, 1),
-            [new EffectEntry(id, nameof(EffectEntry), PostEffectType.ToneMapping, On: true, Shown: true, Selected: false)]));
+        using FrameFile file = new(path, new System.Drawing.Size(1, 1),
+            [new EffectEntry(id, nameof(EffectEntry), PostEffectType.ToneMapping, On: true, Shown: true, Selected: false)]);
+        EffectListSource source = new EffectListSource.File(file);
         ListEdit edit = new ListEdit.Selected(id);
 
         Fault<RhinoReason> refusal = await Expect.FailReasonAsync(EffectList.Edit(source, edit), RhinoReason.Unsupported);

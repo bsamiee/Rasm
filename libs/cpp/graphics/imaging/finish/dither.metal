@@ -12,7 +12,7 @@
 template <auto& Threshold>
 [[stitchable]] auto uniform_step(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const auto [max_code, amount, dither] = parameters_of<Uniform_parameters>(step);
-    const float3 lift = amount != 0.0F ? amount * Threshold(dither, position, max_code * color.rgb, max_code) : float3(0.0F);
+    const float3 lift = amount != 0.0F ? amount * Threshold(dither, position, max_code * metal::saturate(color.rgb), max_code) : float3(0.0F);
     return uniform_coded(color, max_code, lift);
 }
 
@@ -40,6 +40,11 @@ INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_threshold<blue_
     threadgroup float4 weights[64];
     const uint lanes = size.x * size.y;
     const float max_code = parameters.max_code;
-    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes);
-    diffused(output, input, parameters.dither, weight, parameters.amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, carry, group, lane, lanes);
+    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes, parameters.amount != 0.0F);
+    const auto encoded = [=](const float3 value) {
+        const float3 signal = metal::saturate(value);
+        const float3 entry = metal::round(max_code * signal) / max_code;
+        return metal::float2x3(entry, signal - entry);
+    };
+    diffused(output, input, parameters.dither, weight, parameters.amount, encoded, carry, group, lane, lanes);
 }

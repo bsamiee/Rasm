@@ -83,10 +83,8 @@ public sealed record FilmStock(
         => s_developments.GetOrAdd(this, static stock =>
             from valid in Fault.Unless(TensorPrimitives.IsFiniteAll([
                     stock.PreExposure, stock.NegativeExposure, stock.PrintExposure, stock.MidtoneSaturation, stock.MidtoneWindow.X, stock.BlackPoint.IfNone(0f),
-                    stock.PreFilter.X, stock.PreFilter.Y, stock.PreFilter.Z, stock.Rotation.X, stock.Rotation.Y, stock.Rotation.Z,
-                    stock.Multiplier.X, stock.Multiplier.Y, stock.Multiplier.Z, stock.Backlight.X, stock.Backlight.Y, stock.Backlight.Z,
-                    stock.PostFilter.X, stock.PostFilter.Y, stock.PostFilter.Z,
-                ]) && stock.MidtoneSaturation >= 0f && stock.MidtoneWindow.Y is >= 0f and < float.PositiveInfinity
+                ]) && Seq(stock.PreFilter, stock.Rotation, stock.Multiplier, stock.Backlight, stock.PostFilter).ForAll(Finite)
+                && stock.MidtoneSaturation >= 0f && stock.MidtoneWindow.Y is >= 0f and < float.PositiveInfinity
                 && Vector3.GreaterThanAll(stock.Scale, Vector3.Zero) && Finite(Vector3.One / stock.Scale) && Finite(stock.Scale)
                 && Vector3.GreaterThanOrEqualAll(stock.Weights, Vector3.Zero) && float.IsNormal(Vector3.Sum(stock.Weights)),
                 ImagingReason.Range, stock)
@@ -103,9 +101,8 @@ public sealed record FilmStock(
             let black = float.Min(stock.BlackPoint.Map(static point => point / 1000f).IfNone(() => Vector3.Dot(print.Transmission(lamp) * scale, weights)), 0.999f)
             from calibrated in Fault.Unless(Finite(exposed) && Finite(returned) && Finite(lamp) && Vector3.GreaterThanAll(lamp, Vector3.Zero)
                 && Finite(scale) && float.IsFinite(black), ImagingReason.Range, stock)
-            let linear = new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())
             let film = new ColorTransform.Film(negative, print, exposed, returned, lamp, scale, weights, black, stock.MidtoneSaturation, stock.MidtoneWindow)
-            select new ViewTransform(linear, [film], Some(linear)));
+            select new ViewTransform(ColorMetadata.LinearSrgb.Encoding, [film], ColorMetadata.LinearSrgb.Encoding));
 
     private Vector3 Primary(Vector3 primary) {
         double hue = new Unicolour(ColourSpace.Rgb, primary.X, primary.Y, primary.Z).Hsb.H + double.RadiansToDegrees(Vector3.Dot(primary, Rotation));

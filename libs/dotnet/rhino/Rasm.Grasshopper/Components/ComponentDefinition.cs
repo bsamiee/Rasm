@@ -13,6 +13,10 @@ namespace Rasm.Grasshopper.Components;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefinition(Id) {
+    private readonly PortSet? _declared;
+
+    public ComponentDefinition(Guid id, PortSet declaration) : this(id, declaration.Solve) => _declared = declaration;
+
     public Func<PortSet, PortSet> Ports { get; init; } = static ports => ports;
     public ThreadingState Threading { get; init; } = ThreadingState.MultiThreaded;
     public NameIconMode IconMode { get; init; }
@@ -29,13 +33,12 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
 
     private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = [];
 
-    internal Fin<PortSet> Layout
+    public Fin<PortSet> Layout
         => s_layouts.GetValue(this, static definition => new(() =>
-            Try.lift(() => PortSet.Of(definition.Solve, definition.Ports, definition.Expansion)).Run()
+            (definition._declared is { } declared && declared.Solve == definition.Solve
+                ? Try.lift(() => definition.Ports(declared)).Run()
+                : PortSet.Of(definition.Solve, definition.Ports, definition.Expansion))
                 .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
-
-    internal bool Timed
-        => Solve.Method.GetParameters().Any(static parameter => parameter.ParameterType == typeof(AnimationFrame) || parameter.ParameterType == typeof(Option<AnimationFrame>));
 
     internal override (int Inputs, int Outputs) Sides
         => Layout.Map(static ports => (
@@ -43,13 +46,13 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
                 ports.Outputs.Count))
             .ThrowIfFail();
 
-    internal override Fin<Type> Host<TMarker>()
-        => Layout.Bind(static Fin<Type> (ports) => ports switch {
+    internal override Fin<ObjectFactory> Host<TMarker>()
+        => Layout.Bind(Fin<ObjectFactory> (ports) => ports switch {
             { Unresolved.IsEmpty: false } => Error.Many(ports.Unresolved),
             { Variable: true } when !ports.CaseInputs.IsEmpty || ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
                 => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), typeof(Placement.Repeated), typeof(Placement.Optional))),
-            { Variable: true } => typeof(VariableHost<TMarker>),
-            _ => typeof(ModularHost<TMarker>),
+            { Variable: true } => Factory<VariableHost<TMarker>>(),
+            _ => Factory<ModularHost<TMarker>>(),
         });
 }
 

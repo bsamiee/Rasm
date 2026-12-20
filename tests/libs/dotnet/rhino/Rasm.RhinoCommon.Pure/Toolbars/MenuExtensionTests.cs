@@ -15,8 +15,8 @@ public sealed class MenuExtensionTests {
     [Fact]
     public void AChoiceNarrowsItsMembersToTheSupportedPlatformsAndKeepsRadioMarksInsideItsSubmenu() {
         CommandItem<Macro>.Run both = new("Edges", new Macro("ShowEdges", []));
-        CommandItem<Macro>.Run windows = new(new Presentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
-        CommandItem<Macro>.Choice choice = new(new Presentation("Mode") { Platforms = HostPlatforms.Mac }, [windows, both]);
+        CommandItem<Macro>.Run windows = new(new CommandPresentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
+        CommandItem<Macro>.Choice choice = new(new CommandPresentation("Mode") { Platforms = HostPlatforms.Mac }, [windows, both]);
         CommandItem<Macro>.Menu nested = new("Inspect", [[choice]]);
         MenuExtension extension = MenuExtension.Of(["View", "Tools"], [[windows], [nested]]).ThrowIfFail();
 

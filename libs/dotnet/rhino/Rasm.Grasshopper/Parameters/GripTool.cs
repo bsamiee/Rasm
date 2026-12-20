@@ -3,6 +3,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
+using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
@@ -20,7 +21,7 @@ namespace Rasm.Grasshopper.Parameters;
 public static class GripTool {
     public static IO<bool> Edit(RhinoDoc model, AbstractParameter parameter)
         => (from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
-            from writable in IO.lift(() => Fault.Unless(parameter is IGripSource { CanDrag: true }, RhinoReason.Unwritable, parameter.InstanceId))
+            from writable in IO.lift(() => Fault.Unless(parameter is IDeclaredParameter { CanDrag: true }, RhinoReason.Unwritable, parameter.InstanceId))
             from shown in IO.lift(() => Fault.Unless(Visible(document, parameter), RhinoReason.Unavailable, parameter.InstanceId))
             from started in IO.lift(() => Fault.Unless(Active(model) && Editor.BeginRhinoGetter(model), RhinoReason.Declined, model.RuntimeSerialNumber))
             from picked in Select(model, document, parameter)
@@ -33,15 +34,15 @@ public static class GripTool {
            let point = new PointRequest {
                Guide = new Guide { Permits = GuidePermits.None },
                Handlers = [
-                   PointHandler.MouseMove((GetPointMouseEventArgs args) => hovered.SwapIO(_ => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
-                       .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Map(unit)),
+                   PointHandler.MouseMove((GetPointMouseEventArgs args) => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
+                       .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Bind(hit => hovered.SwapIO(_ => hit)).Map(unit)),
                    PointHandler.DynamicDraw(args => IO.lift(() => hovered.Value
                        .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter
                            && held.Hit.Tag is IGripDrag { Current: true })
                        .Iter(held => Draw(args.Display, held.Hit)))),
                ],
            }
-           from picked in Monad.recur<IO, Unit, (Guid Viewport, IGripDrag Drag)>(unit, _ =>
+           from picked in Monad.recur(unit, _ =>
                from ready in IO.lift(() => Fault.Unless(Visible(document, parameter) && Active(model), RhinoReason.Unavailable, parameter.InstanceId))
                from cleared in hovered.SwapIO(static _ => None)
                from selected in (Prompt.Of("Choose a grip", new WindowRequest(WindowShape.Point) { Point = point }, pick =>
@@ -77,9 +78,8 @@ public static class GripTool {
 
     private static bool Visible(Document document, AbstractParameter owner)
         => ReferenceEquals(document, owner.Document)
-            && document.State is not (DocumentState.Closed or DocumentState.Closing)
-            && document.Display is { Enabled: true, DrawWires: true } display
-            && display.IsDrawn(owner.FoundingObject)
+            && document.Display is { DrawWires: true } display
+            && DocumentVisibility.IsDrawn(owner.FoundingObject, display)
             && (ReferenceEquals(owner.FoundingObject, owner)
                 || (owner is { Activity: ObjectActivity.Enabled, Display: ObjectDisplay.Visible }
                     && (owner.Kind is not Kind.Input

@@ -343,39 +343,48 @@ TEST_CASE("A drag retains its authored rows and press-time values across live re
 
 TEST_CASE("Taken remembers the last fitting anchor for each ordered pair", "[rhino][evaluation]") {
     List list{values::Registration{test::display_callbacks}, {}, {}, std::make_shared<const Rows>()};
+    constexpr auto anchors = 3U;
+    constexpr std::array pairs{std::pair{0U, 1U}, std::pair{0U, 2U}, std::pair{1U, 0U}};
     Rows rows{};
-    rows.operations = {opcode(rhino_operation_kind_taken, 0U, 2U), opcode(rhino_operation_kind_taken, 1U, 0U), opcode(rhino_operation_kind_taken, 0U, 1U)};
-    rows.parts.resize(3U + rows.operations.size());
-    std::ranges::for_each(indices_of(rows.operations), [&](std::uint32_t index) { rows.parts[3U + index].shown.program = {.first = index, .count = 1U}; });
+    rows.operations = pairs | std::views::transform([](const auto& ordered) static { return opcode(rhino_operation_kind_taken, ordered.first, ordered.second); }) | std::ranges::to<std::vector>();
+    rows.parts.resize(anchors + rows.operations.size());
+    std::ranges::for_each(indices_of(rows.operations), [&](std::uint32_t index) { rows.parts[anchors + index].shown.program = {.first = index, .count = 1U}; });
     install(list, std::move(rows));
     Evaluation& evaluation = evaluation_for(list, 0U);
     View view{};
     view.device = ON_Xform::IdentityTransformation;
     view.port = ON_4iRect{0, 0, 100, 100};
-    const auto taken = [&](double first, double second, double third) {
-        const std::array positions{first, second, third};
+    const auto taken = [&](const std::array<double, anchors>& positions) {
         std::ranges::for_each(indices_of(positions), [&](std::uint32_t part) {
             auto& frame = evaluation.placements[part].frame;
             frame.ahead = true;
             frame.origin = ON_3dPoint{positions[part], 50.0, 0.0};
         });
         take(list, evaluation, view);
-        const auto shown = [&](std::uint32_t part) { return evaluate(Reader{list, evaluation, part}, list.rows->parts[part].shown) > 0.5; };
-        const auto ab = shown(5U);
-        const auto ac = shown(3U);
-        const auto ba = shown(4U);
-        return std::array{ab, ac, ba};
+        std::array<bool, pairs.size()> last{};
+        std::ranges::transform(indices_of(pairs), last.begin(), [&](std::uint32_t index) {
+            const auto part = anchors + index;
+            return evaluate(Reader{list, evaluation, part}, list.rows->parts[part].shown) > 0.5;
+        });
+        return last;
     };
 
     SECTION("Shared and reversed anchors") {
-        CHECK(taken(80.0, 20.0, 0.0) == std::array{false, false, false});
-        CHECK(taken(130.0, -40.0, 120.0) == std::array{false, false, false});
-        CHECK(taken(130.0, 20.0, 120.0) == std::array{true, false, false});
-        CHECK(taken(130.0, -40.0, 120.0) == std::array{true, false, false});
-        CHECK(taken(130.0, 20.0, 100.0) == std::array{true, true, false});
-        CHECK(taken(80.0, -40.0, 100.0) == std::array{false, true, true});
-        CHECK(taken(130.0, -40.0, 20.0) == std::array{false, true, true});
-        CHECK(taken(80.0, 20.0, 100.0) == std::array{false, true, true});
+        constexpr std::array readings{
+            std::pair{std::array{80.0, 20.0, 0.0}, std::array{false, false, false}},
+            std::pair{std::array{130.0, -40.0, 120.0}, std::array{false, false, false}},
+            std::pair{std::array{130.0, 20.0, 120.0}, std::array{true, false, false}},
+            std::pair{std::array{130.0, -40.0, 120.0}, std::array{true, false, false}},
+            std::pair{std::array{130.0, 20.0, 100.0}, std::array{true, true, false}},
+            std::pair{std::array{80.0, -40.0, 100.0}, std::array{false, true, true}},
+            std::pair{std::array{130.0, -40.0, 20.0}, std::array{false, true, true}},
+            std::pair{std::array{80.0, 20.0, 100.0}, std::array{false, true, true}}
+        };
+        std::ranges::for_each(readings, [&](const auto& reading) {
+            const auto& [positions, expected] = reading;
+            CAPTURE(positions);
+            CHECK(taken(positions) == expected);
+        });
     }
 
     SECTION("The camera crosses the border and returns") {
@@ -384,7 +393,7 @@ TEST_CASE("Taken remembers the last fitting anchor for each ordered pair", "[rhi
             const double shift = 0.25 * (step <= turn ? step : 2U * turn - step);
             CAPTURE(step, shift);
             const bool crossed = step > turn || 90.0 + shift > view.port.right;
-            CHECK(taken(90.0 + shift, 10.0 + shift, 130.0) == std::array{crossed, false, false});
+            CHECK(taken({90.0 + shift, 10.0 + shift, 130.0}) == std::array{crossed, false, false});
         });
     }
 }

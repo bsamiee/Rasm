@@ -1,5 +1,4 @@
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Files;
 using Xunit;
 
@@ -14,7 +13,7 @@ public sealed class FileOutputTests(Fixtures fixtures) {
         FileOutput output = new(new OutputFolder.Absolute(folder), new Stem.Literal(NamePart.Create("section")));
         OutputName north = new([], new OutputVersioning.Unversioned(), [NamePart.Create("North")], None, FileExtension.Create(".pdf"));
 
-        await Expect.FailReasonAsync(RhinoHost.Headless(doc => output.Resolve(doc, [north, north with { Parts = [NamePart.Create("NORTH")] }])), DataReason.Invalid);
+        await Expect.FailReasonAsync(RhinoHost.Headless(doc => output.Resolve(doc, [north, north with { Parts = [NamePart.Create("NORTH")] }])), StorageReason.Invalid);
         Assert.False(Directory.Exists(folder.To()));
 
         OutputName south = north with { Parts = [NamePart.Create("South")] };

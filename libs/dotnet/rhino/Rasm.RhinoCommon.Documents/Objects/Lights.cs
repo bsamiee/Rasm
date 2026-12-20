@@ -1,11 +1,11 @@
 using System.Drawing;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
+using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -98,7 +98,7 @@ public closed record LightShape {
             Width = rotation * rectangle.Width,
         };
 
-    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some<Func<Light, bool>>(Matches) };
+    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some(Matches) };
 
     internal bool Matches(Light light) => Of(light).Exists(found => found.Exists(shape => shape == this));
 
@@ -325,6 +325,14 @@ public static class Lights {
             .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (Slot: slot, Light: row))).Strict();
 
     // --- [WRITES]
+
+    public static IO<Unit> Solo(RhinoDoc doc, Guid id, bool enabled)
+        => (from row in Editable(doc, id)
+            from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+            let light = row.LightGeometry
+            let active = client.LightsInSoloStorage() > 0 && client.GetLightSolo(light)
+            from set in active == enabled ? unitIO : Calls.Accepted(() => client.SetLightSolo(light, enabled))
+            select unit).Bracket().OnMainThread;
 
     public static IO<LightObject> Editable(RhinoDoc doc, Guid id)
         => IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))

@@ -1,4 +1,5 @@
 using Taraz.CSharp;
+using Taraz.CSharp.Interop;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
@@ -16,16 +17,16 @@ public sealed class RefusedArgumentTests {
 
                 internal static class Index {
                     internal static void Build(IReadOnlyList<double>[] points, int[] nodes) {
-                        _ = KDTree.Create(points, nodes, {|TRZ3051:DistanceMetrics.CosineDistance|});
-                        KDTree<double, double, int> tree = new(2, points, nodes, {|TRZ3051:KDTree.CosineDistance<double>|});
-                        tree.Metric = {|TRZ3051:static (left, right) => KDTree.CosineDistance(right, left)|};
+                        _ = KDTree.Create(points, nodes, {|TNET0207:DistanceMetrics.CosineDistance|});
+                        KDTree<double, double, int> tree = new(2, points, nodes, {|TNET0207:KDTree.CosineDistance<double>|});
+                        tree.Metric = {|TNET0207:static (left, right) => KDTree.CosineDistance(right, left)|};
                     }
 
                     internal static void Selected(KDTree<double, double, int> tree, bool choose) {
                         var metric = tree.Metric;
                         if (choose) metric = KDTree.CosineDistance<double>;
                         else metric = static (a, b) => KDTree.CosineDistance(a, b);
-                        tree.Metric = {|TRZ3051:metric|};
+                        tree.Metric = {|TNET0207:metric|};
                         if (choose) metric = KDTree.EuclideanDistance<double>;
                         tree.Metric = metric;
                     }
@@ -34,7 +35,7 @@ public sealed class RefusedArgumentTests {
                         KDTree<double, double, int> tree = KDTree.Create(points, nodes, DistanceMetrics.EuclideanDistance);
                         var metric = tree.Metric;
                         metric = KDTree.CosineDistance<double>;
-                        tree.Metric = {|TRZ3051:metric|};
+                        tree.Metric = {|TNET0207:metric|};
                         metric = KDTree.EuclideanDistance<double>;
                         tree.Metric = metric;
                     }

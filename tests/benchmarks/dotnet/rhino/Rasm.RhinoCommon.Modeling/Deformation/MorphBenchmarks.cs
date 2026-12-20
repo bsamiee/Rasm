@@ -8,14 +8,12 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Deformation")]
-public class MorphBenchmarks : IDisposable {
+public class MorphBenchmarks {
     private const double Length = 100d;
 
-    private LineCurve? _guide;
-    private NurbsCurve? _rail;
+    private RhinoBenchHost.Scope? _scope;
     private IO<Seq<Point3d>>? _flow;
-    private Seq<Point3d> _points;
-    private ulong _expected;
+    private IO<Unit>? _verify;
 
     [Params(64, 256, 1_024, 4_096)]
     public int Points { get; init; }
@@ -23,50 +21,33 @@ public class MorphBenchmarks : IDisposable {
     [Params(16, 128)]
     public int Stations { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
-    public void Prepare() {
-        try {
-            _guide = new LineCurve(Point3d.Origin, new Point3d(Length, 0d, 0d));
-            _rail = DeterministicFixtures.CreateNurbsCurve(span: Length);
-            _points = toSeq(new DeterministicLcg(325u).Generate(Points, (rng, index) => {
-                (Vector3d offset, DeterministicLcg next) = rng.NextTriple(-1d, 1d, static (_, y, z) => new Vector3d(0d, y * 0.5d, z * 0.5d));
-                Point3d center = new(Length * (index + 0.5d) / Points, 0d, 0d);
-                return (index % 16 is 0 ? center : center + offset, next);
-            }).Items);
-            _flow = new Morph.Along(new Rail(_guide), new Rail(_rail), new Spacing.Count(Stations)).Points(ModelGrid.Model, _points);
-            _expected = Digest();
-        } catch {
-            Dispose();
-            throw;
-        }
-    }
+    public void Prepare()
+        => _scope = RhinoBenchHost.OpenSession(
+            from guide in use(static () => new LineCurve(Point3d.Origin, new Point3d(Length, 0d, 0d)))
+            from rail in use(static () => DeterministicFixtures.CreateNurbsCurve(span: Length))
+            select (Guide: guide, Rail: rail), (path, cancellation) => {
+                Seq<Point3d> points = toSeq(new DeterministicLcg(325u).Generate(Points, (rng, index) => {
+                    (Vector3d offset, DeterministicLcg next) = rng.NextTriple(-1d, 1d, static (_, y, z) => new Vector3d(0d, y * 0.5d, z * 0.5d));
+                    Point3d center = new(Length * (index + 0.5d) / Points, 0d, 0d);
+                    return (index % 16 is 0 ? center : center + offset, next);
+                }).Items);
+                _flow = new Morph.Along(new Rail(path.Guide), new Rail(path.Rail), new Spacing.Count(Stations)).Points(ModelGrid.Model, points);
+                ulong expected = Digest(RhinoBenchHost.Run(_flow, cancellation), path.Rail, points);
+                _verify = _flow.Bind(moved => IO.lift(() => DigestValidator.RequireEqual(nameof(Along), expected, Digest(moved, path.Rail, points))));
+            }, Cancellation).Scope;
 
     [Benchmark]
-    public Seq<Point3d> Along() => RhinoBenchHost.Run(DigestValidator.Required(_flow), CancellationToken.None);
+    public Seq<Point3d> Along() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_flow));
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Along), _expected, Digest());
-        } finally {
-            Dispose();
-        }
-    }
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using LineCurve? guide = disposing ? Interlocked.Exchange(ref _guide, value: null) : null;
-        using NurbsCurve? rail = disposing ? Interlocked.Exchange(ref _rail, value: null) : null;
-    }
-
-    private ulong Digest() {
-        Seq<Point3d> moved = Along();
-        NurbsCurve rail = DigestValidator.Required(_rail);
-        DigestValidator.Require(nameof(Along), moved.Count == Points && moved.Zip(_points).ForAll(pair => {
+    private static ulong Digest(Seq<Point3d> moved, NurbsCurve rail, Seq<Point3d> points) {
+        DigestValidator.Require(nameof(Along), moved.Count == points.Count && moved.Zip(points).ForAll(pair => {
             Point3d target = rail.PointAtNormalizedLength(pair.Second.X / Length);
             double offset = double.Hypot(pair.Second.Y, pair.Second.Z);
             return pair.First.IsValid && double.Abs(pair.First.DistanceTo(target) - offset) <= ModelGrid.Model.Absolute;

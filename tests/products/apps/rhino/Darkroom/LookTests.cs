@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Darkroom.Interface;
 using Darkroom.Looks;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents.Host;
@@ -83,16 +83,16 @@ public sealed class LookTests(Fixtures fixtures) {
         Effect<FilmGrain> grain = EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f });
         Look.Stack next = new(Guid.NewGuid(), "Evening", LookPlace.Document, first.Effects.Applied(new EffectEdit.Insert(grain)).ThrowIfFail());
         const string Name = "Look Evening";
-        (Seq<EffectEntry> initialEffects, Seq<EffectEntry> seededEffects, int count, int total, string latest, string echoed, bool undone, EffectChain priorStack, Seq<Option<Guid>> priorLook, bool redone,
-            EffectChain restoredStack, Seq<Option<Guid>> activeLook) = await RhinoHost.RunAsync((
+        (Seq<EffectEntry> initialEffects, Seq<EffectEntry> seededEffects, int count, int total, string latest, string echoed, bool undone, EffectChain priorStack, Option<Guid> priorLook, bool redone,
+            EffectChain restoredStack, Option<Guid> activeLook) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
             from beforeSeeding in EffectList.Read(doc)
-            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(first), first.Name)
-            from added in LookLibrary.Edit(doc, new LookEdit.Saved(next), next.Name)
+            from saved in LookStorage.Edit(doc, new LookEdit.Saved(first), first.Name)
+            from added in LookStorage.Edit(doc, new LookEdit.Saved(next), next.Name)
             from initial in LookLibrary.Apply(doc, first, first.Name)
             from afterSeeding in EffectList.Read(doc)
-            from library in LookLibrary.Of(doc).Read
-            let room = Studio.Room(doc) with { Looks = Assert.Single(library), ActiveLook = Some(first.Id) }
+            from library in LookLibrary.Read(doc)
+            let room = Studio.Room(doc) with { Looks = library, ActiveLook = Some(first.Id) }
             let band = Assert.Single(new TestStrip(new StripSource.Looks()).Bands(room), item => string.Equals(item.Label, next.Name, StringComparison.Ordinal))
             let before = doc.GetUndoRecords().Length
             let offset = RhinoApp.CommandHistoryWindowText.Length
@@ -100,12 +100,11 @@ public sealed class LookTests(Fixtures fixtures) {
             let records = doc.GetUndoRecords()
             let echo = RhinoApp.CommandHistoryWindowText[offset..]
             from undo in IO.lift(doc.Undo)
-            from prior in EffectList.State<DarkroomEffect, EffectChain>(doc)
-            from previous in LookLibrary.ActiveLook(doc).Read
+            from prior in DarkroomSnapshot.Read(doc)
             from redo in IO.lift(doc.Redo)
-            from restored in EffectList.State<DarkroomEffect, EffectChain>(doc)
-            from active in LookLibrary.ActiveLook(doc).Read
-            select (beforeSeeding, afterSeeding, before, records.Length, records[0].Description, echo, undo, prior, previous, redo, restored, active)).OnMainThread);
+            from restored in DarkroomSnapshot.Read(doc)
+            select (beforeSeeding, afterSeeding, before, records.Length, records[0].Description, echo, undo, prior.Stack, prior.ActiveLook, redo,
+                restored.Stack, restored.ActiveLook)).OnMainThread);
 
         Guid darkroom = typeof(DarkroomEffect).GUID;
         Assert.Single(seededEffects, entry => entry.Id == darkroom);
@@ -114,10 +113,10 @@ public sealed class LookTests(Fixtures fixtures) {
         Assert.Equal(Name, latest);
         Assert.Single(echoed.Split('\n', StringSplitOptions.TrimEntries), static line => string.Equals(line, Name, StringComparison.Ordinal));
         Assert.True(undone);
-        Assert.Equal(Some(first.Id), Assert.Single(priorLook));
+        Assert.Equal(Some(first.Id), priorLook);
         Assert.Equal(first.Effects.Effects, priorStack.Effects);
         Assert.True(redone);
-        Assert.Equal(Some(next.Id), Assert.Single(activeLook));
+        Assert.Equal(Some(next.Id), activeLook);
         Assert.Equal(next.Effects.Effects, restoredStack.Effects);
     }
 
@@ -133,7 +132,7 @@ public sealed class LookTests(Fixtures fixtures) {
             EffectChain.Validated([tint, second, independent]).ThrowIfFail());
 
         (string history, EffectChain applied) = await RhinoHost.RunAsync((
-            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), look.Name)
+            from saved in LookStorage.Edit(doc, new LookEdit.Saved(look), look.Name)
             let offset = RhinoApp.CommandHistoryWindowText.Length
             from changed in LookLibrary.Apply(doc, look, look.Name)
             from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
@@ -154,13 +153,13 @@ public sealed class LookTests(Fixtures fixtures) {
         await File.WriteAllBytesAsync(file.To(), JsonSerializer.SerializeToUtf8Bytes(stack, EffectCatalog.Standard.Info), TestContext.Current.CancellationToken);
         DarkroomState room = Studio.Room(doc);
 
-        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), Rasm.UI.UIReason.Unfit).Subject);
+        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), Rasm.Skia.SkiaReason.Unfit).Subject);
         (LookLibrary earlier, LookLibrary later) = await RhinoHost.RunAsync((
-            from before in LookLibrary.Of(doc).Read
+            from before in LookLibrary.Read(doc)
             from drop in IO.lift(room.Taking([file]))
             from applied in drop
-            from after in LookLibrary.Of(doc).Read
-            select (Assert.Single(before), Assert.Single(after))).OnMainThread);
+            from after in LookLibrary.Read(doc)
+            select (before, after)).OnMainThread);
 
         Assert.DoesNotContain(earlier.Stacks, static look => look.Place == LookPlace.Document);
         Look.Stack loaded = Assert.Single(later.Stacks, static look => look.Place == LookPlace.Document);

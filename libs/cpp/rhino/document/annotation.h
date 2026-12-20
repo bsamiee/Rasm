@@ -31,6 +31,18 @@ typedef struct rhino_typeface {
     uint8_t reserved[5];
 } rhino_typeface;
 
+typedef enum rhino_text_layout : uint32_t { rhino_text_layout_shaped, rhino_text_layout_code_points } rhino_text_layout;
+
+typedef struct rhino_text_mesh_parameters {
+    double height;
+    double tolerance;
+    double line_space_scale;
+    rhino_text_layout layout;
+    uint32_t managed_font_serial;
+    bool kerning;
+    uint8_t reserved[7];
+} rhino_text_mesh_parameters;
+
 typedef struct rhino_glyph_mesh_metrics {
     double boundary_area;
     double triangle_area;
@@ -108,6 +120,8 @@ typedef struct rhino_text_corners {
 
 [[gnu::nothrow]] rhino_status rhino_text_mesh_create(const rhino_typeface* font, rhino_text text, double height, double tolerance, void* mesh, rhino_glyph_mesh_metrics* metrics);
 
+[[gnu::nothrow]] rhino_status rhino_font_mesh_create(const void* font, rhino_text text, const rhino_text_mesh_parameters* parameters, void* mesh, rhino_glyph_mesh_metrics* metrics);
+
 [[gnu::nothrow]] rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names);
 
 [[gnu::nothrow]] rhino_status rhino_dimension_layer_read(uint32_t document, rhino_uuid* layer);
@@ -119,6 +133,8 @@ typedef struct rhino_text_corners {
 [[gnu::nothrow]] rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes);
+
+[[gnu::nothrow]] rhino_status rhino_linetype_shapes_read_owned(const void* linetype, rhino_owned_rows shapes);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const void* annotation, rhino_rows runs);
 

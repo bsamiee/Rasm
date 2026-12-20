@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
-using CoreFoundation;
 using Foundation;
 using ObjCRuntime;
 using Rasm.RhinoCommon.Documents.Host;
@@ -18,12 +17,36 @@ internal static partial class RhinoPlatform {
 
     internal static partial Option<string> AlertLog => s_alertLog.Value;
 
-    internal static partial void Prepare(string application) {
+    internal static partial Action? Prepare(string application) {
         string bundle = Path.TrimEndingDirectorySeparator(Path.GetFullPath(application));
         Resolver.Initialize(Directory.Exists(bundle) ? bundle : throw new DirectoryNotFoundException($"Rhino application bundle '{bundle}' is missing."));
+        return null;
     }
 
-    internal static partial IDisposable? Profile(string hostKind) => ScratchProfile.Open(hostKind);
+    internal static partial HostProfile Profile(DirectoryInfo home, string hostKind) {
+        string alerts = Path.Join(home.FullName, "alerts.log");
+        string temporary = home.CreateSubdirectory("tmp").FullName;
+        Seq<(string Name, string Value)> variables = [("HOME", home.FullName), ("CFFIXED_USER_HOME", home.FullName), ("TMPDIR", temporary)];
+        Seq<IO<Unit>> reset = variables.Bind(static item =>
+            Update(item.Name, Environment.GetEnvironmentVariable(item.Name), Marshal.PtrToStringUTF8(GetNative(item.Name)))).Strict();
+        IO<Unit> activate =
+            from preferences in IO.lift(() => {
+                DirectoryInfo library = home.CreateSubdirectory("Library");
+                RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
+                return Path.Join(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName);
+            })
+            from redirected in Calls.Each(variables.Bind(static item => Update(item.Name, item.Value, item.Value)))
+            from installed in IO.lift(() => Install(preferences, alerts) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks."))
+            from published in IO.lift(() => ignore(s_alertLog.Swap(_ => Some(alerts))))
+            select unit;
+        return new([], activate, Calls.Each(reset.Add(IO.lift(static () => ignore(s_alertLog.Swap(static _ => None))))).Map(unit));
+
+        static Seq<IO<Unit>> Update(string name, string? managed, string? native)
+            => Seq(IO.lift(() => Environment.SetEnvironmentVariable(name, managed)), IO.lift(() =>
+                (native is null ? Unset(name) : Set(name, native, overwrite: 1)) is 0
+                    ? unit
+                    : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {name} for the Rhino host profile.")));
+    }
 
     internal static partial void RequestWindowedLicense() {
         SetLicenseProgress(1);
@@ -36,20 +59,7 @@ internal static partial class RhinoPlatform {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static partial void Pump(RhinoCore core, Task work, string hostKind)
-        => _ = when(!work.IsCompleted, IO.lift(() => RunUntil(work, hostKind))).As().Run();
-
-    private static void RunUntil(Task work, string hostKind) {
-        using NSMachPort port = new();
-        port.ScheduleInRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
-        CFRunLoop loop = CFRunLoop.Main;
-        work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
-        IO<Next<Unit, Unit>> events = IO.lift(() => loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
-            CFRunLoopExitReason.Finished when !work.IsCompleted =>
-                throw new InvalidOperationException($"The Rhino Core Foundation run loop lost its event sources before the {hostKind} run completed."),
-            _ => Next.Loop<Unit, Unit>(unit),
-        });
-        _ = Monad.recur(unit, _ => work.IsCompleted ? IO.pure(Next.Done<Unit, Unit>(unit)) : events).As().Run();
-    }
+        => MainRunLoop.Pump(work);
 
     internal static partial void EndHostedProcess(int status) => Exit(status);
 
@@ -107,67 +117,17 @@ internal static partial class RhinoPlatform {
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial void SetLicenseProgress(int active);
 
-    private sealed partial class ScratchProfile(DirectoryInfo home, Seq<(string Name, string? Managed, string? Native)> homes) : IDisposable {
-        private readonly string _alerts = Path.Combine(home.FullName, "alerts.log");
+    [LibraryImport("libc", EntryPoint = "getenv", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint GetNative(string name);
 
-        internal static ScratchProfile Open(string hostKind) {
-            string directory = Environment.CurrentDirectory;
-            Seq<(string Name, string? Managed, string? Native)> originalHomes = Seq("HOME", "CFFIXED_USER_HOME")
-                .Map(static name => (name, Environment.GetEnvironmentVariable(name), Marshal.PtrToStringUTF8(GetNative(name)))).Strict();
-            return IO.lift(() => new ScratchProfile(Directory.CreateTempSubdirectory(nameof(ScratchProfile) + "-"), originalHomes))
-                .Using(profile => profile.Activate(hostKind).Map(_ => profile),
-                    (profile, outcome) => when(outcome.IsFail, IO.lift(() => { Environment.CurrentDirectory = directory; }).Ensuring(profile.Restore)))
-                .Run();
-        }
+    [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int Set(string name, string value, int overwrite);
 
-        public void Dispose() => _ = Restore.Run();
+    [LibraryImport("libc", EntryPoint = "unsetenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int Unset(string name);
 
-        private IO<Unit> Activate(string hostKind)
-            => from preferences in IO.lift(() => {
-                DirectoryInfo library = home.CreateSubdirectory("Library");
-                RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
-                return Path.Combine(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName);
-            })
-               from redirected in Calls.Each(homes.Bind(prior => UpdateHome(prior.Name, home.FullName, home.FullName)))
-               from moved in IO.lift(() => { Environment.CurrentDirectory = home.FullName; })
-               from installed in IO.lift(() => Install(preferences, _alerts) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks."))
-               from published in IO.lift(() => ignore(s_alertLog.Swap(_ => Some(_alerts))))
-               select unit;
-
-        private IO<Unit> Restore
-            => Calls.Each([
-                .. homes.Bind(static prior => UpdateHome(prior.Name, prior.Managed, prior.Native)),
-                IO.lift(Delete),
-                IO.lift(static () => ignore(s_alertLog.Swap(static _ => None))),
-            ]).Map(unit);
-
-        private static Seq<IO<Unit>> UpdateHome(string name, string? managed, string? native)
-            => Seq(IO.lift(() => Environment.SetEnvironmentVariable(name, managed)), IO.lift(() => SetNative(name, native)));
-
-        private void Delete() {
-            try {
-                home.Delete(recursive: true);
-            } catch (DirectoryNotFoundException) when (!Path.Exists(home.FullName)) {
-            }
-        }
-
-        private static void SetNative(string name, string? value)
-            => _ = (value is null ? Unset(name) : Set(name, value, overwrite: 1)) is 0
-                ? unit
-                : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not restore or set {name} for the Rhino host profile.");
-
-        [LibraryImport("libc", EntryPoint = "getenv", StringMarshalling = StringMarshalling.Utf8)]
-        private static partial nint GetNative(string name);
-
-        [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        private static partial int Set(string name, string value, int overwrite);
-
-        [LibraryImport("libc", EntryPoint = "unsetenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        private static partial int Unset(string name);
-
-        [LibraryImport("librasm-background.dylib", EntryPoint = "background_install", StringMarshalling = StringMarshalling.Utf8)]
-        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        [return: MarshalAs(UnmanagedType.U1)]
-        private static partial bool Install(string preferences, string alerts);
-    }
+    [LibraryImport("librasm-background.dylib", EntryPoint = "background_install", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static partial bool Install(string preferences, string alerts);
 }

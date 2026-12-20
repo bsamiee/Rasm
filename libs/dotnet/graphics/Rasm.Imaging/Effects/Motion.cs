@@ -3,10 +3,10 @@ using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using MathNet.Numerics;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Styling;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Styling;
 
 namespace Rasm.Imaging.Effects;
 
@@ -72,27 +72,22 @@ public closed record MotionCurve {
 public sealed record Motion(Key Setting, MotionCurve Curve) {
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public static Seq<(Key Setting, string Name)> Settings<T>(T state) where T : notnull => StateShape.Of(state.GetType()).Read(new Offered<T>(state));
+    public static Seq<(Key Setting, string Name)> Settings<T>(T state) where T : notnull
+        => Properties<T>.s_of(state.GetType()).Filter(property => property.Changed(state, identity).Exists(static changed => changed.IsSucc))
+            .Map(static property => (property.Key, property.Name));
 
     internal Fin<T> Moved<T>(T state, EffectContext context) where T : notnull => Moved(state, Clock.At(context).Held);
 
-    internal Fin<T> Moved<T>(T state, NodaTime.Duration time) where T : notnull => StateShape.Of(state.GetType()).Read(new Mover<T>(state, this, time));
+    internal Fin<T> Moved<T>(T state, NodaTime.Duration time) where T : notnull
+        => Properties<T>.s_of(state.GetType()).Find(property => property.Key == Setting).ToFin(Fault.Of(ImagingReason.Missing, Setting.Identifier))
+            .Bind(property => property.Changed(state, value => Curve.At(value, time)).ToFin(Fault.Of(ImagingReason.Unsupported, Setting.Identifier))).Flatten();
 
-    private sealed record Offered<T>(T State) : IShapeReader<Seq<(Key Setting, string Name)>> where T : notnull {
-        public Seq<(Key Setting, string Name)> Read<TCase>() where TCase : notnull
-            => State is TCase held
-                ? Property.Derived<TCase>().Filter(property => property.Changed(held, static value => value).Exists(static changed => changed.IsSucc))
-                    .Map(static property => (property.Key, property.Name))
-                : [];
-    }
+    private sealed class Properties<T> : IShapeReader<Seq<Property<T>>> where T : notnull {
+        internal static readonly Func<Type, Seq<Property<T>>> s_of = memoUnsafe(static (Type type) => StateShape.Of(type).Read(new Properties<T>()));
 
-    private sealed record Mover<T>(T State, Motion Motion, NodaTime.Duration Time) : IShapeReader<Fin<T>> where T : notnull {
-        public Fin<T> Read<TCase>() where TCase : notnull
-            => from held in State is TCase typed ? Fin.Succ(typed) : Fault.Of(ImagingReason.Mismatch, typeof(TCase))
-               from setting in Property.Derived<TCase>().Find(property => property.Key == Motion.Setting).ToFin(Fault.Of(ImagingReason.Missing, Motion.Setting.Identifier))
-               from changed in setting.Changed(held, value => Motion.Curve.At(value, Time)).ToFin(Fault.Of(ImagingReason.Unsupported, Motion.Setting.Identifier))
-               from moved in changed
-               from next in moved is T own ? Fin.Succ(own) : Fault.Of(ImagingReason.Mismatch, typeof(T))
-               select next;
+        public Seq<Property<T>> Read<TCase>() where TCase : notnull
+            => Property.Derived<TCase>().Map(static setting => setting.Under<T>(
+                static outer => outer is TCase held ? Some(held) : None,
+                static (_, value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, typeof(T)))).Strict();
     }
 }

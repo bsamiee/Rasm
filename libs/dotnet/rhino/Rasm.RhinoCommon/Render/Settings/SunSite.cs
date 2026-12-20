@@ -39,7 +39,6 @@ public sealed partial class ClockZone {
         static at => at.ToInstant().InUtc().TimeOfDay);
 
     public string Template { get; }
-
     public Preference<ClockFormat> Format { get; }
 
     [UseDelegateFromConstructor]
@@ -52,18 +51,16 @@ public sealed record SunSite {
 
     // --- [SITES]
 
-    private static readonly Offset s_minStandard = Offset.FromHours(-12);
-    private static readonly Offset s_maxStandard = Offset.FromHours(13);
-    private static readonly NodaTime.Duration s_maxSaving = NodaTime.Duration.FromMinutes(120);
+    private readonly Transform _rotation;
 
-    private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving) => (Place, North, Standard, Saving) = (place, north, standard, saving);
+    private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving) {
+        (Place, North, Standard, Saving) = (place, north, standard, saving);
+        _rotation = Transform.Rotation(north.Radians.ToDouble() - Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
+    }
 
     public GeoCoordinate Place { get; }
-
     public Angle North { get; }
-
     public Offset Standard { get; }
-
     public Option<NodaTime.Duration> Saving { get; }
 
     public Offset Wall => Standard + Offset.FromSeconds(Minutes * NodaConstants.SecondsPerMinute);
@@ -76,21 +73,24 @@ public sealed record SunSite {
 
     [MethodShape]
     public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving)
-        => Clock(standard, saving).Map(clock => new SunSite(place, north, clock.Standard, clock.Saving));
+        => (Fault.Unless(standard >= Offset.FromHours(-12) && standard <= Offset.FromHours(13), RhinoReason.OutOfRange, standard),
+            saving.Traverse(static span => Conversions.Whole(span, NodaTime.Duration.FromMinutes(1))
+                .Bind(minutes => Fault.Unless(minutes <= 120, RhinoReason.OutOfRange, span))).As())
+            .Apply((_, _) => new SunSite(place, north, standard, saving)).As();
 
     public static Fin<SunSite> Read(Sun sun)
-        => (GeoCoordinate.From(sun.Latitude, sun.Longitude),
-            Clock(
-                Offset.FromSeconds((int)Math.Round(sun.TimeZone * NodaConstants.SecondsPerHour, MidpointRounding.ToEven)),
-                Conversions.Present(sun.DaylightSavingOn, NodaTime.Duration.FromMinutes(sun.DaylightSavingMinutes))))
-            .Apply((place, clock) => new SunSite(place, Angle.FromDegrees(Quantities.Exact(sun.North)), clock.Standard, clock.Saving))
-            .As();
+        => from place in GeoCoordinate.From(sun.Latitude, sun.Longitude)
+           from standard in Try.lift(() => Offset.FromSeconds(int.CreateChecked(double.Round(sun.TimeZone * NodaConstants.SecondsPerHour, MidpointRounding.ToEven)))).Run()
+           from site in Validated(place, Angle.FromDegrees(Quantities.Exact(sun.North)), standard, Conversions.Present(sun.DaylightSavingOn, NodaTime.Duration.FromMinutes(sun.DaylightSavingMinutes)))
+           select site;
 
     public static IO<SunSite> Of(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => use(() => settings.Sun).Bind(static sun => IO.lift(Read(sun))).Bracket());
 
     public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment) {
         NodaTime.TimeZones.ZoneInterval interval = moment.GetZoneInterval();
-        return Validated(place, north, interval.StandardOffset, Conversions.Present(interval.Savings > Offset.Zero, NodaTime.Duration.FromSeconds(interval.Savings.Seconds)));
+        return interval.Savings > Offset.Zero
+            ? Validated(place, north, interval.StandardOffset, Some(NodaTime.Duration.FromSeconds(interval.Savings.Seconds)))
+            : Validated(place, north, moment.Offset, None);
     }
 
     public static IO<SunSite> Here(Angle north, LocalDateTime moment)
@@ -98,12 +98,6 @@ public sealed record SunSite {
            from zone in IO.lift(DateTimeZoneProviders.Tzdb.GetSystemDefault)
            from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
            select site;
-
-    private static Fin<(Offset Standard, Option<NodaTime.Duration> Saving)> Clock(Offset standard, Option<NodaTime.Duration> saving)
-        => (Fault.Unless(standard >= s_minStandard && standard <= s_maxStandard, RhinoReason.OutOfRange, standard),
-            Fault.Unless(saving.ForAll(static held => held >= NodaTime.Duration.Zero && held <= s_maxSaving), RhinoReason.OutOfRange, saving))
-            .Apply((_, _) => (Standard: standard, Saving: saving))
-            .As();
 
     // --- [DOCUMENTS]
 
@@ -116,14 +110,12 @@ public sealed record SunSite {
             .Bind(zoned => IO.lift(() => Fault.Unless(sun.IsValid, RhinoReason.Invalid, this).Map(_ => sun))));
 
     public static Step<Sun> Located(GeoCoordinate place, Angle north)
-        => Step.Then<Sun>(sun => IO.lift(() => ignore((sun.Latitude, sun.Longitude, sun.North) =
-                (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble())))
-            .Map(_ => sun));
+        => Step.Write<Sun>(sun => IO.lift(() => ignore((sun.Latitude, sun.Longitude, sun.North) =
+            (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble()))));
 
     public Step<Sun> Dated(LocalDateTime local)
-        => Step.Then<Sun>(sun => IO.lift(() => Universal(InstantOf(local)))
-            .Bind(_ => IO.lift(() => sun.SetDateTime(DateTime.SpecifyKind(local.ToDateTimeUnspecified(), DateTimeKind.Local), DateTimeKind.Local)))
-            .Map(_ => sun));
+        => Step.Write<Sun>(sun => IO.lift(() => Universal(InstantOf(local)))
+            .Bind(_ => IO.lift(() => sun.SetDateTime(DateTime.SpecifyKind(local.ToDateTimeUnspecified(), DateTimeKind.Local), DateTimeKind.Local))));
 
     public static Step<Sun> At(LocalDateTime local) => Step.Then<Sun>(sun => IO.lift(() => Read(sun)).Bind(site => site.Dated(local).Run(sun)));
 
@@ -132,8 +124,7 @@ public sealed record SunSite {
     public Instant InstantOf(LocalDateTime local) => local.WithOffset(Wall).ToInstant();
 
     public Vector3d Direction(Instant at)
-        => Transform.Rotation(North.Radians.ToDouble() - Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin)
-            * -Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), at.ToDateTimeUtc());
+        => _rotation * -Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), at.ToDateTimeUtc());
 
     // --- [SAMPLING]
 
@@ -170,16 +161,11 @@ public sealed record SunSite {
     private Instant At(LocalDate date, double hour) => date.AtMidnight().WithOffset(Wall).ToInstant() + NodaTime.Duration.FromHours(hour);
 
     private static Fin<(double Rise, double Set)> Lit(Func<double, double> altitude, double noon, double threshold)
-        => altitude(noon) switch {
-            var peak when peak <= threshold => (noon, noon),
-            _ => (Edge(altitude, threshold, 0d, noon), Edge(altitude, threshold, NodaConstants.HoursPerDay, noon)).Apply(static (rise, set) => (rise, set)).As(),
-        };
+        => altitude(noon) <= threshold ? (noon, noon)
+            : (Edge(altitude, threshold, 0d, noon), Edge(altitude, threshold, NodaConstants.HoursPerDay, noon)).Apply(static (rise, set) => (rise, set)).As();
 
     private static Fin<double> Edge(Func<double, double> altitude, double threshold, double outer, double noon)
-        => altitude(outer) switch {
-            var reached when reached >= threshold => outer,
-            _ => Root(hour => altitude(hour) - threshold, Math.Min(outer, noon), Math.Max(outer, noon)),
-        };
+        => altitude(outer) >= threshold ? outer : Root(hour => altitude(hour) - threshold, Math.Min(outer, noon), Math.Max(outer, noon));
 
     private static Fin<double> Root(Func<double, double> function, double start, double end)
         => Brent.TryFindRoot(function, start, end, accuracy: 1e-6d, maxIterations: 100, out double root)

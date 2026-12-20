@@ -1,10 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Absence;
 
-public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix, CSharpCodeFixTest<SentinelRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SentinelTests : CSharpRuleTest<SentinelRule> {
     [Fact]
     public Task OnlyTheSentinelThatReachesTheStoredMemberRepresentsAbsence()
         => VerifyAnalyzerAsync(
@@ -25,23 +25,23 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
             internal sealed record ConvertedEntry(PresentKey Key);
 
             internal static class Entries {
-                internal static Entry Empty() => {|TRZ3103:new(Guid.Empty)|};
-                internal static Entry Defaulted() => {|TRZ3103:new(default)|};
-                internal static Entry Replaced(Entry entry) => {|TRZ3103:entry with { Key = Guid.Empty }|};
-                internal static Entry Conditional(bool present, Guid key) => {|TRZ3103:new(present ? key : Guid.Empty)|};
+                internal static Entry Empty() => {|TNET0211:new(Guid.Empty)|};
+                internal static Entry Defaulted() => {|TNET0211:new(default)|};
+                internal static Entry Replaced(Entry entry) => {|TNET0211:entry with { Key = Guid.Empty }|};
+                internal static Entry Conditional(bool present, Guid key) => {|TNET0211:new(present ? key : Guid.Empty)|};
                 internal static NumericEntry Minimum() => new(double.MinValue);
                 internal static Entry StoredBefore() {
                     Guid held = Guid.Empty;
-                    Entry first = {|TRZ3103:new(held)|};
+                    Entry first = {|TNET0211:new(held)|};
                     held = Guid.NewGuid();
                     return first;
                 }
-                internal static Entry Coalesced(Guid? key) => {|TRZ3103:new(key ?? Guid.Empty)|};
-                internal static Entry Fallen(Option<Guid> key) => {|TRZ3103:new(key.IfNone(() => Guid.Empty))|};
+                internal static Entry Coalesced(Guid? key) => {|TNET0211:new(key ?? Guid.Empty)|};
+                internal static Entry Fallen(Option<Guid> key) => {|TNET0211:new(key.IfNone(() => Guid.Empty))|};
                 internal static CountEntry Zero() => new(default);
                 internal static CountEntry EarliestYear() => new(DateTime.MinValue.Year);
                 internal static NumericEntry InvalidInput() => new(double.NaN);
-                internal static NumericEntry Missing(double? value) => {|TRZ3103:new(value ?? double.NaN)|};
+                internal static NumericEntry Missing(double? value) => {|TNET0211:new(value ?? double.NaN)|};
                 internal static ConvertedEntry Converted() => new(Guid.Empty);
                 internal static bool Known(Entry entry) => entry.Key != Guid.Empty;
                 internal static bool Measured(NumericEntry entry) => !double.IsNaN(entry.Number);
@@ -76,7 +76,7 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
 
             internal static class Flow {
                 internal static Entry Blank(Guid key) => new(key, "");
-                internal static Entry Replaced(Guid key, string? text) => {|TRZ3103:new(key, {|TRZ3102:text ?? ""|})|};
+                internal static Entry Replaced(Guid key, string? text) => {|TNET0211:new(key, {|TNET0210:text ?? ""|})|};
                 internal static Label Literal() => new("");
                 internal static Shown Unstored(Shown other) => new(other, "");
             }
@@ -97,9 +97,9 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
         using LanguageExt;
 
         internal static class Fallbacks {
-            internal static int Coalesced(string? text) => ({|TRZ3102:text ?? ""|}).Length;
-            internal static int Defaulted(Option<string> text) => {|TRZ3102:text.IfNone("")|}.Length;
-            internal static int Matched(Option<string> text) => {|TRZ3102:text.Match(None: () => "", Some: value => value.Trim())|}.Length;
+            internal static int Coalesced(string? text) => ({|TNET0210:text ?? ""|}).Length;
+            internal static int Defaulted(Option<string> text) => {|TNET0210:text.IfNone("")|}.Length;
+            internal static int Matched(Option<string> text) => {|TNET0210:text.Match(None: () => "", Some: value => value.Trim())|}.Length;
             internal static string Read(string key) => Lookup(key, defaultValue: "");
             internal static void Log(string label = "") { }
             internal static string Spliced(string? text) => $"[{text ?? ""}]";
@@ -112,7 +112,7 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
                 return string.Concat(prefix, channel);
             }
             internal static string Leaked(Option<string> name, string channel, bool qualify) {
-                string prefix = {|TRZ3102:name.Match(Some: static value => value + ".", None: static () => "")|};
+                string prefix = {|TNET0210:name.Match(Some: static value => value + ".", None: static () => "")|};
                 return qualify ? prefix + channel : prefix;
             }
             internal static string Host(Option<string> text) => text.IfNone("");
@@ -134,10 +134,10 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
             private const int Missing = -1;
             private const uint Seed = 42;
 
-            internal static int? Count(int {|TRZ3102:count|} = Missing) => count != Missing ? count : null;
-            internal static Option<string> Name(string {|TRZ3102:label|} = "") => string.IsNullOrEmpty(label) ? Option<string>.None : Some(label);
-            internal static Guid? Key(Guid {|TRZ3102:key|} = default) => key == default ? null : key;
-            internal static int? Present(int {|TRZ3102:input|} = Missing) => input is not Missing ? input : null;
+            internal static int? Count(int {|TNET0210:count|} = Missing) => count != Missing ? count : null;
+            internal static Option<string> Name(string {|TNET0210:label|} = "") => string.IsNullOrEmpty(label) ? Option<string>.None : Some(label);
+            internal static Guid? Key(Guid {|TNET0210:key|} = default) => key == default ? null : key;
+            internal static int? Present(int {|TNET0210:input|} = Missing) => input is not Missing ? input : null;
             internal static int? Transformed(int input = Missing) => input is not Missing ? input * 2 : null;
             internal static uint InitialSeed(uint seed = Seed) => seed;
             internal static DayOfWeek Day(DayOfWeek day = DayOfWeek.Monday) => day;

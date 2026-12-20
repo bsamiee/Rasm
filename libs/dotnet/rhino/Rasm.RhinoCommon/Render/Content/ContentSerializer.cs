@@ -1,7 +1,8 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
@@ -65,11 +66,15 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
 
     // --- [CALLBACKS]
 
+    [UnsafeAccessor(UnsafeAccessorKind.Field)]
+    private static extern ref int RuntimeSerialNumber(RenderContent content);
+
     public override RenderContent? Read(string pathToFile)
         => Session.Run(row.Read.Traverse(read => OnFile(pathToFile, RhinoReason.Unreadable, file => Scopes.Transfer(() => read(file), static created =>
-                IO.lift(() => Fault.Unless(Contents.Custom(created), RhinoReason.Invalid, created.Id)).Bind(_ => Contents.Kept(created))))).As())
-            .IfFail(Option<RenderContent>.None)
-            .ValueUnsafe();
+            IO.lift(() => Fault.Unless(RuntimeSerialNumber(created) > 0 && created.CppPointer != nint.Zero, RhinoReason.Invalid, created.Id).Map(_ => {
+                Contents.SetOwnership(created, owned: false);
+                return created;
+            }))))).As()).IfFail(Option<RenderContent>.None).ValueUnsafe();
 
     public override bool Write(string pathToFile, RenderContent renderContent, CreatePreviewEventArgs? previewArgs)
         => Session.Run(row.Write.Traverse(write => OnFile(pathToFile, RhinoReason.Unwritable, file => write(file, renderContent, Optional(previewArgs)))).As()
@@ -86,8 +91,10 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
                           select true,
             None: static () => IO.pure(value: false))).IfFail(alternative: false);
 
-        static IO<Unit> Handoff(RenderContent content, string path, Action<RenderContent, string, int> report)
-            => Contents.Kept(content).Bind(kept => IO.lift(() => report(kept, path, 0)));
+        static IO<Unit> Handoff(RenderContent content, string path, Action<RenderContent, string, int> report) => IO.lift(() => {
+            report(content, path, 0);
+            Contents.SetOwnership(content, owned: false);
+        });
     }
 
     // --- [STEPS]

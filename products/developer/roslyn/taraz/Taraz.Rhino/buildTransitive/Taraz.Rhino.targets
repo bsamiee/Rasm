@@ -3,9 +3,6 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Symbol Lists">
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Rhino.txt" Visible="false" />
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)MemberRoles.Rhino.txt" Visible="false" />
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)Arguments.Rhino.txt" Visible="false" />
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)NullResults.Rhino.txt" Visible="false" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)*.Rhino.txt" Visible="false" />
     </ItemGroup>
 </Project>

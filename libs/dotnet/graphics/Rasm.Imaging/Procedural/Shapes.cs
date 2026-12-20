@@ -1,6 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
-using Rasm.UI.Editing.Values;
+using Rasm.Skia.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
@@ -16,7 +16,7 @@ public closed record DistanceField {
     public static Matrix3x2 Frame(PixelExtent extent, Vector2 center, Angle rotation)
         => Matrix3x2.CreateTranslation(new Vector2(0.5f) - center) * Matrix3x2.CreateScale(new Vector2(1f, -1f) / extent.ShortSide) * Matrix3x2.CreateRotation(-(float)rotation.Radians);
 
-    public static Vector2 Point(PixelExtent extent, UnitPoint at) => (at.Vector - UnitPoint.Center.Vector) * new Vector2(extent.Width, -extent.Height) / extent.ShortSide;
+    public static Vector2 Point(PixelExtent extent, UnitPoint at) => extent.Point(at.Vector - UnitPoint.Center.Vector) * new Vector2(1f, -1f) / extent.ShortSide;
 
     public static DistanceField HalfPlane(PixelExtent extent, Vector2 edge, Angle facing) {
         float reach = 2f * (extent.Width + extent.Height) / extent.ShortSide;
@@ -51,9 +51,8 @@ public closed record DistanceField {
 
         [MethodShape]
         public static Fin<Polygon> Validated(Vector2 half, int sides, float inset, float roundness)
-            => from count in Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides)
-               from size in Fault.Unless(Positive(half.X) && float.IsFinite(inset) && float.IsFinite(roundness), ImagingReason.Degenerate, (half, inset, roundness))
-               select new Polygon(half, sides, inset, roundness);
+            => Fault.Unless(sides >= 3 && Positive(half.X) && float.IsFinite(inset) && float.IsFinite(roundness), ImagingReason.Degenerate, (half, sides, inset, roundness))
+                .Map(_ => new Polygon(half, sides, inset, roundness));
     }
 
     public sealed record Ring(Ellipse Outline, float Inset) : DistanceField;
@@ -78,14 +77,13 @@ public closed record DistanceField {
 
         [MethodShape]
         public static Fin<Triangle> Validated(Vector2 half, float apex, float roundness)
-            => from size in Fault.Unless(Positive(half.X) && Positive(half.Y), ImagingReason.Degenerate, half)
-               from shape in Fault.Unless(float.IsFinite(apex) && float.IsFinite(roundness), ImagingReason.Degenerate, (apex, roundness))
-               select new Triangle(half, apex, roundness);
+            => Fault.Unless(Positive(half.X) && Positive(half.Y) && float.IsFinite(apex) && float.IsFinite(roundness), ImagingReason.Degenerate, (half, apex, roundness))
+                .Map(_ => new Triangle(half, apex, roundness));
     }
 
     public sealed record Capsule(Vector2 Start, Vector2 End, float From, float To) : DistanceField;
 
-    private static bool Positive(float value) => value > 0f && float.IsFinite(value);
+    private static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
 
     // --- [OPERATORS]
 

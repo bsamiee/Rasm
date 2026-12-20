@@ -2,7 +2,8 @@ using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rhino;
+using Rasm.Traversals;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
 
@@ -14,6 +15,8 @@ public sealed record FlatteningSubject(GeometryBase Source) {
 
 public sealed record FlatShapes(params Seq<GeometryBase> Values) : Shapes<GeometryBase>(Values) {
     public Seq<(GeometryBase Mark, Option<int> Source)> Marks { get; init; }
+
+    public Seq<(int Group, Seq<int> Sheets, Seq<int> Marks)> FaceGroups { get; init; }
 
     public Option<(Mesh Flat, Mesh Source)> Meshes { get; init; }
 
@@ -39,45 +42,102 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
 
     public IO<FlatShapes> Run(Conditions conditions, FlatteningSubject subject)
         => Calls.OnGeometry([subject.Source, .. subject.Marks], this switch {
-            Unrolled { Explode: var explode } => explode.Match(
-                Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap))
-                    .Bind(_ => Unrolls(conditions.Tolerances, subject, explode)),
-                None: () => IO.lift(static () => Fault.Unless(RhinoDoc.ActiveDoc is not null, RhinoReason.Missing, nameof(RhinoDoc.ActiveDoc)))
-                    .Bind(_ => Unrolls(conditions.Tolerances, subject, explode)).OnMainThread),
+            Unrolled { Explode: var explode } => Unrolls(conditions.Tolerances, subject, explode),
             Squished { Settings: var settings } => Squishes(settings, subject),
             Restored => Restores(subject),
         });
 
     private static IO<FlatShapes> Unrolls(Tolerances tolerances, FlatteningSubject subject, Option<double> explode)
-        => (from unroller in IO.lift(() => subject.Source switch {
-            Brep brep => Fin.Succ(new Unroller(brep)),
-            Surface surface => new Unroller(surface),
-            var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
-        })
+        => (from token in cancelToken
+            from active in token.Active
+            from gap in IO.lift(Fault.Unless(explode.ForAll(static distance => distance is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, explode))
             from accepted in IO.lift(() => Marked(subject.Marks, static mark => mark is Curve or Point or TextDot))
-            let curvesAt = Indexed<Curve>(subject.Marks)
-            let dotsAt = Indexed<TextDot>(subject.Marks)
+            from source in subject.Source is BrepFace face
+                ? Scopes.Acquired(Calls.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false)))
+                : IO.pure(subject.Source)
+            let input = subject with { Source = source }
+            from shapes in explode.IsNone && Native.Available ? Connected(tolerances, input) : ManagedUnroll(tolerances, input, explode)
+            select shapes).Bracket();
+
+    private static IO<FlatShapes> ManagedUnroll(Tolerances tolerances, FlatteningSubject subject, Option<double> explode)
+        => from markers in subject.Marks.MapM(static mark => mark is Point pin
+               ? Scopes.Acquired(Calls.Of<GeometryBase>(() => new TextDot(nameof(Point), pin.Location)))
+               : IO.pure(mark))
+           let unroll = Perform(tolerances, subject, explode, markers)
+           from shapes in explode.IsSome ? unroll : new DocumentSource.Active().Use(_ => unroll).OnMainThread
+           select shapes;
+
+    private static IO<FlatShapes> Perform(Tolerances tolerances, FlatteningSubject subject, Option<double> explode, Seq<GeometryBase> markers)
+        => (from token in cancelToken
+            from unroller in IO.lift(() => subject.Source switch {
+                Brep brep => Fin.Succ(new Unroller(brep)),
+                Surface surface => new Unroller(surface),
+                var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
+            })
+            let curvesAt = Indexed<Curve>(markers)
+            let dotsAt = Indexed<TextDot>(markers)
             from configured in IO.lift(() => {
                 (unroller.AbsoluteTolerance, unroller.RelativeTolerance, unroller.ExplodeOutput) = (tolerances.Absolute, tolerances.Relative, explode.IsSome);
                 explode.Iter(gap => unroller.ExplodeSpacing = gap);
                 unroller.AddFollowingGeometry(curvesAt.Map(static row => row.Mark));
-                unroller.AddFollowingGeometry(subject.Marks.OfType<Point>().Select(static point => point.Location));
                 unroller.AddFollowingGeometry(dotsAt.Map(static row => row.Mark));
             })
-            from unrolled in IO.lift(() => (Flat: unroller.PerformUnroll(out Curve[] laidCurves, out Point3d[] laidPoints, out TextDot[] laidDots),
-                Curves: laidCurves, Points: laidPoints, Dots: laidDots))
-            from curves in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Curves), minimum: 0))
-            from dots in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Dots), minimum: 0))
-            from points in Scopes.Acquired(IO.lift(() => Conversions.Rows(unrolled.Points).Map(static point => new Point(point)).Strict()))
-            from flat in Scopes.Acquired(explode.IsSome ? Calls.Many(() => unrolled.Flat) : Rejoined(tolerances, unrolled.Flat))
-            select new FlatShapes([.. flat]) {
+            from ready in token.Active
+            from unrolled in Scopes.Captured(() => (Flat: unroller.PerformUnroll(out Curve[] laidCurves, out _, out TextDot[] laidDots),
+                Curves: laidCurves, Dots: laidDots), static made => [.. made.Flat ?? [], .. made.Curves ?? [], .. made.Dots ?? []])
+            from active in token.Active
+            from curves in Calls.Many(() => unrolled.Curves ?? [], minimum: 0)
+            from dots in Calls.Many(() => unrolled.Dots ?? [], minimum: 0)
+            from marks in dots.MapM(dot => Mark(subject.Marks, dot, Conversions.Present(unroller.FollowingGeometryIndex(dot)).Bind(index => dotsAt.At(index).Map(static row => row.Index))))
+            from flat in explode.IsSome || unrolled.Flat is [{ Faces.Count: 1 }] ? Calls.Many(() => unrolled.Flat) : Scopes.Acquired(Rejoined(tolerances, unrolled.Flat))
+            let result = new FlatShapes([.. flat]) {
                 Marks = [
                     .. curves.Map(curve => ((GeometryBase)curve,
                         Conversions.Present(unroller.FollowingGeometryIndex(curve)).Bind(index => curvesAt.At(index).Map(static row => row.Index)))),
-                    .. dots.Map(dot => ((GeometryBase)dot, Conversions.Present(unroller.FollowingGeometryIndex(dot)).Bind(index => dotsAt.At(index).Map(static row => row.Index)))),
-                    .. points.Map(static point => ((GeometryBase)point, Option<int>.None)),
+                    .. marks,
                 ],
-            }).BracketFail();
+            }
+            from complete in token.Active
+            select result).BracketFail();
+
+    private static IO<(GeometryBase Mark, Option<int> Source)> Mark(Seq<GeometryBase> inputs, TextDot dot, Option<int> source)
+        => source.Bind(index => inputs.At(index)).Exists(static input => input is Point)
+            ? Scopes.Acquired(Calls.Of<GeometryBase>(() => new Point(dot.Point))).Bind(point => IO.lift(dot.Dispose).Map(_ => (point, source)))
+            : IO.pure<(GeometryBase, Option<int>)>((dot, source));
+
+    private static unsafe IO<FlatShapes> Connected(Tolerances tolerances, FlatteningSubject subject)
+        => (from token in cancelToken
+            let inputs = subject.Marks.Map(static mark => Interop.NativeGeometryConstPointer(mark)).ToArray()
+            from ready in token.Active
+            from rows in Scopes.Captured(IO.lift(() => Native.GeometryRows<rhino_unroll_result, (GeometryBase Value, int Face, Option<int> Source)>(
+                subject.Source.ObjectType,
+                static (row, value) => Calls.Validated<GeometryBase>(value.ValueUnsafe(), row.face_index)
+                    .Map(geometry => (geometry, row.face_index, Conversions.Present(row.source_index))),
+                receiver => {
+                    fixed (nint* first = inputs)
+                        return ModelingNative.rhino_unroll_read((void*)Interop.NativeGeometryConstPointer(subject.Source), (void**)first, (nuint)inputs.Length,
+                            tolerances.Absolute, tolerances.Relative, *receiver);
+                }, subject.Source, subject.Marks)), static rows => rows.AsEnumerable().Select(static row => row.Value))
+            from active in token.Active
+            let faces = rows.Filter(static row => row.Value is Brep).Strict()
+            let followed = rows.Filter(static row => row.Value is not Brep).Strict()
+            let sheets = faces.Map(static row => (Brep)row.Value).Strict()
+            from joined in sheets.Count is 1
+                ? IO.pure(Shapes<Brep>.Corresponding(sheets))
+                : Scopes.Acquired(Join(tolerances, sheets))
+            let bySheet = joined.Sources.Map((sources, output) => sources.Bind(source => faces.At(source).Map(row => (Group: row.Face, Output: output)).ToSeq()))
+                .Flatten().ToLookup(static row => row.Group, static row => row.Output)
+            let byMark = followed.Map(static (row, index) => (row.Face, Index: index)).ToLookup(static row => row.Face, static row => row.Index)
+            let result = new FlatShapes([.. joined.Values]) {
+                Marks = followed.Map(static row => (row.Value, row.Source)).Strict(),
+                FaceGroups = rows.Map(static row => row.Face).Distinct().Map(face => (face, toSeq(bySheet[face]).Distinct().Strict(), toSeq(byMark[face]).Strict())).Strict(),
+            }
+            from complete in token.Active
+            select result).BracketFail();
+
+    private static IO<Shapes<Brep>> Join(Tolerances tolerances, Seq<Brep> pieces)
+        => Scopes.Acquired(IO.pure(pieces)).Bind(sheets => Shapes<Brep>.Mapped(
+            () => (Brep.JoinBreps(sheets, tolerances.Absolute, tolerances.Angle, out List<int[]> map), map), minimum: 1)).Bracket();
 
     private static IO<Seq<Brep>> Rejoined(Tolerances tolerances, Brep[] laid)
         => (from flat in Scopes.Acquired(Calls.Many(() => laid))
@@ -93,8 +153,7 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                 && Seq(parameters.BoundaryStretchConstant, parameters.BoundaryCompressConstant, parameters.InteriorStretchConstant, parameters.InteriorCompressConstant)
                     .ForAll(static spring => spring is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, parameters))
             from squisher in Scopes.Acquired(IO.lift(static () => new Squisher()))
-            from shapes in (from marked in IO.lift(static () => new List<GeometryBase>())
-                            from registered in Scopes.Released(() => marked.ForEach(static mark => mark?.Dispose()))
+            from shapes in (from marked in Scopes.Captured(static () => new List<GeometryBase>(), static marks => marks)
                             from flat in Scopes.Acquired(Calls.Of<GeometryBase>(() => subject.Source switch {
                                 Mesh mesh => squisher.SquishMesh(parameters, mesh, subject.Marks, marked),
                                 Brep brep => squisher.SquishSurface(parameters, brep.Faces[0], subject.Marks, marked),

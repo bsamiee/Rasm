@@ -9,17 +9,19 @@ namespace Rasm.Imaging.Pixels;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed class ImageBuffer : IDisposable {
+    private static readonly Atom<ulong> s_revision = Atom(0ul);
+    private readonly Lock _gate = new();
     private MemoryOwner<byte>? _owner;
 
-    private ImageBuffer(MemoryOwner<byte> owner, Point origin, PixelExtent size, PixelExtent extent, PixelFormat format, int byteStride, FrameRevision revision)
-        => (_owner, Origin, Size, Extent, Format, ByteStride, Revision) = (owner, origin, size, extent, format, byteStride, revision);
+    private ImageBuffer(MemoryOwner<byte> owner, Point origin, PixelExtent size, PixelExtent extent, PixelFormat format, int byteStride)
+        => (_owner, Origin, Size, Extent, Format, ByteStride) = (owner, origin, size, extent, format, byteStride);
 
     public Point Origin { get; }
     public PixelExtent Size { get; }
     public PixelExtent Extent { get; }
     public PixelFormat Format { get; }
     public int ByteStride { get; }
-    public FrameRevision Revision { get; }
+    public ulong Revision { get; } = NextRevision();
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
     public int ByteLength => checked(ByteStride * Size.Height);
     public bool IsTightlyPacked => ByteStride == RowWidth;
@@ -42,9 +44,9 @@ public sealed class ImageBuffer : IDisposable {
         long rowBytes = (long)size.Width * format.BytesPerPixel;
         long totalBytes = (long)byteStride * size.Height;
         return Fault.Unless(byteStride >= rowBytes && totalBytes > 0L && totalBytes <= System.Array.MaxLength, ImagingReason.Range, (size, format, byteStride))
-            .Map(_ => new ImageBuffer(
+            .Bind(_ => Try.lift(() => new ImageBuffer(
                 MemoryOwner<byte>.Allocate((int)totalBytes, clear ? AllocationMode.Clear : AllocationMode.Default),
-                origin, size, extent ?? size, format, byteStride, FrameRevision.Next()));
+                origin, size, extent ?? size, format, byteStride)).Run());
     }
 
     public static Fin<ImageBuffer> FromBytes(
@@ -66,15 +68,9 @@ public sealed class ImageBuffer : IDisposable {
 
     public Span<byte> AsBytes() => Owner.Span[..ByteLength];
 
-    public ReadOnlySpan<byte> AsReadOnlyBytes() => AsBytes();
-
     public Memory<byte> AsMemory() => Owner.Memory[..ByteLength];
 
-    public ReadOnlyMemory<byte> AsReadOnlyMemory() => AsMemory();
-
     public Span<byte> RowBytes(int y) => Rows.GetRowSpan(y);
-
-    public ReadOnlySpan<byte> ReadOnlyRowBytes(int y) => RowBytes(y);
 
     public Span<T> AsSpan<T>() where T : unmanaged => (IsTightlyPacked, ByteLength % Unsafe.SizeOf<T>()) switch {
         (false, _) => throw new InvalidOperationException("Flat span access requires a tightly packed buffer; use RowSpan or AsSpan2D for strided buffers."),
@@ -82,36 +78,39 @@ public sealed class ImageBuffer : IDisposable {
         _ => throw new InvalidOperationException("Element size does not divide the buffer byte length."),
     };
 
-    public ReadOnlySpan<T> AsReadOnlySpan<T>() where T : unmanaged => AsSpan<T>();
-
     public Span<T> RowSpan<T>(int y) where T : unmanaged
         => RowWidth % Unsafe.SizeOf<T>() is 0 ? MemoryMarshal.Cast<byte, T>(RowBytes(y)) : throw new InvalidOperationException("Element size does not divide the row byte width.");
-
-    public ReadOnlySpan<T> ReadOnlyRowSpan<T>(int y) where T : unmanaged => RowSpan<T>(y);
 
     public Span2D<T> AsSpan2D<T>() where T : unmanaged
         => MemoryMarshal.Cast<byte, T>(AsBytes()).AsSpan2D(offset: 0, Size.Height, Size.Width, Span2DPitch<T>());
 
-    public ReadOnlySpan2D<T> AsReadOnlySpan2D<T>() where T : unmanaged => AsSpan2D<T>();
+    internal static ulong NextRevision() => s_revision.Swap(static revision => unchecked(revision + 1ul));
 
     public Fin<ImageBuffer> Clone(int? rowAlignment = null) {
-        _ = Owner;
-        Fin<ImageBuffer> created = rowAlignment is { } alignment
-            ? Create(Size, Format, alignment, Origin, Extent)
-            : CreateWithStride(Size, Format, ByteStride, Origin, Extent);
-        return created.Map(copy => copy.CopyFrom(Rows));
+        lock (_gate) {
+            Fin<ImageBuffer> created = (IsDisposed, rowAlignment) switch {
+                (true, _) => Errors.Closed,
+                (false, int alignment) => Create(Size, Format, alignment, Origin, Extent),
+                (false, null) => CreateWithStride(Size, Format, ByteStride, Origin, Extent),
+            };
+            return created.Map(copy => copy.CopyFrom(Rows));
+        }
     }
 
     public PassDigest ContentDigest() {
-        _ = Owner;
-        return PassDigest.Of(hash => {
-            hash.PointValue(Origin).ExtentValue(Size).ExtentValue(Extent);
-            Format.AppendDigest(hash);
-            hash.Rows(Rows);
-        });
+        lock (_gate) {
+            return PassDigest.Of(hash => {
+                hash.PointValue(Origin).ExtentValue(Size).ExtentValue(Extent);
+                Format.AppendDigest(hash);
+                hash.Rows(Rows);
+            });
+        }
     }
 
-    public void Dispose() => Interlocked.Exchange(ref _owner, value: null)?.Dispose();
+    public void Dispose() {
+        lock (_gate)
+            Interlocked.Exchange(ref _owner, value: null)?.Dispose();
+    }
 
     private ImageBuffer CopyFrom(ReadOnlySpan2D<byte> rows) {
         rows.CopyTo(Rows);

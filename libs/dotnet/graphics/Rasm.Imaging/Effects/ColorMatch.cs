@@ -3,8 +3,8 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
@@ -18,10 +18,6 @@ public sealed record ColorMatch(
     [property: Description("How strongly whites, grays, and blacks resist taking on a tint")][property: Range(0f, 1f)] float NeutralProtection = 0.75f,
     [property: Description("How strongly natural skin tones resist shifting toward the reference")][property: Range(0f, 1f)] float SkinProtection = 0.75f)
     : IEffect<ColorMatch>, IDomains<ColorMatch> {
-    private static readonly ColorEncoding s_linear = new(Gamut.StandardRgb, new Transfer.Linear());
-    private static readonly PixelExtent s_statistics = PixelExtent.Validated(64, 4).ThrowIfFail();
-    private static readonly PixelExtent s_model = PixelExtent.Validated(64, 3).ThrowIfFail();
-
     public static ColorMatch Default { get; } = new(None);
 
     public static Seq<DomainRule<ColorMatch>> Domains { get; } = [
@@ -44,16 +40,23 @@ public sealed record ColorMatch(
 
     private Fin<EffectResult> Matched(PixelPass input, EffectContext context, string path)
         => (from reference in context.Image(path)
-            let source = context.Encoding == s_linear ? input : new PixelPass.Point(input, context.Encoding.To(s_linear))
-            let stats = new PixelPass.Generated(s_statistics, new Matching.Statistics(source, PixelPass.Of(reference, s_linear)))
-            let model = new PixelPass.Generated(s_model, new Matching.Model(stats))
+            let linear = ColorMetadata.LinearSrgb.Encoding
+            let source = input.Converted(context.Encoding, linear)
+            let stats = new PixelPass.Generated(Matching.Statistics.Extent, new Matching.Statistics(source, PixelPass.Of(reference, linear)))
+            let model = new PixelPass.Generated(Matching.Model.Extent, new Matching.Model(stats))
             let matched = context.Field(new Matching.Apply(source, model, Strength, Tone, Color, NeutralProtection, SkinProtection))
-            select context.Encoding == s_linear ? matched : new PixelPass.Point(matched, s_linear.To(context.Encoding)))
+            select matched.Converted(linear, context.Encoding))
             .Map<EffectResult>(static pass => pass);
 }
 
 public closed record Matching : ProceduralField {
-    public sealed record Statistics(PixelPass Source, PixelPass Reference) : Matching;
-    public sealed record Model(PixelPass Observations) : Matching;
+    public sealed record Statistics(PixelPass Source, PixelPass Reference) : Matching {
+        public static PixelExtent Extent { get; } = PixelExtent.Validated(64, 4).ThrowIfFail();
+    }
+
+    public sealed record Model(PixelPass Observations) : Matching {
+        public static PixelExtent Extent { get; } = PixelExtent.Validated(Statistics.Extent.Width, 3).ThrowIfFail();
+    }
+
     public sealed record Apply(PixelPass Source, PixelPass.Generated Transfer, float Strength, float Tone, float Color, float NeutralProtection, float SkinProtection) : Matching;
 }

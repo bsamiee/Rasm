@@ -32,19 +32,22 @@ struct Lens {
             };
             return outside ? std::optional{located()} : std::nullopt;
         };
-        return clip.transform(on_curve).value_or(away.Length() > radius ? std::optional{at + radius * away.UnitVector()} : std::nullopt);
+        return clip ? on_curve(*clip) : away.Length() > radius ? std::optional{at + radius * away.UnitVector()} : std::nullopt;
     }
 
     auto holds(const ON_BoundingBox& box, double margin) const -> bool {
+        const ON_2dVector padding{margin, margin};
+        const ON_2dPoint low = ON_2dPoint{box.m_min} - padding;
+        const ON_2dPoint high = ON_2dPoint{box.m_max} + padding;
         const auto on_curve = [&](const ON_Curve& curve) {
-            const ON_3dPoint low = local(ON_2dPoint{box.m_min});
-            const ON_3dPoint high = local(ON_2dPoint{box.m_max});
-            const std::array boundary{low, ON_3dPoint{high.x, low.y, 0.0}, high, ON_3dPoint{low.x, high.y, 0.0}, low};
+            const ON_3dPoint start = local(low);
+            const ON_3dPoint end = local(high);
+            const std::array boundary{start, ON_3dPoint{end.x, start.y, 0.0}, end, ON_3dPoint{start.x, end.y, 0.0}, start};
             ON_3dPointArray points;
             points.Append(static_cast<int>(boundary.size()), boundary.data());
             return RhinoPlanarClosedCurveContainmentTest(ON_PolylineCurve{points}, curve, ON_xy_plane, ON_ZERO_TOLERANCE) == 2;
         };
-        return clip ? on_curve(*clip) : box.MaximumDistanceTo(ON_3dPoint{at}) < radius - margin;
+        return box.IsValid() && (clip ? on_curve(*clip) : ON_BoundingBox{low, high}.MaximumDistanceTo(ON_3dPoint{at}) <= radius);
     }
 };
 

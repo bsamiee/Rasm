@@ -1,3 +1,6 @@
+using Rasm.Drafting.Sheets;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Scales;
 using UnitsNet;
 using Xunit;
 

@@ -4,7 +4,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Source generator writing the plug-in entry and loader shells of Rhino and Grasshopper plug-ins built on Rasm.RhinoCommon</Description>
+        <Description>Generates Rhino plug-in and skin entry points, Grasshopper registrations and isolated assembly loaders.</Description>
         <IsPackable>false</IsPackable> <!-- Rasm.RhinoCommon packs this generator under analyzers/dotnet/cs -->
     </PropertyGroup>
 

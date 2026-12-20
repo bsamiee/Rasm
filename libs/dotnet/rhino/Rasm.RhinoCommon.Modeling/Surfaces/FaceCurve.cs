@@ -1,11 +1,18 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public readonly record struct SurfaceNode(Point2d UV, double Parameter, bool Fixed = true);
+
+public sealed record SurfaceSolution(Seq<SurfaceNode> Nodes, Seq<(int Input, int Sample)> Anchors, params Seq<NurbsCurve> Values) : Shapes<NurbsCurve>(Values) {
+    public Option<NurbsCurve> Fitted => Values.Head;
+}
 
 public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
 
@@ -19,6 +26,60 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
         public bool Closed { get; init; }
         public bool CoveringSpace { get; init; }
         public Seq<double> Refinements { get; init; }
+
+        internal Spline Interpolant() {
+            Seq<Point2d> points = Closed && !CoveringSpace && Points[0] != Points[^1] ? Points.Add(Points[0]) : Points;
+            Seq<double> distances = points.Zip(points.Tail, static (start, end) => start.DistanceTo(end)).Scan(0d, static (along, chord) => along + chord);
+            Seq<SurfaceNode> anchors = points.Zip(distances, static (point, along) => new SurfaceNode(point, along)).Strict();
+            Seq<SurfaceNode> nodes = anchors.Zip(anchors.Tail, static (start, end) =>
+                Seq(start, new SurfaceNode((start.UV + end.UV) / 2d, (start.Parameter + end.Parameter) / 2d, Fixed: false))).Flatten().Add(anchors[^1]);
+            return new Spline(nodes, Refinements) { Periodic = Closed, CoveringSpace = CoveringSpace };
+        }
+    }
+
+    public sealed record Spline(Seq<SurfaceNode> Nodes, params Seq<double> Refinements) : FaceCurve {
+        public bool Periodic { get; init; }
+        public bool CoveringSpace { get; init; }
+
+        public Option<int> Levels { get; init; }
+        public nuint MaxSamples { get; init; }
+
+        private delegate rhino_status SolveEntry(rhino_rows* solved, rhino_rows* anchors, void** curve);
+
+        public IO<Seq<SurfaceNode>> Solved(Surface surface) => Solve(surface).Map(static solution => solution.Nodes);
+
+        public unsafe IO<SurfaceSolution> Solve(Surface surface, Option<double> fittingTolerance = default)
+            => Prepared(surface, fittingTolerance.IfNone(0d), solve => {
+                Fin<(byte Value, Seq<SurfaceNode> Rows, Seq<(int Input, int Sample)> Extra)> Read(void** curve)
+                    => Native.Rows<byte, rhino_surface_node, SurfaceNode, rhino_surface_anchor, (int, int)>(this,
+                        static row => new SurfaceNode(new Point2d(row.uv.X, row.uv.Y), row.parameter, row.@fixed),
+                        static row => (row.input_index, row.sample_index),
+                        (_, nodes, anchors) => solve(&nodes, &anchors, curve), surface);
+
+                return fittingTolerance.IsSome
+                    ? Shapes<NurbsCurve>.Reported(Read).Map(static result => new SurfaceSolution(result.Report.Rows, result.Report.Extra, result.Value))
+                    : IO.lift(() => Read(curve: null).Map(static result => new SurfaceSolution(result.Rows, result.Extra)));
+            });
+
+        internal unsafe IO<Curve> Created(Surface surface, double tolerance)
+            => Prepared(surface, tolerance, solve => IO.lift(() => Native.Geometry<Curve>(this, made => solve(solved: null, anchors: null, (void**)made), surface)));
+
+        private unsafe IO<T> Prepared<T>(Surface surface, double tolerance, Func<SolveEntry, IO<T>> use)
+            => Calls.OnGeometry([surface],
+                from levels in IO.lift(() => Fault.Unless(Refinements.IsEmpty || Levels.ForAll(count => count == Refinements.Count),
+                    RhinoReason.Mismatched, (Refinements.Count, Levels)).Map(_ => Levels.IfNone(int.Max(1, Refinements.Count))))
+                from nodes in IO.lift(() => Calls.Each(Nodes, (node, index) => surface.Within(node.UV, index, CoveringSpace)
+                    .Map(uv => new rhino_surface_node { uv = new Vector2d(uv.X, uv.Y), parameter = node.Parameter, @fixed = node.Fixed })))
+                from result in use((solved, anchors, curve) => {
+                    fixed (rhino_surface_node* first = nodes.AsSpan())
+                    fixed (double* tolerances = Refinements.AsSpan()) {
+                        rhino_surface_curve_options options = new() {
+                            tolerances = tolerances, levels = levels, max_samples = MaxSamples, periodic = Periodic, fitting_tolerance = tolerance,
+                        };
+                        return ModelingNative.rhino_surface_curve_solve_with_anchors((void*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Count, &options, solved, anchors, curve);
+                    }
+                })
+                select result);
     }
 
     public sealed record Fitted(Seq<Point2d> Points) : FaceCurve {
@@ -42,10 +103,16 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
 
     // --- [RUN]
 
-    public unsafe IO<Shapes<Curve>> Run(Conditions conditions, Surface surface) {
+    public IO<Shapes<Curve>> Run(Conditions conditions, Surface surface) {
         static IO<Shapes<Curve>> One(IO<Curve> made) => made.Map(static curve => new Shapes<Curve>(curve));
+        IO<Shapes<Curve>> Mapped(Curve curve, Option<Interval> domain, Func<Curve, double, Interval, Curve?> map)
+            => One(IO.lift(() => curve.Subdomain(domain)).Bind(span => Calls.Of(() => map(curve, conditions.Tolerances.Absolute, span))));
+
         IO<Curve> Fit(Seq<Point2d> points, bool periodic)
             => Calls.Of<Curve>(() => NurbsSurface.CreateCurveOnSurface(surface, points, conditions.Tolerances.Absolute, periodic));
+        IO<Curve> Solve(Spline path) => path.Created(surface, conditions.Tolerances.Absolute);
+        IO<Seq<Point2d>> Parameters(ThroughParameters path)
+            => IO.lift(() => Calls.Each(path.Points, (point, index) => surface.Within(point, index, path.CoveringSpace)));
         IO<Curve> Refine(Seq<Point2d> points, bool periodic, (int Insertions, int Levels, double Tolerance) refinement)
             => from valid in IO.lift(Fault.Unless(refinement is { Levels: >= 1 and <= 3, Insertions: >= 0, Tolerance: >= 0d and < double.PositiveInfinity },
                    RhinoReason.OutOfRange, refinement))
@@ -59,7 +126,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
             Lifted lifted => [surface, lifted.Parameters],
             Pullback pulled => [surface, pulled.Space],
             Pulled pulled => [surface, pulled.Space],
-            Through or ThroughParameters or Geodesic or Fitted or IsoCurves => [surface],
+            Through or ThroughParameters or Spline or Geodesic or Fitted or IsoCurves => [surface],
         }, this switch {
             IsoCurves iso =>
                 from domain in IO.lift(() => surface.Domain(iso.Constant.Index))
@@ -71,33 +138,25 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                 select Shapes<Curve>.Sourced(pieces, static made => new Shapes<Curve>(made)),
             Pulled pulled => surface is BrepFace face
                 ? Calls.Many(() => Curve.PullToBrepFace(pulled.Space, face, conditions.Tolerances.Absolute)).Map(static curves => new Shapes<Curve>(curves))
-                : IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, (surface.ObjectType, typeof(BrepFace)))),
-            Geodesic path => One(Calls.Of(() => surface.ShortPath(path.From, path.To, conditions.Tolerances.Absolute))),
+                : IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, (surface.ObjectType, ComponentIndexType.BrepFace))),
+            Geodesic path => One(
+                from start in IO.lift(() => surface.Within(path.From, 0))
+                from end in IO.lift(() => surface.Within(path.To, 1))
+                from distinct in IO.lift(Fault.Unless(start != end, RhinoReason.Repeated, end, 1))
+                from shortest in Calls.Of(() => surface.ShortPath(start, end, conditions.Tolerances.Absolute))
+                select shortest),
             Through through => One(Calls.Of<Curve>(() => surface.InterpolatedCurveOnSurface(through.Points, conditions.Tolerances.Absolute))),
-            Lifted lifted => One(Calls.Of(() => surface.Pushup(lifted.Parameters, conditions.Tolerances.Absolute, lifted.Domain.IfNone(Interval.Unset)))),
-            Pullback pull => One(Calls.Of(() => surface.Pullback(pull.Space, conditions.Tolerances.Absolute, pull.Domain.IfNone(Interval.Unset)))),
+            Lifted lifted => Mapped(lifted.Parameters, lifted.Domain, surface.Pushup),
+            Pullback pull => Mapped(pull.Space, pull.Domain, surface.Pullback),
             ThroughParameters { Points.Count: < 2 } path => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, path.Points.Count)),
             ThroughParameters { Refinements.IsEmpty: true } path =>
-                One(Calls.Of<Curve>(() => surface.InterpolatedCurveOnSurfaceUV(path.Points, conditions.Tolerances.Absolute, path.Closed, path.CoveringSpace ? 1 : 0))),
-            ThroughParameters { CoveringSpace: false, Refinements: var levels, Points: var points, Closed: var closed }
+                One(Parameters(path).Bind(points => Calls.Of<Curve>(() =>
+                    surface.InterpolatedCurveOnSurfaceUV(points, conditions.Tolerances.Absolute, path.Closed, path.CoveringSpace ? 1 : 0)))),
+            ThroughParameters { CoveringSpace: false, Refinements: var levels, Closed: var closed } path
                 when levels.Count <= 3 && levels.ForAll(value => value == levels[0]) =>
-                One(Refine(closed && points[0] == points[^1] ? points.Init : points, closed, (1, levels.Count, levels[0]))),
-            ThroughParameters path => One(
-                from points in IO.lift(() => path.Closed && !path.CoveringSpace && path.Points[0] != path.Points[^1] ? path.Points.Add(path.Points[0]) : path.Points)
-                let distances = points.Zip(points.Tail, static (start, end) => start.DistanceTo(end)).Scan(0d, static (along, chord) => along + chord)
-                let anchors = points.Zip(distances, static (point, along) => new rhino_surface_node { uv = new Vector2d(point.X, point.Y), parameter = along, @fixed = true }).Strict()
-                let nodes = anchors.Zip(anchors.Tail, static (start, end) => Seq(start, new rhino_surface_node {
-                    uv = (start.uv + end.uv) / 2d, parameter = (start.parameter + end.parameter) / 2d,
-                })).Flatten().Add(anchors[^1])
-                from solved in IO.lift(() => Native.Rows<rhino_surface_node, Point2d>(this, static row => new Point2d(row.uv.X, row.uv.Y), rows => {
-                    fixed (rhino_surface_node* first = nodes.AsSpan())
-                    fixed (double* tolerances = path.Refinements.AsSpan()) {
-                        return ModelingNative.rhino_surface_curve_solve(
-                            (void*)Interop.NativeGeometryConstPointer(surface), first, (nuint)nodes.Count, tolerances, path.Refinements.Count, path.Closed, *rows);
-                    }
-                }, surface))
-                from curve in Fit(solved, path.Closed)
-                select curve),
+                One(Parameters(path).Bind(points => Refine(closed && points[0] == points[^1] ? points.Init : points, closed, (1, levels.Count, levels[0])))),
+            ThroughParameters path => One(IO.lift(path.Interpolant).Bind(Solve)),
+            Spline path => One(Solve(path)),
             Fitted fit => One(fit.Refinement.Match(
                 Some: refinement => Refine(fit.Points, fit.Periodic, refinement),
                 None: () => Fit(fit.Points, fit.Periodic))),

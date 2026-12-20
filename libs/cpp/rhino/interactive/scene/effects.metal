@@ -48,7 +48,7 @@ static inline auto bisector_of(const float2 incoming, const float2 outgoing) -> 
     return safe_normalize(metal::length_squared(middle) > FLT_MIN ? middle : float2(-incoming.y, incoming.x));
 }
 
-static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke_uniforms& uniforms) -> float2 {
+static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke_uniforms& uniforms, const device Dash_gap* const gaps) -> float2 {
     const float axial = sample.local.x;
     const float2 end_local = sample.local - float2(sample.span, 0.0F);
     const float along = metal::mix(sample.alongs.x, sample.alongs.y, safe_div(axial, sample.span));
@@ -62,11 +62,19 @@ static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke
     const float2 coverage = metal::saturate(0.5F - (body - pad) / aa);
     const auto dashed = [&] {
         const float cycle = uniforms.dash_cycle;
-        const float2 open = metal::min(uniforms.dash_on + 2.0F * pad, cycle) / cycle;
-        const float2 phase = metal::fract((folded(metal_wrap_mode_code_periodic, along, cycle, 0.0F).x + pad) / cycle);
-        const float span = metal::max(1.0F, metal::fwidth(along)) / cycle;
-        const auto area = [open](const float2 x) { return metal::floor(x) * open + metal::min(metal::fract(x), open); };
-        return metal::min(coverage, metal::saturate((area(phase + 0.5F * span) - area(phase - 0.5F * span)) / span));
+        const float phase = folded(metal_wrap_mode_code_periodic, along, cycle, 0.0F).x / cycle;
+        const float window = metal::max(1.0F, metal::fwidth(along)) / cycle;
+        const float2 extent = radius + pad;
+        const float2 dot = metal::sqrt(metal::max(extent * extent - sample.local.y * sample.local.y, 0.0F));
+        const auto blocked = [&](const uint index, const float2 prior) {
+            const Dash_gap gap = gaps[index];
+            const float2 from = (gap.ends.x + metal::mix(pad, dot, gap.dots.x)) / cycle;
+            const float2 to = (gap.ends.y - metal::mix(pad, dot, gap.dots.y)) / cycle;
+            const float2 width = metal::max(to - from, 0.0F);
+            const auto area = [&](const float at) { return metal::floor(at) * width + metal::clamp(metal::fract(at) - from, 0.0F, width); };
+            return prior + (area(phase + 0.5F * window) - area(phase - 0.5F * window));
+        };
+        return metal::min(coverage, metal::saturate(1.0F - fold(0U, uniforms.dash_count, 1U, float2(0.0F), blocked) / window));
     };
     const bool owns = metal::dot(sample.local, sample.cuts.xy) >= 0.0F && ((sample.ends & uint(stroke_ends_finish)) != 0U || metal::dot(end_local, sample.cuts.zw) < 0.0F);
     return float(owns) * (uniforms.dash_cycle > 0.0F ? dashed() : coverage);
@@ -137,16 +145,18 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     };
 }
 
-[[fragment]] auto ink(const Stroke_fragment sample [[stage_in]], constant Stroke_uniforms& uniforms [[buffer(0)]]) -> float4 {
-    const float2 coverage = stroke_coverage(sample, uniforms);
+[[fragment]] auto ink(const Stroke_fragment sample [[stage_in]], constant Stroke_uniforms& uniforms [[buffer(0)]], const device Dash_gap* const gaps [[buffer(2)]]) -> float4 {
+    const float2 coverage = stroke_coverage(sample, uniforms, gaps);
     return blend_normal_premul(uniforms.halo * coverage.y, uniforms.color * coverage.x);
 }
 
-[[fragment]] auto gradient(const Stroke_fragment sample [[stage_in]], constant Stroke_uniforms& uniforms [[buffer(0)]], const device Gradient_stop* const stops [[buffer(1)]]) -> float4 {
-    const float2 coverage = stroke_coverage(sample, uniforms);
+[[fragment]] auto gradient(
+    const Stroke_fragment sample [[stage_in]], constant Stroke_uniforms& uniforms [[buffer(0)]], const device Gradient_stop* const stops [[buffer(1)]], const device Dash_gap* const gaps [[buffer(2)]])
+    -> float4 {
+    const float2 coverage = stroke_coverage(sample, uniforms, gaps);
     const auto shaded = [&] {
         const float position = repeated_position(gradient_coordinate(uniforms.mode, stroke_coord(sample)), uniforms.repeat);
-        return sample_stops(stops, uniforms.stop_count, position) * coverage.x;
+        return (uniforms.stop_count > 0U ? sample_stops(stops, uniforms.stop_count, position) : uniforms.color) * coverage.x;
     };
     return blend_normal_premul(uniforms.halo * coverage.y, coverage.x > 0.0F ? shaded() : float4(0.0F));
 }
@@ -194,7 +204,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
         const auto opaque = [&] {
             const float2 border = metal::saturate(metal::min(uv, 1.0F - uv) * float2(texture_extent(image)) + 0.5F);
             const float alpha = point_sample ? float(metal::all(uv >= 0.0F && uv < 1.0F)) : border.x * border.y;
-            return float4(color.rgb, alpha);
+            return float4(point_sample ? color.rgb * alpha : color.rgb, alpha);
         };
         const float4 picture = uniforms.opaque != 0U ? opaque() : straight && point_sample ? premultiply(color) : color;
         const float4 tinted = blend_normal_premul(picture, uniforms.wash);

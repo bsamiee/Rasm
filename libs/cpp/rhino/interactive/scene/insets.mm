@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 #include "rhino/interactive/lists.h"
@@ -27,9 +28,34 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto ruler_length(double radius, double scale) -> double {
-    const double unit = std::pow(10.0, std::floor(std::log10(radius / scale)));
-    return unit * (5.0 * unit * scale <= radius ? 5.0 : 2.0 * unit * scale <= radius ? 2.0 : 1.0);
+struct Calibration {
+    double length;
+    double half;
+    double baseline;
+};
+
+auto calibration_of(const Lens& lens, const Look& look, double scale) -> std::optional<Calibration> {
+    const double rim = look.dpi * (0.5 * look.width + look.halo_width);
+    const double room = lens.radius - rim;
+    const double unrounded = room / scale;
+    const auto measure = [&] -> std::optional<Calibration> {
+        const double unit = std::pow(10.0, std::floor(std::log10(unrounded)));
+        const auto fit = [&](double multiplier) -> std::optional<Calibration> {
+            const double length = multiplier * unit;
+            const double half = 0.5 * length * scale;
+            const double below = std::sqrt(std::max(0.0, (room - half) * (room + half))) - 3.0 * look.dpi;
+            const ON_2dVector reach{half, 3.0 * look.dpi};
+            const auto at = [&](double baseline) {
+                const ON_2dPoint bar = lens.at + ON_2dVector{0.0, baseline};
+                return lens.holds(ON_BoundingBox{bar - reach, bar + reach}, rim) ? std::optional{Calibration{.length = length, .half = half, .baseline = baseline}} : std::nullopt;
+            };
+            return half >= look.dpi && length <= unrounded ? at(below).or_else([&] { return at(-below); }).or_else([&] { return at(0.0); }) : std::nullopt;
+        };
+        auto available = std::array{5.0, 2.0, 1.0, 0.5, 0.2, 0.1} | std::views::transform(fit) | std::views::join;
+        const auto first = available.begin();
+        return first == available.end() ? std::nullopt : std::optional{*first};
+    };
+    return ON_IsValidPositiveNumber(unrounded) ? measure() : std::nullopt;
 }
 
 auto draw_leader(const Lens& lens, const Candidate& candidate, const Look& look, const ON_Color& rim, CRhinoDisplayPipeline& pipeline) -> void {
@@ -48,43 +74,44 @@ auto draw_leader(const Lens& lens, const Candidate& candidate, const Look& look,
     });
 }
 
-auto draw_caption(const Lens& lens, const Rows& rows, const std::optional<double>& ruler, double baseline, const Look& look, const ON_Color& ink, const View& view, CRhinoDisplayPipeline& pipeline)
-    -> void {
+auto draw_caption(const Lens& lens, const Reader& reader, const Calibration& ruler, const Look& look, const ON_Color& ink, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const rhino_style& style = look.row;
-    const auto run = ruler.and_then([&](double length) -> std::optional<Run> {
-        const auto measure_length = [&] {
-            const ON_wString text = format(rows,
-                rhino_format{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}},
-                length,
-                view.document);
-            return measure(std::array{Word{.text = text, .font = style.font}}, rows, style, look.font_size, look.dpi);
+    const Rows& rows = reader.rows();
+    const auto text = [&] {
+        const rhino_format distance{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}};
+        return format(rows, distance, ruler.length, document_of(view), format_space(view.serial));
+    };
+    const auto drawn = [&](const ON_wString& caption_text) {
+        const Run run = measure(std::array{Word{.text = caption_text, .font = font_of(style, reader.placement().state), .tabular = true}}, rows, style, look.font_size, look.dpi);
+        const ON_BoundingBox plate = plate_of(run, style, look.dpi);
+        const double gap = std::max(style.gap * look.dpi, 3.0 * look.dpi);
+        const auto at = [&](double side) -> std::optional<Anchor> {
+            const double edge = side < 0.0 ? plate.m_min.y : plate.m_max.y;
+            const ON_2dPoint origin = lens.at + ON_2dVector{-plate.Center().x, ruler.baseline + side * gap + edge};
+            auto anchor = anchor_of(run, origin, 0.0, style, look.dpi);
+            return lens.holds(anchor.box, (look.halo_width + 0.5 * look.width) * look.dpi) ? std::optional{std::move(anchor)} : std::nullopt;
         };
-        return look.font_size > 0.0 ? std::optional{measure_length()} : std::nullopt;
-    });
-    const auto placement = run.and_then([&](const Run& written) -> std::optional<Anchor> {
-        const ON_2dVector offset{-0.5 * (written.max.x + written.min.x), baseline - (3.0 * look.dpi) - written.max.y};
-        auto anchor = anchor_of(written, lens.at + offset, 0.0, style, look.dpi);
-        return lens.holds(anchor.box, (look.halo_width + look.width) * look.dpi) ? std::optional{std::move(anchor)} : std::nullopt;
-    });
-    std::ranges::for_each(placement, [&](const Anchor& placed) {
+        const double toward = ruler.baseline < 0.0 ? 1.0 : -1.0;
         Look caption = look;
         caption.ink = ink;
         caption.fill = look.halo;
         caption.width = 0.0;
-        label(pipeline, *run, placed, caption, false, std::nullopt);
-    });
+        std::ranges::for_each(at(toward).or_else([&] { return at(-toward); }), [&](const Anchor& placed) { label(pipeline, run, placed, caption, false, std::nullopt); });
+    };
+    if (look.font_size > 0.0) {
+        drawn(text());
+    }
 }
 
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
     const Lens lens = lens_of(reader.rows(), inset, candidate);
     const auto captured = look.opacity > 0.0 ? capture_of(reader, inset, candidate, lens, pipeline) : std::nullopt;
-    std::ranges::for_each(captured, [&](const Inset_image& image) {
+    return captured.transform([&](const Inset_image& image) {
         const bool modeled = image.scale.has_value();
         const double zoom = modeled ? 1.0 : candidate.zoom;
-        const auto ruler = image.annotations == inset_annotations_none ? image.scale.transform([&lens](double scale) { return ruler_length(lens.radius, scale); }) : std::nullopt;
-        const double baseline = lens.radius * 0.6;
+        const auto ruler = image.annotations == inset_annotations_none ? image.scale.and_then([&](double scale) { return calibration_of(lens, look, scale); }) : std::nullopt;
         const ON_Color ink = visible(look.ink) ? look.ink : look.stroke;
         const ON_Color rim = visible(look.stroke) ? look.stroke : ink;
         const Inset_uniforms uniforms{
@@ -100,8 +127,8 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             .spread = pixel_length(look, look.halo_width),
             .opacity = static_cast<float>(look.opacity),
             .nearest = inset.filter == rhino_inset_filter_nearest || (inset.filter == rhino_inset_filter_automatic && zoom > 1.0) ? 1U : 0U,
-            .ruler = ruler.transform([&image](double length) { return static_cast<float>(0.5 * length * *image.scale); }).value_or(0.0F),
-            .baseline = static_cast<float>(baseline),
+            .ruler = static_cast<float>(ruler.transform(&Calibration::half).value_or(0.0)),
+            .baseline = static_cast<float>(ruler.transform(&Calibration::baseline).value_or(0.0)),
             .weight = static_cast<float>(look.dpi),
             .clip_count = static_cast<std::uint32_t>(image.outline.length / (3U * sizeof(std::uint32_t))),
             .associated_alpha = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_associated_alpha) ? 1U : 0U,
@@ -112,18 +139,22 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             const simd_float2 at = clipped(view, lens.at + edge * ON_2dVector{across, down});
             return Surface_vertex{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
         };
-        draw_leader(lens, candidate, look, rim, pipeline);
-        const auto ready = render_pass_of(state, pipeline).and_then([](const Render_pass& pass) static { return pass.bound(Fragment::magnified); });
-        std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) {
+        const auto paint = [&](id<MTLRenderCommandEncoder> encoder) {
             constexpr std::uint32_t unclipped{};
             image.outline != nil ? [encoder setFragmentBuffer:image.outline offset:0U atIndex:1U] : [encoder setFragmentBytes:&unclipped length:sizeof(unclipped) atIndex:1U];
             [encoder setFragmentTexture:image.texture atIndex:0U];
             [encoder setFragmentTexture:image.overlay atIndex:1U];
             [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
             draw_surface(encoder, {corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
-            draw_caption(lens, reader.rows(), ruler, baseline, look, ink, view, pipeline);
-        });
-    });
+            return true;
+        };
+        const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::magnified).transform(paint).value_or(false); });
+        if (drawn) {
+            draw_leader(lens, candidate, look, rim, pipeline);
+            std::ranges::for_each(ruler, [&](const Calibration& placed) { draw_caption(lens, reader, placed, look, ink, view, pipeline); });
+        }
+        return drawn;
+    }).value_or(false);
 }
 
 }

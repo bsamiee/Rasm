@@ -4,7 +4,7 @@ using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
-using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Pictures;
 using SkiaSharp;
 using Xunit;
 

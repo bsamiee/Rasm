@@ -10,6 +10,10 @@
 #include "../shading/optics.h"
 #include "coverage.h"
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shader_rib_profile_parabolic = 1U, shader_rib_profile_flat = 2U } shader_rib_profile;
@@ -163,3 +167,59 @@ static_assert(sizeof(shader_liquid_drops) == 112U && alignof(shader_liquid_drops
 static_assert(sizeof(shader_glass_drops) == 304U && alignof(shader_glass_drops) == 16U);
 static_assert(sizeof(shader_jelly) == 64U && alignof(shader_jelly) == 16U);
 static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U);
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [RIBS] ----------------------------------------------------------------------------
+
+static inline auto rib_mean(const shader_rib_profile profile, const float shoulder) -> float {
+    switch (profile) {
+    case shader_rib_profile_round:
+        return 0.5F;
+    case shader_rib_profile_parabolic:
+        return 2.0F / 3.0F;
+    case shader_rib_profile_flat:
+        return 1.0F - 0.5F * shoulder;
+    }
+}
+
+static inline auto rib_footprint(const float phase, const float footprint, const shader_rib_profile profile, const float shoulder) -> float2 {
+    const float span = metal::abs(footprint);
+    const auto round = [&] {
+        const float angle = M_PI_F * span;
+        const float squared = angle * angle;
+        const float loss = squared <= 1.0F / 16.0F ? squared * metal::fma(-squared, 1.0F / 120.0F, 1.0F / 6.0F) : 1.0F - metal::sinpi(span) / angle;
+        const float window = 1.0F - loss;
+        const float ridge = metal::sinpi(phase);
+        return float2(M_PI_F * metal::sinpi(2.0F * phase) * window, metal::fma(ridge * ridge, window, 0.5F * loss));
+    };
+    const auto integrated = [&] {
+        const float width = 0.5F * shoulder;
+        const auto interval = [&](const float start, const float length) {
+            const auto shoulders = [&] {
+                const auto edge = [&](const float inset) {
+                    const float share = length > 0.0F ? metal::saturate((width - inset) / length) : float(inset < width);
+                    const float size = share * length / width;
+                    const float middle = metal::saturate(inset / width + 0.5F * size);
+                    const float square = size * size;
+                    const float height = metal::smoothstep(0.0F, 1.0F, middle) + 0.25F * (1.0F - 2.0F * middle) * square;
+                    return share * float2((6.0F * middle * (1.0F - middle) - 0.5F * square) / width, 1.0F - height);
+                };
+                const float2 rise = edge(start);
+                const float2 fall = edge(metal::max(1.0F - start - length, 0.0F));
+                return float2(rise.x - fall.x, 1.0F - rise.y - fall.y);
+            };
+            const float middle = start + 0.5F * length;
+            return profile == shader_rib_profile_parabolic ? 4.0F * float2(1.0F - 2.0F * middle, middle * (1.0F - middle) - length * length / 12.0F) : width > 0.0F ? shoulders() : float2(0.0F, 1.0F);
+        };
+        const float2 filtered = periodic_box_average(phase, span, float2(0.0F, rib_mean(profile, shoulder)), float2(-1.0F, 1.0F), interval);
+        return float2(filtered.x, metal::saturate(filtered.y));
+    };
+    return profile == shader_rib_profile_round ? round() : integrated();
+}
+
+#endif

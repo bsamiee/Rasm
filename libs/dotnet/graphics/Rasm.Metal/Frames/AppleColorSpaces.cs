@@ -25,7 +25,8 @@ internal static class AppleColorSpaces {
             (var gamut, Transfer.Pq pq) when pq == Transfer.Pq.High && gamut == Gamut.DisplayP3 => Named(CGColorSpaceNames.DisplayP3_PQ),
             (var gamut, Transfer.Hlg hlg) when hlg == Transfer.Hlg.High && gamut == Gamut.DisplayP3 => Named(CGColorSpaceNames.DisplayP3_Hlg),
             (var gamut, var transfer) when transfer == Transfer.Gamma.Srgb && gamut == Gamut.StandardRgb => Named(CGColorSpaceNames.ExtendedSrgb),
-            (var gamut, var transfer) when transfer == Transfer.Gamma.Srgb && gamut == Gamut.DisplayP3 => Named(CGColorSpaceNames.DisplayP3),
+            (var gamut, var transfer) when transfer == Transfer.Gamma.Srgb && gamut == Gamut.DisplayP3 => Named(CGColorSpaceNames.ExtendedDisplayP3),
+            (var gamut, Transfer.Gamma transfer) when transfer.Equals(Transfer.Gamma.Rec709) && gamut == Gamut.Rec2020 => Named(CGColorSpaceNames.ExtendedItur_2020),
             (_, Transfer.Linear or Transfer.Gamma) => () => encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, encoding)).Bind(profile => {
                 using NSData data = NSData.FromArray(profile.ToByteArray());
                 return Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, encoding));

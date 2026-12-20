@@ -30,7 +30,7 @@ public class CageDefinitionBenchmarks {
         CageDirection direction = CageDirection.Validated(order: 4, pointCount: PointsPerAxis).ThrowIfFail();
         CageDefinition volume = CageDefinition.Validated(frame, direction, direction, direction).ThrowIfFail();
         _scope = RhinoBenchHost.OpenSession(
-            RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket(),
+            RhinoBenchHost.Native >> new CageControl(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket(),
             (cage, cancellation) => {
                 int degree = direction.Order - 1;
                 Seq<double> knots = cage.R.Knots;

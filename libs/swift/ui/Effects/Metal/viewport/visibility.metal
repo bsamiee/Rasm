@@ -44,12 +44,12 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
             const float4 projected = shading::on_screen(clip, size);
             const float2 pixel = metal::select(projected.xy, metal::nextafter(projected.xy, toward), direction != 0.0F);
             const bool active = distance < trace.x && clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && shading::inside_extent(pixel, size);
-            const uint2 level_extent = metal::max(uint2(1U), size >> mip);
-            const uint2 cell = metal::min((active ? uint2(pixel) : uint2(0U)) >> mip, level_extent - 1U);
+            const viewport::Mip_grid grid{size, mip};
+            const uint2 cell = grid.cell(active ? uint2(pixel) : uint2(0U));
             const float nearest = active ? pyramid.read(cell, mip).r : INFINITY;
             const auto cell_exit = [&] {
-                const uint2 last = metal::select((cell + 1U) << mip, size, cell + 1U == level_extent);
-                const float2 wall = shading::clip_to_ndc(float2(metal::select(cell << mip, last, direction > 0.0F)), float2(size));
+                const uint4 bounds = grid.bounds(cell);
+                const float2 wall = shading::clip_to_ndc(float2(metal::select(bounds.xy, bounds.zw, direction > 0.0F)), float2(size));
                 const float2 delta = safe_div(wall * clip.w - clip.xy, clip_travel.xy - wall * clip_travel.w, float2(INFINITY));
                 const float2 forward = metal::select(float2(INFINITY), delta, direction != 0.0F && delta >= 0.0F);
                 const float near_exit = clip_travel.z < 0.0F ? -clip.z / clip_travel.z : INFINITY;
@@ -261,22 +261,7 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
 
 [[kernel]] void viewport_depth_reduction(
     const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::read> previous [[texture(1)]], const uint2 p [[thread_position_in_grid]]) {
-    const uint2 source_size = texture_extent(previous);
-    const uint2 target_size = texture_extent(output);
-    const uint2 first = p * source_size / target_size;
-    const uint2 last = (p + 1U) * source_size / target_size - 1U;
-    const auto quad = [&] {
-        constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-        const auto [upper_left, upper_right] = previous.block_read<2, 1>(edge, int2(first));
-        const auto [lower_left, lower_right] = previous.block_read<2, 1>(edge, int2(first), int2(0, 1));
-        return metal::min(metal::min(upper_left.r, upper_right.r), metal::min(lower_left.r, lower_right.r));
-    };
-    const auto tail = [&] {
-        const auto tap = [&](const uint x, const uint y) { return previous.read(metal::min(first + uint2(x, y), last)).r; };
-        const auto row = [&](const uint y) { return metal::min3(tap(0U, y), tap(1U, y), tap(2U, y)); };
-        return metal::min3(row(0U), row(1U), row(2U));
-    };
-    output.write(float4(metal::all(source_size == 2U * target_size) ? quad() : tail()), p);
+    output.write(float4(viewport::reduced_depth(previous, p)), p);
 }
 
 [[kernel]] void viewport_ground_reflection(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

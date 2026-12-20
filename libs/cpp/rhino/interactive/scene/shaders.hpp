@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -14,6 +15,7 @@
 
 #include "rhino/interactive/scene/effects.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
+#include "rhino/viewport/frames.h"
 
 namespace rhino::interactive::scene {
 
@@ -57,13 +59,23 @@ struct Render_pass {
         std::vector<Piece> pieces;
         std::vector<Stroke_point> points;
         std::vector<Gradient_stop> stops;
+        std::vector<Dash_gap> dashes;
     };
 
+    Render_pass(std::shared_ptr<Shaders> owner, const rhino_frame& active [[clang::lifetimebound]], const rhino_frame_pass& pass [[clang::lifetimebound]]);
+
+    Render_pass(const Render_pass&) = delete;
+    auto operator=(const Render_pass&) -> Render_pass& = delete;
+
     std::shared_ptr<Shaders> shaders;
-    id<MTLRenderCommandEncoder> encoder;
+    __unsafe_unretained id<MTLRenderCommandEncoder> encoder;
     Format format;
+    std::reference_wrapper<const rhino_frame> frame;
+    std::reference_wrapper<const rhino_frame_pass> metadata;
 
     auto stroke() const [[clang::lifetimebound]] -> Stroke_buffers&;
+
+    auto projection() const -> std::optional<ON_Xform>;
 
     auto bound(std::variant<Fragment, id<MTLFunction>> source, Occlusion occlusion = Occlusion::front, MTLBlendFactor destination = MTLBlendFactorOneMinusSourceAlpha) const
         -> std::optional<id<MTLRenderCommandEncoder>>;
@@ -71,17 +83,17 @@ struct Render_pass {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto render_pass_of(Scene& state, CRhinoDisplayPipeline& pipeline) -> std::optional<Render_pass>;
+auto draw_in_pass(Scene& state, CRhinoDisplayPipeline& pipeline, const std::function<bool(const Render_pass&)>& draw) -> bool;
 
-auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes) -> std::optional<id<MTLRenderCommandEncoder>>;
+auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>>;
 
 auto draw_surface(id<MTLRenderCommandEncoder> encoder, const std::array<Surface_vertex, 4>& corners) -> void;
+
+auto draw_surface(id<MTLRenderCommandEncoder> encoder, std::span<const Surface_vertex> triangles) -> bool;
 
 auto packed(const ON_3dPoint& point) -> packed_float3;
 
 auto rgba(const ON_Color& color) -> simd_float4;
-
-auto clip_xform_of(const View& view) -> std::optional<ON_Xform>;
 
 auto clipped(const ON_4dPoint& transformed) -> simd_float4;
 

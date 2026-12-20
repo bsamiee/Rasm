@@ -1,7 +1,6 @@
 using System.Text.Json;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
@@ -40,7 +39,7 @@ public sealed class PresetsTests(Fixtures fixtures) {
 
         PresetShelf shelf = await binding.Shelf.RunAsync(token);
         Preset damaged = Assert.Single(shelf.Listed, row => row.Name == saved.Name);
-        Expect.FailedReason(damaged.Values, DataReason.Unreadable);
+        Expect.FailedReason(damaged.Values, StorageReason.Unreadable);
         Assert.Equal(Some(stock), await binding.Current(shelf).RunAsync(token));
     }
 
@@ -74,7 +73,7 @@ public sealed class PresetsTests(Fixtures fixtures) {
         PresetBinding writer = binding with { Shown = IO.pure(ValueSet.Fields("gain", 17)) };
         await writer.Replace(stale).RunAsync(token);
 
-        await Expect.FailReasonAsync(binding.Rename(stale, PresetName.Validated("Draft").ThrowIfFail()), DataReason.Conflict);
+        await Expect.FailReasonAsync(binding.Rename(stale, PresetName.Validated("Draft").ThrowIfFail()), StorageReason.Conflict);
 
         string retained = Assert.Single(Directory.EnumerateFiles(Path.Join(folder.FullName, tier.Collection), "*.json"));
         Assert.Equal("Proof.json", Path.GetFileName(retained));

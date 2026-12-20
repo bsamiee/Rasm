@@ -1,6 +1,8 @@
+using AppKit;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Skia.Interfaces;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Input;
@@ -23,8 +25,11 @@ public enum HeldKey {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HeldKeys {
-    private static readonly Seq<(Keys Key, HeldKey Held)> s_modifiers = [
-        (Keys.Shift, HeldKey.Shift), (Keys.Application, HeldKey.Command), (Keys.Alt, HeldKey.Option), (Keys.Control, HeldKey.Control),
+    private static readonly Seq<(Keys Key, HeldKey Held, KeyModifiers Shortcut, uint Native)> s_modifiers = [
+        (Keys.Shift, HeldKey.Shift, KeyModifiers.Shift, (uint)NSEventModifierMask.ShiftKeyMask),
+        (Keys.Application, HeldKey.Command, KeyModifiers.Primary, (uint)NSEventModifierMask.CommandKeyMask),
+        (Keys.Alt, HeldKey.Option, KeyModifiers.Option, (uint)NSEventModifierMask.AlternateKeyMask),
+        (Keys.Control, HeldKey.Control, KeyModifiers.Control, (uint)NSEventModifierMask.ControlKeyMask),
     ];
 
     private static readonly Seq<(MouseButtons Button, HeldKey Held)> s_buttons = [
@@ -33,13 +38,20 @@ public static class HeldKeys {
 
     public static IO<HeldKey> Read => Current.OnMainThread;
 
+    internal static KeyModifiers Modifiers(HeldKey held)
+        => s_modifiers.Filter(row => held.HasFlag(row.Held)).Fold(KeyModifiers.None, static (keys, row) => keys | row.Shortcut);
+
+    internal static uint NativeModifiers(KeyModifiers modifiers)
+        => s_modifiers.Filter(row => modifiers.HasFlag(row.Shortcut)).Fold(0u, static (keys, row) => keys | row.Native);
+
     internal static unsafe IO<HeldKey> Current
-        => IO.lift(static () => Native.Available).Bind(native => native
-            ? IO.lift(static () => Native.Value<rhino_key_flags>(nameof(Read), static keys => HostNative.rhino_held_keys_read(keys)).Map(static keys => (HeldKey)keys))
-            : IO.lift(static () => (Keyboard.Modifiers, Mouse.Buttons))
-                .Map(static held => (s_modifiers.Filter(row => held.Modifiers.HasFlag(row.Key)).Map(static row => row.Held)
-                        + s_buttons.Filter(row => held.Buttons.HasFlag(row.Button)).Map(static row => row.Held))
-                    .Fold(HeldKey.None, static (keys, key) => keys | key)));
+        => IO.lift(static () => Native.Available
+            ? Native.Value<rhino_key_flags>(nameof(Read), static keys => HostNative.rhino_held_keys_read(keys)).Map(static keys => (HeldKey)keys)
+            : PressedAt(Keyboard.Modifiers, Mouse.Buttons));
+
+    private static HeldKey PressedAt(Keys keys, MouseButtons buttons)
+        => s_modifiers.Fold(HeldKey.None, (held, row) => keys.HasFlag(row.Key) ? held | row.Held : held)
+            | s_buttons.Fold(HeldKey.None, (held, row) => buttons.HasFlag(row.Button) ? held | row.Held : held);
 
     public static HostEvent<HeldKey> Changed { get; } = new(
         nameof(Changed),
@@ -51,8 +63,5 @@ public static class HeldKeys {
                 static deliver => new RhinoApp.KeyboardHookEvent(deliver))
             .Choose(static key => Conversions.Present(Enum.IsDefined((ConsoleKey)key), (ConsoleKey)key));
 
-    public static HostEvent<Unit> Escaped { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.EscapeKeyPressed += handler, static handler => RhinoApp.EscapeKeyPressed -= handler,
-                static deliver => (_, args) => deliver(args))
-            .Signal();
+    public static HostEvent<Unit> Escaped => ApplicationEvents.EscapeKeyPressed;
 }

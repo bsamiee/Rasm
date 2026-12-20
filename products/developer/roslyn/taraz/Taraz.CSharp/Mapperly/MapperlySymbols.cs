@@ -1,13 +1,13 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Mapperly;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class MapperlySymbols(CompilationStart host) {
-    private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> _mappers = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, ILookup<string, (IMethodSymbol Mapping, AttributeData Attribute)>> _uses = new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol? _userMapping = host.Type("T:Riok.Mapperly.Abstractions.UserMappingAttribute");
     private readonly INamedTypeSymbol? _namedMapping = host.Type("T:Riok.Mapperly.Abstractions.NamedMappingAttribute");
@@ -47,28 +47,27 @@ internal sealed class MapperlySymbols(CompilationStart host) {
 
     internal INamedTypeSymbol? MapperConstructor { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperConstructorAttribute");
 
-    internal ISymbol? CaseInsensitive { get; } = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
-
-    internal ISymbol? SnakeCase { get; } = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
-
-    internal ISymbol? UpperSnakeCase { get; } = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
+    private readonly ISymbol? _caseInsensitive = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
+    private readonly ISymbol? _snakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
+    private readonly ISymbol? _upperSnakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
 
     // --- [SETTINGS]
 
-    internal AttributeData? FindMapper(ISymbol owner)
-        => owner is ITypeSymbol type ? _mappers.GetOrAdd(type.OriginalDefinition, definition => FindAttribute(definition, MapperAttribute)) : null;
-
-    internal IFieldSymbol? NamingStrategy(AttributeData mapper)
-        => _strategies.FirstOrDefault(item => Setting(mapper, _namingStrategy).Value is { } value
-            ? value.Equals(item.ConstantValue)
-            : string.Equals(item.Name, BuildProperty(_namingStrategy), StringComparison.OrdinalIgnoreCase));
+    internal (StringComparer Comparer, bool? LowerSnakeCase) Naming(AttributeData mapper) {
+        IFieldSymbol? strategy = Setting(mapper, _namingStrategy).Value is { } configured
+            ? _strategies.FirstOrDefault(item => Equals(item.ConstantValue, configured))
+            : BuildProperty(_namingStrategy) is { } option
+                ? _strategies.FirstOrDefault(item => string.Equals(item.Name, option, StringComparison.OrdinalIgnoreCase)) : null;
+        return (IsSame(strategy, _caseInsensitive) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal,
+            IsSame(strategy, _snakeCase) ? true : IsSame(strategy, _upperSnakeCase) ? false : null);
+    }
 
     internal bool HasIncludedMembers(AttributeData mapper) => Setting(mapper, _includedMembers).Value is not null || BuildProperty(_includedMembers) is not null;
 
     internal bool PreferParameterlessConstructors(AttributeData mapper) => IsEnabled(mapper, _preferParameterlessConstructors, isDefault: true);
 
     private bool IsEnabled(AttributeData mapper, ISymbol? option, bool isDefault)
-        => Setting(mapper, option).Value as bool? ?? (bool.TryParse(BuildProperty(option), out bool isSet) ? isSet : isDefault);
+        => Setting(mapper, option).Value is bool configured ? configured : bool.TryParse(BuildProperty(option), out bool isSet) ? isSet : isDefault;
 
     private TypedConstant Setting(AttributeData mapper, ISymbol? option) => mapper.Option(option) is { IsNull: false } value ? value : _defaults.Option(option);
 
@@ -78,47 +77,51 @@ internal sealed class MapperlySymbols(CompilationStart host) {
 
     // --- [MAPPINGS]
 
-    internal bool IsMapping(IMethodSymbol method)
-        => method.MethodKind is MethodKind.Ordinary && FindMapper(method.ContainingType) is { } mapper && FindAttribute(method, _objectFactory) is null
+    internal bool IsMapping(IMethodSymbol method, AttributeData mapper)
+        => method.MethodKind is MethodKind.Ordinary && FindAttribute(method, _objectFactory) is null
         && ((method.IsPartialDefinition && !method.IsAsync) || (FindAttribute(method, _userMapping) is var user && user.Option(_ignore).Value is not true
-            && (user is not null || Uses(method).Any()
-                || (IsEnabled(mapper, _autoUserMappings, isDefault: true)
-                    && method.Parameters.All(static parameter => parameter.RefKind is RefKind.None)
-                    && OverriddenMembersAndSelf(method).All(static member => member.ContainingType.SpecialType is not SpecialType.System_Object)
-                    && method.Parameters.Count(parameter => FindAttribute(parameter, _referenceHandler) is null
-                        && FindAttribute(parameter, _mappingTarget) is null && FindAttribute(parameter, _mappingTargetOriginalValue) is null) is 1
-                    && (method.ReturnsVoid
-                        ? method.Parameters.Count(parameter => FindAttribute(parameter, _mappingTarget) is not null) is 1
-                            && !method.Parameters.Any(parameter => FindAttribute(parameter, _mappingTargetOriginalValue) is not null)
-                        : !method.Parameters.Any(parameter => FindAttribute(parameter, _mappingTarget) is not null))))));
+            && (user is not null || Uses(method).Any() || (IsEnabled(mapper, _autoUserMappings, isDefault: true) && HasMappingParameters(method)))));
 
-    internal bool IsMemberProjection(IMethodSymbol method)
-        => IsMapping(method) && !method.IsPartialDefinition && method is { ContainingType: var owner, ReturnType: var output, Parameters: [{ Type: var input }] }
-        && FindMapper(owner) is { } mapper && !IsDefaultMapping(method, mapper) && !IsEnabled(mapper, _useDeepCloning, isDefault: false)
+    private bool HasMappingParameters(IMethodSymbol method) {
+        if (method.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None)
+            || OverriddenMembersAndSelf(method).Any(static member => member.ContainingType.SpecialType is SpecialType.System_Object)) return false;
+
+        ImmutableArray<INamedTypeSymbol?> roles = [.. method.Parameters.Select(parameter => parameter.GetAttributes()
+            .Select(static attribute => attribute.AttributeClass)
+            .FirstOrDefault(role => IsSame(role, _referenceHandler) || IsSame(role, _mappingTarget) || IsSame(role, _mappingTargetOriginalValue)))];
+        int sources = roles.Count(static role => role is null);
+        int targets = roles.Count(role => IsSame(role, _mappingTarget));
+        return !roles.Where(role => IsSame(role, _referenceHandler)).Skip(1).Any() && (method.ReturnsVoid
+            ? sources == (targets is 1 ? 1 : 2) && targets <= 1 && !roles.Any(role => IsSame(role, _mappingTargetOriginalValue))
+            : sources is 1 && targets is 0 && !roles.Where(role => IsSame(role, _mappingTargetOriginalValue)).Skip(1).Any());
+    }
+
+    internal ImmutableArray<(IMethodSymbol Mapping, AttributeData Attribute)> Projections(IMethodSymbol method, AttributeData mapper)
+        => !method.IsPartialDefinition && method is { ContainingType: var owner, ReturnType: var output, Parameters: [{ Type: var input }] }
+        && !IsDefaultMapping(method, mapper) && !IsEnabled(mapper, _useDeepCloning, isDefault: false)
+        && Uses(method).ToImmutableArray() is { IsEmpty: false } uses
         && !owner.GetMembers().Prepend(owner).Prepend(owner.ContainingAssembly).SelectMany(static member => member.GetAttributes())
             .Any(attribute => IsOneOf(attribute.AttributeClass, _usedMappers))
         && !owner.GetMembers().OfType<IMethodSymbol>().Any(other => other is { MethodKind: MethodKind.Ordinary, Parameters: [{ RefKind: RefKind.None, Type: var source }] }
             && (other.IsGenericMethod || (SymbolEqualityComparer.Default.Equals(source, output) && SymbolEqualityComparer.Default.Equals(other.ReturnType, output)))
             && IsDefaultMapping(other, mapper))
-        && Uses(method).ToImmutableArray() is { IsEmpty: false } uses && uses.All(use => IsSame(use.Attribute.AttributeClass, _mapFromSource)
+        && uses.All(use => IsSame(use.Attribute.AttributeClass, _mapFromSource)
             && use.Attribute.NamedArguments.Length is 1
             && use.Mapping is { Parameters: [{ Type: var source }], ReturnType: INamedTypeSymbol target } && SymbolEqualityComparer.IncludeNullability.Equals(input, source)
             && use.Attribute.ConstructorArguments is [var path] && path.Kind is TypedConstantKind.Primitive && path.Value is string name
             && BaseTypesAndSelf(target).SelectMany(type => type.GetMembers(name))
-                .Any(member => MemberType(member) is { } type && SymbolEqualityComparer.IncludeNullability.Equals(type, output)));
+                .Any(member => MemberType(member) is { } type && SymbolEqualityComparer.IncludeNullability.Equals(type, output))) ? uses : [];
 
     private bool IsDefaultMapping(IMethodSymbol method, AttributeData mapper)
         => FindAttribute(method, _userMapping) is var user && user.Option(_ignore).Value is not true && user.Option(_default).Value is not false
         && (user is not null || method.IsPartialDefinition || IsEnabled(mapper, _autoUserMappings, isDefault: true));
 
-    internal IEnumerable<(IMethodSymbol Mapping, AttributeData Attribute)> Uses(IMethodSymbol method)
+    private IEnumerable<(IMethodSymbol Mapping, AttributeData Attribute)> Uses(IMethodSymbol method)
         => _uses.GetOrAdd(method.ContainingType, owner => (
             from mapping in owner.GetMembers().OfType<IMethodSymbol>()
             where mapping.IsPartialDefinition
             from attribute in mapping.GetAttributes()
-            from option in _useOptions
-            where IsSame(attribute.AttributeClass, option.ContainingType)
-            from name in new[] { attribute.Option(option).Value }.OfType<string>()
+            from name in _useOptions.Where(option => IsSame(attribute.AttributeClass, option.ContainingType)).Select(option => attribute.Option(option).Value).OfType<string>()
             select (Name: name, Mapping: mapping, Attribute: attribute)).ToLookup(static row => row.Name, static row => (row.Mapping, row.Attribute), StringComparer.Ordinal))[
                 FindAttribute(method, _namedMapping)?.ConstructorArguments is [{ Value: string mappingName }] ? mappingName : method.Name];
 

@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 
 [BenchmarkCategory("Intersections")]
 public class SectionBenchmarks {
-    private Mesh? _shell;
+    private RhinoBenchHost.Scope? _scope;
     private IO<SectionShapes>? _section;
     private SectionShapes? _slices;
     private BoundingBox _box;
@@ -21,36 +21,33 @@ public class SectionBenchmarks {
     [Params(32, 128)]
     public int Subdivisions { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
-    public void Prepare() {
-        Mesh shell = DeterministicFixtures.CreateClosedMeshBoxes(1, Subdivisions, cellSize: 60d, perturbation: 0d)[0];
-        _shell = shell;
-        try {
+    public void Prepare()
+        => _scope = RhinoBenchHost.OpenSession(use(() => DeterministicFixtures.CreateClosedMeshBoxes(1, Subdivisions, cellSize: 60d, perturbation: 0d)[0]), (shell, cancellation) => {
             _box = shell.GetBoundingBox(accurate: true);
             Vector3d step = Vector3d.ZAxis * (_box.Diagonal.Z / (Planes + 1));
             FrameArray.Linear floors = new(new Plane(_box.Min + step, Vector3d.ZAxis), step, Planes);
             _section = new Section(floors).Run(ModelGrid.Model, new SectionSubject.Shape(shell));
-            using SectionShapes probe = RhinoBenchHost.Run(_section, CancellationToken.None);
+            using SectionShapes probe = RhinoBenchHost.Run(_section, cancellation);
             _expected = Validate(probe);
-        } catch {
-            Release();
-            throw;
-        }
-    }
+        }, Cancellation).Scope;
 
     [Benchmark]
-    public SectionShapes Cut() => _slices = RhinoBenchHost.Run(DigestValidator.Required(_section), CancellationToken.None);
+    public SectionShapes Cut() => _slices = DigestValidator.Required(_scope).Run(DigestValidator.Required(_section));
 
     [IterationCleanup]
     public void Verify() {
-        using SectionShapes slices = DigestValidator.Required(_slices);
-        _slices = null;
+        using SectionShapes slices = DigestValidator.Required(Interlocked.Exchange(ref _slices, value: null));
         DigestValidator.RequireEqual(nameof(Cut), _expected, Validate(slices));
     }
 
     [GlobalCleanup]
     public void Release() {
-        using Mesh? shell = Interlocked.Exchange(ref _shell, value: null);
+        using SectionShapes? remaining = Interlocked.Exchange(ref _slices, value: null);
+        RhinoBenchHost.CloseSession(ref _scope);
     }
 
     private ulong Validate(SectionShapes slices) {

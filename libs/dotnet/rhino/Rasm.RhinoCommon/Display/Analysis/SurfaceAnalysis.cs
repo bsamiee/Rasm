@@ -8,8 +8,6 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record SurfaceAnalysis {
-    internal const int MaximumIsoBandColors = 10;
-
     public sealed record Zebra(ZebraAnalysisSettingsState Settings) : SurfaceAnalysis;
     public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : SurfaceAnalysis;
     public sealed record DraftAngle(DraftAngleAnalysisSettingsState Settings) : SurfaceAnalysis;
@@ -18,21 +16,17 @@ public closed record SurfaceAnalysis {
 
     // --- [PREVIEWS]
 
-    public Fin<Unit> Validate()
+    internal IO<T> Preview<T>(
+        Func<EmapAnalysisSettingsState, IO<T>> environment, Func<IsoDrawEffect, IO<T>> contours,
+        Func<(rhino_preview_kind Kind, rhino_preview_data Data), IO<T>> native)
         => this switch {
-            Zebra or EnvironmentMap => unit,
-            Curvature { Settings: var settings } => Conversions.Known(settings.Style).Map(static _ => unit),
-            DraftAngle { Settings: var settings } => Fault.Unless(settings.UpDirection.IsValid && !settings.UpDirection.IsZero, RhinoReason.Invalid, settings.UpDirection),
-            IsoContours { Effect: var effect } => (
+            EnvironmentMap map => environment(map.Settings),
+            IsoContours { Effect: var effect } => IO.lift((
                     Conversions.Known(effect.DrawMode),
-                    Fault.Unless(effect.UsedBandColorCount is >= 0 and <= MaximumIsoBandColors, RhinoReason.OutOfRange, effect.UsedBandColorCount),
+                    Fault.Unless(effect.UsedBandColorCount is >= 0 and <= 10, RhinoReason.OutOfRange, effect.UsedBandColorCount),
                     Fault.Unless(effect.DrawMode is IsoDrawMode.None || effect.Frequency > 0, RhinoReason.OutOfRange, effect.Frequency))
-                .Apply(static (_, _, _) => unit).As(),
-        };
-
-    internal Option<(rhino_preview_kind Kind, rhino_preview_data Data)> NativeRow
-        => this switch {
-            Zebra { Settings: var settings } => Some((rhino_preview_kind.zebra, new rhino_preview_data {
+                .Apply((_, _, _) => effect).As()).Bind(contours),
+            Zebra { Settings: var settings } => native((rhino_preview_kind.zebra, new() {
                 zebra = new() {
                     thickness = settings.StripeThickness,
                     stripe = Native.Argb(settings.StripeColor),
@@ -40,24 +34,21 @@ public closed record SurfaceAnalysis {
                     isocurves = settings.ShowIsoCurves,
                 },
             })),
-            Curvature { Settings: var settings } => Some((rhino_preview_kind.curvature, new rhino_preview_data {
-                curvature = new() {
-                    style = (int)settings.Style,
-                    gaussian = settings.GaussRange,
-                    mean = settings.MeanRange,
-                    minimum_radius = settings.MinRadiusRange,
-                    maximum_radius = settings.MaxRadiusRange,
-                    isocurves = settings.ShowIsoCurves,
-                },
-            })),
-            DraftAngle { Settings: var settings } => Some((rhino_preview_kind.draft_angle, new rhino_preview_data {
-                draft_angle = new() {
-                    degrees = settings.AngleRange,
-                    up = settings.UpDirection,
-                    isocurves = settings.ShowIsoCurves,
-                },
-            })),
-            EnvironmentMap or IsoContours => None,
+            Curvature { Settings: var settings } => IO.lift(Conversions.Known(settings.Style)).Bind(style =>
+                native((rhino_preview_kind.curvature, new() {
+                    curvature = new() {
+                        style = (int)style,
+                        gaussian = settings.GaussRange,
+                        mean = settings.MeanRange,
+                        minimum_radius = settings.MinRadiusRange,
+                        maximum_radius = settings.MaxRadiusRange,
+                        isocurves = settings.ShowIsoCurves,
+                    },
+                }))),
+            DraftAngle { Settings: var settings } => IO.lift(Fault.Unless(settings.UpDirection.IsValid && !settings.UpDirection.IsZero, RhinoReason.Invalid, settings.UpDirection))
+                .Bind(_ => native((rhino_preview_kind.draft_angle, new() {
+                    draft_angle = new() { degrees = settings.AngleRange, up = settings.UpDirection, isocurves = settings.ShowIsoCurves },
+                }))),
         };
 }
 
@@ -91,8 +82,6 @@ public sealed partial class CurvatureFit {
                         using MeshingParameters fallback = MeshingParameters.DefaultAnalysisMesh;
                         return Brep.CreateCurvatureAnalysisMesh(brep, resolved, fallback);
                     })))));
-
-    public static Fin<CurvatureQuantity> QuantityOf(CurvatureAnalysisSettings.CurvatureStyle style) => CurvatureQuantity.FromSettings(style);
 
     [UseDelegateFromConstructor]
     private partial Fin<CurvatureAnalysisSettingsState> Calculate(Seq<Mesh> meshes, CurvatureAnalysisSettingsState state);

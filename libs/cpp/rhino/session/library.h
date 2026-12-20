@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "rhino/events/events.h"
@@ -14,7 +15,12 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_hold_kind : uint32_t { rhino_hold_kind_snapshot, rhino_hold_kind_history_recording, rhino_hold_kind_content_changes, rhino_hold_kind_main_loop } rhino_hold_kind;
+typedef enum rhino_hold_kind : uint32_t {
+    rhino_hold_kind_snapshot,
+    rhino_hold_kind_history_recording,
+    rhino_hold_kind_content_changes,
+    rhino_hold_kind_main_loop
+} rhino_hold_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -62,10 +68,6 @@ typedef struct rhino_documents {
 [[gnu::nothrow]] rhino_status rhino_hold_add(rhino_session* session, const rhino_hold* hold, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_hold_restore(rhino_session* session, rhino_handle handle);
-
-// --- [WATCHES]
-
-[[gnu::nothrow]] rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle);
 
 #pragma clang assume_nonnull end
 

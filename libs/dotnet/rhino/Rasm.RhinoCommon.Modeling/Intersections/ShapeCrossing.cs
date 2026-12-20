@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino.Geometry.Intersect;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
@@ -37,20 +38,17 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
              select crossed).Bracket());
 
     private static IO<GeometryBase> Lowered(GeometryBase geometry)
-        => geometry switch {
-            BrepFace face => Scopes.Acquired(Calls.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
-            Extrusion extrusion => Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
-            SubD subd => Scopes.Acquired(IO.lift(static () => SubDToBrepOptions.Default)).Bind(options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options)))),
-            _ => IO.pure(geometry),
-        };
+        => geometry is BrepFace or Extrusion or SubD
+            ? BrepConversion.Scoped(geometry).Map(static GeometryBase (brep) => brep)
+            : IO.pure(geometry);
 
     private IO<CrossingShapes> Mixed(Brep brep, Surface surface, double tolerance)
         => Crossed(() => (Intersection.BrepSurface(brep, surface, tolerance, Join, out Curve[] curves, out Point3d[] points), (curves, points)));
 
     private static IO<CrossingShapes> Crossed(Func<(bool Accepted, (Curve[]? Curves, Point3d[]? Points) Out)> host)
-        => (from answer in IO.lift(host)
-            from curves in Scopes.Acquired(Calls.Many(() => answer.Accepted ? answer.Out.Curves : answer.Out.Curves ?? [], minimum: 0))
+        => (from answer in Scopes.Captured(host, static result => result.Out.Curves ?? [])
             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, nameof(ShapeCrossing)))
+            from curves in Calls.Many(() => answer.Out.Curves, minimum: 0)
             select new CrossingShapes(curves) { Points = Conversions.Rows(answer.Out.Points) }).BracketFail();
 }
 
@@ -93,29 +91,30 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
                 Calls.Each(Seq(Within.First.U, Within.First.V, Within.Second.U, Within.Second.V),
                     static (span, index) => Fault.Unless(span.ForAll(static range => range is { IsValid: true, IsIncreasing: true }), RhinoReason.Invalid, span, index)))
                 .Apply(static (_, _, _) => unit).As())
-                >> IO.lift(() => Native.Available ? Read(conditions.Tolerances, subject) : Fault.Of(RhinoReason.Unavailable, nameof(SurfaceCrossing))));
+                .Bind(_ => Native.Available ? Read(conditions.Tolerances, subject) : IO.fail<SurfaceContacts>(Fault.Of(RhinoReason.Unavailable, nameof(SurfaceCrossing)))));
 
     [SupportedOSPlatform("macos")]
-    private unsafe Fin<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject) {
-        using SimpleArrayCurvePointer curves = new();
-        Fin<Seq<rhino_surface_crossing>> rows = Native.Rows<rhino_surface_crossing, rhino_surface_crossing>((subject.First.ObjectType, subject.Second.ObjectType), static row => row, crossings => {
-            rhino_surface_intersection options = new() {
-                tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
-            };
-            return ModelingNative.rhino_surface_crossings_read(
-                (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, *crossings, (void*)curves.NonConstPointer());
-        }, subject.First, subject.Second, curves);
-        Curve[] made = curves.ToNonConstArray();
-        return rows.Bind(found => Calls.Each(found, (row, index) => Contact(row, made, index)))
-            .Map(static contacts => new SurfaceContacts(contacts))
-            .MapFail(error => Conversions.Rows(made).Iter(static curve => curve.Dispose()).Return(error));
-    }
+    private unsafe IO<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject)
+        => use(static () => new SimpleArrayCurvePointer()).Bind(curves =>
+            (from answer in Scopes.Captured(() => (Rows: Native.Rows<rhino_surface_crossing, rhino_surface_crossing>(subject, static row => row, crossings => {
+                rhino_surface_intersection options = new() {
+                    tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
+                };
+                return ModelingNative.rhino_surface_crossings_read(
+                    (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, *crossings, (void*)curves.NonConstPointer());
+            }, subject.First, subject.Second, curves), Curves: curves.ToNonConstArray()), static output => output.Curves ?? [])
+             from rows in IO.lift(answer.Rows)
+             from pieces in Calls.Many(() => answer.Curves, minimum: 0)
+             from contacts in IO.lift(Calls.Each(rows, (row, index) => Contact(row, pieces, index)))
+             let result = new SurfaceContacts(contacts)
+             from linked in IO.lift(Fault.Unless(result.Geometry.Count == pieces.Count, RhinoReason.Mismatched, (rows.Count, pieces.Count)))
+             select result).BracketFail()).Bracket();
 
-    private static Fin<SurfaceContact> Contact(rhino_surface_crossing row, Curve[] curves, int index) {
+    private static Fin<SurfaceContact> Contact(rhino_surface_crossing row, Seq<Curve> curves, int index) {
         static Option<Point2d> ParameterAt(Vector2d uv) => new Point2d(uv) is { IsValid: true } valid ? Some(valid) : None;
         Fin<Option<Curve>> CurveAt(int at) => at switch {
-            < 0 => Option<Curve>.None,
-            _ when at < curves.Length => Optional(curves[at]),
+            -1 => Option<Curve>.None,
+            >= 0 when at < curves.Count => Some(curves[at]),
             _ => Fault.Of(RhinoReason.OutOfRange, at, index),
         };
 

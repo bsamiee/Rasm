@@ -25,17 +25,12 @@ public sealed record RealtimeDefinition(string Product, TimeProvider Clock) {
 
 public sealed record RealtimeTarget(Size Size, bool ForCapture, RenderWindow Window);
 
-public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, ViewInfo View, ViewportInfo Viewport, SceneFeed Feed) {
-    public required ChannelPlan Channels { get; init; }
-}
+public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, ViewInfo View, ViewportInfo Viewport, SceneFeed Feed, ChannelPlan Channels, Func<RealtimeReport, IO<Unit>> Report);
 
 public closed record RealtimeControl {
     public sealed record Pause(bool Paused) : RealtimeControl;
-
     public sealed record Lock(bool Locked) : RealtimeControl;
-
     public sealed record Effects(bool Shown) : RealtimeControl;
-
     public sealed record Limit(Option<int> Passes) : RealtimeControl;
 }
 
@@ -60,16 +55,13 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
             RealtimeControl.Limit { Passes: var passes } => this with { Limit = passes.Filter(static limit => limit > 0) },
         };
 
-    internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None, Converged = false };
+    internal RealtimeSession Restarted(Instant now) => this with { Started = now, PausedAt = PausedAt.Map(_ => now), Pass = 0, Frame = None, Converged = false };
 }
 
 public closed record RealtimeReport {
     public sealed record Pass(int Number, ViewInfo View) : RealtimeReport;
-
     public sealed record Converged : RealtimeReport;
-
     public sealed record Reset : RealtimeReport;
-
     public sealed record Status(Option<string> Text) : RealtimeReport;
 }
 
@@ -178,6 +170,5 @@ public sealed partial class HudControl {
 
 public closed record HudEvent {
     public sealed record Clicked(HudControl Control, HudGesture Gesture) : HudEvent;
-
     public sealed record MaxPassesEdited(int MaxPasses) : HudEvent;
 }

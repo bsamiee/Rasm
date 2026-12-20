@@ -1,6 +1,6 @@
 using System.Drawing;
 using QuikGraph;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -255,7 +255,7 @@ public static class Links {
     // --- [LAYERS]
 
     public static unsafe IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => IO.lift(() => Native.Pinned<Guid, Fin<Seq<LinkedLayer>>>(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
+        => IO.lift(() => Native.Pinned(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
             definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), rows => DocumentNative.rhino_linked_layers_read(
                 doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows)))).OnMainThread;
 
@@ -291,7 +291,15 @@ public static class Links {
             select written.Value).Bracket().OnMainThread;
 
     private static IO<Seq<Step<Layer>>> ResetSteps(RhinoDoc doc, ReferencedLayerState authored)
-        => from linetype in ResolveLinetype(doc, authored)
+        => from linetype in authored.LinetypeName.Bind(LinetypeRef.FromName).Match(
+               Some: reference => reference switch {
+                   LinetypeRef.Row row => Linetypes.Table.TryFind(doc, row.Address)
+                       .Map(found => found.Map(held => LayerSteps.Linetype(doc, new LinetypeRef.Row(new ComponentRef<Linetype>.ById(held.Id))))),
+                   LinetypeRef.Custom => IO.pure(Option<Step<Layer>>.None),
+                   LinetypeRef.Continuous or LinetypeRef.ByLayer or LinetypeRef.ByParent or LinetypeRef.Hidden or LinetypeRef.Dashed
+                       or LinetypeRef.DashDot or LinetypeRef.Center or LinetypeRef.Border or LinetypeRef.Dots => IO.pure(Some(LayerSteps.Linetype(doc, reference))),
+               },
+               None: () => IO.pure(authored.LinetypeIndex < 0 ? LinetypeRef.FromHost(authored.LinetypeIndex).Map(builtIn => LayerSteps.Linetype(doc, builtIn)) : None))
            from section in authored.SectionStyleName.Match(
                Some: name => SectionStyles.Table.TryFind(doc, new ComponentRef<SectionStyle>.ByName(name))
                    .Map(found => found.Map(row => LayerSteps.SectionStyle(doc, Some<ComponentRef<SectionStyle>>(new ComponentRef<SectionStyle>.ById(row.Id))))),
@@ -310,17 +318,6 @@ public static class Links {
                + linetype.ToSeq()
                + section.ToSeq()
                + material.ToSeq();
-
-    private static IO<Option<Step<Layer>>> ResolveLinetype(RhinoDoc doc, ReferencedLayerState authored)
-        => authored.LinetypeName.Bind(LinetypeRef.FromName).Match(
-            Some: reference => reference switch {
-                LinetypeRef.Row row => Linetypes.Table.TryFind(doc, row.Address)
-                    .Map(found => found.Map(held => LayerSteps.Linetype(doc, new LinetypeRef.Row(new ComponentRef<Linetype>.ById(held.Id))))),
-                LinetypeRef.Custom => IO.pure(Option<Step<Layer>>.None),
-                LinetypeRef.Continuous or LinetypeRef.ByLayer or LinetypeRef.ByParent or LinetypeRef.Hidden or LinetypeRef.Dashed
-                    or LinetypeRef.DashDot or LinetypeRef.Center or LinetypeRef.Border or LinetypeRef.Dots => IO.pure(Some(LayerSteps.Linetype(doc, reference))),
-            },
-            None: () => IO.pure(authored.LinetypeIndex < 0 ? LinetypeRef.FromHost(authored.LinetypeIndex).Map(builtIn => LayerSteps.Linetype(doc, builtIn)) : None));
 
     public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
         => Native.Available

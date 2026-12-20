@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
-public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CSharpCodeFix, CSharpCodeFixTest<CatchPredicateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class CatchPredicateTests : CSharpRuleTest<CatchPredicateRule> {
     [Fact]
     public Task RecoveryStillTestsThePredicateWhenFailureIsAlreadyAvailable()
         => VerifyCodeFixAsync(
@@ -16,15 +15,15 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
         using static LanguageExt.Prelude;
 
         internal static class FailureChecks {
-            internal static IO<int> Failed(Error failure) => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> Lifted(Fin<int> result) => {|TRZ1013:IO.lift(result).Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> Either(Either<Error, int> result) => {|TRZ1013:IO.lift(result).Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> Mapped(Fin<int> result) => {|TRZ1013:IO.lift(result).Map(static value => value + 1).Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> Branch(bool failed, Error failure) => {|TRZ1013:(failed ? IO.fail<int>(failure) : IO.pure(1))
+            internal static IO<int> Failed(Error failure) => {|TNET0809:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|};
+            internal static IO<int> Lifted(Fin<int> result) => {|TNET0809:IO.lift(result).Catch(static _ => false, static _ => IO.pure(0))|};
+            internal static IO<int> Either(Either<Error, int> result) => {|TNET0809:IO.lift(result).Catch(static _ => false, static _ => IO.pure(0))|};
+            internal static IO<int> Mapped(Fin<int> result) => {|TNET0809:IO.lift(result).Map(static value => value + 1).Catch(static _ => false, static _ => IO.pure(0))|};
+            internal static IO<int> Branch(bool failed, Error failure) => {|TNET0809:(failed ? IO.fail<int>(failure) : IO.pure(1))
                 .Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => {|TRZ1013:supplied.Catch(predicate, recovery)|};
+            internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => {|TNET0809:supplied.Catch(predicate, recovery)|};
             internal static IO<int> Nested(Error failure)
-                => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static error => {|TRZ1013:IO.fail<int>(error).Catch(static _ => false, static _ => IO.pure(0))|})|};
+                => {|TNET0809:IO.fail<int>(failure).Catch(static _ => false, static error => {|TNET0809:IO.fail<int>(error).Catch(static _ => false, static _ => IO.pure(0))|})|};
         }
         """,
             """
@@ -59,7 +58,7 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
         internal static class FailureChecks {
             internal static Func<Error, bool> Predicate() => static _ => false;
             internal static Func<Error, K<IO, int>> Recovery() => static _ => IO.pure(0);
-            internal static IO<int> EvaluatedArguments(Error failure) => {|TRZ1013:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
+            internal static IO<int> EvaluatedArguments(Error failure) => {|TNET0809:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
         }
         """,
             """
@@ -78,17 +77,15 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
 
     [Fact]
     public Task ReportsWithoutAFixACatchReadByAMemberAccess()
-        => new CSharpCodeFixTest<CatchPredicateRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         using LanguageExt;
         using LanguageExt.Common;
 
         internal static class FailureChecks {
-            internal static IO<int> Chained(Error failure) => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
+            internal static IO<int> Chained(Error failure) => {|TNET0809:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches()
@@ -171,7 +168,7 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
             }
             """;
         return VerifyCodeFixAsync(
-            Source("{|TRZ1013:supplied.Catch(static _ => false, static _ => IO.pure(0))|}"),
+            Source("{|TNET0809:supplied.Catch(static _ => false, static _ => IO.pure(0))|}"),
             Source("supplied | @catch(static _ => false, static _ => IO.pure(0))"));
     }
 }

@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Interfaces;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Interfaces;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Input;
@@ -11,6 +11,7 @@ namespace Rasm.RhinoCommon.Input;
 public closed record StageStep<TState, T> {
     public sealed record Next(TState State) : StageStep<TState, T> {
         public bool Undoable { get; init; } = true;
+        internal bool Rewound { get; init; }
     }
 
     public sealed record Retry(Error Reason) : StageStep<TState, T>;
@@ -42,20 +43,19 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
 
     private IO<Next<(TState Current, Seq<TState> Earlier), T>> Staged(RhinoDoc doc, (TState Current, Seq<TState> Earlier) trail) {
         Prompt<StageStep<TState, T>> asked = Prompt(trail.Current);
-        Option<StageStep<TState, T>.Next> back = trail.Earlier.Head.Map(earlier =>
-            new StageStep<TState, T>.Next(Rewind(trail.Current, earlier)) { Undoable = false });
         Seq<Property<TState>> properties = PropertiesAt.Map(read => read(trail.Current)).IfNone(Properties);
         PromptOptions<StageStep<TState, T>> options = PromptOptions.Of(properties, trail.Current, commit => Changed(trail.Current, commit),
             Commands, afterOperation: Some(() => Executed(trail.Current)));
         return (asked with {
-            Options = options.Rows.IsEmpty ? asked.Options : Some(options with { Rows = asked.Options.ToSeq().Bind(static held => held.Rows) + options.Rows }),
+            Options = options.After(asked.Options),
             Accepts = asked.Accepts with {
-                Undo = asked.Accepts.Undo || back.Map(static held => IO.pure<StageStep<TState, T>>(held)),
+                Undo = asked.Accepts.Undo || trail.Earlier.Head.Map(earlier =>
+                    IO.lift<StageStep<TState, T>>(() => new StageStep<TState, T>.Next(Rewind(trail.Current, earlier)) { Rewound = true })),
                 Refused = asked.Accepts.Refused
                     || Some<Func<Error, IO<StageStep<TState, T>>>>(static reason => IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Retry(reason))),
             },
         }).Ask(doc).Bind(step => step switch {
-            StageStep<TState, T>.Next undone when back.Exists(held => ReferenceEquals(held, undone))
+            StageStep<TState, T>.Next { Rewound: true } undone
                 => IO.pure(Next.Loop<(TState Current, Seq<TState> Earlier), T>((undone.State, trail.Earlier.Tail))),
             StageStep<TState, T>.Next next
                 => IO.pure(Next.Loop<(TState Current, Seq<TState> Earlier), T>((next.State, next.Undoable ? trail.Current.Cons(trail.Earlier) : trail.Earlier))),

@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -28,7 +28,7 @@ constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags
 
 template <typename Listener>
 auto subscribe(const test::Library_session& library, Listener& listener, rhino_event_kind kind, rhino_headless_flags audience = headless) -> rhino_handle {
-    const rhino_watch watch{.kinds = rhino::events::bit_for(kind), .subject = {}, .headless = audience, .answers = true, .reserved = {}};
+    const rhino_watch watch{.kinds = rhino::events::bit_for(kind), .subject = {}, .headless = audience, .answers = true, .delivery = rhino_watch_delivery_default, .reserved = {}};
     const rhino_watch_callbacks callbacks{
         .on = [](void* context, const rhino_event* event) static { return static_cast<Listener*>(context)->receive(*event); },
         .released = [](void* context) static { ++static_cast<Listener*>(context)->releases; },
@@ -83,13 +83,14 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     REQUIRE_FALSE(document());
     test::off_main_thread(&CRhinoEventWatcher::OnObjectReplaced, watcher, serial(), first, third);
     CHECK(kept.replacements.empty());
-    const auto settled = std::make_shared<bool>(false);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        *settled = true;
+    const auto settled = dispatch_block_create(DISPATCH_BLOCK_INHERIT_QOS_CLASS, ^{
         CFRunLoopStop(CFRunLoopGetMain());
     });
+    dispatch_async(dispatch_get_main_queue(), settled);
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
-    REQUIRE(*settled);
+    const auto completed = dispatch_block_wait(settled, DISPATCH_TIME_NOW);
+    dispatch_block_cancel(settled);
+    REQUIRE(completed == 0);
     const std::array expected{std::array{serial(), first, second}, std::array{serial(), second, third}, std::array{serial(), first, third}};
     CHECK_THAT(kept.replacements, Catch::Matchers::RangeEquals(expected));
     CHECK_THAT(late.replacements, Catch::Matchers::RangeEquals(std::span{expected}.subspan<1>()));
@@ -105,14 +106,18 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     const std::array layers{table.AddLayer(), table.AddLayer(), table.AddLayer()};
     REQUIRE(std::ranges::min(layers) >= 0);
 
+    struct Withdrawal {
+        rhino_session* session;
+        rhino_handle handle;
+    };
+
     struct Vote {
-        rhino_session* withdraw{};
+        std::optional<Withdrawal> withdraw{};
         std::vector<int> offered{};
         int veto;
         rhino_status result = rhino_status_failed;
         unsigned releases{};
         unsigned during{};
-        rhino_handle handle{};
 
         auto receive(const rhino_event& event) -> rhino_status {
             const auto choices = rhino::values::elements_of(event.layers, event.layer_count);
@@ -120,7 +125,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
                          .transform([&](std::span<int> ballot) {
                              offered.append_range(ballot);
                              std::ranges::replace(ballot, veto, -1);
-                             return withdraw == nullptr ? rhino_status_done : rhino_release(withdraw, handle);
+                             return withdraw ? rhino_release(withdraw->session, withdraw->handle) : rhino_status_done;
                          })
                          .value_or(rhino_status_invalid);
             during = releases;
@@ -132,8 +137,10 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
     const auto withdrawn = GENERATE(0UZ, 1UZ, 2UZ);
-    votes[withdrawn].withdraw = library.ownership.get();
-    std::ranges::for_each(votes, [&](Vote& vote) { vote.handle = subscribe(library, vote, rhino_event_kind_delete_layer_check); });
+    std::ranges::for_each(votes, [&](Vote& vote) {
+        const auto handle = subscribe(library, vote, rhino_event_kind_delete_layer_check);
+        vote.withdraw = &vote == &votes[withdrawn] ? std::optional{Withdrawal{.session = library.ownership.get(), .handle = handle}} : std::nullopt;
+    });
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
     REQUIRE(watcher->IsEnabled());
@@ -165,7 +172,7 @@ TEST_CASE("A watch with no, unknown, unanswerable, or misplaced kinds or an unkn
     unsigned releases{};
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    const rhino_watch watch{.kinds = kinds, .subject = {}, .headless = audience, .answers = false, .reserved = {}};
+    const rhino_watch watch{.kinds = kinds, .subject = {}, .headless = audience, .answers = false, .delivery = rhino_watch_delivery_default, .reserved = {}};
     const rhino_watch_callbacks callbacks{
         .on = [](void*, const rhino_event*) static { return rhino_status_done; }, .released = [](void* context) static { ++*static_cast<unsigned*>(context); }, .context = &releases
     };

@@ -1,3 +1,4 @@
+using Rasm.Drafting.Scales;
 using System.Globalization;
 using System.Numerics;
 using CsCheck;

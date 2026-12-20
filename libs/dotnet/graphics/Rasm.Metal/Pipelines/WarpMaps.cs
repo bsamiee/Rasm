@@ -3,6 +3,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -10,52 +11,69 @@ namespace Rasm.Metal.Pipelines;
 
 internal static class WarpMaps {
     internal static Fin<KernelDispatch> Encode(PixelPass.Warped warped)
-        => from samples in warped.Samples.TraverseM(static sample =>
+        => from samples in warped.Samples.Filter(static sample => sample.Gains != Vector4.Zero).TraverseM(sample =>
                from map in Lower(sample.Map)
                let record = Parameters.Of(new Warp_sample_parameters { gains = sample.Gains }).Record(map.Steps)
-               select (Record: record, Work: map.Work + map.FinalReads)).As()
+               let trace = map.Work + (warped.Share.IsVarying ? 4L : 0L)
+               select (Record: record, Work: WarpCost(sample.Map, trace, map.FinalReads, warped.Share))).As()
            let arguments = Parameters.Of(bind => new Warped_parameters {
-               share = warped.Share.Parameters(plane => bind(plane)), samples = (uint)samples.Count,
+               share = warped.Share.IsVarying ? warped.Share.Parameters(plane => bind(plane)) : new metal_varying_parameters { value = warped.Share.Value },
+               samples = (uint)samples.Count,
            })
-           select arguments.Record(samples.Map(static sample => sample.Record)).Called(ShaderCalls.Named(warped)) with {
-               WorkUnits = samples.Sum(static sample => sample.Work),
-           };
+           select arguments.Record(samples.Map(static sample => sample.Record)).Called(warped, taps: samples.Sum(static sample => sample.Work));
 
     internal static Fin<Work> Encode(ProceduralField.STMap field)
         => from map in Lower(field.Map)
            let arguments = Parameters.Of(new St_map_parameters { width = (uint)field.Source.Width, height = (uint)field.Source.Height })
-           let dispatch = arguments.Record(Parameters.NoArguments.Record(map.Steps)).Called(ShaderCalls.Named(field))
-           select (Work)new Work.Kernel(dispatch with { WorkUnits = map.Work });
+           select (Work)new Work.Kernel(arguments.Record(Parameters.NoArguments.Record(map.Steps)).Called(field, taps: map.Work));
+
+    private static Trampoline<Seq<CoordinateMap>> Components(Seq<CoordinateMap> pending, Seq<CoordinateMap> steps)
+        => pending switch {
+            [] => Trampoline.Pure(steps),
+            [CoordinateMap.Composed pair, ..] => Trampoline.More(() => Components(pair.First.Cons(pair.Second.Cons(pending.Tail)), steps)),
+            [var next, ..] => Trampoline.More(() => Components(pending.Tail, next.Cons(steps))),
+        };
+
+    private static long WarpCost(CoordinateMap map, long trace, long sample, VaryingNumber share) {
+        double limit = 2d * int.Max(1, map.Sampling.Reach) + 1d;
+        long footprint = map is CoordinateMap.Planar { Homography: { M14: 0f, M24: 0f, M44: > 0f } matrix }
+            && share is { Value: 1f, IsVarying: false }
+            ? Axis(matrix.M11, matrix.M12, matrix.M44) * Axis(matrix.M21, matrix.M22, matrix.M44)
+            : (long)(limit * limit);
+        return map.Sampling == Sampling.Nearest ? trace + sample
+            : 5L * trace + (footprint is 1L ? sample : footprint * (trace + sample));
+
+        long Axis(float x, float y, float divisor) => long.CreateSaturating(double.Clamp(double.Ceiling(double.Hypot(x, y) / divisor), 1d, limit));
+    }
 
     private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Lower(CoordinateMap map) {
         Sampling sampling = map.Sampling;
         long window = long.Max(1L, 4L * sampling.Reach * sampling.Reach);
+        long read = sampling == Sampling.Linear && map.Wrap.Across == map.Wrap.Down && map.Wrap.Across != WrapMode.Black ? 1L : window;
         Map_parameters header = new() {
             sampling = sampling.Map(
                 nearest: metal_sampling_code.nearest, linear: metal_sampling_code.linear, cubic: metal_sampling_code.cubic, lanczos: metal_sampling_code.lanczos),
             across = map.Wrap.Across.Code(), down = map.Wrap.Down.Code(), reach = sampling.Reach,
         };
         return map switch {
-            CoordinateMap.Composed composed =>
-                from second in Lower(composed.Second)
-                from first in Lower(composed.First)
-                select (second.Steps + first.Steps, second.Work + first.Work, first.FinalReads),
+            CoordinateMap.Composed composed => Components([composed], []).Run().TraverseM(Lower).As()
+                .Map(parts => (parts.Bind(static part => part.Steps), parts.Sum(static part => part.Work), parts[^1].FinalReads)),
             CoordinateMap.STMap st => (Seq(Parameters.Of(bind => new St_map_map_parameters {
                 map = header with { kind = Coordinate_map_code.st_map }, coordinates = bind(st.Coordinates),
-            })), 4L, window),
+            })), map.Wrap.Across == WrapMode.Periodic || map.Wrap.Down == WrapMode.Periodic ? 5L : 4L, read),
             CoordinateMap.Offsets offsets => (Seq(Parameters.Of(bind => new Offsets_map_parameters {
                 map = header with { kind = Coordinate_map_code.offsets }, plane = bind(offsets.Plane), gain = offsets.Gain,
-            })), window, window),
+            })), window, read),
             CoordinateMap.Gradient gradient => (Seq(Parameters.Of(bind => new Gradient_map_parameters {
                 map = header with { kind = Coordinate_map_code.gradient }, height = bind(gradient.Height), gain = gradient.Gain,
                 plane = gradient.Plane.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
                 light = gradient.Light.Map(light => bind(light)).IfNone(default(metal_table_texture)),
                 refraction = gradient.Refraction, dispersion = gradient.Dispersion,
             })), (gradient.Plane.IsSome ? 9L : 8L) * window,
-                (gradient.Light.IsNone ? 1L : gradient.Dispersion is 0f ? 3L : 7L) * window),
+                (gradient.Dispersion is 0f ? 1L : 3L) * (read + (gradient.Light.IsSome ? window : 0L)) + (gradient.Light.IsSome ? read : 0L)),
             CoordinateMap.Planar planar => (Seq(Parameters.Of(new Planar_map_parameters {
                 map = header with { kind = Coordinate_map_code.planar }, homography = planar.Homography,
-            })), 1L, window),
+            })), 1L, read),
             CoordinateMap.Reprojection reprojection =>
                 from output in Window(reprojection.Output)
                 from input in Window(reprojection.Input)
@@ -64,21 +82,21 @@ internal static class WarpMaps {
                     output = reprojection.Output.Parameters(), input = reprojection.Input.Parameters(), turn = reprojection.Turn,
                     output_window = output.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
                     input_window = input.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
-                })), 1L, window),
+                })), 1L + 4L * (output.IsSome.Flag + input.IsSome.Flag), read),
             CoordinateMap.Displacement displacement =>
                 from field in Lower(displacement.Field)
                 let record = Parameters.Of(new Displacement_map_parameters {
                     map = header with { kind = Coordinate_map_code.displacement }, center = displacement.Center, field = field.Code,
                 }).Record(field.Value)
-                select (Seq(record), field.Work, window),
+                select (Seq(record), field.Work, read),
             CoordinateMap.Polar polar => (Seq(Parameters.Of(new Polar_map_parameters {
                 map = header with { kind = Coordinate_map_code.polar },
                 inverse = polar.Inverse.Flag, center = polar.Center, feather = (float)polar.Feather.Revolutions,
-            })), 1L, (polar.Inverse && polar.Feather.Revolutions > 0 ? 2L : 1L) * window),
+            })), 1L, (polar.Inverse && polar.Feather.Revolutions > 0 ? 2L : 1L) * read),
             CoordinateMap.Shaken shaken => (Seq(Parameters.Of(new Shaken_map_parameters {
                 map = header with { kind = Coordinate_map_code.shaken },
                 shake = shaken.Shake.Parameters(), time = shaken.Time, motion = shaken.Motion, placed = shaken.Placed,
-            })), 1L, window),
+            })), 1L + 3L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail)), read),
         };
     }
 

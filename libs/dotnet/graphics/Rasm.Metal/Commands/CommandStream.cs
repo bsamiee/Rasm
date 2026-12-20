@@ -1,0 +1,383 @@
+using System.Collections.Generic;
+using System.Drawing;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using CommunityToolkit.HighPerformance;
+using Foundation;
+using Metal;
+using MetalPerformanceShaders;
+using ObjCRuntime;
+using Rasm.Imaging;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal.Frames;
+using Rasm.Metal.Passes;
+using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
+
+namespace Rasm.Metal.Commands;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class CommandStream : MPSCommandBuffer {
+    private enum Submission { Open, Submitted, Abandoned }
+
+    private const long WatchdogBudget = 1L << 30;
+
+    private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
+
+    private readonly List<Func<Fin<Unit>>> _completions = [];
+    private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
+    private readonly Dictionary<NativeHandle, (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
+    private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private IMTLComputeCommandEncoder? _dispatching;
+    private Action? _onDrop;
+    private IO<Unit>? _copyOutput;
+    private Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>>? _onComplete;
+    private Submission _submission;
+    private int _closed;
+    private int _publishing;
+    private long _spent;
+
+    internal CommandStream(IMTLCommandBuffer first, CommandResources resources) : base(first) {
+        Resources = resources;
+        HeapProvider = Runtime.GetINativeObject<IMPSHeapProvider>(first.Device.Handle, owns: false);
+    }
+
+    internal CommandResources Resources { get; }
+
+    internal void OnDrop(Action action) => _onDrop = action;
+
+    internal Fin<Unit> Output(IMTLTexture source, Option<FrameTextures> frame, PipelineCache pipelines,
+        Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
+        => frame.Traverse(textures => Fault.Unless(
+            (textures.Write.Width, textures.Write.Height) == (source.Width, source.Height) && textures.Write.ArrayLength >= source.ArrayLength,
+            MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (textures.Write.Width, textures.Write.Height, textures.Write.ArrayLength)))
+            .Bind(_ => Transfer(source, textures.Write, textures.Region, None, pipelines))).As()
+            .Map(output => {
+                _onComplete = completed;
+                _copyOutput = output.IfNone(() => IO.pure(unit));
+                return unit;
+            });
+
+    internal Fin<IO<Unit>> Transfer(IMTLTexture source, IMTLTexture target, Option<Rectangle> region,
+        Option<(ColorMetadata Source, ColorMetadata Destination)> color, PipelineCache pipelines)
+        => from conversion in ViewportPresenter.Converted(
+               color.Filter(pair => source.PixelFormat != target.PixelFormat || pair.Source.Content != pair.Destination.Content || pair.Source.EdrHeadroom > pair.Destination.EdrHeadroom),
+               source.PixelFormat, target.PixelFormat)
+           let blit = conversion.IsNone && source.PixelFormat == target.PixelFormat
+           let type = source.TextureType
+           let device = RootCommandBuffer.Device
+           from supported in Fault.Unless(type is MTLTextureType.k2D or MTLTextureType.k2DArray
+               && source.Supports(device, blit ? MTLTextureUsage.Unknown : MTLTextureUsage.ShaderRead, type)
+               && target.Supports(device, blit ? MTLTextureUsage.Unknown : MTLTextureUsage.ShaderWrite, type)
+               && (blit || (PresentationFormat(source.PixelFormat) && PresentationFormat(target.PixelFormat)))
+               && ((blit && source.Handle == target.Handle) || !source.SharesStorage(target)),
+               ImagingReason.Unsupported, (source.PixelFormat, target.PixelFormat, type, target.Usage))
+           let bounds = new Rectangle(0, 0, (int)nuint.Min(source.Width, target.Width), (int)nuint.Min(source.Height, target.Height))
+           let clip = Rectangle.Intersect(bounds, region.IfNone(bounds))
+           select clip is { Width: > 0, Height: > 0 } && source.Handle != target.Handle
+               ? Copied(source, target, clip, conversion, blit, pipelines)
+               : IO.pure(unit);
+
+    private IO<Unit> Copied(IMTLTexture source, IMTLTexture target, Rectangle clip, Option<Present_color> color, bool blit, PipelineCache pipelines) {
+        MTLOrigin origin = new(clip.X, clip.Y, 0);
+        MTLSize size = new(clip.Width, clip.Height, 1);
+        nuint slices = nuint.Min(source.ArrayLength, target.ArrayLength);
+        bool whole = clip.Location.IsEmpty && (source.Width, source.Height) == (target.Width, target.Height) && ((nuint)clip.Width, (nuint)clip.Height) == (source.Width, source.Height);
+        return (blit, whole) switch {
+            (true, true) => Blit(pass => pass.Copy(source, 0, 0, target, 0, 0, slices, 1)),
+            (true, false) => Blit(pass => toSeq(Range(0, (int)slices)).Iter(slice => pass.CopyFromTexture(source, (nuint)slice, 0, origin, size, target, (nuint)slice, 0, origin))),
+            _ => color.Match(
+                Some: parameters => Dispatched(Parameters.Of(parameters), "present_convert"),
+                None: () => Dispatched(Parameters.NoArguments, "present_copy")),
+        };
+
+        IO<Unit> Dispatched(Parameters parameters, string function) {
+            KernelDispatch transfer = parameters.Called(source.TextureType is MTLTextureType.k2DArray ? $"{function}_array" : function);
+            return transfer.Encode(this, IO.lift(() => pipelines.Kernel(transfer.Library, transfer.Function)), target, [Some(source)],
+                coverage: Some(new MTLRegion(origin, new MTLSize(size.Width, size.Height, (nint)slices))));
+        }
+    }
+
+    private static bool PresentationFormat(MTLPixelFormat format)
+        => format is MTLPixelFormat.RGBA32Float or MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.BGRA8Unorm;
+
+    // --- [READINGS]
+
+    internal IO<IMTLBuffer> Histogram(MPSImage target, Scope.Histogram histogram)
+        => Shared(target.Texture.Device, (nuint)histogram.Bins * (nuint)histogram.Planes * sizeof(uint))
+            .Map(buffer => {
+                _readings[target.Handle] = ([], buffer, histogram);
+                return buffer;
+            }).BracketFail();
+
+    internal IO<Unit> Reading(PixelPass.Measured reading, MPSImage source)
+        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout) held)
+            ? IO.lift(() => ignore(_readings[handle] = held with { Readings = held.Readings.Add(reading) }))
+            : Copied(source.Texture).Map(copy => ignore(_readings[handle] = ([reading], copy.Shared, copy.Extent))).BracketFail());
+
+    internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
+        => from valid in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D },
+               ImagingReason.Unsupported, (source.PixelFormat, source.TextureType)))
+           from extent in IO.lift(() => PixelExtent.Validated((int)source.Width, (int)source.Height))
+           let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
+           from shared in Shared(source.Device, row * (nuint)extent.Height)
+           from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))
+           select (shared, extent);
+
+    internal Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured()
+        => Outcome(this).Bind(_ => toSeq(_readings.Values).Filter(static held => !held.Readings.IsEmpty).Traverse(static held => Read(held.Readings, held.Shared, held.Layout))
+            .As().Map(static values => toHashMap(values.Flatten())));
+
+    private static Fin<Seq<(PixelPass.Measured, MeasuredValue)>> Read(Seq<PixelPass.Measured> readings, IMTLBuffer buffer, Either<Scope.Histogram, PixelExtent> layout)
+        => layout.Match(
+            Left: histogram => {
+                MeasuredValue value = Statistics.Histogram(buffer, histogram);
+                return readings.Map(reading => (reading, value)).Strict();
+            },
+            Right: extent => {
+                ReadOnlyMemory2D<Vector4> view = Framed(buffer, extent, new PixelContent.Values()).View;
+                return readings.Traverse(reading => Statistics.Read(reading.Measurement, view).Map(value => (reading, value))).As();
+            });
+
+    private static IO<IMTLBuffer> Shared(IMTLDevice device, nuint bytes)
+        => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes))));
+
+    internal static unsafe PixelFrame Framed(IMTLBuffer shared, PixelExtent extent, PixelContent content)
+        => new(default, extent, extent, content, block => new ReadOnlySpan<float>((void*)shared.Contents, block.Length).CopyTo(block));
+
+    // --- [ENCODERS]
+
+    internal IO<Unit> Blit(Action<IMTLBlitCommandEncoder> encode, [CallerMemberName] string operation = "")
+        => use(static () => new NSAutoreleasePool()).Bind(_ => Encoded(() => Settled().RootCommandBuffer.BlitCommandEncoder, encode, operation)).Bracket();
+
+    internal static IO<Unit> Encoded<T>(Func<T?> open, Action<T> encode, object subject) where T : class, IMTLCommandEncoder
+        => IO.lift(() => Optional(open()).ToFin(Fault.Of(MetalReason.Refused, subject)))
+            .Using(pass => IO.lift(() => encode(pass)), static pass => IO.lift(pass.EndEncoding).Ensuring(IO.lift(pass.Dispose)));
+
+    internal Fin<IMTLComputeCommandEncoder> Dispatching(string name, long workUnits) {
+        ignore(Spent(workUnits));
+        return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, name));
+    }
+
+    internal CommandStream Settled() {
+        using IMTLComputeCommandEncoder? pass = Interlocked.Exchange(ref _dispatching, value: null);
+        pass?.EndEncoding();
+        return this;
+    }
+
+    // --- [SEGMENTS]
+
+    public override void Commit()
+        => ignore(Interlocked.CompareExchange(ref _submission, Submission.Submitted, Submission.Open) is Submission.Open ? Submitted() : unit);
+
+    private Unit Submitted() {
+        try {
+            Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
+            ignore(Settled());
+            AddCompletedHandler(Completed);
+            base.Commit();
+            return unit;
+        } catch (Exception error) {
+            Fin<Unit> failure = LanguageExt.Common.Error.New(error);
+            _ = PublishAsync((failure, Try.lift(() => ignore(Settled())).Run()).Apply(static (_, _) => unit).As(), default);
+            throw;
+        }
+    }
+
+    private void Completed(IMTLCommandBuffer command) {
+        using NSAutoreleasePool pool = new();
+        Fin<Unit> outcome = Try.lift(() => Outcome(command)).Run();
+        (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) timing = Try.lift(() =>
+            (command.GpuStartTime, command.KernelStartTime, command.GpuEndTime, command.KernelEndTime)).Run().IfFail(static _ => default);
+        _ = PublishAsync(outcome, timing);
+    }
+
+    private async Task PublishAsync(Fin<Unit> final, (double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd) timing) {
+        if (Interlocked.Exchange(ref _publishing, 1) is not 0)
+            return;
+
+        Fin<Unit> joined = await Joined().RunSafeAsync().ConfigureAwait(false);
+        using NSAutoreleasePool pool = new();
+        Fin<Unit> outcome = (joined, final).Apply(static (_, _) => unit).As();
+        _ = Interlocked.Exchange(ref _onDrop, value: null);
+        _completion.TrySetResult((
+            outcome,
+            Try.lift(() => Interlocked.Exchange(ref _onComplete, value: null)?.Invoke(timing, outcome)).Run(),
+            Try.lift(() => Resources.Release(outcome.IsSucc)).Run())
+            .Apply(static (_, _, _) => unit).As());
+    }
+
+    internal static Task<Fin<Unit>> SubmitAsync(IMTLCommandBuffer command, CancellationToken cancellationToken = default) {
+        if (command is CommandStream stream) {
+            stream.Commit();
+            return stream._completion.Task.WaitAsync(cancellationToken);
+        }
+
+        if (s_submissions.TryGetValue(command, out TaskCompletionSource<Fin<Unit>>? pending))
+            return pending.Task.WaitAsync(cancellationToken);
+
+        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Fin<Unit>> submission = s_submissions.GetOrAdd(command, completion);
+        if (ReferenceEquals(submission, completion)) {
+            Fin<Unit> started = Try.lift(() => {
+                MTLCommandBufferStatus status = command.Status;
+                if (status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued) {
+                    ObserveCompletion(command, completion);
+                    command.Commit();
+                } else {
+                    _ = ObserveExternalAsync(status);
+                }
+            }).Run();
+            if (started is Fin<Unit>.Fail(var error))
+                _ = completion.TrySetResult(error);
+        }
+
+        return submission.Task.WaitAsync(cancellationToken);
+
+        async Task ObserveExternalAsync(MTLCommandBufferStatus status)
+            => _ = completion.TrySetResult((await IO.liftAsync(() => ObserveAsync(command, status)).RunSafeAsync().ConfigureAwait(false)).Flatten());
+    }
+
+    private static Task<Fin<Unit>> ObserveAsync(IMTLCommandBuffer command, MTLCommandBufferStatus status)
+        => status switch {
+            MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued => Task.FromResult<Fin<Unit>>(unit),
+            MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled => Task.Run(() => {
+                using NSAutoreleasePool pool = new();
+                command.WaitUntilCompleted();
+                return Outcome(command);
+            }, CancellationToken.None),
+            MTLCommandBufferStatus.Completed or MTLCommandBufferStatus.Error => Task.FromResult(Outcome(command)),
+        };
+
+    private static void ObserveCompletion(IMTLCommandBuffer command, TaskCompletionSource<Fin<Unit>> completion)
+        => command.AddCompletedHandler(done => {
+            using NSAutoreleasePool pool = new();
+            _ = completion.TrySetResult(Try.lift(() => Outcome(done)).Run());
+        });
+
+    public override void CommitAndContinue() {
+        IMTLCommandBuffer segment = Settled().RootCommandBuffer;
+        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ObserveCompletion(segment, completion);
+        base.CommitAndContinue();
+        _segments.Add((segment, completion));
+        _spent = 0L;
+    }
+
+    internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
+
+    internal bool Awaits(Func<Fin<Unit>> completion) => _completions.Contains(completion);
+
+    internal Unit Awaiting(Func<Fin<Unit>> completion) {
+        _completions.Add(completion);
+        return unit;
+    }
+
+    internal Unit Spent(long workUnits) {
+        long held = _spent > 0L && workUnits > WatchdogBudget - _spent ? Continued() : _spent;
+        _spent = held + workUnits;
+        return unit;
+    }
+
+    private long Continued() {
+        CommitAndContinue();
+        return _spent;
+    }
+
+    internal static Fin<Seq<MTLRegion>> Regions(nuint width, nuint height, long workUnits, MTLSize group) {
+        long texels = WatchdogBudget / long.Max(workUnits, 1L);
+        nint minimumRows = nint.Min((nint)height, group.Height);
+        nint wide = AlignedLength((nint)width, (nint)(texels / minimumRows), group.Width);
+        nint tall = AlignedLength((nint)height, (nint)(texels / wide), group.Height);
+        return texels < (long)nint.Min((nint)width, group.Width) * minimumRows
+            ? Fault.Of(MetalReason.Timeout, (workUnits, group.Width, group.Height))
+            : toSeq(Range(0, (int)(((nint)height + tall - 1) / tall))).Bind(row => toSeq(Range(0, (int)(((nint)width + wide - 1) / wide))).Map(column =>
+                MTLRegion.Create2D(column * wide, row * tall, nint.Min(wide, (nint)width - column * wide), nint.Min(tall, (nint)height - row * tall))));
+
+        static nint AlignedLength(nint extent, nint available, nint alignment)
+            => available >= extent ? extent : nint.Max(alignment, available / alignment * alignment);
+    }
+
+    internal IO<Unit> Joined()
+        => _segments.Count is 0 && _completions.Count is 0 ? IO.pure(unit)
+            : IO.liftAsync(environment => Task.WhenAll(_segments.Select(segment => segment.Completion.Task.WaitAsync(environment.Token))))
+                .Bind(results => IO.lift(() => Joined(toSeq(results))));
+
+    private Fin<Unit> Joined(Seq<Fin<Unit>> results) {
+        using NSAutoreleasePool pool = new();
+        Fin<Unit> timing = Try.lift(() => ignore(FirstTimes = FirstTimes ||
+            (_segments is [var first, ..] ? Some((GpuStart: first.Buffer.GpuStartTime, ScheduleStart: first.Buffer.KernelStartTime)) : None))).Run();
+        Seq<Fin<Unit>> released = toSeq(_segments).Map(static segment => Try.lift(segment.Buffer.Dispose).Run()).Strict();
+        _segments.Clear();
+        Seq<Fin<Unit>> completed = toSeq(_completions).Map(static completion => Try.lift(completion).Run()).Strict();
+        _completions.Clear();
+        return (results.Add(timing) + released + completed).Traverse(identity).As().Map(static _ => unit);
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (Interlocked.Exchange(ref _closed, 1) is not 0)
+            return;
+
+        using NSAutoreleasePool pool = new();
+        try {
+            IO<Unit> closing = Closing();
+            if (disposing)
+                _ = closing.RunSafe();
+            else
+                _ = CloseAsync(closing);
+        } finally {
+            base.Dispose(disposing);
+        }
+    }
+
+    private IO<Unit> Closing() {
+        bool abandoned = Interlocked.CompareExchange(ref _submission, Submission.Abandoned, Submission.Open) is Submission.Open;
+        IO<Unit> release = IO.lift(Released);
+        if (!abandoned)
+            return IO.liftAsync(environment => _completion.Task.WaitAsync(environment.Token)).Map(unit).Ensuring(release);
+
+        _ = Interlocked.Exchange(ref _copyOutput, value: null);
+        Fin<Option<IMTLCommandBuffer>> root = Try.lift(() => Handle == NativeHandle.Zero ? None : Some(Settled().RootCommandBuffer)).Run();
+        return IO.lift(root).Bind(command => command.Match(
+                Some: static buffer => IO.liftAsync(() => ObserveAsync(buffer, buffer.Status)).Map(unit),
+                None: static () => IO.pure(unit)))
+            .Ensuring(_ => Joined()).Ensuring(release)
+            .Ensuring(IO.lift(() => ignore(_completion.TrySetResult(Errors.Closed))));
+    }
+
+    private static async Task CloseAsync(IO<Unit> closing) => _ = await closing.RunSafeAsync().ConfigureAwait(false);
+
+    private void Released() {
+        using NSAutoreleasePool pool = new();
+        try {
+            _ = Interlocked.Exchange(ref _onComplete, value: null);
+            _readings.Values.AsIterable().Iter(static reading => reading.Shared.Dispose());
+            _readings.Clear();
+            Interlocked.Exchange(ref _onDrop, value: null)?.Invoke();
+        } finally {
+            ignore(Resources?.Release(published: false));
+        }
+    }
+
+    internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
+        using MTLCommandBufferDescriptor descriptor = new() { ErrorOptions = MTLCommandBufferErrorOption.EncoderExecutionStatus };
+        return Optional(queue.CreateCommandBuffer(descriptor)).ToFin(Fault.Of(MetalReason.Refused, queue.Device.Name));
+    }
+
+    internal static Fin<Unit> Outcome(IMTLCommandBuffer buffer)
+        => buffer.Status is MTLCommandBufferStatus.Completed
+            ? unit
+            : Optional(buffer.Error).Match(
+                Some: error => Fault.Of(MetalReason.Failed, (buffer.Status, Encoders: Encoders(error)), inner: Some(LanguageExt.Common.Error.New(new NSErrorException(error)))),
+                None: () => Fault.Of(MetalReason.Failed, buffer.Status));
+
+    private static Seq<(string Label, MTLCommandEncoderErrorState State, Seq<string> Signposts)> Encoders(NSError error)
+        => Optional(error.UserInfo[MTLCommandBufferDescriptor.BufferEncoderInfoErrorKey] as NSArray)
+            .Bind(static infos => Optional(NSArray.ArrayFromHandle<IMTLCommandBufferEncoderInfo>(infos.Handle)))
+            .ToSeq().Bind(static infos => toSeq(infos).Choose(static info => Optional(info)))
+            .Filter(static info => info.ErrorState is MTLCommandEncoderErrorState.Faulted or MTLCommandEncoderErrorState.Affected)
+            .Map(static info => (info.Label, info.ErrorState, toSeq(info.DebugSignposts)))
+            .Strict();
+}

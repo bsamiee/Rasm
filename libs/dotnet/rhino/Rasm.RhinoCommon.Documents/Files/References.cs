@@ -1,4 +1,4 @@
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
@@ -80,7 +80,7 @@ public static class References {
                 .Choose(path => Embedded(None, path, host, find));
             Seq<ExternalReference> materialTextures = Conversions.Rows(doc.Materials)
                 .Filter(static row => !row.IsDeleted)
-                .Bind(material => MaterialTextures(material.Id, material.GetTextures(), host, find));
+                .Bind(material => MaterialTextures(material, host, find));
             Seq<ExternalReference> renderTextures = Conversions.Rows(doc.RenderTextures)
                 .Bind(texture => Conversions.Rows(texture.FilesToEmbed).Choose(path => RenderTextureEntry(texture.Id, path, host, find)));
             Seq<ExternalReference> bitmaps = Conversions.Rows(doc.Bitmaps)
@@ -98,7 +98,7 @@ public static class References {
                 .Choose(file => Embedded(Conversions.Present(file.Id), file.Filename, host, find));
             Seq<ExternalReference> materialTextures = Conversions.Rows(model.AllMaterials)
                 .Filter(static row => !row.IsDeleted)
-                .Bind(material => MaterialTextures(material.Id, material.GetTextures(), host, find));
+                .Bind(material => MaterialTextures(material, host, find));
             Seq<ExternalReference> renderTextures = Conversions.Rows(model.RenderTextures)
                 .Choose(texture => RenderTextureEntry(texture.Id, texture.Filename, host, find));
             Seq<ExternalReference> bitmaps = Conversions.Rows(model.AllBitmaps)
@@ -118,10 +118,12 @@ public static class References {
         });
 
     private static ExternalReference.LinkedBlock LinkedBlock(InstanceDefinitionGeometry definition, Option<FilePath> host, Option<Func<string, string?>> find) {
-        Option<string> full = Conversions.Present(definition.SourceArchive);
-        Option<string> relative = Conversions.Present(definition.SourceArchiveRelativePath);
+        (Option<string> full, Option<string> relative) = LinkedPath(definition);
         return new ExternalReference.LinkedBlock(definition.Id, definition.Name, definition.UpdateType, full, relative, Resolve(full, relative, host, find));
     }
+
+    internal static (Option<string> Full, Option<string> Relative) LinkedPath(InstanceDefinitionGeometry definition)
+        => (Conversions.Present(definition.SourceArchive), Conversions.Present(definition.SourceArchiveRelativePath));
 
     private static ExternalReference.WorksessionModel WorksessionEntry(WorksessionModel model, Option<FilePath> host, Option<Func<string, string?>> find) {
         Option<string> full = Conversions.Present(model.Path);
@@ -133,21 +135,21 @@ public static class References {
         => Conversions.Present(path)
             .Map<ExternalReference>(held => new ExternalReference.EmbeddedFile(id, Some(held), Resolve(Some(held), None, host, find)));
 
-    private static Seq<ExternalReference> MaterialTextures(Guid owner, Texture[] textures, Option<FilePath> host, Option<Func<string, string?>> find) {
+    private static Seq<ExternalReference> MaterialTextures(Material material, Option<FilePath> host, Option<Func<string, string?>> find)
+        => MaterialPaths(material).Map(ExternalReference (held) =>
+            new ExternalReference.MaterialTexture(material.Id, held.Slot, held.Full, held.Relative, Resolve(held.Full, held.Relative, host, find))).Strict();
+
+    internal static Seq<(TextureType Slot, Option<string> Full, Option<string> Relative)> MaterialPaths(Material material) {
+        Texture[] textures = material.GetTextures();
         try {
-            return Conversions.Rows(textures).Choose(texture => ReadTexture(owner, texture, host, find)).Strict();
+            return Conversions.Rows(textures).Map(static texture => {
+                using FileReference reference = texture.FileReference;
+                return (Slot: texture.TextureType, Full: Conversions.Present(reference.FullPath) || Conversions.Present(texture.FileName),
+                    Relative: Conversions.Present(reference.RelativePath));
+            }).Filter(static path => (path.Full || path.Relative).IsSome).Strict();
         } finally {
             System.Array.ForEach(textures, static texture => texture?.Dispose());
         }
-    }
-
-    private static Option<ExternalReference> ReadTexture(Guid owner, Texture texture, Option<FilePath> host, Option<Func<string, string?>> find) {
-        using FileReference reference = texture.FileReference;
-        Option<string> full = Conversions.Present(reference.FullPath) || Conversions.Present(texture.FileName);
-        Option<string> relative = Conversions.Present(reference.RelativePath);
-        return (full || relative).IsSome
-            ? Some<ExternalReference>(new ExternalReference.MaterialTexture(owner, texture.TextureType, full, relative, Resolve(full, relative, host, find)))
-            : None;
     }
 
     private static Option<ExternalReference> RenderTextureEntry(Guid owner, string? path, Option<FilePath> host, Option<Func<string, string?>> find)

@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <vector>
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
@@ -32,7 +31,7 @@ constexpr Hatch_geometry hatching{.turn = 0, .duty = 0.5F, .phase = 0, .filter_w
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto hatched = [](std::size_t x, std::size_t y, float filter_width) static -> float {
-    const float phase = static_cast<float>((x + y + 1) % 4) / hatch_pitch;
+    const float phase = std::fmod(static_cast<float>(x + y + 1), hatch_pitch) / hatch_pitch;
     const float width = 2 * filter_width / hatch_pitch;
     const auto inked = [](float at) static { return std::floor(at) * hatching.duty + std::min(at - std::floor(at), hatching.duty); };
     return width == 0.0F ? static_cast<float>(phase < hatching.duty) : std::isinf(width) ? hatching.duty : (inked(phase + width / 2) - inked(phase - width / 2)) / width;
@@ -72,7 +71,7 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
             .hatch_geometry = {.turn = hatching.turn, .duty = hatching.duty, .phase = hatching.phase, .filter_width = filter_width},
             .reference_light = reference
         };
-        const auto actual = image.color_program("contours", settings, std::vector(32, subject), {light, above, below, burn});
+        const auto actual = image.color_program("contours", settings, image.solid(subject, image.extent.width, image.extent.height), {light, above, below, burn});
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& pixel) {
             const auto ink = x == 3 ? (stops > 0 ? red : blue) : green;
             const float coverage = x == 3 ? (stops == 0 ? 0.25F : 0.5F) : x >= 5 ? 0.75F * hatched(x, y, filter_width) : 0.0F;
@@ -88,7 +87,10 @@ TEST_CASE("Isolation traces the caller's coverage boundary and leaves the interi
     constexpr float boundary = 0.375F;
     const auto filter_width = GENERATE(0.0F, 1.0F, 3.0F, std::numeric_limits<float>::infinity());
     CAPTURE(filter_width);
-    const auto distance = [](std::size_t x, std::size_t y) static { return std::max(std::abs(static_cast<int>(x) - 4), std::abs(static_cast<int>(y) - 4)); };
+    const auto distance = [](std::size_t x, std::size_t y) static {
+        constexpr auto center = static_cast<int>(side / 2U);
+        return std::max(std::abs(static_cast<int>(x) - center), std::abs(static_cast<int>(y) - center));
+    };
     with_image(side, side, [&](const Image& image) {
         const auto mask = image.plane(side, side, [&](std::size_t x, std::size_t y) { return std::array{distance(x, y) == 0 ? boundary : static_cast<float>(distance(x, y) <= 2), 0.0F, 0.0F, 1.0F}; });
         const auto outline = image.solid(red);
@@ -107,7 +109,7 @@ TEST_CASE("Isolation traces the caller's coverage boundary and leaves the interi
             .boundary = boundary,
             .hatch_geometry = {.turn = hatching.turn, .duty = hatching.duty, .phase = hatching.phase, .filter_width = filter_width}
         };
-        const auto actual = image.color_program("isolation", settings, std::vector(side * side, subject), {mask, outline, hatch});
+        const auto actual = image.color_program("isolation", settings, image.solid(subject, side, side), {mask, outline, hatch});
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& pixel) {
             const auto ring = distance(x, y);
             const float ink = hatched(x, y, filter_width);

@@ -206,8 +206,10 @@ public enum OpticsEffect: DrawnEffect {
                     let psfSpatial = try session.makeTexture(width: psfSide, height: psfSide, pixelFormat: .rgba32Float, label: "Diffraction.Spatial")
                     let psfRows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.PSFRows", slices: 2)
                     let quadrature = try ImageColorTable(Self.gaussLegendre16, on: device)
-                    let matching = try ImageColorTable(Self.cieMatching(scale: 1.22 * aperture.circumradius / core, spectralSpread: spectralSpread, displayP3: displayP3), on: device)
-                    let aperturePass = try ImagePointSpread.aperture(iris: aperture.record, quadrature: quadrature).pass(into: pupil)
+                    let iris = aperture.record
+                    let pupilScale = Double(iris.maximumRadius)
+                    let matching = try ImageColorTable(Self.cieMatching(scale: 1.22 * pupilScale / core, spectralSpread: spectralSpread, displayP3: displayP3), on: device)
+                    let aperturePass = try ImagePointSpread.aperture(iris: iris, quadrature: quadrature).pass(into: pupil)
                     let pupilRowPass = EffectLibrary.pass("diffraction_pupil_rows", textures: [pupilRows, pupil], grid: grid(rows: tile))
                     let pupilEnergyPass = EffectLibrary.pass("diffraction_pupil_energy", textures: [energy, pupilRows], grid: grid(rows: energy.width))
                     let spectralPSF = try ImageDiffraction(matching: matching, spread: SpreadBlock(width: Int32(psfSide), height: Int32(psfSide), left: 0, top: 0)).passes(
@@ -292,8 +294,7 @@ public enum OpticsEffect: DrawnEffect {
         _ source: any MTLTexture, radius: any MTLTexture, settings: BokehGatherParameters, into destination: any MTLTexture, varying: Bool, session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let (width, height) = (source.width, source.height)
-        let reach = settings.iris.circumradius / min(1, settings.iris.squeeze)
-        let extent = settings.cap * reach
+        let extent = settings.cap * settings.iris.maximumRadius
         let levels = Int.bitWidth - min(width, height).leadingZeroBitCount - 1
         let reduction = Int(min(Float(max(0, levels - 6)), ceil(log2(max(1, extent / 5)))))
         switch reduction {

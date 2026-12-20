@@ -38,15 +38,18 @@ static_assert(__builtin_offsetof(Pull_coverage_parameters, program) == 8U && __b
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto vignette_natural(const float3 direction, const float reach) -> float {
-    const float lit = reach == 0.0F ? 1.0F : relative_illumination(direction.z * direction.z, reach * metal::length_squared(direction.xy));
-    return metal::isfinite(lit) ? 1.0F - lit : 0.0F;
+    const float forward = metal::max(direction.z, 0.0F);
+    return reach > 0.0F && present(direction) ? 1.0F - relative_illumination(forward * forward, reach * metal::length_squared(direction.xy)) : 0.0F;
 }
 
 static inline auto vignette_pull(const float4 color, const float4 tint, const float highlights) -> float4 {
     const float peak = metal::max3(color.r, color.g, color.b);
     const float protection = highlights > 0.0F && color.a > 0.0F ? highlights * metal::smoothstep(0.0F, color.a, peak) : 0.0F;
-    const float amount = tint.a * (1.0F - protection);
-    const float3 toward = color.a > 0.0F ? tint.rgb * color.a : float3(0.0F);
-    return float4(amount == 0.0F ? color.rgb : amount == 1.0F ? toward : metal::mix(color.rgb, toward, amount), color.a);
+    const float amount = metal::saturate(tint.a * (1.0F - protection));
+    const auto attenuated = [&] {
+        const float3 toward = color.a > 0.0F ? tint.rgb * color.a : float3(0.0F);
+        return float4(amount == 1.0F ? toward : metal::mix(color.rgb, toward, amount), color.a);
+    };
+    return amount > 0.0F ? attenuated() : color;
 }
 #endif

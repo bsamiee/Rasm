@@ -1,8 +1,12 @@
-using Arches.Masonry;
-using Arches.Profiles;
-using Arches.Widgets;
+using Arches.Modeling;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
+using Arches.Viewport;
+using Arches.Viewport.Controls;
 using CsCheck;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Modeling;
 using Xunit;
 
@@ -45,7 +49,7 @@ public sealed class GeometryTests {
         Arch arch = Springings.Semicircle with {
             Ring = new ArchRing(1d, 2d) { Count = 4, KeyWidth = 2d, KeyProjection = projection },
         };
-        using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
+        using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, arch));
         Brep body = Assert.IsType<Brep>(geometry);
         Assert.True(body.IsValidWithLog(out string log), log);
         Assert.True(body.IsSolid);
@@ -68,7 +72,7 @@ public sealed class GeometryTests {
             Arch arch = Springings.Semicircle with {
                 Stilt = stilt,
                 Ring = new ArchRing(1d, 0.5),
-                Row = new ArchRow(bays) { Pier = Some(3d) },
+                Row = new Arcade(bays) { Pier = Some(3d) },
             };
             using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(-1d, depth)));
             double face = 18d * double.Pi + 12d * stilt;
@@ -231,9 +235,9 @@ public sealed class GeometryTests {
     [Fact]
     public async Task PullingDepthThroughTheFaceMovesTheWholeRingToTheOtherSide() {
         ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) }, [], 0.1);
-        Arch moved = ArchGuides.Depth.Written(state, -0.35).ThrowIfFail().Arch;
+        Arch moved = ArchParameters.Depth.Written(state, -0.35).ThrowIfFail().Arch;
         Assert.Equal(state.Arch.Span, moved.Span);
-        using GeometryBase solid = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, moved));
+        using GeometryBase solid = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, moved));
         BoundingBox box = solid.GetBoundingBox(accurate: true);
         RhinoHost.PointsClose(new(-6d, 0d, 0d), box.Min, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(6d, 6d, 3.5), box.Max, ModelGrid.Model.Absolute);
@@ -243,13 +247,13 @@ public sealed class GeometryTests {
     public async Task RemovingAndRedrawingTheRingChangesTheObjectKindWithoutMovingTheStiltedSoffit() {
         ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Stilt = 2d }, [], 1d);
         ArchState bare = ArchGuides.Ring.Written(state, 0d).ThrowIfFail();
-        using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, bare.Arch));
+        using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, bare.Arch));
         Curve outline = Assert.IsType<Curve>(geometry, exactMatch: false);
         Assert.Equal(4d + 5d * double.Pi, outline.GetLength(), ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(-5d, 0d, 0d), outline.PointAtStart, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(5d, 0d, 0d), outline.PointAtEnd, ModelGrid.Model.Absolute);
         Arch restored = ArchGuides.Ring.Written(bare, 1d).ThrowIfFail().Arch;
-        using GeometryBase rebuilt = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, restored));
+        using GeometryBase rebuilt = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, restored));
         Brep ring = Assert.IsType<Brep>(rebuilt);
         const double Area = 4d + 5.5 * double.Pi;
         Assert.Equal(Area * 0.8, ring.GetVolume(), Area * ModelGrid.Model.Absolute);

@@ -40,30 +40,30 @@ public static class CameraPlayer {
             let id = row.Viewport.Id
             let serial = row.View.RuntimeSerialNumber
             from info in use(() => new ViewInfo(row.Viewport))
-            from opening in use(() => new ViewportInfo(row.Viewport))
-            from captured in IO.lift(() => { opening.TargetPoint = row.Viewport.CameraTarget; })
+            from opening in use(() => new ViewportInfo(row.Viewport) { TargetPoint = row.Viewport.CameraTarget })
             let focus = FocalBlur.Of(info)
             from dynamicView in use(() => new RhinoViewDynamicChange(row.View))
-            from current in IO.lift(() => Ref((Index: -1, Counter: row.Viewport.ChangeCounter)))
+            from current in IO.lift(() => Atom((Index: -1, Counter: row.Viewport.ChangeCounter)))
             from started in IO.lift(playback.Clock.GetTimestamp)
             let elapsed = IO.lift(() => playback.Clock.GetElapsedTime(started).TotalSeconds * playback.FramesPerSecond)
-            let tick = (from previous in atomicIO(() => current.Value)
-                        from now in elapsed
-                        let step = double.Floor(now) + playback.StartFrame
-                        let index = Index(step, track.Count, playback.Loop)
-                        let active = Owns(doc, row, serial, id, previous.Counter)
-                            && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && doc.Views.ActiveView?.ActiveViewportID == id
-                        from shown in when(active && index != previous.Index,
-                            from frame in IO.lift(() => track.Frame(index).Bind(view => Fitted(doc, row, view))
-                                .Bind(view => Apply(doc, row, view with { Blur = view.Blur || Some(focus) }, record: false)))
-                            from kept in current.Exchange(_ => (index, row.Viewport.ChangeCounter))
-                            from notified in presented?.Invoke(index) ?? unitIO
-                            from redraw in IO.lift(row.View.Redraw)
-                            select unit).As()
-                        select active && (playback.Loop is not CameraLoop.Once || step < track.Count)).Uninterrupted
+            let tick = from previous in current.ValueIO
+                       from now in elapsed
+                       let step = double.Floor(now) + playback.StartFrame
+                       let index = Index(step, track.Count, playback.Loop)
+                       let active = Owns(doc, row, serial, id, previous.Counter)
+                           && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && doc.Views.ActiveView?.ActiveViewportID == id
+                       from shown in active && index != previous.Index
+                           ? IO.lift(() => track.Frame(index).Bind(view => Fitted(doc, row, view))
+                               .Bind(view => Apply(doc, row, view with { Blur = view.Blur || Some(focus) }, record: false))
+                               .Map(_ => {
+                                   uint counter = row.Viewport.ChangeCounter;
+                                   return ignore(current.Swap(_ => (index, counter)));
+                               })).Bind(_ => presented?.Invoke(index) ?? unitIO) >> IO.lift(row.View.Redraw)
+                           : unitIO
+                       select active && (playback.Loop is not CameraLoop.Once || step < track.Count)
             let wait = elapsed.Bind(now => Session.Waited(token =>
                 Task.Delay(TimeSpan.FromSeconds((double.Floor(now) + 1d - now) / playback.FramesPerSecond), playback.Clock, token).ToUnit()))
-            let restore = from previous in atomicIO(() => current.Value)
+            let restore = from previous in current.ValueIO
                           from restored in when(previous.Index >= 0 && Owns(doc, row, serial, id, previous.Counter),
                               IO.lift(() => Applied(doc, row, opening, record: false))
                                   >> IO.lift(() => CameraView.Focus(row.Viewport, focus))
@@ -103,5 +103,5 @@ public static class CameraPlayer {
         => Native.Available
             ? HostNative.rhino_viewport_camera_set(doc.RuntimeSerialNumber, row.Viewport.Id, (void*)Interop.NativeNonConstPointer(projection), record)
                 .ToFin(row.Viewport.Id, unit)
-            : CameraPose.Applied(row.Viewport, projection);
+            : CameraPose.Applied(row.Viewport, projection, record);
 }

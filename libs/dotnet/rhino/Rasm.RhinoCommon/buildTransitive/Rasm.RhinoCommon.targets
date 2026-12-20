@@ -32,6 +32,7 @@
         <_RhinoShellExt Condition="'$(_IsRhinoSkinOutput)' == 'true' and '$(RhinoSkinExtension)' != ''">$(RhinoSkinExtension)</_RhinoShellExt>
         <_RhinoShellExt Condition="'$(_IsRhinoSkinOutput)' == 'true' and '$(_RhinoShellExt)' == ''">.skin.dll</_RhinoShellExt>
         <_RhinoShellFileName>$(TargetName)$(_RhinoShellExt)</_RhinoShellFileName>
+        <_PlugInShellInputs>$(_PlugInAssetDir)ShellInputs.cache</_PlugInShellInputs>
         <PlugInShell>$(_PlugInAssetDir)$(TargetName).Shell$(_RhinoShellExt)</PlugInShell> <!-- Csc derives the shell assembly name from its output, which must differ from the body -->
     </PropertyGroup>
 
@@ -367,16 +368,37 @@
             <_PlugInShellResource Include="$(_PlugInAssetDir)$(_PlugInIcon)" Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(_PlugInUsesGrasshopperMark)' != 'true'" />
             <_PlugInShellResource Include="@(SchemeLayout->'%(FullPath)')" Condition="'$(_IsRhinoSkinOutput)' == 'true'" />
             <PlugInShell Include="$(PlugInShell)" TargetPath="$(_RhinoShellFileName)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="@(_PlugInShellResource)" />
+            <PlugInShell Update="@(PlugInShell)" Symbols="%(RootDir)%(Directory)%(Filename).pdb" Condition="'$(_DebugSymbolsProduced)' == 'true'" />
         </ItemGroup>
     </Target>
 
-    <Target Name="BuildPlugInShells" AfterTargets="CoreCompile" DependsOnTargets="ListPlugInShells" Condition="'$(_IsRhinoShellOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath);%(PlugInShell.References);%(PlugInShell.Resources);@(ReferencePath);@(Analyzer);@(EditorConfigFiles);$(MSBuildAllProjects)" Outputs="%(PlugInShell.FullPath)">
-        <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('%(PlugInShell.FullPath)'))" />
+    <Target Name="PreparePlugInShellInputs" DependsOnTargets="BuildPlugInIcon;ListPlugInShells" Condition="'$(_IsRhinoShellOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <Hash ItemsToHash="@(PlugInShell->'%(FullPath)|%(Sources)|%(References)|%(Resources)');
+                           @(ReferencePath->'%(FullPath)|%(Aliases)|%(EmbedInteropTypes)');@(AdditionalFiles->'AdditionalFiles:%(FullPath)');
+                           @(Analyzer->'Analyzer:%(FullPath)');@(EditorConfigFiles->'EditorConfigFiles:%(FullPath)');
+                           $(TargetFrameworkMonikerAssemblyAttributesPath);$(ResolvedCodeAnalysisRuleSet);$(KeyOriginatorFile);$(_SkipAnalyzers)">
+            <Output TaskParameter="HashResult" PropertyName="_PlugInShellInputHash" />
+        </Hash>
+        <MakeDir Directories="$(_PlugInAssetDir);@(PlugInShell->'%(RootDir)%(Directory)')" />
+        <WriteLinesToFile File="$(_PlugInShellInputs)" Lines="$(_PlugInShellInputHash)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <FileWrites Include="$(_PlugInShellInputs)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="BuildPlugInShells" AfterTargets="CoreCompile" DependsOnTargets="PreparePlugInShellInputs"
+            Condition="'$(_IsRhinoShellOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'"
+            Inputs="$(MSBuildAllProjects);$(_PlugInShellInputs);%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath);
+                    %(PlugInShell.References);%(PlugInShell.Resources);@(ReferencePath);@(AdditionalFiles);@(Analyzer);@(EditorConfigFiles);
+                    $(ResolvedCodeAnalysisRuleSet);$(KeyOriginatorFile)"
+            Outputs="%(PlugInShell.FullPath);%(PlugInShell.Symbols)">
         <Csc
+            AdditionalFiles="@(AdditionalFiles)"
             AnalyzerConfigFiles="@(EditorConfigFiles)"
             Analyzers="@(Analyzer)"
             CheckForOverflowUnderflow="$(CheckForOverflowUnderflow)"
             ChecksumAlgorithm="$(ChecksumAlgorithm)"
+            CodeAnalysisRuleSet="$(ResolvedCodeAnalysisRuleSet)"
             DebugType="$(DebugType)"
             DefineConstants="$(DefineConstants)"
             DelaySign="$(DelaySign)"
@@ -397,11 +419,13 @@
             Optimize="$(Optimize)"
             OutputAssembly="%(PlugInShell.FullPath)"
             PathMap="$(PathMap)"
+            PdbFile="%(PlugInShell.Symbols)"
             Platform="$(PlatformTarget)"
             PublicSign="$(PublicSign)"
             References="@(ReferencePath);%(PlugInShell.References)"
             Resources="%(PlugInShell.Resources)"
             RuntimeMetadataVersion="$(RuntimeMetadataVersion)"
+            SkipAnalyzers="$(_SkipAnalyzers)"
             Sources="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath)"
             SubsystemVersion="$(SubsystemVersion)"
             TargetFramework="$(TargetFramework)"
@@ -419,7 +443,7 @@
     <Target Name="CollectPlugInShells" AfterTargets="BuildPlugInShells" BeforeTargets="GetCopyToPublishDirectoryItems" DependsOnTargets="ListPlugInShells" Condition="'$(_IsRhinoShellOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'">
         <ItemGroup>
             <ContentWithTargetPath Include="@(PlugInShell)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-            <FileWrites Include="@(PlugInShell)" />
+            <FileWrites Include="@(PlugInShell);@(PlugInShell->'%(Symbols)')" />
         </ItemGroup>
     </Target>
 </Project>

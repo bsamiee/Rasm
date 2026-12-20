@@ -24,7 +24,13 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
             PixelFrame decoded = await ImageFile.Read(Path.Combine(folder.FullName, sample.Name)).RunAsync(cancellation);
             ColorEncoding encoding = new(Gamut.Parse(sample.Gamut, CultureInfo.InvariantCulture), Transfer.Read(sample.Transfer).ThrowIfFail());
 
-            Assert.Equal(new PixelContent.Colors(sample.Associated ? AlphaConvention.Associated : AlphaConvention.Straight, encoding), decoded.Content);
+            AlphaConvention alpha = sample.Alpha switch {
+                nameof(AlphaConvention.Associated) => AlphaConvention.Associated,
+                nameof(AlphaConvention.Straight) => AlphaConvention.Straight,
+                nameof(AlphaConvention.Opaque) => AlphaConvention.Opaque,
+                _ => throw new InvalidDataException(sample.Alpha),
+            };
+            Assert.Equal(new PixelContent.Colors(alpha, encoding), decoded.Content);
             Expect.Close([.. sample.Pixels.Select(static pixel => new Vector4(pixel.AsSpan()))], MemoryMarshal.Cast<float, Vector4>(decoded.Block), sample.Tolerance);
         });
     }

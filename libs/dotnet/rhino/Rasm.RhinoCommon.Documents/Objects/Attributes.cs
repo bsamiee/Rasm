@@ -125,7 +125,10 @@ public static unsafe class Attributes {
                     return Fault.Unless(crc is not 0u, RhinoReason.Declined, add).Map(_ => crc);
                 }))
                 .Bracket(),
-            DecalEdit.Clear => IO.lift(() => staged.Decals.RemoveAllDecals()).Map(static _ => 0u),
+            DecalEdit.Clear => IO.lift(() => {
+                staged.Decals.RemoveAllDecals();
+                return 0u;
+            }),
             DecalEdit.Remove remove => Scopes.Acquired(IO.lift(() => toSeq(staged.Decals).Strict()))
                 .Bind(decals => IO.lift(() => decals.Find(decal => unchecked((uint)decal.CRC) == remove.Crc).ToFin(Fault.Of(RhinoReason.Missing, remove.Crc))
                     .Bind(decal => Fault.Unless(staged.Decals.Remove(decal), RhinoReason.Declined, remove.Crc))))
@@ -148,12 +151,12 @@ public static unsafe class AttributeSteps {
 
     public static Step<ObjectAttributes> Color(DisplayColor color)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => color.Apply(staged))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(color.Matches),
+            Holds = Some(color.Matches),
         };
 
     public static Step<ObjectAttributes> PlotColor(PlotColor color)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => color.Apply(staged))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(color.Matches),
+            Holds = Some(color.Matches),
         };
 
     public static Step<ObjectAttributes> PlotWeight(PlotWeightChannel weight)
@@ -177,7 +180,7 @@ public static unsafe class AttributeSteps {
 
     public static Step<ObjectAttributes> Hatch(HatchAppearance appearance)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => appearance.Apply(staged))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(appearance.Matches),
+            Holds = Some(appearance.Matches),
         };
 
     public static Step<ObjectAttributes> Material(RhinoDoc doc, MaterialLink link)
@@ -287,11 +290,10 @@ public static unsafe class AttributeSteps {
                     var found => Conversions.Present(found) == mode,
                 };
 
-        return Step.Write<ObjectAttributes>(staged => (
-            from description in mode.Traverse(static wanted => wanted == Guid.Empty
+        return Step.Write<ObjectAttributes>(staged => mode.Traverse(static wanted => wanted == Guid.Empty
                 ? IO.fail<DisplayModeDescription>(Fault.Of(RhinoReason.Invalid, wanted))
                 : use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(wanted)))).As()
-            from written in Native.Available
+            .Bind(description => Native.Available
                 ? IO.lift(() => Native.Value<byte>((mode, id), _ => DocumentNative.rhino_attributes_display_mode_set(
                     (void*)Native.NonConstPointer(staged), id, Conversions.Unset(mode), remove_default: mode.IsNone && id == Guid.Empty), staged)).Map(unit)
                 : description.Match(
@@ -301,13 +303,13 @@ public static unsafe class AttributeSteps {
                     }),
                     None: () => id == Guid.Empty
                         ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(DisplayMode)))
-                        : IO.lift(() => staged.RemoveDisplayModeOverride(id)))
-            select written).Bracket().OnMainThread) with { Holds = Some(Holds) };
+                        : IO.lift(() => staged.RemoveDisplayModeOverride(id))))
+            .Bracket().OnMainThread) with { Holds = Some(Holds) };
 
         static bool SameAfterRemove(ObjectAttributes original, ObjectAttributes copy, Guid viewportId) {
             using ObjectAttributes held = copy;
             held.RemoveDisplayModeOverride(viewportId);
-            return EditStage.Same(original, held);
+            return ComponentContent.Same(original, held);
         }
     }
 

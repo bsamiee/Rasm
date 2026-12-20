@@ -4,12 +4,14 @@
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -94,15 +96,20 @@ auto circled(const Frame& frame, const ON_3dPoint& handle) -> Constraint {
 auto constraint_of(const rhino_motion& motion, const Motion_start& start, const ON_3dPoint& handle) -> std::expected<Constraint, values::Rhino_error> {
     return values::visit_enumerator(motion.kind,
         values::Overloaded{
-            [&](values::One_of<magic_enum::enum_constant<rhino_motion_kind_translate>, magic_enum::enum_constant<rhino_motion_kind_outward>> auto) { return spanned(start.frame, handle); },
-            [&](magic_enum::enum_constant<rhino_motion_kind_rotate>) { return start.frame.count == 1U ? circled(start.frame, handle) : Constraint{}; },
-            [&](magic_enum::enum_constant<rhino_motion_kind_scale>) {
+            [&](values::One_of<magic_enum::enum_constant<rhino_motion_kind_translate>, magic_enum::enum_constant<rhino_motion_kind_outward>> auto)
+                -> std::expected<Constraint, values::Rhino_error> { return spanned(start.frame, handle); },
+            [&](magic_enum::enum_constant<rhino_motion_kind_rotate>) -> std::expected<Constraint, values::Rhino_error> {
+                return start.frame.count == 1U ? circled(start.frame, handle) : Constraint{};
+            },
+            [&](magic_enum::enum_constant<rhino_motion_kind_scale>) -> std::expected<Constraint, values::Rhino_error> {
                 const ON_3dPoint& origin = start.frame.plane.origin;
                 return motion.components.count != 1U || start.frame.count <= 1U ? spanned(start.frame, origin)
                        : handle.DistanceTo(origin) > ON_ZERO_TOLERANCE          ? Constraint{ON_Line{origin, handle}}
                                                                                 : Constraint{};
             },
-            [&](magic_enum::enum_constant<rhino_motion_kind_along>) { return std::expected<Constraint, values::Rhino_error>{start.rail ? Constraint{Geometric{.shape = start.rail}} : Constraint{}}; }
+            [&](magic_enum::enum_constant<rhino_motion_kind_along>) -> std::expected<Constraint, values::Rhino_error> {
+                return start.track.transform([](const scene::Track& track) static { return Constraint{Geometric{.shape = track.curve}}; }).value_or(Constraint{});
+            }
         });
 }
 
@@ -218,13 +225,12 @@ Snap_exclusions::Snap_exclusions(const Settings& settings) {
         [this](const CRhinoObjRef& object) { objects_[object.DocumentRuntimeSerialNumber()].insert(object.ObjectUuid()); });
 }
 
-auto Snap_exclusions::allows(const CRhinoGetPoint& getter) const -> bool {
-    const CRhinoSnapEvent& snap = getter.SnapEvent();
+auto Snap_exclusions::allows(const CRhinoSnapEvent& snap) const -> bool {
     const auto excludes = [&](const CRhinoObjRef& reference) {
         const auto document = objects_.find(reference.DocumentRuntimeSerialNumber());
         return document != objects_.end() && document->second.contains(reference.ObjectUuid());
     };
-    return objects_.empty() || (snap.m_snap_mode == CRhinoAppSettings::os_none && !snap.m_bInferred) || !(excludes(snap.m_objref) || excludes(snap.m_second_objref));
+    return objects_.empty() || !Snap_mark::observed(snap) || !(excludes(snap.m_objref) || excludes(snap.m_second_objref));
 }
 
 namespace {
@@ -332,11 +338,173 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<vo
     return aid(settings, getter).transform([&] { permits(settings, getter); });
 }
 
+auto add_previews(const Settings& settings, CRhinoXformObjectList& previews) -> void {
+    const auto whole = [](const CRhinoObjRef& preview) static { return preview.GeometryComponentIndex() == ON_COMPONENT_INDEX::UnsetComponentIndex; };
+    std::ranges::for_each(settings.previews | std::views::filter(whole), [&](const CRhinoObjRef& preview) { previews.AddObject(preview, true); });
+}
+
 auto Defined_drag::configure(const Settings& settings) -> std::expected<void, values::Rhino_error> {
     return apply(settings, *this).transform([&] {
         exclusions_ = Snap_exclusions{settings};
-        std::ranges::for_each(previewed(settings), [this](const CRhinoObject& object) { AppendObject(&object); });
+        CRhinoXformObjectList previews;
+        add_previews(settings, previews);
+        AppendObjects(previews);
     });
+}
+
+// --- [DIRECT INPUT]
+
+namespace {
+
+auto pierce(const ON_Line& sight, const ON_Plane& plane) -> std::optional<ON_3dPoint> {
+    double parameter{};
+    return ON_Intersect(sight, plane, &parameter) && parameter >= 0.0 ? std::optional{sight.PointAt(parameter)} : std::nullopt;
+}
+
+auto near_of(const ON_Line& sight, std::span<const ON_3dPoint> points, std::optional<ON_3dPoint> toward) -> std::optional<ON_3dPoint> {
+    const auto distance = [&](const ON_3dPoint& point) {
+        double parameter{};
+        return !point.IsValid() || !sight.ClosestPointTo(point, &parameter) || parameter < 0.0 ? std::numeric_limits<double>::infinity() : toward ? toward->DistanceTo(point) : parameter;
+    };
+    const auto nearest = std::ranges::min_element(points, {}, distance);
+    return nearest != points.end() && std::isfinite(distance(*nearest)) ? std::optional{*nearest} : std::nullopt;
+}
+
+auto closest_geometry(const ON_Geometry& geometry, const ON_Line& sight, std::optional<ON_3dPoint> snapped) -> std::optional<ON_3dPoint> {
+    const auto curve = values::borrowed(ON_Curve::Cast(&geometry));
+    const auto brep = values::borrowed(ON_Brep::Cast(&geometry));
+    const auto nearest = [&](const ON_3dPoint& point) {
+        ON_2dPoint uv{};
+        ON_3dPoint projected;
+        return curve.and_then([&](const ON_Curve& path) {
+            return path.GetClosestPoint(point, &uv.x) ? std::optional{path.PointAt(uv.x)} : std::nullopt;
+        }).or_else([&] {
+            return brep.and_then([&](const ON_Brep& solid) {
+                return RhinoBrepClosestPoint(solid, point, nullptr, &uv.x, &uv.y, &projected) ? std::optional{projected} : std::nullopt;
+            });
+        }).or_else([&] {
+            return values::borrowed(ON_Surface::Cast(&geometry)).and_then([&](const ON_Surface& surface) {
+                return surface.GetClosestPoint(point, &uv.x, &uv.y) ? std::optional{surface.PointAt(uv.x, uv.y)} : std::nullopt;
+            });
+        });
+    };
+    const auto toward_ray = [&] -> std::optional<ON_3dPoint> {
+        ON_NurbsCurve path;
+        ON_SimpleArray<const ON_Geometry*> shapes;
+        shapes.Append(&geometry);
+        int index{};
+        ON_COMPONENT_INDEX component;
+        double ray_parameter{};
+        ON_2dPoint uv{};
+        const auto placed = [&] {
+            const ON_Geometry* const selected = brep ? brep->BrepComponent(component) : &geometry;
+            return values::borrowed(ON_Curve::Cast(selected))
+                .transform([&](const ON_Curve& edge) { return edge.PointAt(uv.x); })
+                .or_else([&] { return values::borrowed(ON_Surface::Cast(selected)).transform([&](const ON_Surface& face) { return face.PointAt(uv.x, uv.y); }); })
+                .or_else([&] { return values::borrowed(ON_Point::Cast(selected)).transform([](const ON_Point& point) static { return point.point; }); });
+        };
+        return ON_LineCurve{sight}.GetNurbForm(path) != 0 && RhinoGetClosestPoint(path, ray_parameter, shapes, index, component, uv.x, uv.y) ? placed() : std::nullopt;
+    };
+    return snapped ? nearest(*snapped) : toward_ray();
+}
+
+}
+
+auto direct_constraint(const Settings& settings) -> std::expected<void, values::Rhino_error> {
+    const bool fixed_distance = settings.fixed_distance().has_value();
+    const bool supported = settings.constraint.visit(values::Overloaded{
+        [&settings, fixed_distance](const Geometric& geometry) {
+            return geometry.shape
+                   && (ON_Curve::Cast(geometry.shape.get()) != nullptr
+                       || (settings.sets(rhino_drag_flags_off_object) && (ON_Brep::Cast(geometry.shape.get()) != nullptr || ON_Surface::Cast(geometry.shape.get()) != nullptr)))
+                   && !fixed_distance && !std::islessgreater(geometry.offset, 0.0) && geometry.face < 0 && geometry.wire_density < 0;
+        },
+        [fixed_distance](const values::One_of<ON_Arc, ON_Circle, ON_Sphere, ON_Cylinder> auto&) { return !fixed_distance; },
+        [](const values::One_of<std::monostate, ON_Line, ON_Plane, Construction_plane, Target_plane, Virtual_plane> auto&) static { return true; }
+    });
+    return values::require(supported, values::Rhino_error::unsupported);
+}
+
+auto projected_point(const Settings& settings, const CRhinoViewport& viewport, const ON_Line& sight, std::optional<ON_3dPoint> snapped) -> std::expected<ON_3dPoint, values::Rhino_error> {
+    const CRhinoAppSettings& aids = RhinoApp().AppSettings();
+    const auto sphere = settings.fixed_distance().transform([&settings](double distance) { return ON_Sphere{*settings.base, distance}; });
+    const auto closest = [&](const ON_Line& line) -> std::optional<ON_3dPoint> {
+        return snapped.transform([&line](const ON_3dPoint& point) { return line.ClosestPointTo(point); }).or_else([&] {
+            double on_line{};
+            double on_sight{};
+            return ON_Intersect(line, sight, &on_line, &on_sight) && on_sight >= 0.0 ? std::optional{line.PointAt(on_line)} : std::nullopt;
+        });
+    };
+    const auto round = [&](const std::derived_from<ON_Circle> auto& shape) {
+        return (snapped ? snapped : pierce(sight, shape.plane)).transform([&](const ON_3dPoint& point) { return shape.ClosestPointTo(point); }).or_else([&] {
+            return closest_geometry(ON_ArcCurve{shape}, sight, std::nullopt);
+        });
+    };
+    const auto curved = [&](const values::One_of<ON_Sphere, ON_Cylinder> auto& shape) -> std::optional<ON_3dPoint> {
+        std::array<ON_3dPoint, 2> hits{};
+        const int count = ON_Intersect(sight, shape, hits[0], hits[1]);
+        return snapped      ? std::optional{shape.ClosestPointTo(*snapped)}
+               : count == 0 ? near_of(sight, std::span{hits}.last(1U), {})
+               : count == 3 ? std::optional{sight.ClosestPointTo(settings.anchor.value_or(sight.from))}
+                            : near_of(sight, std::span{hits}.first(static_cast<std::size_t>(count)), settings.anchor);
+    };
+    const auto line = [&](const ON_Line& constraint) -> std::optional<ON_3dPoint> {
+        return closest(constraint).and_then([&](const ON_3dPoint& point) {
+            const auto limited = [&](const ON_Sphere& reach) {
+                std::array<ON_3dPoint, 2> hits{};
+                const int count = ON_Intersect(constraint, reach, hits[0], hits[1]);
+                return near_of(sight, std::span{hits}.first(static_cast<std::size_t>(count)), point);
+            };
+            return sphere.and_then(limited).or_else([&]() -> std::optional<ON_3dPoint> { return sphere ? std::nullopt : std::optional{point}; });
+        });
+    };
+    const auto plane = [&](const ON_Plane& constraint) -> std::optional<ON_3dPoint> {
+        const auto ortho = [&](const ON_3dPoint& point) {
+            const auto base = constraint.ClosestPointTo(*settings.base);
+            const ON_3dVector travel = point - base;
+            const double angle = std::atan2(travel * constraint.yaxis, travel * constraint.xaxis);
+            const double turn = stepped(angle, aids.ModelAidSettings().m_ortho_angle);
+            ON_3dVector direction = constraint.xaxis;
+            direction.Rotate(turn, constraint.zaxis);
+            return base + (travel * direction) * direction;
+        };
+        const auto limited = [&] {
+            ON_Circle ring;
+            const int count = ON_Intersect(constraint, *sphere, ring);
+            return count == 2 ? round(ring) : count == 1 ? std::optional{ring.Center()} : std::nullopt;
+        };
+        const bool orthogonal = settings.base && settings.sets(rhino_drag_flags_ortho) && aids.Ortho();
+        const auto point = [&] { return pierce(sight, constraint).transform([&](const ON_3dPoint& hit) { return orthogonal ? ortho(hit) : hit; }); };
+        return sphere ? limited() : snapped.transform([&constraint](const ON_3dPoint& snap) { return constraint.ClosestPointTo(snap); }).or_else(point);
+    };
+    const ON_Viewport& view = viewport.VP();
+    const ON_Plane target{view.TargetPoint(), view.CameraZ()};
+    const auto point = settings.constraint.visit<std::optional<ON_3dPoint>>(values::Overloaded{
+        [&](std::monostate) {
+            const ON_Plane free{settings.anchor.value_or(target.origin), target.zaxis};
+            return !sphere ? snapped.or_else([&] { return plane(free); }) : plane(free);
+        },
+        line,
+        plane,
+        round,
+        curved,
+        [&](const Geometric& geometry) { return values::borrowed(geometry.shape.get()).and_then([&](const ON_Geometry& shape) { return closest_geometry(shape, sight, snapped); }); },
+        [&](Construction_plane) {
+            ON_Plane drawn = viewport.ConstructionPlane().m_plane;
+            const bool through = settings.sets(rhino_drag_flags_through_base) || (settings.sets(rhino_drag_flags_ortho) && aids.Planar());
+            drawn.SetOrigin(through ? settings.base.value_or(drawn.origin) : drawn.origin);
+            const bool projected = sphere.has_value() || settings.sets(rhino_drag_flags_projects_snaps) || aids.ProjectOsnaps();
+            return projected ? plane(drawn) : snapped.or_else([&] { return plane(drawn); });
+        },
+        [&](Target_plane) { return plane(target); },
+        [&](const Virtual_plane& constraint) {
+            ON_Plane construction = viewport.ConstructionPlane().m_plane;
+            construction.SetOrigin(constraint.plane.origin);
+            ON_Line crossing;
+            return ON_Intersect(construction, constraint.plane, crossing) ? line(crossing) : plane(constraint.plane);
+        }
+    });
+    return values::present(point.and_then([](const ON_3dPoint& resolved) static { return resolved.IsValid() ? std::optional{resolved} : std::nullopt; }), values::Rhino_error::declined);
 }
 
 }

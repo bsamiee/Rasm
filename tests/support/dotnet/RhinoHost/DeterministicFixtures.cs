@@ -20,7 +20,24 @@ public sealed record SceneSpec(
     int BlockDefinitionCount = 8,
     int InstancesPerBlock = 2,
     uint Seed = DeterministicLcg.DefaultSeed,
-    int ObjectsPerBlock = 3);
+    int ObjectsPerBlock = 3) {
+    internal (int Direct, int Grids, int Objects) Counts() {
+        ArgumentOutOfRangeException.ThrowIfNegative(LayerCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(CurveCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(SurfaceCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(BrepCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(MeshResolution);
+        ArgumentOutOfRangeException.ThrowIfNegative(BlockDefinitionCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(InstancesPerBlock);
+        ArgumentOutOfRangeException.ThrowIfLessThan(ObjectsPerBlock, BlockDefinitionCount is 0 ? 0 : 1);
+        _ = checked((MeshResolution + 1) * (MeshResolution + 1));
+        int direct = checked(CurveCount + SurfaceCount + BrepCount);
+        int grids = MeshResolution > 0 ? 1 : 0;
+        int objects = checked(direct + grids + BlockDefinitionCount * InstancesPerBlock);
+        _ = checked(objects + BlockDefinitionCount * ObjectsPerBlock);
+        return (direct, grids, objects);
+    }
+}
 
 public sealed record SceneSummary(int ObjectCount, BoundingBox Bounds);
 
@@ -88,25 +105,10 @@ public static class DeterministicFixtures {
     }
 
     public static SceneSummary PopulateScene(RhinoDoc doc, SceneSpec spec, CancellationToken cancellationToken = default) {
-        static void RequireCount(int count, int minimum = 0, [CallerArgumentExpression(nameof(count))] string member = "")
-            => ArgumentOutOfRangeException.ThrowIfLessThan(count, minimum, member[(member.LastIndexOf('.') + 1)..]);
-
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(spec);
         cancellationToken.ThrowIfCancellationRequested();
-        RequireCount(spec.LayerCount);
-        RequireCount(spec.CurveCount);
-        RequireCount(spec.SurfaceCount);
-        RequireCount(spec.BrepCount);
-        RequireCount(spec.MeshResolution);
-        RequireCount(spec.BlockDefinitionCount);
-        RequireCount(spec.InstancesPerBlock);
-        RequireCount(spec.ObjectsPerBlock, spec.BlockDefinitionCount is 0 ? 0 : 1);
-        _ = checked((spec.MeshResolution + 1) * (spec.MeshResolution + 1));
-        int direct = checked(spec.CurveCount + spec.SurfaceCount + spec.BrepCount);
-        int grids = spec.MeshResolution > 0 ? 1 : 0;
-        int objects = checked(direct + grids + spec.BlockDefinitionCount * spec.InstancesPerBlock);
-        _ = checked(objects + spec.BlockDefinitionCount * spec.ObjectsPerBlock);
+        (int direct, int grids, int objects) = spec.Counts();
 
         SceneEdits edits = new(doc);
         using ObjectAttributes attributes = new();
@@ -273,18 +275,11 @@ public static class DeterministicFixtures {
         return (RequireGeometry(Brep.CreateFromBox(new BoundingBox(min, min + span))), next);
     }
 
-    private static Mesh PrepareMesh(Mesh? created, DeterministicLcg rng, double amplitude, bool solid = false) {
-        Mesh mesh = created ?? throw new InvalidOperationException("Rhino could not construct the fixture mesh.");
-        try {
+    private static Mesh PrepareMesh(Mesh? created, DeterministicLcg rng, double amplitude, bool solid = false)
+        => RequireGeometry(created, mesh => {
             _ = when(amplitude > 0d, IO.lift(() => PerturbMesh(mesh.Vertices, rng, amplitude, solid))).As().Run();
-            return mesh.Compact() && mesh.Normals.ComputeNormals() && mesh.IsValid && (!solid || mesh.IsSolid)
-                ? mesh
-                : throw new InvalidOperationException("Rhino could not finish the fixture mesh.");
-        } catch {
-            mesh.Dispose();
-            throw;
-        }
-    }
+            return mesh.Compact() && mesh.Normals.ComputeNormals() && (!solid || mesh.IsSolid);
+        });
 
     private static void PerturbMesh(MeshVertexList vertices, DeterministicLcg rng, double amplitude, bool solid) {
         _ = solid && vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true);
@@ -313,9 +308,10 @@ public static class DeterministicFixtures {
         => _ = cleanup.RunSafe().Match(Succ: static _ => unit,
             Fail: errors => throw new AggregateException([failure, .. errors.AsIterable().Map(static error => error.ToException())]));
 
-    private static T RequireGeometry<T>(T? geometry) where T : GeometryBase {
+    private static T RequireGeometry<T>(T? geometry, Func<T, bool>? prepare = null) where T : GeometryBase {
         try {
-            return geometry is { IsValid: true } ? geometry : throw new InvalidOperationException($"Rhino could not construct fixture {typeof(T).Name}.");
+            return geometry is not null && (prepare?.Invoke(geometry) ?? true) && geometry.IsValid
+                ? geometry : throw new InvalidOperationException($"Rhino could not construct fixture {typeof(T).Name}.");
         } catch {
             geometry?.Dispose();
             throw;

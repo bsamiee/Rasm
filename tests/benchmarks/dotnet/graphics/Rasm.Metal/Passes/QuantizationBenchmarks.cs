@@ -8,33 +8,19 @@ using Rasm.Imaging.Quantization;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum DitherRegime {
-    BlueNoisePoint,
-    FloydSteinbergWavefront,
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [BenchmarkCategory("Quantization")]
 public class QuantizationBenchmarks : FramePassBenchmarks {
     private static readonly Quantizer s_uint8 = OutputDepth.UInt8.Levels.IfNone(static () => throw new InvalidOperationException("8-bit quantizer missing."));
 
-    [ParamsAllValues]
-    public DitherRegime Regime { get; init; }
+    [Params(false, true)]
+    public bool DiffusesError { get; init; }
 
-    private protected override int ExpectedStages
-        => Regime switch {
-            DitherRegime.BlueNoisePoint => 3,
-            DitherRegime.FloydSteinbergWavefront => 2,
-        };
+    private protected override int ExpectedStages => DiffusesError ? 2 : 3;
 
     private protected override PixelPass PassAt(int slot)
-        => new PixelPass.Quantized(new PixelPass.Frame(), new QuantizationScheme.Uniform(s_uint8, Regime switch {
-            DitherRegime.BlueNoisePoint => Dither.BlueNoise,
-            DitherRegime.FloydSteinbergWavefront => Dither.FloydSteinberg,
-        }, 1f));
+        => new PixelPass.Quantized(new PixelPass.Frame(), new QuantizationScheme.Uniform(s_uint8, DiffusesError ? Dither.FloydSteinberg : Dither.BlueNoise, 1f));
 
     private protected override FramePixels Source(uint seed)
         => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Associated), seed,
@@ -46,10 +32,7 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);
         float maxCode = s_uint8.MaxCode;
-        float lift = Regime switch {
-            DitherRegime.BlueNoisePoint => 1f,
-            DitherRegime.FloydSteinbergWavefront => 0.5f,
-        };
+        float lift = DiffusesError ? 0.5f : 1f;
         DigestValidator.Require(nameof(Quantize), pixels.All(static pixel => pixel.W is 1f)
             && Enumerable.Range(0, 3).All(lane => Enumerable.Range(0, source.Length).All(index => {
                 float channel = pixels[index][lane];

@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.Testing;
-using Rasm.UI.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Commands;

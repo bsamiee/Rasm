@@ -18,7 +18,8 @@ public class EffectChainBenchmarks {
     private readonly EffectFiles _files = EffectFiles.Create();
     private readonly PixelPass.Frame _input = new();
     private EffectChain _chain = EffectChain.Empty;
-    private Seq<EffectEdit> _edit;
+    private Guid _selected;
+    private Seq<Effect> _replacement;
     private byte[] _json = [];
     private ulong _expected;
 
@@ -28,13 +29,14 @@ public class EffectChainBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _chain = Plates.Look(Stages);
-        _edit = [new EffectEdit.Replace(_chain.Effects[Stages - 3] with { Mix = 0.5f })];
+        Effect selected = _chain.Effects[Stages - 3];
+        (_selected, _replacement) = (selected.Id, [selected with { Mix = 0.5f }]);
         _json = JsonSerializer.SerializeToUtf8Bytes(_chain, EffectCatalog.Standard.Info);
         _expected = Digest();
     }
 
     [Benchmark]
-    public EffectChain Apply() => _chain.Applied(_edit).ThrowIfFail();
+    public EffectChain Apply() => _chain.Edited(effect => effect.Id == _selected, _replacement).ThrowIfFail();
 
     [Benchmark]
     public EffectGraph Lower() => _chain.Graph(_input, _context, _files).Run();

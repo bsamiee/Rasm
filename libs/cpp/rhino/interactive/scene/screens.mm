@@ -1,6 +1,5 @@
 #include "rhino/interactive/scene/screens.hpp"
 
-#include <magic_enum/magic_enum_flags.hpp>
 #include <os/log.h>
 
 #include <algorithm>
@@ -10,11 +9,9 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -28,6 +25,7 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {
@@ -35,8 +33,6 @@ namespace rhino::interactive::scene {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto ends_line(wchar_t point) -> bool { return point == L'\0' || ON_FontGlyph::IsEndOfLineCodePoint(static_cast<ON__UINT32>(point)); }
 
 auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
     return ON_Xform::RotationTransformationFromAngleRadians(-angle, ON_3dVector::ZAxis, ON_3dPoint{at}) * ON_Xform::TranslationTransformation(ON_2dVector{at})
@@ -69,8 +65,8 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& re
     const float width = pixel_length(look, look.width);
     const float halo = pixel_length(look, look.halo_width);
     const auto draw = [&](std::optional<ON_Color> border, float breadth, float extra, std::optional<ON_Color> face = std::nullopt) {
-        std::ranges::for_each(border || face ? spread : std::nullopt, [&](double margin) {
-            const float outset = pixel_length(look, margin) + extra;
+        if (spread && (border || face)) {
+            const float outset = pixel_length(look, *spread) + extra;
             const auto radius = [&](double corner) { return std::max(0.0F, pixel_length(look, corner) + outset); };
             ON_4fRect box = rectangle;
             box.InflateRect(outset, outset);
@@ -79,87 +75,12 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& re
                     box.CenterPoint(), box.Width(), box.Height(), radius(corners)..., border.value_or(ON_Color::UnsetColor), border ? breadth : 0.0F, face.value_or(ON_Color::UnsetColor));
             };
             std::apply(rounded, look.corners);
-        });
+        }
     };
     draw(halo > 0.0F ? painted(look.halo, look.opacity) : std::nullopt, width + (2.0F * halo), halo);
     draw(width > 0.0F ? painted(look.stroke, look.opacity) : std::nullopt, width, 0.0F, fill);
 }
 
-}
-
-auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed) -> Run {
-    const double tracking = row.tracking * dpi;
-    const bool uppercase = magic_enum::enum_flags_test(row.flags, rhino_style_flags_uppercase);
-    const auto joined = [](wchar_t left, wchar_t right) static { return !ends_line(left) || ON_FontGlyph::IsCarriageReturnAndLineFeed(static_cast<ON__UINT32>(left), static_cast<ON__UINT32>(right)); };
-
-    struct Setting {
-        Run run;
-        double along;
-        double baseline;
-        double spacing{};
-    };
-
-    const auto set = [&](Setting begun, const Word& word) {
-        const double extent = (word.size > 0.0 ? word.size : size) * dpi;
-        const double scale = extent / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
-        const auto& [face, digits] = rows.fonts[word.font];
-        const ON_FontMetrics metrics = face.get().FontMetrics();
-        const auto tabular = word.tabular ? digits : std::nullopt;
-        const double leading = scale * metrics.LineSpace();
-        const double ascent = scale * metrics.Ascent();
-        const double descent = scale * metrics.Descent();
-        const ON_wString cased = uppercase ? word.text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : word.text;
-        const std::wstring_view terminated{cased.Array(), cased.IsEmpty() ? 0U : cased.UnsignedLength() + 1U};
-        const auto add = [&](Setting held, const auto& chunk) {
-            const auto end = std::ranges::find_if(chunk, ends_line);
-            const std::wstring_view written{chunk.begin(), end};
-            ON_wString shown = written.size() == cased.UnsignedLength() ? cased : ON_wString{written.data(), static_cast<int>(written.size())};
-            ON_TextBox box;
-            ON_SimpleArray<const ON_FontGlyph*> found;
-            const int lines = ON_FontGlyph::GetGlyphList(shown.Array(), &face.get(), ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
-            const bool laid = lines > 0 && box.IsSet();
-            const bool paired = lines == 1 && laid && found.UnsignedCount() == shown.UnsignedLength();
-            const auto digit = [](const ON_FontGlyph* glyph) static { return ON_wString::IsDecimalDigit(static_cast<wchar_t>(glyph->CodePoint())); };
-            const bool spread = railed || std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, digit));
-            const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && spread ? found.UnsignedCount() : 0U);
-            std::vector<ON_2dPoint> positions(cells.size());
-            std::transform_inclusive_scan(
-                cells.begin(),
-                cells.end(),
-                positions.begin(),
-                [](ON_2dPoint before, ON_2dPoint next) static { return ON_2dPoint{before.y + next.x, before.y + next.y}; },
-                [&](const ON_FontGlyph* glyph) {
-                    const int advance = glyph->GlyphBox().m_advance.i;
-                    const int width = tabular && digit(glyph) ? *tabular : advance;
-                    return ON_2dPoint{0.5 * scale * (width - advance), scale * width + tracking};
-                },
-                ON_2dPoint::Origin);
-            const double advance = !positions.empty() ? positions.back().y : laid ? scale * box.m_advance.i : 0.0;
-            const double reach = !positions.empty() ? advance - tracking : laid ? scale * box.m_bbmax.i : 0.0;
-            std::ranges::fill(positions | std::views::transform(&ON_2dPoint::y), 0.0);
-            Run& run = held.run;
-            run.min = ON_2dPoint{laid ? std::min(held.along + (scale * box.m_bbmin.i), run.min.x) : run.min.x, std::min(descent - held.baseline, run.min.y)};
-            run.max = ON_2dPoint{std::max(held.along + reach, run.max.x), std::max(ascent - held.baseline, run.max.y)};
-            run.lines.push_back(Line{
-                .text = std::move(shown),
-                .positions = std::move(positions),
-                .font = face,
-                .origin = ON_2dVector{held.along, -held.baseline},
-                .box = ON_BoundingBox{ON_3dPoint{held.along, descent - held.baseline, 0.0}, ON_3dPoint{held.along + advance, ascent - held.baseline, 0.0}},
-                .field = word.field,
-                .format = word.format,
-                .accelerator = word.accelerator,
-                .refused = word.refused,
-                .accent = word.accent,
-                .height = extent
-            });
-            const bool broken = end != std::ranges::end(chunk) && *end != L'\0';
-            const double spacing = std::max(held.spacing, leading);
-            return Setting{.run = std::move(held.run), .along = broken ? 0.0 : held.along + advance, .baseline = held.baseline + (broken ? spacing : 0.0), .spacing = broken ? 0.0 : spacing};
-        };
-        return std::ranges::fold_left(terminated | std::views::chunk_by(joined), std::move(begun), add);
-    };
-    return std::ranges::fold_left(words, Setting{.run = {.lines = {}, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin}, .along = 0.0, .baseline = 0.0}, set).run;
 }
 
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
@@ -174,41 +95,10 @@ auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect> {
 }
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
-    const auto rounded = [](float coordinate) static { return std::round(static_cast<double>(coordinate)); };
-    return pixels_of(std::array{rounded(rectangle.left), rounded(rectangle.top), rounded(rectangle.right), rounded(rectangle.bottom)}).value_or(ON_4iRect::Zero);
-}
-
-auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void {
-    const auto written = [&, xform = text_xform_of(anchor.at, anchor.angle)](const ON_Color& ink, CRhinoDisplayEngine& engine) {
-        const ON_Color accent = painted(look.stroke, look.opacity).value_or(ink);
-        auto next = anchor.glyphs.begin();
-        const auto draw_text = [&](const Line& line, const wchar_t* characters, const ON_2dPoint& position) {
-            const Placed_glyph glyph = next == anchor.glyphs.end() ? Placed_glyph{.at = xform * (position + line.origin), .angle = anchor.angle} : *next++;
-            engine.DrawString(characters,
-                line.accent ? accent : ink,
-                glyph.at,
-                glyph.angle,
-                ON::TextHorizontalAlignment::Left,
-                ON::TextVerticalAlignment::BottomOfTop,
-                static_cast<float>(line.height),
-                &line.font.get(),
-                line.positions.empty());
-        };
-        const auto spread = [&](const Line& line) {
-            std::ranges::for_each(std::views::zip(values::view_of(line.text), line.positions), [&](const auto& glyph) {
-                const auto [character, position] = glyph;
-                draw_text(line, std::array{character, L'\0'}.data(), position);
-            });
-        };
-        std::ranges::for_each(run.lines, [&](const Line& line) { line.positions.empty() ? draw_text(line, line.text.Array(), ON_2dPoint::Origin) : spread(line); });
-        std::ranges::for_each(run.lines | std::views::filter(&Line::refused), [&](const Line& refused) {
-            const double below = refused.box.m_min.y - look.dpi;
-            const ON_2fPoint start{xform * ON_2dPoint{refused.box.m_min.x, below}};
-            const ON_2fPoint end{xform * ON_2dPoint{refused.box.m_max.x, below}};
-            pipeline.Draw2dLine(start.x, start.y, end.x, end.y, accent, pixel_length(look, 2.0), RhinoDashStyle::Solid, false);
-        });
-    };
-    std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
+    const auto [left, right] = std::minmax(rectangle.left, rectangle.right);
+    const auto [top, bottom] = std::minmax(rectangle.top, rectangle.bottom);
+    const std::array edges{std::floor(double{left}), std::floor(double{top}), std::ceil(double{right}), std::ceil(double{bottom})};
+    return left < right && top < bottom ? pixels_of(edges).value_or(ON_4iRect::Zero) : ON_4iRect::Zero;
 }
 
 auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox {
@@ -219,37 +109,45 @@ auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_Bounding
 auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint { return text_xform_of(at, angle) * ON_2dPoint{shift}; }
 
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
-    const CRhinoViewport* const rhino = pipeline.GetRhinoVP();
+    const auto rhino = viewport::active_viewport_of(pipeline);
     const ON_Viewport& viewport = pipeline.VP();
     ON_Xform camera;
     ON_Xform device;
     ON_Xform local;
     ON_4iRect port{};
+    const double dpi = dpi_of(pipeline);
     const bool known = viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, device) && viewport.GetXform(ON::screen_cs, ON::world_cs, local)
-                       && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
+                       && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && port.left != port.right && port.top != port.bottom && ON_IsValidPositiveNumber(dpi);
     return values::borrowed(known ? pipeline.DisplayAttrs() : nullptr).transform([&](const CDisplayPipelineAttributes& attributes) {
-        const auto [x, y, _, w] = std::bit_cast<std::array<std::array<double, 4>, 4>>(device.m_xform);
-        return View{
-            .viewport = viewport,
-            .document = values::borrowed<const CRhinoDoc>(pipeline.GeometrySource()),
-            .id = rhino ? rhino->ViewportId() : ON_nil_uuid,
-            .projection = {.camera = camera, .device = {x, y, w}, .clip = viewport.ClipModXform()},
+        const CRhinoDoc* const document = pipeline.GeometrySource();
+        ON_Xform clip;
+        const bool clipped = viewport.GetXform(ON::world_cs, ON::clip_cs, clip);
+        View view{
+            .viewport = std::optional<ON_Viewport>{std::in_place},
+            .document = document ? document->RuntimeSerialNumber()
+                        : rhino  ? rhino->DocumentRuntimeSerialNumber()
+                                 : 0U,
+            .id = rhino ? rhino->ViewportId() : viewport.ViewportId(),
+            .projection = {.camera = camera, .clip = clipped ? std::optional{clip} : std::nullopt},
             .device = device,
             .local = local,
             .port = port,
-            .dpi = dpi_of(pipeline),
+            .dpi = dpi,
             .point_size = static_cast<double>(attributes.m_nPointSize),
             .serial = rhino ? rhino->RuntimeSerialNumber() : 0U,
             .dark = dark_of(ground_of(attributes, values::borrowed<const CRhinoView>(pipeline.GetRhinoView())))
         };
+        viewport.ShallowCopy(&*view.viewport);
+        return view;
     });
 }
 
-auto view_in(View view, const ON_Xform& model) -> View {
-    view.device = view.device * model;
-    view.local = model.Inverse() * view.local;
-    view.projection.camera = view.projection.camera * model;
-    return view;
+auto view_in(const View& view, const ON_Xform& model) -> View {
+    View placed = view;
+    placed.projection = {.camera = view.projection.camera * model, .clip = view.projection.clip.transform([&](const ON_Xform& clip) { return clip * model; })};
+    placed.device = view.device * model;
+    placed.local = model.Inverse() * view.local;
+    return placed;
 }
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {

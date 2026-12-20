@@ -1,8 +1,5 @@
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance;
 using CoreGraphics;
 using CoreImage;
 using Foundation;
@@ -11,7 +8,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
 using UniformTypeIdentifiers;
 
 namespace Rasm.Metal.Frames;
@@ -20,13 +16,18 @@ namespace Rasm.Metal.Frames;
 
 [SmartEnum<string>]
 public sealed partial class GainMapContainer {
-    public static readonly GainMapContainer Heic = new(UTTypes.Heic);
-    public static readonly GainMapContainer Jpeg = new(UTTypes.Jpeg);
+    public static readonly GainMapContainer Heic = new(UTTypes.Heic, static (context, image, display, options) =>
+        Optional(CIFormat.Rgba8.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgba8))
+            .Bind(format => Optional(context.GetHeifRepresentation(image, (CIFormat)format, display, options)).ToFin(Fault.Of(ImagingReason.Refused, UTTypes.Heic.Identifier))));
+    public static readonly GainMapContainer Jpeg = new(UTTypes.Jpeg, static (context, image, display, options) =>
+        Optional(context.GetJpegRepresentation(image, display, options)).ToFin(Fault.Of(ImagingReason.Refused, UTTypes.Jpeg.Identifier)));
 
-    private GainMapContainer(UTType type) : this(type.Identifier, $".{type.PreferredFilenameExtension}", type) { }
+    private GainMapContainer(UTType type, Func<CIContext, CIImage, CGColorSpace, CIImageRepresentationOptions, Fin<NSData>> encode)
+        : this(type.Identifier, $".{type.PreferredFilenameExtension}", type, encode) { }
 
     public string Extension { get; }
     internal UTType Type { get; }
+    internal Func<CIContext, CIImage, CGColorSpace, CIImageRepresentationOptions, Fin<NSData>> Encode { get; }
 }
 
 public sealed record GainMapImage(PixelFrame Frame, GainMapContainer Container, int Quality) {
@@ -36,12 +37,10 @@ public sealed record GainMapImage(PixelFrame Frame, GainMapContainer Container, 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ImageDestination {
-    private static readonly HeldResource<NSString> s_hdrImage = new(static () => ImageDecoding.CoreImageKey("kCIImageRepresentationHDRImage"));
-
     public static IO<Unit> Write(PixelFrame frame, UTType type, NSString encodeRequest, int quality, FileMetadata metadata, Stream stream)
         => Write(frame, type, quality, metadata, stream, (image, properties, _, share) =>
             from data in use(static () => new NSMutableData())
-            from destination in use(IO.lift(() => Optional(CGImageDestination.Create(data, type.Identifier, 1, new CGImageDestinationOptions()))
+            from destination in use(IO.lift(() => Optional(CGImageDestination.Create(data, type.Identifier, 1))
                 .ToFin(Fault.Of(ImagingReason.Unsupported, type.Identifier))))
             from added in IO.lift(() => {
                 properties[CGImageDestinationOptionsKeys.EncodeRequest] = encodeRequest;
@@ -59,15 +58,11 @@ public static class ImageDestination {
             let baseName = encoding.Gamut == Gamut.Rec2020 ? CGColorSpaceNames.ItuR_2020
                 : encoding.Gamut == Gamut.DisplayP3 ? CGColorSpaceNames.DisplayP3 : CGColorSpaceNames.Srgb
             from display in use(IO.lift(AppleColorSpaces.Named(baseName)))
-            from context in use(static () => CIContext.Create())
-            from key in IO.lift(s_hdrImage.Value)
+            from context in IO.lift(ColorPixels.Context.Value)
+            from key in IO.lift(ColorPixels.HdrImage.Value)
             from settings in use(() => new NSMutableDictionary { [key] = hdr })
             let options = new CIImageRepresentationOptions(settings) { LossyCompressionQuality = share }
-            from encoded in use(IO.lift(() => (container == GainMapContainer.Heic
-                ? Optional(CIFormat.Rgba8.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgba8))
-                    .Map(format => Optional(context.GetHeifRepresentation(tagged, (CIFormat)format, display, options)))
-                : Optional(context.GetJpegRepresentation(tagged, display, options)))
-                .Bind(result => result.ToFin(Fault.Of(ImagingReason.Refused, container)))))
+            from encoded in use(IO.lift(() => container.Encode(context, tagged, display, options)))
             select encoded);
 
     private static IO<Unit> Write(
@@ -75,14 +70,13 @@ public static class ImageDestination {
         => (from _ in IO.lift(Fault.Unless(quality >= RasterCodec.Jpeg.Qualities.Low && quality <= RasterCodec.Jpeg.Qualities.High, ImagingReason.Range, quality))
             from encoding in IO.lift(frame.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, frame.Content)))
             from space in use(IO.lift(AppleColorSpaces.Opened(encoding)))
-            let bytes = GC.AllocateUninitializedArray<byte>(checked(frame.Extent.Width * frame.Extent.Height * Unsafe.SizeOf<Vector4>()))
-            from copied in IO.lift(() => frame.CopyTo(bytes.AsMemory().Cast<byte, Vector4>(), AlphaConvention.Associated))
+            from bytes in use(IO.lift(() => ColorPixels.Read(frame, ColorPixels.Copied)))
             from provider in use(() => new CGDataProvider(bytes))
-            from image in use(() => new CGImage(
-                Headroom(encoding, MemoryMarshal.Cast<byte, float>(bytes)), frame.Extent.Width, frame.Extent.Height, 8 * sizeof(float), 8 * Unsafe.SizeOf<Vector4>(),
-                frame.Extent.Width * Unsafe.SizeOf<Vector4>(), space,
-                CGBitmapFlags.FloatComponents | CGBitmapFlags.PremultipliedLast | (BitConverter.IsLittleEndian ? CGBitmapFlags.ByteOrder32Little : CGBitmapFlags.ByteOrder32Big),
-                provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default))
+            from bitmap in use(() => new CGImage(frame.Extent.Width, frame.Extent.Height, 8 * sizeof(float), 8 * Unsafe.SizeOf<Vector4>(),
+                ColorPixels.RowBytes(frame.Extent), space, ColorPixels.Bitmap, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default))
+            from image in space.UsesExtendedRange || space.UsesItur2100TF
+                ? use(IO.lift(() => Optional(bitmap.CopyWithCalculatedHdrStats()).ToFin(Fault.Of(ImagingReason.Refused, encoding))))
+                : IO.pure(bitmap)
             from properties in Properties(metadata)
             from data in encode(image, properties, encoding, (float)(quality / RasterCodec.Jpeg.Qualities.High))
             from encoded in use(data.AsStream)
@@ -120,11 +114,4 @@ public static class ImageDestination {
                properties[ImageIO.CGImageProperties.ExifDictionary] = exif;
            })
            select properties;
-
-    private static float Headroom(ColorEncoding encoding, ReadOnlySpan<float> samples)
-        => encoding.Transfer switch {
-            Transfer.Linear => float.Max(1f, TensorPrimitives.Max(samples)),
-            Transfer.Gamma or Transfer.Pq or Transfer.Hlg or Transfer.AcesCc or Transfer.Log =>
-                (float)(encoding.Transfer.Range.MaxLuminance / encoding.Transfer.Range.WhiteLuminance),
-        };
 }

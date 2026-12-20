@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using Xunit;
@@ -75,7 +76,7 @@ public sealed class ExpectTests {
         const int Result = 42;
         FailException failure = Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Succ(Result), ProbeReason.Taken));
         Assert.Contains(ProbeReason.Taken.Message, failure.Message, StringComparison.Ordinal);
-        Assert.Contains("42", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(Result.ToString(CultureInfo.InvariantCulture), failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]

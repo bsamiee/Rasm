@@ -1,10 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Collections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFix, CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FoldedSumTests : CSharpRuleTest<FoldedSumRule> {
     [Fact]
     public Task RewritesBothNestedFoldsInOneFixAllPass()
         => new CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix> {
@@ -15,7 +15,7 @@ public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFi
 
             internal static class Totals {
                 internal static double Read(IEnumerable<IEnumerable<double>> rows) =>
-                    rows.{|TRZ3122:Aggregate(0d, static (total, row) => total + row.{|TRZ3122:Aggregate(0d, static (subtotal, value) => subtotal + value)|})|};
+                    rows.{|TNET0605:Aggregate(0d, static (total, row) => total + row.{|TNET0605:Aggregate(0d, static (subtotal, value) => subtotal + value)|})|};
             }
             """,
             FixedCode = """
@@ -38,9 +38,9 @@ public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFi
         using LanguageExt;
 
         internal static class Totals {
-            internal static int Stream(IEnumerable<string> values) => values.{|TRZ3122:Aggregate(0, static (sum, item) => checked(sum + item.Length))|};
-            internal static long Reversed(IEnumerable<long> values) => values.{|TRZ3122:Aggregate(0L, static (sum, item) => checked(item + sum))|};
-            internal static decimal Sequence(Seq<decimal> values) => values.{|TRZ3122:Fold(0m, static (sum, item) => sum + item)|};
+            internal static int Stream(IEnumerable<string> values) => values.{|TNET0605:Aggregate(0, static (sum, item) => checked(sum + item.Length))|};
+            internal static long Reversed(IEnumerable<long> values) => values.{|TNET0605:Aggregate(0L, static (sum, item) => checked(item + sum))|};
+            internal static decimal Sequence(Seq<decimal> values) => values.{|TNET0605:Fold(0m, static (sum, item) => sum + item)|};
         }
         """,
             """

@@ -16,6 +16,9 @@ public class SearchBenchmarks {
     [Params(1_024, 4_096, 16_384, 65_536)]
     public int Elements { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
     public void Prepare() {
         Seq<BoundingBox> boxes = toSeq(DeterministicFixtures.CreateBoundingBoxes(Elements));
@@ -38,7 +41,7 @@ public class SearchBenchmarks {
     }
 
     [Benchmark]
-    public Seq<Seq<int>> Within() => RhinoBenchHost.Run(DigestValidator.Required(_search), CancellationToken.None);
+    public Seq<Seq<int>> Within() => RhinoBenchHost.Run(DigestValidator.Required(_search), Cancellation);
 
     [GlobalCleanup]
     public void Verify()

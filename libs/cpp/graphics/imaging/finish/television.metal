@@ -27,7 +27,6 @@ INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_
     const int line = int(scanline(position.y, parameters.lines, output.get_height()));
     const float y = float(position.y) + 0.5F;
     const float crest = y - parameters.crest;
-    const float band = parameters.switch_band > 0.0F ? (height - y) / parameters.switch_band : 0.0F;
     const uint tap_count = taps.get_width();
     const int half_taps = int(tap_count / 2U);
     const uint jitter_stream = branch(field, 2U);
@@ -46,8 +45,11 @@ INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_
     const float distance = metal::abs(crest - metal::rint(crest / height) * height);
     const float wrinkle = parameters.wrinkle_band > 0.0F ? parameters.wrinkle * metal::saturate(1.0F - distance / parameters.wrinkle_band) : 0.0F;
     const float jitter = parameters.jitter != 0.0F ? line_jitter() : 0.0F;
-    const float peak = parameters.head_peak;
-    const float head = band < peak ? metal::saturate(band / peak) : peak < 1.0F ? metal::saturate((1.0F - band) / (1.0F - peak)) : 0.0F;
+    const auto switching = [&] {
+        const float width = parameters.switch_band;
+        return width * pulse_area((height - y + float2(-0.5F, 0.5F)) / width, metal::saturate(parameters.head_peak));
+    };
+    const float head = parameters.switch_band > 0.0F && parameters.switching != 0.0F ? switching() : 0.0F;
     const float shift = ((line & 1) == 0 ? 0.0F : parameters.interlace) + jitter + wrinkle + parameters.switching * head;
     const float bounce =
         parameters.bounce == 0.0F ? 0.0F : metal::simd_broadcast_first(metal::simd_is_first() ? -parameters.bounce * metal::fma(2.0F, unit_draws(int4(0), branch(field, 3U)).x, -1.0F) : 0.0F);

@@ -1,46 +1,52 @@
-using BitFaster.Caching.Lru;
+using BitFaster.Caching;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Pipelines;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
-    private readonly Lock _gate = new();
-    private readonly ClassicLru<(Type Kind, MPSImageEdgeMode Edge, object Parameters), MPSUnaryImageKernel> _kernels = new(32);
+    private readonly IScopedCache<(Type Kind, MPSImageEdgeMode Edge, object Parameters), MPSUnaryImageKernel> _kernels =
+        PipelineCache.Scoped<(Type, MPSImageEdgeMode, object), MPSUnaryImageKernel>(32);
 
     internal Unit Encode<T, TParameters>(
         CommandStream buffer, MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination,
         Seq<MTLRegion> regions, long taps) where T : MPSUnaryImageKernel where TParameters : notnull {
-        lock (_gate) {
-            MPSUnaryImageKernel kernel = _kernels.GetOrAdd((typeof(T), edge, parameters), static (key, factory) => {
-                MPSUnaryImageKernel made = factory.Create(factory.Device, factory.Parameters);
-                made.EdgeMode = key.Edge;
-                return made;
-            }, (Create: create, Device: device, Parameters: parameters));
-            return Encoded(kernel, buffer, source, destination, regions, taps);
-        }
+        using Lifetime<MPSUnaryImageKernel> template = _kernels.ScopedGetOrAdd((typeof(T), edge, parameters), static (key, factory) => {
+            MPSUnaryImageKernel made = factory.Create(factory.Device, factory.Parameters);
+            made.EdgeMode = key.Edge;
+            return new Scoped<MPSUnaryImageKernel>(made);
+        }, (Create: create, Device: device, Parameters: parameters));
+        using MPSUnaryImageKernel kernel = (MPSUnaryImageKernel)template.Value.Copy(zone: null);
+        return Encoded(kernel, buffer, source, destination, regions, taps);
     }
 
     internal static Unit Encoded(MPSUnaryImageKernel kernel, CommandStream buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) {
-        (MTLRegion clip, MPSOffset offset) = (kernel.ClipRect, kernel.Offset);
-        bool tiled = regions.Count > 1;
-        try {
-            return regions.Iter(region => {
-                (kernel.ClipRect, kernel.Offset) = tiled
-                    ? (region, new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z })
-                    : (clip, offset);
-                buffer.Spent(region.Size.Width * region.Size.Height * taps);
-                kernel.EncodeToCommandBuffer(buffer, source, destination);
-            });
-        } finally {
-            (kernel.ClipRect, kernel.Offset) = (clip, offset);
+        return regions.Count <= 1 || kernel is MPSImageIntegral or MPSImageIntegralOfSquares or MPSImageTranspose or MPSImageScale or MPSImageReduceUnary
+            ? Encode((nint)destination.Width, (nint)destination.Height) : Tiled();
+
+        Unit Tiled() {
+            (MTLRegion clip, MPSOffset offset) = (kernel.ClipRect, kernel.Offset);
+            _ = source is MPSTemporaryImage image ? image.ReadCount += (nuint)(regions.Count - 1) : 0;
+            try {
+                return regions.Iter(region => {
+                    kernel.ClipRect = region;
+                    kernel.Offset = new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z };
+                    _ = Encode(region.Size.Width, region.Size.Height);
+                });
+            } finally {
+                (kernel.ClipRect, kernel.Offset) = (clip, offset);
+            }
+        }
+
+        Unit Encode(nint width, nint height) {
+            buffer.Spent(long.CreateSaturating((Int128)width * height * taps));
+            kernel.EncodeToCommandBuffer(buffer, source, destination);
+            return unit;
         }
     }
 
-    public void Dispose() {
-        lock (_gate)
-            _kernels.Clear();
-    }
+    public void Dispose() => _kernels.Clear();
 }

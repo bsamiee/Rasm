@@ -1,9 +1,10 @@
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
+using Darkroom.Interface.Picture;
 using Darkroom.Interface;
-using Darkroom.Queue;
-using Rasm.Data.Files;
+using Darkroom.Queue.Frames;
+using Darkroom.Queue.Planning;
 using Rasm.Imaging.Effects;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents.Events;
@@ -12,15 +13,16 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
+using Rasm.Skia.Rendering;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Layout;
-using Rasm.UI.Media;
-using Rasm.UI.Mounting;
-using Rasm.UI.Rendering;
-using Rhino;
 using Rhino.Render;
+using Rhino;
 using SkiaSharp;
 using Xunit;
 
@@ -133,7 +135,7 @@ public sealed class KeptFrameTests(Studio studio) {
 
         Seq<(KeptSize Size, Memory2D<float> Earlier, Memory2D<float> Later, Memory2D<float> EarlierDepth, Memory2D<float> LaterDepth,
             Option<DocumentStamp> Old, Option<DocumentStamp> New, Option<DocumentStamp> Stamp)> reopened = await RhinoHost.RunAsync(toSeq(KeptSize.Items).MapM(size => (
-            from old in KeptFrames.Find(doc, entry.Id, 0, size, KeptSlot.Previous)
+            from old in KeptFrames.Find(doc, entry.Id, 0, size, previous: true)
             from previous in use(IO.lift(old.ToFin(Error.New($"No previous {size}"))))
             from earlier in previous.Read(RenderWindow.StandardChannels.RGBA)
             from earlierDepth in previous.Read(Depth)

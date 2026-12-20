@@ -7,14 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record RollingBallSide {
-    public sealed record Normals : RollingBallSide {
-        public bool FlipFirst { get; init; }
-        public bool FlipSecond { get; init; }
-    }
-
-    public sealed record Near(Point2d First, Point2d Second) : RollingBallSide;
-}
+public readonly union RollingBallSide((bool FlipFirst, bool FlipSecond), (Point2d First, Point2d Second));
 
 public closed record SurfaceCombination : IOperation<(Surface First, Surface Second), Shapes<Surface>> {
 
@@ -27,7 +20,7 @@ public closed record SurfaceCombination : IOperation<(Surface First, Surface Sec
     public sealed record Compatible : SurfaceCombination;
 
     public sealed record RollingBall([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceCombination {
-        public RollingBallSide Side { get; init; } = new RollingBallSide.Normals();
+        public RollingBallSide Side { get; init; } = (false, false);
     }
 
     // --- [RUN]
@@ -37,14 +30,13 @@ public closed record SurfaceCombination : IOperation<(Surface First, Surface Sec
             Tween tween when tween.Count <= 0 || tween.Samples <= 0 => IO.fail<Seq<Surface>>(Fault.Of(RhinoReason.OutOfRange, tween)),
             Tween { Count: var count, Samples: var samples } => Calls.Many(() =>
                 Surface.CreateTweenSurfacesWithSampling(subject.First, subject.Second, count, samples, conditions.Tolerances.Absolute)),
-            Compatible =>
-                Calls.Accepted(() => (NurbsSurface.MakeCompatible(subject.First, subject.Second, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)))
-                    .Bind(made => Calls.Many<Surface>(() => [made.First, made.Second])),
-            RollingBall ball when !Validator.TryValidateObject(ball, new(ball), validationResults: null, validateAllProperties: true) =>
+            Compatible => Shapes<Surface>.Accepted(() => (NurbsSurface.MakeCompatible(subject.First, subject.Second, out NurbsSurface first, out NurbsSurface second), [first, second]), this),
+            RollingBall { Radius: not (> 0d and < double.PositiveInfinity) } ball =>
                 IO.fail<Seq<Surface>>(Fault.Of(RhinoReason.OutOfRange, ball.Radius)),
-            RollingBall { Radius: var radius, Side: RollingBallSide.Normals { FlipFirst: var flipFirst, FlipSecond: var flipSecond } } => Calls.Many(() =>
+            RollingBall { Radius: var radius, Side: ValueTuple<bool, bool>(var flipFirst, var flipSecond) } => Calls.Many(() =>
                 Surface.CreateRollingBallFillet(subject.First, flipFirst, subject.Second, flipSecond, radius, conditions.Tolerances.Absolute)),
-            RollingBall { Radius: var radius, Side: RollingBallSide.Near { First: var first, Second: var second } } => Calls.Many(() =>
+            RollingBall { Radius: var radius, Side: ValueTuple<Point2d, Point2d>(var first, var second) } => Calls.Many(() =>
                 Surface.CreateRollingBallFillet(subject.First, first, subject.Second, second, radius, conditions.Tolerances.Absolute)),
+            RollingBall { Side: null } => IO.fail<Seq<Surface>>(Fault.Of(RhinoReason.Missing, nameof(RollingBall.Side))),
         }).Map(static made => new Shapes<Surface>(made));
 }

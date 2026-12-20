@@ -1,65 +1,47 @@
 ---
 Name: VectorLayout
 Tags:
-- Name: vector_fill_rule
-  SwiftName: VectorFillRule
-  EnumKind: CFClosedEnum
+- {Name: vector_fill_rule, SwiftName: VectorFillRule, EnumKind: CFClosedEnum}
+- {Name: vector_length_unit, SwiftName: VectorLengthUnit, EnumKind: CFClosedEnum}
 - Name: vector_tile_uniforms
   SwiftName: VectorTileUniforms
   Fields:
-  - Name: background_color
-    SwiftName: backgroundColor
-  - Name: viewport_width
-    SwiftName: viewportWidth
-  - Name: viewport_height
-    SwiftName: viewportHeight
-  - Name: tile_size
-    SwiftName: tileSize
-  - Name: primitive_count
-    SwiftName: primitiveCount
+  - {Name: background_color, SwiftName: backgroundColor}
+  - {Name: viewport_width, SwiftName: viewportWidth}
+  - {Name: viewport_height, SwiftName: viewportHeight}
+  - {Name: tile_size, SwiftName: tileSize}
+  - {Name: primitive_count, SwiftName: primitiveCount}
 - Name: vector_primitive
   SwiftName: VectorPrimitive
   Fields:
-  - Name: fill_color
-    SwiftName: fillColor
-  - Name: stroke_color
-    SwiftName: strokeColor
-  - Name: point_offset
-    SwiftName: pointOffset
-  - Name: quad_count
-    SwiftName: quadCount
-  - Name: stroke_width
-    SwiftName: strokeWidth
-  - Name: fill_rule
-    SwiftName: fillRule
-  - Name: blend_mode
-    SwiftName: blendMode
-  - Name: fill_image
-    SwiftName: fillImage
-  - Name: stroke_image
-    SwiftName: strokeImage
+  - {Name: fill_color, SwiftName: fillColor}
+  - {Name: stroke_color, SwiftName: strokeColor}
+  - {Name: point_offset, SwiftName: pointOffset}
+  - {Name: quad_count, SwiftName: quadCount}
+  - {Name: stroke_width, SwiftName: strokeWidth}
+  - {Name: fill_rule, SwiftName: fillRule}
+  - {Name: blend_mode, SwiftName: blendMode}
+  - {Name: fill_image, SwiftName: fillImage}
+  - {Name: stroke_image, SwiftName: strokeImage}
 - Name: vector_clip
   SwiftName: VectorClipRecord
   Fields:
-  - Name: point_offset
-    SwiftName: pointOffset
-  - Name: quad_count
-    SwiftName: quadCount
-  - Name: fill_rule
-    SwiftName: fillRule
-- Name: vector_clip_span
-  SwiftName: VectorClipSpan
-- Name: vector_tile_range
-  SwiftName: VectorTileRange
-- Name: vector_tile_bin
-  SwiftName: VectorTileBin
+  - {Name: point_offset, SwiftName: pointOffset}
+  - {Name: quad_count, SwiftName: quadCount}
+  - {Name: fill_rule, SwiftName: fillRule}
+- {Name: vector_clip_span, SwiftName: VectorClipSpan}
+- {Name: vector_tile_range, SwiftName: VectorTileRange}
+- {Name: vector_tile_bin, SwiftName: VectorTileBin}
 
 Functions:
-- Name: vector_tiles_covered
-  SwiftName: "VectorTileRange.init(bounds:strokeWidth:uniforms:)"
+- {Name: vector_tiles_covered, SwiftName: "VectorTileRange.init(bounds:strokeWidth:uniforms:)"}
+- {Name: vector_tiles_intersecting, SwiftName: "VectorTileRange.init(bounds:padding:uniforms:)"}
 
 Enumerators:
-- Name: vector_fill_rule_non_zero
-  SwiftName: nonZero
-- Name: vector_fill_rule_even_odd
-  SwiftName: evenOdd
+- {Name: vector_fill_rule_non_zero, SwiftName: nonZero}
+- {Name: vector_fill_rule_even_odd, SwiftName: evenOdd}
+- {Name: vector_length_unit_pixels, SwiftName: pixels}
+- {Name: vector_length_unit_viewport_width, SwiftName: viewportWidth}
+- {Name: vector_length_unit_viewport_height, SwiftName: viewportHeight}
+- {Name: vector_length_unit_viewport_short_side, SwiftName: viewportShortSide}
+- {Name: vector_length_unit_viewport_long_side, SwiftName: viewportLongSide}

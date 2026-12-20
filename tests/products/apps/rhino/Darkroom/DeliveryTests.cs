@@ -1,16 +1,18 @@
+using Darkroom.Interface.Files;
+using Darkroom.Interface.Views;
 using System.Drawing;
 using System.Globalization;
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
-using Darkroom.Queue;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Darkroom.Queue.Frames;
+using Darkroom.Queue.Planning;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
@@ -22,8 +24,10 @@ using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.Editing;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
 using Rhino;
 using SkiaSharp;
 using TinyEXR;
@@ -43,9 +47,10 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
 
         (Option<(string Filename, ReadOnlyMemory<byte> Picture)> low, Option<(string Filename, ReadOnlyMemory<byte> Picture)> missing,
             Option<(string Filename, ReadOnlyMemory<byte> Picture)> high) = await RhinoHost.RunAsync((
-            from lower in KeptFrames.PhonePicture(doc, shot, Grade(-4))
-            from absent in KeptFrames.PhonePicture(doc, shot, Grade(4), moment: 1)
-            from higher in KeptFrames.PhonePicture(doc, shot, Grade(4))
+            from kept in KeptFrames.At(shot.Id, 0).Map(static found => Assert.Single(found.ToSeq()))
+            from lower in KeptFrames.PhonePicture(doc, kept, Grade(-4))
+            from absent in KeptFrames.PhonePicture(doc, kept with { Moment = SequenceNumber.From(1).ThrowIfFail() }, Grade(4))
+            from higher in KeptFrames.PhonePicture(doc, kept, Grade(4))
             select (lower, absent, higher)).OnMainThread);
 
         Assert.True(missing.IsNone);
@@ -185,14 +190,14 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             let origin = viewport.CameraLocation
             let state = DarkroomState.Of(doc)
             from before in state.Read
-            from inspected in FileRows.Inspect(Assert.Single(before), file)
+            from inspected in OutputProof.Inspect(Assert.Single(before), file)
             from during in state.Read
             let opened = Assert.IsType<OutputProof.Read>(Assert.Single(Assert.Single(during).View.OutputProof.ToSeq()))
             from proof in IO.lift(opened.Result)
             let stillAway = viewport.CameraLocation
             from restored in ViewRows.Stand(doc, Assert.Single(proof.Camera.ToSeq()))
             let landed = viewport.CameraLocation
-            from released in FileRows.Close(change => DarkroomState.Write(doc, change))
+            from released in OutputProof.Close(doc)
             from after in state.Read
             select (origin, stillAway, landed, opened.Path, proof.Sheets.Skip(1).Map(static sheet => sheet.Label), Assert.Single(after).View.OutputProof)).OnMainThread);
 
@@ -357,7 +362,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Effect bloom = EffectSamples.Entry(Bloom.Default) with { On = false };
         Effect light = EffectSamples.Entry(new SceneExposure(1f));
         EffectChain stack = EffectChain.Validated([grain, bloom, light]).ThrowIfFail();
-        OutputExport.Lut table = new(new EffectLut(Size: 5));
+        OutputExport.Lut table = new(OutputExport.Lut.Default.Table with { Size = 5 });
 
         FilePath reference = FilePath.From(await fixtures.PathAsync("Exposure.cube")).ThrowIfFail();
         Seq<string> omitted = await RhinoHost.RunAsync((
@@ -374,7 +379,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(3 * 5 * 5 * 5, cube.Lattice.Data.Length);
         Expect.Close(Assert.Single(clean.Steps.OfType<ColorTransform.Cube>()).Lattice.Data, cube.Lattice.Data, 0f);
 
-        _ = await Expect.FailReasonAsync(table.WriteTo(doc, EffectChain.Empty, file, FileWriteMode.CreateNew).OnMainThread, DataReason.Taken);
+        _ = await Expect.FailReasonAsync(table.WriteTo(doc, EffectChain.Empty, file, FileWriteMode.CreateNew).OnMainThread, StorageReason.Taken);
         Assert.Equal(saved, await File.ReadAllBytesAsync(file.To(), TestContext.Current.CancellationToken));
     }
 

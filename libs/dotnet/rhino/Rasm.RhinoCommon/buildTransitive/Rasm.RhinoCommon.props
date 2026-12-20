@@ -20,7 +20,6 @@
         <CompilerVisibleProperty Include="PlugInShellTypes" />
         <CompilerVisibleProperty Include="PlugInRegistrationTypes" />
         <CompilerVisibleProperty Include="PlugInProjectedFieldTypes" />
-        <CompilerVisibleProperty Include="PlugInReloadable" />
     </ItemGroup>
 
     <ItemGroup Label="Analyzer Options">

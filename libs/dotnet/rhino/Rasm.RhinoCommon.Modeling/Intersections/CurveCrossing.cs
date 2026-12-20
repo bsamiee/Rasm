@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino.FileIO;
 using Rhino.Geometry.Intersect;
 
@@ -8,11 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record CurveEventOther {
-    public sealed record OnCurve(Interval Domain) : CurveEventOther;
-    public sealed record OnSurface(Interval U, Interval V) : CurveEventOther;
-    public sealed record OnMesh(int Face) : CurveEventOther;
-}
+public readonly union CurveEventOther(Interval, (Interval U, Interval V), int);
 
 public closed record CurveEvent {
     public Point3d Point
@@ -30,7 +27,7 @@ public sealed record CurveEvents(Seq<CurveEvent> Events) {
 
     public Option<string> Log { get; init; }
 
-    public Fin<CurveEvent> Nearest(Point3d to, Option<Interval> within = default)
+    public Fin<CurveEvent> NearestEndpoint(Point3d to, Option<Interval> within = default)
         => Fault.Unless(to.IsValid, RhinoReason.Invalid, to).Bind(_ => Optional(Events
                 .Filter(found => within.ForAll(range => found switch {
                     CurveEvent.Touch touch => range.IncludesParameter(touch.Parameter),
@@ -42,12 +39,13 @@ public sealed record CurveEvents(Seq<CurveEvent> Events) {
                 }))
             .ToFin(Fault.Of(RhinoReason.Missing, (to, within))));
 
-    public Fin<(double Parameter, Point3d Point)> Nearest(Curve source, Point3d to, Option<Interval> within = default)
+    public Fin<(CurveEvent Event, double Parameter, Point3d Point)> Nearest(Curve source, Point3d to, Option<Interval> within = default)
         => from valid in Fault.Unless(to.IsValid, RhinoReason.Invalid, to)
            let domain = within.Match(Some: interval => Interval.FromIntersection(source.Domain, interval), None: () => source.Domain)
-           from nearest in Events.Fold(Option<(double Parameter, Point3d Point)>.None, (held, found) =>
+           from nearest in Events.Fold(Option<(CurveEvent Event, double Parameter, Point3d Point)>.None, (held, found) =>
                Witness(source, found, domain, to)
-                   .Filter(next => held.ForAll(best => next.Point.DistanceToSquared(to) < best.Point.DistanceToSquared(to))) | held)
+                   .Filter(next => held.ForAll(best => next.Point.DistanceToSquared(to) < best.Point.DistanceToSquared(to)))
+                   .Map(next => (Event: found, next.Parameter, next.Point)) | held)
                .ToFin(Fault.Of(RhinoReason.Missing, (to, within)))
            select nearest;
 
@@ -97,8 +95,7 @@ public closed record CurveCrossing {
                 WithSelf => Crossed(() => (Intersection.CurveSelf(curve, tolerance), null, null), Across),
                 WithLine line => Crossed(() => (Intersection.CurveLine(curve, line.Line, tolerance, overlap), null, null), Across),
                 WithPlane plane => Crossed(() => (Intersection.CurvePlane(curve, plane.Plane, tolerance), null, null), static _ => None),
-                WithSurface surface => IO.lift(Fault.Unless(surface.Within.ForAll(range => range.IsIncreasing && curve.Domain.IncludesInterval(range)),
-                        RhinoReason.OutOfRange, surface.Within))
+                WithSurface surface => IO.lift(() => curve.Subdomain(surface.Within))
                     .Bind(_ => Crossed(() => surface.Within.Match(
                         Some: range => (Intersection.CurveSurfaceValidate(curve, range, surface.Surface, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log),
                         None: () => (Intersection.CurveSurfaceValidate(curve, surface.Surface, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log)), OnSurface)),
@@ -135,26 +132,26 @@ public closed record CurveCrossing {
             };
         });
 
-    private static Option<CurveEventOther> Across(IntersectionEvent found) => new CurveEventOther.OnCurve(found.IsOverlap ? found.OverlapB : new Interval(found.ParameterB, found.ParameterB));
+    private static Option<CurveEventOther> Across(IntersectionEvent found) => Some<CurveEventOther>(found.IsOverlap ? found.OverlapB : new Interval(found.ParameterB, found.ParameterB));
 
     private static Option<CurveEventOther> OnSurface(IntersectionEvent found) => found.IsOverlap ? Overlap(found) : Touch(found);
 
-    private static CurveEventOther.OnSurface Overlap(IntersectionEvent found) {
+    private static CurveEventOther Overlap(IntersectionEvent found) {
         found.SurfaceOverlapParameter(out Interval u, out Interval v);
-        return new(u, v);
+        return (u, v);
     }
 
-    private static CurveEventOther.OnSurface Touch(IntersectionEvent found) {
+    private static CurveEventOther Touch(IntersectionEvent found) {
         found.SurfacePointParameter(out double u, out double v);
-        return new(new Interval(u, u), new Interval(v, v));
+        return (new Interval(u, u), new Interval(v, v));
     }
 
     // --- [SOLIDS]
 
     private static IO<CurveEvents> Solid(Curve curve, Func<(bool Accepted, Curve[]? Overlaps, Point3d[]? Points, double[]? Parameters)> host)
-        => (from answer in IO.lift(host)
-            from overlaps in Scopes.Acquired(Calls.Many(() => answer.Overlaps, minimum: 0))
+        => (from answer in Scopes.Captured(host, static result => result.Overlaps ?? [])
             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, curve.ObjectType))
+            from overlaps in Calls.Many(() => answer.Overlaps, minimum: 0)
             let points = Conversions.Rows(answer.Points)
             from paired in IO.lift(Fault.Unless(answer.Parameters is null || points.Count == answer.Parameters.Length,
                 RhinoReason.Mismatched, (points.Count, answer.Parameters?.Length ?? 0)))
@@ -177,7 +174,7 @@ public closed record CurveCrossing {
             from crossed in IO.lift(() => (Points: Conversions.Rows(Intersection.MeshPolylineSorted(mesh, polyline, out int[] faces)), Faces: Conversions.Rows(faces)))
             from paired in IO.lift(Fault.Unless(crossed.Points.Count == crossed.Faces.Count, RhinoReason.Mismatched, (crossed.Points.Count, crossed.Faces.Count)))
             from touches in IO.lift(Calls.Each(crossed.Points, (point, index) => Parameter(curve, point)
-                .Map(CurveEvent (t) => new CurveEvent.Touch(curve.PointAt(t), point, t, new CurveEventOther.OnMesh(crossed.Faces[index])))))
+                .Map(CurveEvent (t) => new CurveEvent.Touch(curve.PointAt(t), point, t, Some<CurveEventOther>(crossed.Faces[index])))))
             select new CurveEvents(touches)).Bracket();
 
     private static Fin<double> Parameter(Curve curve, Point3d point) => curve.ClosestPoint(point, out double t) ? t : Fault.Of(RhinoReason.Declined, point);

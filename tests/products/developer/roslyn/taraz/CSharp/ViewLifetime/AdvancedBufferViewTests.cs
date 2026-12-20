@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Resources;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ViewLifetime;
 
-public sealed class AdvancedBufferViewTests : CodeFixVerifier<AdvancedBufferViewRule, CSharpCodeFix, CSharpCodeFixTest<AdvancedBufferViewRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class AdvancedBufferViewTests : CSharpRuleTest<AdvancedBufferViewRule> {
     [Fact]
     public Task ReportsWritesAndWritableReturnsAfterAdvancing()
         => VerifyAnalyzerAsync(
@@ -20,31 +19,31 @@ public sealed class AdvancedBufferViewTests : CodeFixVerifier<AdvancedBufferView
                 Span<byte> rows = _writer.GetSpan(count)[..count];
                 rows.Clear();
                 _writer.Advance(count);
-                return {|TRZ3025:rows|};
+                return {|TNET0402:rows|};
             }
 
             internal static void Mutate(IBufferWriter<byte> writer, ReadOnlySpan<byte> source) {
                 Memory<byte> storage = writer.GetMemory(4);
                 Span<byte> rows = storage.Span;
                 writer.Advance(4);
-                {|TRZ3025:rows|}[0] = 9;
-                {|TRZ3025:rows|}[0]++;
-                {|TRZ3025:rows.Slice(0, 1)|}.Fill(8);
-                source.CopyTo({|TRZ3025:rows[1..]|});
+                {|TNET0402:rows|}[0] = 9;
+                {|TNET0402:rows|}[0]++;
+                {|TNET0402:rows.Slice(0, 1)|}.Fill(8);
+                source.CopyTo({|TNET0402:rows[1..]|});
             }
 
             internal static void Complete(IBufferWriter<string?> writer) {
                 Span<string?> cells = writer.GetSpan(1);
                 cells[^1] ??= "reserved";
                 writer.Advance(1);
-                {|TRZ3025:cells|}[^1] ??= "late";
+                {|TNET0402:cells|}[^1] ??= "late";
             }
 
             internal static void CommitViaAlias(IBufferWriter<byte> writer, IBufferWriter<byte> other) {
                 IBufferWriter<byte> alias = writer;
                 Span<byte> rows = writer.GetSpan(1);
                 alias.Advance(1);
-                {|TRZ3025:rows|}.Clear();
+                {|TNET0402:rows|}.Clear();
                 alias = other;
                 Span<byte> fresh = writer.GetSpan(1);
                 alias.Advance(1);
@@ -54,28 +53,28 @@ public sealed class AdvancedBufferViewTests : CodeFixVerifier<AdvancedBufferView
             internal static ref byte WritableElement(IBufferWriter<byte> writer) {
                 Span<byte> rows = writer.GetSpan(1);
                 writer.Advance(1);
-                return ref {|TRZ3025:rows|}[0];
+                return ref {|TNET0402:rows|}[0];
             }
 
             internal static void WriteThroughRef(IBufferWriter<byte> writer) {
                 Span<byte> rows = writer.GetSpan(1);
                 ref byte cell = ref rows[0];
                 writer.Advance(1);
-                {|TRZ3025:cell|} = 4;
+                {|TNET0402:cell|} = 4;
             }
 
             internal static Memory<byte> Committed(ArrayBufferWriter<byte> writer, bool shortWrite) {
                 Memory<byte> rows = writer.GetMemory(4);
                 if (shortWrite) writer.Advance(2);
                 else writer.Advance(4);
-                return {|TRZ3025:rows[..2]|};
+                return {|TNET0402:rows[..2]|};
             }
 
             internal static Action<IBufferWriter<byte>> NestedWriter() {
                 return static writer => {
                     Span<byte> rows = writer.GetSpan(1);
                     writer.Advance(1);
-                    {|TRZ3025:rows|}[0] = 3;
+                    {|TNET0402:rows|}[0] = 3;
                     throw new InvalidOperationException();
                 };
             }
@@ -167,7 +166,7 @@ public sealed class AdvancedBufferViewTests : CodeFixVerifier<AdvancedBufferView
                         pending = writer.GetMemory(2);
                     }
                     pending.Span[0] = 1;
-                    {|TRZ3025:tail|}.Fill(2);
+                    {|TNET0402:tail|}.Fill(2);
                 }
             }
             """);

@@ -1,4 +1,5 @@
 using System.Drawing;
+using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -39,15 +40,12 @@ internal sealed class HostedSection : IDisposable {
 
     internal Unit Visible(bool shown) => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread));
 
-    private Option<Eto.Forms.Expander> Expander => Optional(_section.FindParent(typeof(Eto.Forms.Expander)) as Eto.Forms.Expander);
+    private Option<Expander> Expander => Optional(_section.FindParent<Expander>());
 
     private IO<Unit> Evaluated
-        => IO.lift(() => (_section.Loaded, Expander.ForAll(static held => held.Expanded) && !_excluded(), _visible && _section.Visible))
-            .Bind(state => state switch {
-                (true, true, true) => _hosted.Showing(visible: true),
-                (true, false, _) => _hosted.Cleared,
-                _ => _hosted.Showing(visible: false),
-            });
+        => IO.lift(() => _section.Loaded && _excluded()
+            ? _hosted.Cleared
+            : _hosted.Showing(_section.Loaded && _visible && _section.Visible && Expander.ForAll(static held => held.Expanded))).Flatten();
 
     private IO<Unit> Listening
         => from release in Scopes.Released(_hosted.Showing(visible: false))
@@ -60,7 +58,7 @@ internal sealed class HostedSection : IDisposable {
 
     public void Dispose() => _hosted.Dispose();
 
-    private sealed class Buttons(Eto.Forms.Control section, Seq<CommandItem<IO<Unit>>.Run> actions) : IHeaderButtonHandler {
+    private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>.Run> actions) : IHeaderButtonHandler {
         public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
             Bitmap prior = iconOut;
             (bool shown, iconOut, sToolTipOut) = actions.At(index)
@@ -75,7 +73,7 @@ internal sealed class HostedSection : IDisposable {
 
         private static IO<bool> Execute(CommandItem<IO<Unit>>.Run action)
             => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-               from enabled in action.Enabled.Map(rule => rule.Holds(doc)).IfNone(IO.pure(value: true))
+               from enabled in Condition.Applies(action.Enabled, doc)
                from run in when(enabled, action.Action).As()
                select enabled;
 

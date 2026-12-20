@@ -5,16 +5,18 @@ using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
 using Rhino.DocObjects.SnapShots;
+using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
 using Rhino.Runtime;
 
@@ -78,7 +80,7 @@ public sealed record SnapshotAddress(TableSource Source, SnapshotName Name) : St
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => Source switch {
             RhinoDoc doc => IO.lift(StoreInterpreter () => new SnapshotInterpreter(now, doc, Name)),
-            File3dm => IO.fail<StoreInterpreter>(Fault.Of(DataReason.Unsupported, (Address: this, Source: typeof(File3dm)))),
+            File3dm => IO.fail<StoreInterpreter>(Fault.Of(StorageReason.Unsupported, (Address: this, Source: typeof(File3dm)))),
         };
 }
 
@@ -197,15 +199,7 @@ public sealed unsafe class Snapshots : NamedTable {
                     ? UserText.Replacing(UserText.Of(snapshot.GetUserStrings()), Retained(texts.Values))
                     : texts.Values))
                 .Uninterrupted,
-            (RhinoDoc doc, SnapshotEdit.Texts texts) => (
-                from validated in ValidateTexts(texts.Values)
-                from present in Present(doc, name)
-                from held in IO.lift(() => UserText.Of(doc.Snapshots.GetUserStrings(name)))
-                let edits = texts.Replaces ? UserText.Replacing(held, Retained(texts.Values)) : texts.Values
-                from written in edits.ToSeq().Filter(row => held.Find(row.Key) != row.Value).Traverse(row => Calls.Accepted(() => row.Value.Match(
-                    Some: value => doc.Snapshots.SetUserString(name, row.Key, value),
-                    None: () => doc.Snapshots.DeleteUserString(name, row.Key)))).As()
-                select unit).Uninterrupted.OnMainThread,
+            (RhinoDoc doc, SnapshotEdit.Texts texts) => (ValidateTexts(texts.Values) >> EditTexts(doc, name, texts)).Uninterrupted.OnMainThread,
             (File3dm file, SnapshotEdit.ClientEnabled client) =>
                 IO.lift(() => Filed(file, name)).Bind(snapshot => Calls.Accepted(() => snapshot.EnableClient(client.Id, client.Enabled))),
             (File3dm file, SnapshotEdit.Order order) => IO.lift(() => Filed(file, name).Map(snapshot => snapshot.Order = order.Position)).Map(unit),
@@ -221,22 +215,27 @@ public sealed unsafe class Snapshots : NamedTable {
                 next => IO.lift(() => Applied(doc, name, rhino_snapshot_change_kind.client_partial_restore, new rhino_snapshot_change_data {
                     client_partial_restore = new rhino_snapshot_client_partial_restore { client = client.Id, partial = next },
                 })), client.PartialRestore),
-            (RhinoDoc doc, SnapshotEdit.ClientData { Id: var id, Data: var data }) =>
-                (Present(doc, name) >> (Data(doc, name, id).Map(Some)
-                        | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
-                    .Bind(prior => prior.Exists(existing => existing.Span.SequenceEqual(data.Span))
-                        ? unitIO
-                        : UndoRecords.Write(
-                            doc,
-                            nameof(SnapshotEdit.ClientData),
-                            IO.pure(prior.IfNone(ReadOnlyMemory<byte>.Empty)),
-                            payload => IO.lift(() => Native.Pinned(payload, bytes => Applied(
-                                doc, name, rhino_snapshot_change_kind.client_data,
-                                new rhino_snapshot_change_data { client_data = new rhino_snapshot_client_data { client = id, data = bytes, length = (nuint)payload.Length } }))),
-                            data)))
-                .Uninterrupted.OnMainThread,
+            (RhinoDoc doc, SnapshotEdit.ClientData client) => EditClientData(doc, name, client),
             (RhinoDoc, SnapshotEdit.Order) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Edit: edit, Source: typeof(RhinoDoc)))),
         };
+
+    private static IO<Unit> EditClientData(RhinoDoc doc, SnapshotName name, SnapshotEdit.ClientData edit)
+        => (Present(doc, name) >> OptionalData(doc, name, edit.Id)).Bind(previous => {
+            ReadOnlyMemory<byte> prior = previous.IfNone(ReadOnlyMemory<byte>.Empty);
+            return prior.Span.SequenceEqual(edit.Data.Span) ? unitIO : UndoRecords.Write(
+                doc, nameof(SnapshotEdit.ClientData), IO.pure(prior),
+                payload => IO.lift(() => Native.Pinned(payload, bytes => Applied(
+                    doc, name, rhino_snapshot_change_kind.client_data,
+                    new rhino_snapshot_change_data {
+                        client_data = new rhino_snapshot_client_data { client = edit.Id, data = bytes, length = (nuint)payload.Length },
+                    }))),
+                (ReadOnlyMemory<byte>)edit.Data.ToArray());
+        }).Uninterrupted.OnMainThread;
+
+    internal static IO<Option<ReadOnlyMemory<byte>>> OptionalData(RhinoDoc doc, SnapshotName name, Guid id)
+        => (Data(doc, name, id).Map(Some)
+                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
+            .Map(static found => found.Filter(static bytes => !bytes.IsEmpty));
 
     private static IO<Unit> ClientState(RhinoDoc doc, string label, IO<bool> read, Func<bool, IO<Unit>> write, bool value)
         => read.Bind(prior => unless(prior == value, UndoRecords.Write(doc, label, IO.pure(prior), write, value)).As()).Uninterrupted.OnMainThread;
@@ -250,6 +249,57 @@ public sealed unsafe class Snapshots : NamedTable {
 
     private static HashMap<EqStringOrdinalIgnoreCase, string, string> Retained(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> values)
         => toHashMap<EqStringOrdinalIgnoreCase, string, string>(values.ToSeq().Choose(static row => row.Value.Map(value => (row.Key, value))));
+
+    private static IO<Unit> EditTexts(RhinoDoc doc, SnapshotName name, SnapshotEdit.Texts texts)
+        => (Present(doc, name) >> IO.lift(() => UserText.Of(doc.Snapshots.GetUserStrings(name)))).Bind(held => {
+            HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits = texts.Replaces ? UserText.Replacing(held, Retained(texts.Values)) : texts.Values;
+            HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> changed = edits.Filter((key, value) => held.Find(key) != value);
+            return changed.IsEmpty ? unitIO : UndoRecords.Write(doc, nameof(SnapshotEdit.Texts),
+                IO.pure(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(toSeq(changed.Keys).Map(key => (key, held.Find(key))))),
+                next => IO.lift(static () => Native.Available).Bind(native => native
+                    ? IO.lift(() => WriteTexts(doc, name, next))
+                    : WriteManagedTexts(doc, name, next)),
+                changed);
+        });
+
+    private static Fin<Unit> WriteTexts(RhinoDoc doc, SnapshotName name, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> texts) {
+        Seq<(string Key, string? Value)> entries = texts.ToSeq().Map(static row => (row.Key, row.Value.ValueUnsafe())).Strict();
+        char[] units = GC.AllocateUninitializedArray<char>(entries.Sum(static row => row.Key.Length + (row.Value?.Length ?? 0)));
+        rhino_text_pair[] rows = GC.AllocateUninitializedArray<rhino_text_pair>(entries.Count);
+        fixed (char* start = units) {
+            char* next = start;
+            foreach ((int index, (string Key, string? Value) entry) in entries.AsEnumerable().Index()) {
+                rows[index] = new() {
+                    key = Encode(entry.Key, ref next),
+                    value = entry.Value is { } value ? Encode(value, ref next) : default,
+                };
+            }
+
+            return Native.Pinned<rhino_text_pair, Fin<Unit>>(rows.AsMemory(), pairs => Applied(doc, name, rhino_snapshot_change_kind.texts, new rhino_snapshot_change_data {
+                texts = new rhino_snapshot_texts { pairs = pairs, count = (nuint)rows.Length },
+            }));
+        }
+
+        static rhino_text Encode(string text, ref char* next) {
+            text.AsSpan().CopyTo(new Span<char>(next, text.Length));
+            rhino_text encoded = new() { units = (ushort*)next, count = (nuint)text.Length };
+            next += text.Length;
+            return encoded;
+        }
+    }
+
+    private static IO<Unit> WriteManagedTexts(RhinoDoc doc, SnapshotName name, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => (Present(doc, name) >> IO.lift(() => UserText.Of(doc.Snapshots.GetUserStrings(name)))).Bind(held =>
+            ApplyTexts(doc.Snapshots, name, edits.ToSeq()).Ensuring(outcome => when(outcome.IsFail,
+                ApplyTexts(doc.Snapshots, name, toSeq(edits.Keys).Map(key => (key, held.Find(key))))).As()));
+
+    private static IO<Unit> ApplyTexts(SnapshotTable table, SnapshotName name, Seq<(string Key, Option<string> Value)> edits)
+        => IO.lift(() => Calls.Each(edits, (row, index) => {
+            Option<string> current = Conversions.Present(table.GetUserString(name, row.Key));
+            return Fault.Unless(current == row.Value || row.Value.Match(
+                Some: value => table.SetUserString(name, row.Key, value),
+                None: () => table.DeleteUserString(name, row.Key)), RhinoReason.Declined, row.Key, index);
+        }).Map(static _ => unit));
 
     // --- [READS]
 
@@ -352,10 +402,10 @@ public sealed unsafe class Snapshots : NamedTable {
     // --- [ARMS]
 
     private static Fin<Unit> Applied(RhinoDoc doc, SnapshotName name, rhino_snapshot_change_kind kind, rhino_snapshot_change_data data)
-        => Native.Sent(name, title => Native.Value<byte>(name, _ => {
+        => Native.Sent(name, title => Native.Value<Unit>(name, _ => {
             rhino_snapshot_change change = new() { name = title, kind = kind, data = data };
             return DocumentNative.rhino_snapshot_change_apply(doc.RuntimeSerialNumber, &change);
-        })).Map(static _ => unit);
+        }, doc));
 
     private static Fin<File3dmNamedSnapshot> Filed(File3dm file, string name) => Optional(file.AllNamedSnapshots.FindName(name)).ToFin(Table.Missing(name));
 
@@ -369,53 +419,48 @@ file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotNam
 
     protected override StoreCapabilities Capabilities => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument;
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => Addressed(collection, key).Map(client => Chunk(client).Map(static found => IO.pure(found)));
+    protected override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
+        => Addressed(collection, key).Map(client => Execution.Direct(Chunk(client)));
 
-    protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when))
+    protected override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
+        => from supported in Fault.Unless(when.IsNone, StorageReason.Unsupported, (Address: name, Precondition: when))
            from client in Addressed(collection, key)
-           from schema in Fault.Unless(version.ForAll(static number => number >= 0), DataReason.Invalid, (Address: name, Schema: version))
+           from schema in Fault.Unless(version.ForAll(static number => number >= 0), StorageReason.Invalid, (Address: name, Schema: version))
            let codec = content.Kind.Switch(json: static () => (byte)'J', msgPack: static () => (byte)'M', cbor: static () => (byte)'C')
-           select (from at in Now
-                   let bytes = Encoded(content.Bytes, version, at, codec)
-                   from edited in Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, bytes))
-                   select IO.pure(Digest(content.Bytes.Span)));
+           select Execution.Direct(
+               from at in Now
+               let bytes = Encoded(content.Bytes, version, at, codec)
+               from edited in Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, bytes))
+               select content.Digest);
 
-    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when))
+    protected override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when)
+        => from supported in Fault.Unless(when.IsNone, StorageReason.Unsupported, (Address: name, Precondition: when))
            from client in Addressed(collection, key)
-           select (Snapshots.Data(doc, name, client).Map(Some)
-                   | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
-               .Bind(found => found.Exists(static bytes => !bytes.IsEmpty)
-                   ? Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, ReadOnlyMemory<byte>.Empty)).Map(static _ => IO.pure(value: true))
-                   : IO.pure(IO.pure(value: false)));
+           select Execution.Direct(Snapshots.OptionalData(doc, name, client).Bind(found => found.IsSome
+               ? Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, ReadOnlyMemory<byte>.Empty)).Map(static _ => true)
+               : IO.pure(value: false)).OnMainThread);
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
-        => Client(collection).Map(client => (page.Over(Seq((string)name), identity, StringComparison.OrdinalIgnoreCase).IsEmpty
-                ? IO.pure(Option<Stored<EncodedBytes>>.None)
-                : Chunk(client))
-            .Map(static listed => IO.pure(listed.Map(static chunk =>
-                new Stored<Unit>(chunk.Key, unit, chunk.Revision, chunk.UpdatedAt, chunk.ByteCount, chunk.SchemaVersion)).ToSeq())));
+    protected override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
+        => ListDocumentValues(collection, page).Map(static plan => plan.Map(static rows => rows.Map(static row => row.Metadata).Strict()));
+
+    protected override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
+        => Client(collection).Map(client => Execution.Direct(page.Over(Seq((string)name), identity, StringComparison.OrdinalIgnoreCase).IsEmpty
+            ? IO.pure(Seq<Stored<EncodedBytes>>())
+            : Chunk(client).Map(static found => found.ToSeq())));
 
     // --- [CHUNKS]
 
-    private static Revision Digest(ReadOnlySpan<byte> bytes) => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes));
-
-    private Fin<Guid> Client(string collection) => parseGuid(collection).ToFin(Fault.Of(DataReason.Invalid, (Address: name, Collection: collection)));
+    private Fin<Guid> Client(string collection) => parseGuid(collection).ToFin(Fault.Of(StorageReason.Invalid, (Address: name, Collection: collection)));
 
     private Fin<Guid> Addressed(string collection, string key)
-        => (Client(collection), Fault.Unless(Snapshots.Table.Comparer.Equals(name, key), DataReason.Invalid, (Address: name, Key: key)))
+        => (Client(collection), Fault.Unless(Snapshots.Table.Comparer.Equals(name, key), StorageReason.Invalid, (Address: name, Key: key)))
             .Apply(static (client, _) => client).As();
 
     private IO<Option<Stored<EncodedBytes>>> Chunk(Guid client)
-        => (Snapshots.Data(doc, name, client).Map(Some) | @catch(
-                static error => error.Only(RhinoReason.Missing),
-                static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
-            .Bind(found => IO.lift(() => found.Filter(static bytes => !bytes.IsEmpty).Traverse(bytes => Decoded(client, bytes)).As()));
+        => Snapshots.OptionalData(doc, name, client).Bind(found => IO.lift(() => found.Traverse(bytes => Decoded(client, bytes)).As()));
 
     private Fin<Stored<EncodedBytes>> Decoded(Guid client, ReadOnlyMemory<byte> bytes)
-        => from header in Fault.Unless(bytes.Length >= HeaderLength, DataReason.Unreadable, (Address: name, Client: client, bytes.Length))
+        => from header in Fault.Unless(bytes.Length >= HeaderLength, StorageReason.Unreadable, (Address: name, Client: client, bytes.Length))
            let schema = BinaryPrimitives.ReadInt32LittleEndian(bytes.Span)
            let ticks = BinaryPrimitives.ReadInt64LittleEndian(bytes.Span[sizeof(int)..])
            let tag = bytes.Span[HeaderLength - 1]
@@ -424,12 +469,11 @@ file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotNam
                (byte)'M' or 1 => Some(CodecKind.MsgPack),
                (byte)'C' or 2 => Some(CodecKind.Cbor),
                _ => Option<CodecKind>.None,
-           }).ToFin(Fault.Of(DataReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag)))
+           }).ToFin(Fault.Of(StorageReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag)))
            from valid in Fault.Unless(schema >= -1 && ticks >= Instant.MinValue.ToUnixTimeTicks() && ticks <= Instant.MaxValue.ToUnixTimeTicks(),
-               DataReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag))
+               StorageReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag))
            let content = bytes[HeaderLength..]
-           select new Stored<EncodedBytes>(name, new EncodedBytes(codec, content),
-               Digest(content.Span), Instant.FromUnixTimeTicks(ticks), content.Length, Conversions.Present(schema));
+           select new EncodedBytes(codec, content).Stored(name, Instant.FromUnixTimeTicks(ticks), schema >= 0 ? Some(schema) : None);
 
     private static ReadOnlyMemory<byte> Encoded(ReadOnlyMemory<byte> content, Option<int> version, Instant at, byte codec) {
         byte[] bytes = GC.AllocateUninitializedArray<byte>(checked(HeaderLength + content.Length));

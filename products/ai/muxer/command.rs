@@ -24,6 +24,7 @@ use rasm_cli::process::{Group, ProgramError};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task;
+use tokio::time::{self, Instant};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -54,7 +55,7 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Clone, Copy, Args)]
 pub(crate) struct Timeouts {
-    #[arg(long, value_name = "DURATION", value_parser = Self::duration, default_value = "5m", help = "Time allowed for a server to complete MCP initialization")]
+    #[arg(long, value_name = "DURATION", value_parser = Self::duration, default_value = "5m", help = "Time allowed for login, launching the server, and MCP initialization")]
     pub(crate) startup_timeout: Duration,
     #[arg(long, value_name = "DURATION", value_parser = Self::duration)]
     #[arg(help = format!(
@@ -144,10 +145,13 @@ impl Command {
         .map_err(io::Error::other)?
     }
 
-    pub(crate) async fn spawn(&self, launch: &Mutex<Launch>) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static + use<>, impl AsyncWrite + Send + Unpin + 'static + use<>), LaunchError> {
-        const LOGIN: Duration = Duration::from_secs(10);
+    pub(crate) async fn spawn(
+        &self,
+        launch: &Mutex<Launch>,
+        deadline: Instant,
+    ) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static + use<>, impl AsyncWrite + Send + Unpin + 'static + use<>), LaunchError> {
         const BUFFER: NonZero<usize> = NonZero::new(256 << 10).unwrap();
-        let login = rasm_cli::process::environment::login(&self.directory, &self.home, LOGIN, GRACE).await?;
+        let login = rasm_cli::process::environment::login(&self.directory, &self.home, deadline.saturating_duration_since(Instant::now()), GRACE).await?;
         let environment = login.iter().map(|(name, value)| (name.as_os_str(), value.as_os_str())).chain(self.environment.iter().map(|(name, value)| (OsStr::new(name), OsStr::new(value))));
         let search = environment
             .clone()
@@ -158,9 +162,10 @@ impl Command {
                 }
             })
             .map(|(_, value)| Arc::from(value));
-        let found = self.locate(search.clone()).await.map(Arc::new);
+        let found = time::timeout_at(deadline, self.locate(search.clone())).await.map_err(io::Error::from).map_err(LaunchError::from).flatten().map(Arc::new);
         let binary = found.as_ref().ok().cloned();
         let spawned = found.and_then(|executable| {
+            (deadline > Instant::now()).then_some(()).ok_or(io::Error::from(io::ErrorKind::TimedOut))?;
             let mut command = tokio::process::Command::new(&executable.path);
             command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
             Group::connected(command, BUFFER, GRACE).map_err(LaunchError::from)

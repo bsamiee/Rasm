@@ -1,11 +1,11 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
 
-public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task FoldingAcrossFilesRemovesOnlyTheDeclarationWhoseLastReadWasReplaced()
         => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
@@ -18,7 +18,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     }
 
                     internal static partial class Graph {
-                        internal static int {|TRZ3015:Once|}(int value) => value * 2;
+                        internal static int {|TNET0102:Once|}(int value) => value * 2;
 
                         internal static int Twice() => 2;
                     }
@@ -72,7 +72,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                         ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }"),
                         ("/Local.cs", """
                     internal static class Local {
-                        internal static int {|TRZ3015:Value|} => 3;
+                        internal static int {|TNET0102:Value|} => 3;
                         internal static int Sum() => Shared.Value + Value;
                     }
                     """),
@@ -97,7 +97,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     Sources = {
                         ("/Seeds.cs", """
                     internal static class Seeds {
-                        internal static int {|TRZ3015:Plain|}() => 1;
+                        internal static int {|TNET0102:Plain|}() => 1;
 
                         internal static int Shared() => 2;
 
@@ -111,7 +111,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     internal sealed class Square : IShape {
                         public string Describe() => "square";
 
-                        public new string {|TRZ3015:ToString|}() => "square";
+                        public new string {|TNET0102:ToString|}() => "square";
 
                         internal static string Shown(Square square) => square.Describe() + square.ToString();
                     }
@@ -175,8 +175,8 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
             internal static int Read() => Computed + Limit + Fixed + Auto + PerCall.GetHashCode();
         }
         """,
-            Diagnostic("TRZ3015").WithLocation(2).WithArguments("Constants.InitOnce", "Constants.Captured"),
-            Diagnostic("TRZ3015").WithLocation(3).WithArguments("Constants.Computed", "Constants.Read"));
+            Diagnostic("TNET0102").WithLocation(2).WithArguments("Constants.InitOnce", "Constants.Captured"),
+            Diagnostic("TNET0102").WithLocation(3).WithArguments("Constants.Computed", "Constants.Read"));
 
     [Fact]
     public Task FoldsReadPassingAParameterOrAMethodGroupButNotACallResultOrAnotherInstance()
@@ -185,13 +185,13 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
         internal static class Steps {
             internal static int Run(int seed) => Doubled(Increased(seed));
 
-            internal static int {|TRZ3015:Increased|}(int value) => value + 1;
+            internal static int {|TNET0102:Increased|}(int value) => value + 1;
 
             internal static int Doubled(int value) => value * 2;
 
             internal static System.Func<int, int> Transform() => Offset;
 
-            internal static int {|TRZ3015:Offset|}(int value) => value + 2;
+            internal static int {|TNET0102:Offset|}(int value) => value + 2;
         }
 
         internal sealed class Counter {
@@ -235,7 +235,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
 
             internal static string Renamed(int item) => Label(item);
 
-            internal static string {|TRZ3015:SameName|}(int value) => Label(value);
+            internal static string {|TNET0102:SameName|}(int value) => Label(value);
 
             internal static string Read(int value) => Renamed(value) + SameName(value);
         }
@@ -259,7 +259,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
 
                     internal static int CallMain() => Main();
 
-                    internal static int {|TRZ3015:Helper|}() => 0;
+                    internal static int {|TNET0102:Helper|}() => 0;
                 }
                 """,
             FixedCode = """

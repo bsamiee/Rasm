@@ -2,11 +2,8 @@
 
 #include <array>
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <ranges>
-#include <vector>
 
 #include "../image.hpp"
 
@@ -19,15 +16,13 @@ namespace imaging {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Surface {
-    static constexpr float pitch = 0.1F;
+    Image image;
+    float pitch = 0.1F;
 
-    MTLSize extent{};
-
-    auto x(std::size_t column) const -> float { return (static_cast<float>(column) + 0.5F - static_cast<float>(extent.width) / 2) * pitch; }
-
-    auto y(std::size_t row) const -> float { return (static_cast<float>(extent.height) / 2 - static_cast<float>(row) - 0.5F) * pitch; }
+    auto x(NSUInteger column) const -> float { return (static_cast<float>(column) + 0.5F - static_cast<float>(image.extent.width) / 2) * pitch; }
 
     auto camera() const -> metal_camera_parameters {
+        const auto extent = image.extent;
         return {
             .view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
             .lens = {
@@ -51,10 +46,17 @@ struct Surface {
 
     template <typename Field>
         requires std::regular_invocable<Field&, float, float>
-    auto texels(Field field) const -> std::vector<std::array<float, 4>> {
-        return std::views::indices(extent.width * extent.height)
-               | std::views::transform([&](std::size_t at) { return std::invoke(field, x(at % extent.width), y(at / extent.width)); })
-               | std::ranges::to<std::vector>();
+    auto plane(Field field) const -> id<MTLTexture> {
+        return image.plane(image.extent.width, image.extent.height, [&](NSUInteger column, NSUInteger row) {
+            const float y = (static_cast<float>(image.extent.height) / 2 - static_cast<float>(row) - 0.5F) * pitch;
+            return std::invoke(field, x(column), y);
+        });
+    }
+
+    template <typename Height>
+        requires std::regular_invocable<Height&, float, float>
+    auto positions(Height height) const -> id<MTLTexture> {
+        return plane([&](float x, float y) { return std::array{x, y, std::invoke(height, x, y), 1.0F}; });
     }
 };
 

@@ -1,5 +1,6 @@
 #include "coverage.h"
 #include "graphics/effects/image_pair.h"
+#include "graphics/effects/transitions.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

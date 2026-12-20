@@ -1,10 +1,13 @@
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Atmosphere;
+using Rasm.Imaging.Effects.Optics;
+using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
-using Rasm.UI;
-using Rasm.UI.Editing.Properties;
+using Rasm.Skia;
+using Rasm.Skia.Editing.Properties;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -124,11 +127,12 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void LatticeEditingStopsAtTheLastCubeThatFitsOneSixteenKTexture() {
+    public void LatticeEditingStopsAtTheLastCubeThatFitsTheSuppliedCanvas() {
         Property<EffectLut, int> size = Property.Of(static (EffectLut table) => table.Size);
+        EffectLut table = new EffectLut().BoundedBy(PixelExtent.Validated(16_384, 16_384).ThrowIfFail());
 
-        Assert.Equal((645, 2), (size.Written(new EffectLut(), 645).ThrowIfFail().Size, size.Written(new EffectLut(), 2).ThrowIfFail().Size));
-        _ = Expect.FailedReason(size.Written(new EffectLut(), 646), UIReason.Range);
-        _ = Expect.FailedReason(size.Written(new EffectLut(), 1), UIReason.Range);
+        Assert.Equal((645, 2), (size.Written(table, 645).ThrowIfFail().Size, size.Written(table, 2).ThrowIfFail().Size));
+        _ = Expect.FailedReason(size.Written(table, 646), SkiaReason.Range);
+        _ = Expect.FailedReason(size.Written(table, 1), SkiaReason.Range);
     }
 }

@@ -1,3 +1,5 @@
+using Eto.Drawing;
+using Rasm.Eto;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -6,14 +8,14 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.UI.Editing;
-using Rasm.UI.Eto;
-using Rasm.UI.Hosting;
-using Rasm.UI.Mounting;
-using Rasm.UI.Styling;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Hosting;
+using Rasm.Skia.Mounting;
+using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
+using static Rasm.Skia.Editing.Store;
 
 namespace Rasm.RhinoCommon.UI;
 
@@ -57,7 +59,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from controls in atomIO(HashMap<(Key Pane, Key Control), SKRect>())
            from view in atomIO(Option<SessionView>.None)
            from opened in atomIO(Option<ViewportPaneHost>.None)
-           from store in use(Store.Open(state, RhinoQuantities.Of(doc)))
+           from store in Scoped(state, RhinoQuantities.Of(doc))
            from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock, Requirements = declared.ModelRequirements }
                .Shown(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
                    Hovered = hover,
@@ -92,7 +94,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            let sized = session.Mounted.Bind(mount => IO.lift(() => mount.Panes
                .Find(static pane => pane.Plane == PanePlane.Docked)
                .Bind(pane => mount.Preferred(pane.Pane, SKSize.Empty))
-               .Map(least => new Eto.Drawing.Size((int)MathF.Ceiling(least.Width), (int)MathF.Ceiling(least.Height)))
+               .Map(least => new Size((int)MathF.Ceiling(least.Width), (int)MathF.Ceiling(least.Height)))
                .Filter(size => size != control.MinimumSize)
                .Iter(size => control.MinimumSize = size)))
            from measured in sized
@@ -101,7 +103,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from scope in IO.env
            let shownInterface = new ShownInterface<TState>(session, model, control, area, dock, scope)
            from registered in when(panel.IsSome, declared.Register(doc, shownInterface)
-               >> DocumentEvents.Closing.In(doc).Within(_ => IO.lift(shownInterface.Dispose))).As()
+               >> DocumentEvents.Closing.WithHeadless().In(doc).Within(_ => IO.lift(shownInterface.Dispose))).As()
            from observed in when(panel.IsSome, declared.Observe(doc, new(view.ValueIO, HostEvent.Of(view).Signal().Feed))).As()
            select shownInterface;
 

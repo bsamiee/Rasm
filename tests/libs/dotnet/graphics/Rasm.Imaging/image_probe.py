@@ -34,7 +34,7 @@ class _Sample(msgspec.Struct, frozen=True, rename="camel"):
     transfer: str
     pixels: tuple[tuple[float, ...], ...]
     tolerance: float = 1e-6
-    associated: bool = False
+    alpha: Literal["Straight", "Associated", "Opaque"] = "Straight"
 
 
 class _WriteChannel(msgspec.Struct, frozen=True):
@@ -200,15 +200,15 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
             "samples": (
                 _Sample("plain.png", *srgb, rgba_samples),
                 _Sample("linear.png", "standard-rgb", "linear", rgba_samples),
-                _Sample("pq.png", "rec2020", "pq:203", rgb_samples),
-                _Sample("video.png", "display-p3", "srgb", _coded(numpy.clip(video, black, white) - black, white - black)),
-                _Sample("p3.png", "display-p3", "gamma:2", rgb_samples),
+                _Sample("pq.png", "rec2020", "pq:203", rgb_samples, alpha="Opaque"),
+                _Sample("video.png", "display-p3", "srgb", _coded(numpy.clip(video, black, white) - black, white - black), alpha="Opaque"),
+                _Sample("p3.png", "display-p3", "gamma:2", rgb_samples, alpha="Opaque"),
                 _Sample("wide.png", *srgb, rgba_samples),
-                _Sample("press.jpg", *srgb, printed, tolerance=2 / 255),
-                _Sample("press.tif", *srgb, printed, tolerance=2 / 255),
+                _Sample("press.jpg", *srgb, printed, tolerance=2 / 255, alpha="Opaque"),
+                _Sample("press.tif", *srgb, printed, tolerance=2 / 255, alpha="Opaque"),
                 _Sample("float.tif", "standard-rgb", "linear", scene),
-                _Sample("acescg.exr", "acescg", "linear", scene, associated=True),
-                _Sample("archive.exr", "aces20651", "linear", scene, associated=True),
+                _Sample("acescg.exr", "acescg", "linear", scene, alpha="Associated"),
+                _Sample("archive.exr", "aces20651", "linear", scene, alpha="Associated"),
             )
         }
 

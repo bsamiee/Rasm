@@ -6,10 +6,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rhino.Geometry.Collections;
-using Rhino.Runtime;
+using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -30,12 +27,14 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
     public sealed record Reparameterize(SurfaceDirection Direction, Interval Domain) : SurfaceEdit;
 
     public sealed record Rebuild(int UPoints, int VPoints) : SurfaceEdit, IDomains<Rebuild> {
-        [Range(1, 11)] public int UDegree { get; init; } = 3;
-        [Range(1, 11)] public int VDegree { get; init; } = 3;
+        internal const int PointLimit = 1000;
+
+        [Range(1, KnotChange.MaximumDegree)] public int UDegree { get; init; } = 3;
+        [Range(1, KnotChange.MaximumDegree)] public int VDegree { get; init; } = 3;
 
         public static Seq<DomainRule<Rebuild>> Domains { get; } = [
-            DomainRule.Of(static (Rebuild held) => held.UPoints, static held => Scale.Count.Within(held.UDegree + 1d, 1000d)),
-            DomainRule.Of(static (Rebuild held) => held.VPoints, static held => Scale.Count.Within(held.VDegree + 1d, 1000d)),
+            DomainRule.Of(static (Rebuild held) => held.UPoints, static held => KnotChange.PointScale(held.UDegree, PointLimit)),
+            DomainRule.Of(static (Rebuild held) => held.VPoints, static held => KnotChange.PointScale(held.VDegree, PointLimit)),
         ];
     }
 
@@ -45,8 +44,8 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
     }
 
     public sealed record Fit : SurfaceEdit {
-        [Range(2, 11)] public int UDegree { get; init; } = 3;
-        [Range(2, 11)] public int VDegree { get; init; } = 3;
+        [Range(2, KnotChange.MaximumDegree)] public int UDegree { get; init; } = 3;
+        [Range(2, KnotChange.MaximumDegree)] public int VDegree { get; init; } = 3;
         public Option<double> Accuracy { get; init; }
     }
 
@@ -84,6 +83,8 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
 
     public sealed record Knots(SurfaceDirection Direction, KnotChange Change) : SurfaceEdit;
 
+    public sealed record ControlPoints(params Seq<((int U, int V) At, ControlChange Change)> Changes) : SurfaceEdit;
+
     public sealed record MatchSide(IsoStatus Side, Curve Target) : SurfaceEdit {
         public Option<double> EndDistance { get; init; }
         public Option<double> InteriorDistance { get; init; }
@@ -94,73 +95,43 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
 
     public override Step<Surface> Stepped(Conditions conditions)
         => this switch {
-            Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Step.Then<Surface>(surface => Calls.Of(() => surface.Extend(side, length, smoothed))),
+            Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Modified(surface => surface.Extend(side, length, smoothed)),
             ExtendTo { Direction: var direction, Domain: var domain } => Step.Of<Surface>(surface => surface.Extend(direction.Index, domain)),
-            TrimTo { U: var u, V: var v } => Step.Then<Surface>(surface => Calls.Of(() => surface.Trim(u, v))),
+            TrimTo { U: var u, V: var v } => Modified(surface => surface.Trim(u, v)),
             Reparameterize { Direction.Index: var axis, Domain: var domain } => Step.Write<Surface>(surface =>
                 IO.lift(Fault.Unless(domain is { IsValid: true, IsIncreasing: true }, RhinoReason.OutOfRange, domain))
                     .Bind(_ => Calls.Accepted(() => surface.SetDomain(axis, domain) && surface.Domain(axis) == domain))),
-            Rebuild rebuild => Step.Then<Surface>(surface =>
-                from degrees in IO.lift(SurfaceFit.Degrees(rebuild.UDegree, rebuild.VDegree, rebuild.UPoints, rebuild.VPoints))
-                from counts in IO.lift(Fault.Unless(rebuild.UPoints <= 1000 && rebuild.VPoints <= 1000, RhinoReason.OutOfRange, (rebuild.UPoints, rebuild.VPoints)))
-                from made in Calls.Of<Surface>(() => surface.Rebuild(rebuild.UDegree, rebuild.VDegree, rebuild.UPoints, rebuild.VPoints))
-                select made),
-            RebuildAlong { Direction: var direction, Points: var points, Type: var type, Accuracy: var accuracy } => Step.Then<Surface>(surface =>
-                Calls.Of<Surface>(() => surface.RebuildOneDirection(direction.Index, points, type, accuracy.IfNone(conditions.Tolerances.Absolute)))),
-            Fit fit when !Validator.TryValidateObject(fit, new(fit), validationResults: null, validateAllProperties: true)
-                => Step.Then<Surface>(_ => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, fit))),
+            Rebuild rebuild => Step.Then<Surface>(surface => IO.lift(SurfaceFit.Degrees(rebuild.UDegree, rebuild.VDegree, rebuild.UPoints, rebuild.VPoints, Rebuild.PointLimit))
+                .Bind(_ => Calls.Of<Surface>(() => surface.Rebuild(rebuild.UDegree, rebuild.VDegree, rebuild.UPoints, rebuild.VPoints)))),
+            RebuildAlong { Direction: var direction, Points: var points, Type: var type, Accuracy: var accuracy } =>
+                Modified(surface => surface.RebuildOneDirection(direction.Index, points, type, accuracy.IfNone(conditions.Tolerances.Absolute))),
+            Fit { UDegree: < 2 or > KnotChange.MaximumDegree } or Fit { VDegree: < 2 or > KnotChange.MaximumDegree } =>
+                Step.Then<Surface>(_ => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, this))),
             Fit { UDegree: var uDegree, VDegree: var vDegree, Accuracy: var accuracy } =>
-                Step.Then<Surface>(surface => Calls.Of(() => surface.Fit(uDegree, vDegree, accuracy.IfNone(conditions.Tolerances.Absolute)))),
-            Offset { Distance: var distance } => Step.Then<Surface>(surface => Calls.Of(() => surface.Offset(distance, conditions.Tolerances.Absolute))),
-            OffsetVarying { Corners: var corners, Inner: var inner } => Step.Then<Surface>(surface => Calls.Of(() => inner.IsEmpty
+                Modified(surface => surface.Fit(uDegree, vDegree, accuracy.IfNone(conditions.Tolerances.Absolute))),
+            Offset { Distance: var distance } => Modified(surface => surface.Offset(distance, conditions.Tolerances.Absolute)),
+            OffsetVarying { Corners: var corners, Inner: var inner } => Modified(surface => inner.IsEmpty
                 ? surface.VariableOffset(corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, conditions.Tolerances.Absolute)
                 : surface.VariableOffset(
-                    corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, inner.Map(static row => row.At), inner.Map(static row => row.Distance), conditions.Tolerances.Absolute))),
+                    corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, inner.Map(static row => row.At), inner.Map(static row => row.Distance), conditions.Tolerances.Absolute)),
             Smooth { Smoothing: var smoothing } => smoothing.Surfaces,
-            SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } => Step.Then<Surface>(surface =>
-                Calls.Of(() => Surface.CreateSoftEditSurface(surface, at, delta, uFalloff, vFalloff, conditions.Tolerances.Absolute, fixEdges))),
-            Straighten => Step.Then<Surface>(surface => IO.lift(() => Fitted(surface, rhino_fit_kind.straighten, conditions.Tolerances.Absolute)
-                .Found.Map(straightened => straightened.IfNone(surface)))),
-            Linearize => Step.Then<Surface>(surface => surface.Nurbs
-                .Bind(nurbs => IO.lift(() => Fitted(nurbs, rhino_fit_kind.linearize, conditions.Tolerances.Absolute))).Bracket()),
+            SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } =>
+                Modified(surface => Surface.CreateSoftEditSurface(surface, at, delta, uFalloff, vFalloff, conditions.Tolerances.Absolute, fixEdges)),
+            Straighten => Fitted<Surface>(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure),
+            Linearize => Fitted(conditions.Tolerances, rhino_fit_kind.linearize, static surface => surface.Nurbs),
+            ControlPoints points => Converted(surface => ControlChange.Edited(points.Changes,
+                at => Conversions.Within(at.U, surface.Points.CountU).Bind(_ => Conversions.Within(at.V, surface.Points.CountV)).Map(_ => surface.Points.GetControlPoint(at.U, at.V)),
+                at => Conversions.Present(surface.Points.UVNDirectionsAt(at.U, at.V, out Vector3d u, out Vector3d v, out Vector3d n), (u, v, n)),
+                () => surface.IsRational || surface.MakeRational(),
+                (at, point) => surface.Points.SetControlPoint(at.U, at.V, point))),
             Reverse { Direction.Index: var direction } => Step.Of<Surface>(surface => surface.Reverse(direction, inPlace: true) is not null),
             Transpose => Step.Of<Surface>(static surface => surface.Transpose(inPlace: true) is not null),
             Periodic { Direction: var direction, Smoothed: var smoothed } =>
-                Step.Then<Surface>(surface => Calls.Of(() => Surface.CreatePeriodicSurface(surface, direction.Index, smoothed))),
+                Modified(surface => Surface.CreatePeriodicSurface(surface, direction.Index, smoothed)),
             Close { Direction: var direction } => Converted(nurbs => Calls.Accepted(() => nurbs.MakeClosed(direction.Index, conditions.Tolerances.Absolute))),
             Seam { Direction: var direction, At: var at } => Converted(nurbs => Calls.Accepted(() => nurbs.ChangeClosedSurfaceSeam(direction.Index, at))),
             Collapse { Side: var side, To: var to } => Converted(nurbs => Calls.Accepted(() => nurbs.CollapseSide(side, Conversions.Unset(to)))),
-            Knots { Direction: var direction, Change: var change } => Converted(nurbs => change switch {
-                KnotChange.Degree { Value: var degree } => Calls.Accepted(() => direction.IncreaseDegree(nurbs, degree)),
-                KnotChange.Insert insert => Calls.Accepted(() => {
-                    NurbsSurfaceKnotList knots = direction.Knots(nurbs);
-                    return insert.At.ForAll(knot => knots.InsertKnot(knot, insert.Multiplicity));
-                }),
-                KnotChange.Remove { Span: var span } =>
-                    from knots in IO.lift(() => direction.Knots(nurbs))
-                    let inside = toSeq(Enumerable.Range(0, knots.Count)).Filter(index => span.IncludesParameter(knots[index])).Strict()
-                    from found in IO.lift(Fault.Unless(!inside.IsEmpty, RhinoReason.OutOfRange, span))
-                    from removed in Calls.Accepted(() => knots.RemoveKnots(inside[0], inside[^1] + 1))
-                    select removed,
-                KnotChange.Uniform => Calls.Accepted(() => nurbs.MakeUniform(direction.Index)),
-                KnotChange.Clamp { End: var end } => Calls.Accepted(() => direction.Knots(nurbs).ClampEnd(end)),
-                KnotChange.RemoveNearest { Parameter: var at } =>
-                    from parameter in IO.lift(() => Conversions.Within(nurbs.Domain(direction.Index), at))
-                    let knots = direction.Knots(nurbs)
-                    let degree = nurbs.Degree(direction.Index)
-                    let interior = knots.Count - 2 * degree
-                    from present in IO.lift(Fault.Unless(interior > 0, RhinoReason.Declined, parameter))
-                    let nearest = Enumerable.Range(degree, interior).MinBy(index => double.Abs(knots[index] - parameter))
-                    from removed in Calls.Accepted(() => knots.RemoveKnots(nearest, nearest + 1))
-                    select removed,
-                KnotChange.Multiple { Minimum: var minimum, Maximum: var maximum, Tolerance: var tolerance } =>
-                    Calls.Accepted(() => direction.Knots(nurbs).RemoveMultipleKnots(minimum, maximum, tolerance) > 0),
-                KnotChange.Spaced { Step: var step, Periodic: true } => Calls.Accepted(() => direction.Knots(nurbs).CreatePeriodicKnots(step)),
-                KnotChange.Spaced { Step: var step } => Calls.Accepted(() => direction.Knots(nurbs).CreateUniformKnots(step)),
-                KnotChange.Rational { Value: true } => Calls.Accepted(nurbs.MakeRational),
-                KnotChange.Rational => Calls.Accepted(nurbs.MakeNonRational),
-                KnotChange.Bezier or KnotChange.Like => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (change, nameof(NurbsSurface)))),
-            }),
+            Knots { Direction: var direction, Change: var change } => Converted(nurbs => change.Applied(nurbs, direction)),
             MatchSide { Side: var side, Target: var target, EndDistance: var end, InteriorDistance: var interior, Levels: var levels } => Step.Then<Surface>(surface =>
                 Calls.OnGeometry([target], surface.Nurbs
                     .Bind(nurbs => Calls.Of<Surface>(() => nurbs.MatchToCurve(side, target, end.IfNone(0d), interior.IfNone(0d), conditions.Tolerances.Absolute, levels)))
@@ -168,9 +139,6 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
         };
 
     // --- [NURBS]
-
-    private static unsafe Fin<Surface> Fitted(Surface surface, rhino_fit_kind kind, double tolerance)
-        => Native.Geometry<Surface>(kind, made => ModelingNative.rhino_fit_create((void*)Interop.NativeGeometryConstPointer(surface), kind, tolerance, (void**)made), surface);
 
     private static Step<Surface> Converted(Func<NurbsSurface, IO<Unit>> change) => Step.Then<Surface>(surface => surface.Nurbs.Bind(nurbs => change(nurbs).Map(Surface (_) => nurbs)).BracketFail());
 }
@@ -246,17 +214,9 @@ public closed record SurfaceDivision : IOperation<Surface, DividedSurface> {
         Surface surface, Fitting fit,
         Func<List<Surface>, List<Surface>, List<Curve>, (bool Accepted, int Sections, Option<double> Deviation, Curve? OnSurface, Curve? Cut)> split)
         => Calls.OnGeometry([surface, fit.Cutter],
-            (from lists in IO.lift(static () => (Lower: new List<Surface>(), Upper: new List<Surface>(), Edges: new List<Curve>()))
-             from released in Scopes.Released(() => {
-                 lists.Lower.ForEach(static piece => piece?.Dispose());
-                 lists.Upper.ForEach(static piece => piece?.Dispose());
-                 lists.Edges.ForEach(static edge => edge?.Dispose());
-             })
-             from result in IO.lift(() => split(lists.Lower, lists.Upper, lists.Edges))
-             from curves in Scopes.Released(() => {
-                 result.OnSurface?.Dispose();
-                 result.Cut?.Dispose();
-             })
+            (from lists in Scopes.Captured(static () => (Lower: new List<Surface>(), Upper: new List<Surface>(), Edges: new List<Curve>()),
+                 static rows => [.. rows.Lower, .. rows.Upper, .. rows.Edges])
+             from result in Scopes.Captured(() => split(lists.Lower, lists.Upper, lists.Edges), static answer => [answer.OnSurface, answer.Cut])
              from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, fit))
              from lower in Calls.Many(() => lists.Lower, minimum: 0)
              from upper in Calls.Many(() => lists.Upper, minimum: 0)

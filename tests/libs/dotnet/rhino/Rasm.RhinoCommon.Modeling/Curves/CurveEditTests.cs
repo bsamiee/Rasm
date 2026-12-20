@@ -30,7 +30,7 @@ public sealed class CurveEditTests {
     public async Task ACloudAtEitherAngleLimitHasTheLengthOfItsCircularArcs(int count, double angle) {
         using ArcCurve circle = new(new Circle(Plane.WorldXY, 5d));
         CurveEdit.RevisionCloud revision = new(angle) { Arcs = Some(count) };
-        using Curve cloud = await RhinoHost.RunAsync(revision.Run(ModelGrid.Model, circle).Bind(static made => made.Only));
+        using Curve cloud = await RhinoHost.RunAsync(revision.Single(ModelGrid.Model, circle));
         double radius = 5d * double.Sin(double.Pi / count) / double.Sin(angle / 2d);
         Assert.True(cloud.IsClosed);
         Assert.Equal(count * radius * angle, cloud.GetLength(), ModelGrid.Model.Absolute);
@@ -39,7 +39,7 @@ public sealed class CurveEditTests {
     [Fact]
     public async Task ClosedRectangleChamfersAllFourCornersIncludingItsOriginalSeam() {
         using Curve rectangle = new PolylineCurve([Point3d.Origin, new Point3d(8d, 0d, 0d), new Point3d(8d, 5d, 0d), new Point3d(0d, 5d, 0d), Point3d.Origin]);
-        using Curve chamfered = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 2d).Run(ModelGrid.Model, rectangle).Bind(static made => made.Only));
+        using Curve chamfered = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 2d).Single(ModelGrid.Model, rectangle));
         Assert.True(chamfered.IsValidWithLog(out string log), log);
         Assert.True(chamfered.IsClosed);
         Assert.Equal(26d - 4d * (3d - Math.Sqrt(5d)), chamfered.GetLength(), ModelGrid.Model.Absolute);
@@ -51,7 +51,7 @@ public sealed class CurveEditTests {
     [Fact]
     public async Task SeparatedChamfersKeepTheRemainingHalfUnitBetweenCorners() {
         using PolylineCurve path = new([Point3d.Origin, new(4, 0, 0), new(4, 2.5, 0), new(8, 2.5, 0)]);
-        using Curve cut = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 1d).Run(ModelGrid.Model, path).Bind(static made => made.Only));
+        using Curve cut = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 1d).Single(ModelGrid.Model, path));
         Assert.Equal(6.5d + 2d * double.Sqrt(2d), cut.GetLength(), ModelGrid.Model.Absolute);
     }
 
@@ -86,7 +86,7 @@ public sealed class CurveEditTests {
             double delta = step / 100d;
             const double Start = double.Pi / 2d;
             using ArcCurve circle = new(new Circle(radius)) { Domain = new Interval(0, double.Tau) };
-            using Curve unwound = await RhinoHost.RunAsync(new CurveEdit.Involute(Start).Run(ModelGrid.Model, circle).Bind(static made => made.Only));
+            using Curve unwound = await RhinoHost.RunAsync(new CurveEdit.Involute(Start).Single(ModelGrid.Model, circle));
             (double sin, double cos) = double.SinCos(Start + delta);
             Point3d expected = new(radius * (cos + delta * sin), radius * (sin - delta * cos), 0);
             Assert.True(unwound.ClosestPoint(expected, out double parameter));

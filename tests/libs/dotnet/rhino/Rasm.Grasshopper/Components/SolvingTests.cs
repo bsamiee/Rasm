@@ -6,6 +6,7 @@ using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -15,9 +16,17 @@ using Xunit;
 namespace Rasm.Grasshopper.Tests.Components;
 
 internal sealed class Dispatch : IDefined<ObjectDefinition> {
+    private static readonly Port<int> s_start = Port.Of<int>(Side.Input, "start");
+    private static readonly Port<int> s_thread = Port.Of<int>(Side.Output, "Thread");
+    private static readonly Port<int> s_station = Port.Of<int>(Side.Output, "Station");
+
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x3c26401c, 0xc4ed, 0x445e, 0xab, 0xa4, 0xb8, 0xb7, 0x41, 0x66, 0x7a, 0xd7),
-        static (Solving at, int start) => (Thread: Environment.CurrentManagedThreadId, Station: start + at.Index)) {
+        PortSet.Of([s_start], [s_thread, s_station], static at =>
+            from start in at.Read(s_start)
+            from thread in at.Write(s_thread, Environment.CurrentManagedThreadId)
+            from station in at.Write(s_station, start + at.Index)
+            select unit)) {
         Threading = ThreadingState.UiSingleThreaded,
     };
 }

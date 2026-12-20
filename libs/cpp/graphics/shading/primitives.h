@@ -171,8 +171,13 @@ static inline auto safe_div(const T numerator, const T denominator, const T fall
 
 template <typename T>
 static inline auto safe_normalize(const T vector, const float minimum_squared = FLT_MIN) -> T {
+#pragma METAL fp math_mode(safe)
     const float len_sq = metal::length_squared(vector);
-    return len_sq > minimum_squared ? vector * metal::rsqrt(len_sq) : T(0);
+    const auto scaled = [&] {
+        const T scaled_vector = vector * 0x1p-66F;
+        return scaled_vector * metal::rsqrt(metal::length_squared(scaled_vector));
+    };
+    return len_sq > minimum_squared ? (metal::isfinite(len_sq) ? vector * metal::rsqrt(len_sq) : present(vector) ? scaled() : T(0)) : T(0);
 }
 
 static inline auto bearing(const float angle) -> float2 {
@@ -185,7 +190,27 @@ static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal
 
 static inline auto rotation(const float angle) -> metal::float2x2 { return rotation(bearing(angle)); }
 
+namespace shading {
+
+static inline auto sample_position(const uint2 position) -> float2 { return float2(position) + 0.5F; }
+
+}
+
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::precise::fmod(point, period); }
+
+template <typename T, typename Average>
+static inline auto periodic_box_average(const float phase, const float span, const T mean, const T reflection, const Average average) -> T {
+    const float point = metal::fract(phase);
+    const float tail = metal::fract(span);
+    const auto partial = [&] {
+        const float start = point - 0.5F * coordinate_remainder(span, 2.0F);
+        const float first = metal::min(tail, start < 0.0F ? -start : 1.0F - start);
+        const auto weighted = [&](const float at, const float length) { return length > 0.0F ? (length / span) * average(at, length) : T(0.0F); };
+        const T leading = start < 0.0F ? reflection * weighted(-start - first, first) : weighted(start, first);
+        return ((span - tail) / span) * mean + leading + weighted(0.0F, tail - first);
+    };
+    return tail > 0.0F ? partial() : span > 0.0F ? mean : average(point, 0.0F);
+}
 
 static inline auto segment_offset(const float2 point, const float2 start, const float2 end) -> float2 {
     const float2 edge = end - start;
@@ -195,14 +220,20 @@ static inline auto segment_offset(const float2 point, const float2 start, const 
 }
 
 template <typename T>
-static inline auto disc_coverage(const T radius, const float aspect) -> T {
+static inline auto disc_coverage(const T diameter, const float aspect) -> T {
+    const float height = metal::abs(aspect);
+    const T radius = metal::clamp(diameter, T(0.0F), T(metal::length(float2(1.0F, height))));
     const auto chord = [&](const T distance) { return metal::sqrt(metal::max(radius - distance, T(0.0F)) * (radius + distance)); };
     const T reach = metal::min(radius, T(1.0F));
-    const T knee = metal::min(chord(T(aspect)), reach);
-    const T low = chord(knee);
-    const T high = chord(reach);
-    const T angle = metal::precise::atan2(low * reach - knee * high, low * high + knee * reach);
-    return metal::select(knee + (high * reach - low * knee + radius * radius * angle) / (2.0F * aspect), T(1.0F), knee == 1.0F);
+    const T knee = metal::min(chord(T(height)), reach);
+    const auto integrated = [&] {
+        const T low = chord(knee);
+        const T high = chord(reach);
+        const T angle = metal::precise::atan2(low * reach - knee * high, low * high + knee * reach);
+        const T area = knee + safe_div(high * reach - low * knee + radius * radius * angle, T(2.0F * height));
+        return metal::select(metal::saturate(area), reach, knee >= reach);
+    };
+    return metal::all(knee >= reach) ? reach : integrated();
 }
 
 template <typename T>
@@ -228,7 +259,7 @@ static inline auto transform(const metal_packed_float3x2 matrix) -> metal::float
 
 static inline auto transform(const metal_packed_float3x3 matrix) -> metal::float3x3 { return metal::float3x3(float3(matrix.c0), float3(matrix.c1), float3(matrix.c2)); }
 
-static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return float2(position) + 0.5F - extent / 2.0F; }
+static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return shading::sample_position(position) - extent / 2.0F; }
 
 static inline auto device_point(const uint2 position, const float2 extent) -> float2 { return pixel_offset(position, extent) * (float2(2.0F, -2.0F) / extent); }
 
@@ -238,7 +269,7 @@ static inline auto table_entry(const metal_table_texture table, const uint index
 
 template <typename State, typename Step, typename... Continue>
 [[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
-    for (uint index = first; index < limit && (... && continuing(state)); index += stride) {
+    for (uint index = stride > 0U ? first : limit; index < limit && (... && continuing(state)); index = metal::addsat(index, stride)) {
         state = step(index, state);
     }
     return state;
@@ -246,7 +277,7 @@ template <typename State, typename Step, typename... Continue>
 
 template <typename Body>
 [[gnu::always_inline]] static inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
-    return fold(first, limit, stride, first, [&](const uint index, const uint) { return (body(index), index + stride); });
+    return fold(first, limit, stride, first, [&](const uint index, const uint) { return (body(index), metal::addsat(index, stride)); });
 }
 
 template <typename Predicate>

@@ -126,8 +126,7 @@
 
     <ItemGroup Label="Rhino Fingerprint">
         <_RhinoCacheFile Include="$(_RhinoApplicationPath)/Contents/Info.plist" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
-        <_RhinoCacheFile Include="$(_RhinoResources)RhinoCommon.dll" Condition="'$(_RhinoSystem)' != ''" />
-        <_RhinoCacheFile Include="$(_RhinoResources)" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'" />
+        <_RhinoCacheFile Include="$(_RhinoResources);$(_RhinoResources)RhinoCommon.dll" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != ''" />
         <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMetadataCandidate);@(_RhinoMonoMetadata)" />
         <_RhinoCacheFile Update="@(_RhinoCacheFile)" EncodedPath="$([MSBuild]::ConvertToBase64('%(FullPath)'))" />
         <_RhinoCacheArguments Include="Rhino" Paths="@(_RhinoCacheFile->Distinct()->'%(EncodedPath)', ' ')" Condition="'@(_RhinoCacheFile)' != ''" />

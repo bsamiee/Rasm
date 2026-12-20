@@ -1,9 +1,11 @@
 using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
+using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
 using Darkroom.Queue;
-using NodaTime;
 using NodaTime.TimeZones;
+using NodaTime;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
@@ -24,6 +26,6 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         Views = [DarkroomPanel.Definition, DarkroomSettings.Page],
         Commands = [DarkroomPanel.Open, .. DarkroomCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
         Instrumentation = [PassEncoder.InstrumentationName],
-        Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, LookLibrary.Follow, DarkroomPanel.Interface.Follow(QueueRun.Observe), QueueRun.Offered],
+        Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, LookStorage.Follow, DarkroomPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
     };
 }

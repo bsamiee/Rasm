@@ -1,5 +1,6 @@
 using Eto.Drawing;
 using Eto.Forms;
+using Grasshopper2.Extensions;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters;
@@ -10,6 +11,7 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Framework;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -35,7 +37,7 @@ public sealed partial class CanvasPass {
     public bool Replaceable => this == BeforeBackground;
 
     [UseDelegateFromConstructor]
-    private partial HostEvent<CanvasPaintEventArgs> Of(Canvas canvas);
+    public partial HostEvent<CanvasPaintEventArgs> Of(Canvas canvas);
 
     internal IO<Unit> Within(Canvas canvas, Action<CanvasPaintEventArgs> paint)
         => Scopes.Released(IO.lift(canvas.ScheduleRedraw).OnMainThread) >> Of(canvas).Within(args => IO.lift(() => {
@@ -110,23 +112,26 @@ public closed record CanvasExtension {
 
         internal IO<Unit> Paint(Canvas canvas)
             => IO.lift(static () => Atom(Option<WireTrace>.None)).Bind(traced =>
-                CanvasPass.BeforeWires.Within(canvas, (args, document) => traced.Swap(prior => Some(Traced(document, prior))).Iter(trace => Drawn(args, canvas.VisibleFrame, trace)))
-                >> Changed.PerTurn().Within(_ => IO.lift(canvas.ScheduleRedraw)));
+                CanvasPass.BeforeWires.Within(canvas, (args, document) => {
+                    WireTrace trace = Traced(document, traced.Value);
+                    _ = traced.Swap(_ => Some(trace));
+                    Drawn(args, canvas.VisibleFrame, trace);
+                }) >> Changed.PerTurn().Within(_ => IO.lift(canvas.ScheduleRedraw)));
 
         private WireTrace Traced(Document document, Option<WireTrace> prior) {
-            Type kind = Optional(WireShape.ShapeType).IfNone(typeof(WireShapeDefault));
-            HashMap<WireEnds, (WireKind Kind, WireShape Shape)> reusable = prior.Filter(held => held.Kind == kind && ReferenceEquals(held.Document, document))
-                .Map(static held => held.Shapes).IfNone([]);
-            return new(document, kind, toHashMap(Wires().Distinct().Choose(ends =>
-                from source in Optional(document.Objects.FindParameter(ends.Source))
-                from target in Optional(document.Objects.FindParameter(ends.Target))
-                where Connections.IsWhole(source, target)
-                from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
-                from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
+            Type? kind = WireShape.ShapeType;
+            HashMap<WireEnds, (WireKind Kind, WireShape Shape)> reusable = prior
+                .Filter(held => kind is null && ReferenceEquals(held.Document, document)).Map(static held => held.Shapes).IfNone([]);
+            return new(document, toHashMap(Wires().Distinct().Choose(ends =>
+                from sockets in WireRoute.Sockets(document, ends)
+                let outlet = sockets.Source
+                let inlet = sockets.Target
                 let shape = reusable.Find(ends).Map(static row => row.Shape)
-                    .Filter(held => held.Source == outlet.Outlet && held.Target == inlet.Inlet)
-                    .IfNone(() => WireShape.Create(outlet, inlet))
-                select (ends, (WiresSkin.ResolveKind(source, target), shape)))));
+                    .Filter(held => held is WireShapeDefault && held.Source == outlet.Outlet && held.Target == inlet.Inlet)
+                    .IfNone(() => kind == typeof(RoutedWire)
+                        ? new RoutedWire(WireRoute.Installed, outlet.Outlet, inlet.Inlet, Some((outlet.Owner, inlet.Owner)))
+                        : WireShape.Create(outlet, inlet))
+                select (ends, (WiresSkin.ResolveKind(outlet.Owner, inlet.Owner), shape)))));
         }
 
         private void Drawn(CanvasPaintEventArgs args, RectangleF visible, WireTrace trace) {
@@ -141,7 +146,7 @@ public closed record CanvasExtension {
         }
     }
 
-    private sealed record WireTrace(Document Document, Type Kind, HashMap<WireEnds, (WireKind Kind, WireShape Shape)> Shapes);
+    private sealed record WireTrace(Document Document, HashMap<WireEnds, (WireKind Kind, WireShape Shape)> Shapes);
 
     public sealed record Denied(params Seq<CanvasAllowance> Allowances) : CanvasExtension;
 
@@ -160,9 +165,10 @@ public closed record CanvasExtension {
     public static IO<Unit> Attach(Canvas canvas, params Seq<CanvasExtension> extensions)
         => extensions.MapM(extension => extension switch {
             Layer layer => IO.lift(Fault.Unless(!layer.Replaces || layer.Pass.Replaceable, RhinoReason.Unsupported, layer.Pass))
-                >> layer.Pass.Within(canvas, args => layer.Paint(canvas, layer.ControlSpace ? args.Graphics.ControlContext : args.Graphics.ContentContext, args.Skin))
-                >> when(layer.Replaces, HostEvent.Of<CanvasBackgroundPaintEventArgs>(handler => canvas.BeforePaintBackground += handler,
-                    handler => canvas.BeforePaintBackground -= handler).Within(static args => IO.lift(args.OverrideDefaultPainting))).As()
+                >> layer.Pass.Within(canvas, args => {
+                    layer.Paint(canvas, layer.ControlSpace ? args.Graphics.ControlContext : args.Graphics.ContentContext, args.Skin);
+                    _ = Optional(args as CanvasBackgroundPaintEventArgs).Filter(_ => layer.Replaces).Iter(static background => background.OverrideDefaultPainting());
+                })
                 >> RedrawOn(canvas, layer.Changed),
             Marks marks => CanvasPass.AfterObjects.Within(canvas, (args, document) => Marked(marks, canvas.VisibleFrame, args, document))
                 >> RedrawOn(canvas, marks.Changed),
@@ -203,7 +209,7 @@ public closed record CanvasExtension {
     private static IO<Unit> Floated(Canvas canvas, Floating item)
         => from buttons in IO.lift(() => canvas.FloatingButtons)
            from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(item.Id)
-               && (item.Command.Action is CanvasAction.Run or CanvasAction.Edit or CanvasAction.Toggle
+               && (item.Command.Action is CanvasAction.Run or CanvasAction.Edit or CanvasAction.Toggle or CanvasAction.Number
                    || item.Command.Action is CanvasAction.Picked && item.Placement is FloatingPlacement.Object)
                && (item.Placement switch {
                    FloatingPlacement.Corner corner => Enum.IsDefined(corner.Position) && corner.Position is not FloatingPosition.Anchored,
@@ -223,77 +229,76 @@ public closed record CanvasExtension {
            let colour = fun((bool active) => IO.lift(() => created.ModifyColour(active
                ? item.CheckedColour.IfNone(() => canvas.Skin.Shades[ShadeKind.NormalSelected].Apex) : normal)) >> redraw)
            from followed in item.Command.Action switch {
+               CanvasAction.Number number => Numeric(canvas, item, created, number),
                CanvasAction.Toggle toggle => toggle.State.Read.Bind(colour) >> toggle.State.Changed(colour)
                    >> CanvasAppearance.Watch(canvas).Within(_ => toggle.State.Read.Bind(colour)),
                _ => unitIO,
            }
-           from refreshed in refresh >> CanvasEvents.DocumentChanged(canvas).Within(_ => refresh)
-               >> CanvasEvents.InDocument(canvas, document => CanvasEvents.ModelChanged(canvas, document).PerTurn().Within(_ => refresh))
+           from refreshed in refresh >> CanvasEvents.Follow(canvas, refresh)
                >> (item.Changed + HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler,
                    handler => canvas.ProjectionChanged -= handler).Signal()).PerTurn().Within(_ => refresh)
            select unit;
 
-    private sealed record FloatingPress(Document? Document, IDocumentObject? Object);
+    private static IO<Unit> Numeric(Canvas canvas, Floating item, FloatingButton button, CanvasAction.Number number) {
+        IO<Unit> Show(UiNumber value) => IO.lift(() => button.MakeNumeric(value, number.IconState.ValueUnsafe())).OnMainThread;
+        return number.State.Read.Bind(Show) >> number.State.Changed(Show)
+            >> HostEvent.Of<FloatingButtonEventArgs<UiNumber>>(handler => button.ValueChanged += handler, handler => button.ValueChanged -= handler)
+                .Within(args => number.State.Read.Bind(current => current.EqualsFull(args.NewValue) ? unitIO
+                    : Current(canvas, item.Placement).Exists(target => item.Command.Available(canvas, target.Pick))
+                        ? number.State.Write(args.NewValue).Ensuring(number.State.Read.Bind(Show)) : Show(current)));
+    }
+
+    private sealed record FloatingTarget(Document? Document, IDocumentObject? Object = null, Option<PointF> Anchor = default) {
+        internal Option<SelectionResult> Pick => Object is { Document: not null } owner ? Anchor.Map(point => CanvasEvents.Pick(owner, point)) : None;
+
+        internal bool Matches(FloatingTarget? prior)
+            => prior is not null && ReferenceEquals(prior.Document, Document) && ReferenceEquals(prior.Object, Object);
+    }
+
+    private static Option<FloatingTarget> Current(Canvas canvas, FloatingPlacement placement)
+        => (canvas.Document, placement) switch {
+            (var document, FloatingPlacement.Corner or FloatingPlacement.Anchor) => new FloatingTarget(document),
+            ( { } document, FloatingPlacement.Target target) => target.Resolve(document).Filter(Finite)
+                .Map(anchor => new FloatingTarget(document, Anchor: Some(anchor))),
+            ( { } document, FloatingPlacement.Object item) when item.Query.Find(document) is [var owner]
+                && item.Locate(owner.Attributes) is var anchor && Finite(anchor) => new FloatingTarget(document, owner, Some(anchor)),
+            _ => None,
+        };
 
     private static FloatingButton Added(Canvas canvas, Floating item, FloatingButtonCollection buttons) {
-        Ref<Option<FloatingPress>> pressed = Ref(Option<FloatingPress>.None);
-        Option<(Option<SelectionResult> Hit, IDocumentObject? Object)> Target(FloatingButton button)
-            => from target in button.Enabled ? Current(canvas, item.Placement) : None
-               let hit = Picked(target)
-               where item.Command.Available(canvas, hit)
-               select (Hit: hit, target.Object);
-        bool Held(Option<FloatingPress> press, IDocumentObject? target)
-            => press.Exists(held => ReferenceEquals(held.Document, canvas.Document) && ReferenceEquals(held.Object, target));
-        Response Relayed(Option<FloatingButtonHandler> handler, FloatingButton button, MouseEventArgs args)
-            => handler.Map(relay => relay(button, args)).IfNone(Response.Ignored);
-        Response Down(FloatingButton button, MouseEventArgs args)
-            => pressed.Swap(_ => (args.Buttons is MouseButtons.Primary ? Target(button) : None).Map(target => new FloatingPress(canvas.Document, target.Object))).IsSome
-                ? Relayed(item.MouseDown, button, args)
-                : Response.Ignored;
+        FloatingTarget? pressed = null;
+        Option<FloatingTarget> Target(FloatingButton button)
+            => button.Enabled ? Current(canvas, item.Placement).Filter(target => item.Command.Available(canvas, target.Pick)) : None;
+        Response Down(FloatingButton button, MouseEventArgs args) {
+            pressed = args.Buttons is MouseButtons.Primary ? Target(button).ValueUnsafe() : null;
+            return pressed is null ? Response.Ignored : item.MouseDown.Map(relay => relay(button, args)).IfNone(Response.Ignored);
+        }
         Response Up(FloatingButton button, MouseEventArgs args)
-            => Target(button).Exists(target => Held(pressed.Value, target.Object)) ? Relayed(item.MouseUp, button, args) : Response.Ignored;
+            => Target(button).Exists(target => target.Matches(pressed)) ? item.MouseUp.Map(relay => relay(button, args)).IfNone(Response.Ignored) : Response.Ignored;
         Response Click(FloatingButton button, MouseEventArgs _) {
-            Option<FloatingPress> before = pressed.Exchange(static _ => None).Run();
-            return Target(button).Filter(target => Held(before, target.Object)).Match(
-                Some: target => item.Command.Execute(canvas, target.Hit).Return(Response.Handled),
-                None: static () => Response.Ignored);
+            FloatingTarget? prior = Interlocked.Exchange(ref pressed, null);
+            return Target(button).Filter(target => target.Matches(prior)).Map(target => item.Command.Execute(canvas, target.Pick).Return(Response.Handled))
+                .IfNone(Response.Ignored);
         }
         string info = item.Command.Nomen.Info;
         IIcon? icon = item.Command.Icon.ValueUnsafe();
         Color? colour = item.Colour.ToNullable();
-        _ = (item.Placement switch {
-            FloatingPlacement.Corner corner => Some(corner.Position),
-            _ => Option<FloatingPosition>.None,
-        }).Match(
-            Some: position => buttons.Add(position, item.Id, info, colour, icon, Click, Down, Up),
-            None: () => buttons.AddAnchored(item.Placement switch {
-                FloatingPlacement.Anchor anchor => anchor.ContentPoint,
-                _ => PointF.Empty,
-            }, item.Id, info, colour, icon, Click, Down, Up));
+        _ = Optional(item.Placement as FloatingPlacement.Corner).Match(
+            Some: corner => buttons.Add(corner.Position, item.Id, info, colour, icon, Click, Down, Up),
+            None: () => buttons.AddAnchored(item.Placement is FloatingPlacement.Anchor anchor ? anchor.ContentPoint : PointF.Empty,
+                item.Id, info, colour, icon, Click, Down, Up));
         return buttons[item.Id];
     }
 
     private static IO<Unit> Refreshed(Canvas canvas, Floating item, FloatingButton button)
-        => from current in IO.lift(() => Current(canvas, item.Placement))
-           from enabled in IO.lift(() => button.Enabled = current.Exists(target => item.Command.Available(canvas, Picked(target))))
-           from shown in current.Match(
-               Some: target => target.Point.Traverse(point => IO.lift(() => button.ModifyAnchor(point, immediate: true)) >> IO.lift(button.Show)).As().Map(unit),
-               None: () => IO.lift(button.Hide))
-           select unit;
-
-    private static Option<(Option<PointF> Point, IDocumentObject? Object)> Current(Canvas canvas, FloatingPlacement placement)
-        => placement switch {
-            FloatingPlacement.Corner or FloatingPlacement.Anchor => Some((Option<PointF>.None, (IDocumentObject?)null)),
-            FloatingPlacement.Target target => Optional(canvas.Document).Bind(target.Resolve).Filter(Finite)
-                .Map(static point => (Some(point), (IDocumentObject?)null)),
-            FloatingPlacement.Object item => Optional(canvas.Document).Bind(document => item.Query.Find(document) switch {
-                [var owner] when item.Locate(owner.Attributes) is var anchor && Finite(anchor) => Some((Some(anchor), (IDocumentObject?)owner)),
-                _ => None,
-            }),
-        };
-
-    private static Option<SelectionResult> Picked((Option<PointF> Point, IDocumentObject? Object) target)
-        => target.Object is { Document: not null } owner ? target.Point.Map(point => CanvasEvents.Pick(owner, point)) : None;
+        => IO.lift(() => {
+            Option<FloatingTarget> current = Current(canvas, item.Placement);
+            button.Enabled = current.Exists(target => item.Command.Available(canvas, target.Pick));
+            _ = current.Match(Some: target => target.Anchor.Iter(point => {
+                button.ModifyAnchor(point, immediate: true);
+                button.Show();
+            }), None: fun(button.Hide));
+        });
 
     private static bool Finite(PointF point) => float.IsFinite(point.X) && float.IsFinite(point.Y);
 
@@ -353,20 +358,19 @@ public closed record CanvasExtension {
     private static bool DeletesRestricted(CanvasActions actions) => !actions.AllowDeleteObject || !actions.AllowDeleteWire || actions.DeleteWireFilter is not null;
 
     private static IO<Unit> DeleteRestricted(Document document, CanvasActions restrictions)
-        => DocumentEdit.Apply(document, ("Delete", "Selection"), new DocumentEdit.Effect(actions => IO.lift(() => {
+        => DocumentEdit.Apply(document, ("Delete", "Selection"), () => {
             ObjectList objects = document.Objects;
-            IDocumentObject Root(IDocumentObject item) => item.ParentObject is { } parent ? Root(parent) : item;
-            Seq<(WireEnds Wire, IDocumentObject Source, IDocumentObject Target, bool Protected)> wires = toSeq(objects.AllWires).Choose(wire =>
-                from source in Optional(objects.FindParameter(wire.Source))
-                from target in Optional(objects.FindParameter(wire.Target))
-                select (wire, Root(source), Root(target), !restrictions.AllowDeleteWire || (restrictions.DeleteWireFilter?.Invoke((source, target)) ?? false))).Strict();
-            HashSet<Guid> preserved = toHashSet(wires.Filter(static wire => wire.Protected).Bind(static wire => Seq(wire.Source.InstanceId, wire.Target.InstanceId)));
-            IDocumentObject[] selected = restrictions.AllowDeleteObject ? objects.SelectedObjects.Where(member => !preserved.Contains(member.InstanceId)).ToArray() : [];
-            HashSet<Guid> removed = toHashSet(selected.Select(static member => member.InstanceId));
-            HashSet<WireEnds> selectable = toHashSet(wires.Filter(wire => !wire.Protected
-                && !removed.Contains(wire.Source.InstanceId) && !removed.Contains(wire.Target.InstanceId)).Map(static wire => wire.Wire));
-            _ = document.Methods.DeleteObjects(selected, objects.SelectedWires.Where(selectable.Contains).ToArray(), actions);
-        }))).Map(unit);
+            Seq<(WireEnds Wire, Guid Source, Guid Target)> protectedWires = toSeq(objects.AllWires).Choose(wire =>
+                from pair in WireGraph.Endpoints(document, wire)
+                where !restrictions.AllowDeleteWire || restrictions.DeleteWireFilter?.Invoke(pair) is true
+                select (wire, pair.Source.FoundingObject.InstanceId, pair.Target.FoundingObject.InstanceId)).Strict();
+            HashSet<Guid> kept = toHashSet(protectedWires.Bind(static row => Seq(row.Source, row.Target)));
+            Seq<Guid> removed = restrictions.AllowDeleteObject
+                ? toSeq(objects.SelectedObjects).Map(static member => member.InstanceId).Filter(id => !kept.Contains(id)).Strict() : [];
+            return Seq<DocumentEdit>(new DocumentEdit.Change(new ObjectQuery.Ids(removed), new Documents.ObjectChange.Removed {
+                Wires = toSeq(objects.SelectedWires.Except(protectedWires.Select(static row => row.Wire))).Strict(),
+            }));
+        }).Map(unit);
 
     private static IO<Unit> Disabled(EditorMainMenu menu, CanvasActions actions) {
         Seq<MenuItem> barred = Seq<(MenuItem Item, bool Allowed)>(
@@ -403,22 +407,15 @@ internal static class CanvasEvents {
 
     internal static IO<Unit> InDocument(Canvas canvas, Func<Document, IO<Unit>> attach)
         => from scope in IO.env
-           from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-           from revision in IO.lift(static () => Ref((Document: (Document?)null, Revision: 0L)))
-           let open = (
-               from document in IO.lift(() => canvas.Document)
-               from prior in revision.Exchange(held => ReferenceEquals(held.Document, document) ? held : (document, held.Revision + 1))
-               from mounted in unless(ReferenceEquals(prior.Document, document), Scopes.Clear(slot) >> when(document is not null,
-                   from owned in Scopes.Owned(IO.lift(() => attach(document!)).Flatten())
-                   from published in ReferenceEquals(canvas.Document, document) && revision.Value.Revision == prior.Revision + 1
-                       ? slot.SwapIO(_ => Some(owned)).Map(unit)
-                       : owned.Release
-                   select unit).As()).As()
-               select unit).OnMainThread.Scoped(Some(scope))
-           from released in Scopes.Released(Scopes.Clear(slot).OnMainThread)
+           let subscription = new DocumentSync.Attachment<Document>(attach)
+           let open = IO.lift(() => canvas.Document).Bind(subscription.Set).OnMainThread.Scoped(Some(scope))
+           from released in Scopes.Released(subscription.Set(null).OnMainThread)
            from changed in DocumentChanged(canvas).Within(_ => open)
            from mounted in open
            select unit;
+
+    internal static IO<Unit> Follow(Canvas canvas, IO<Unit> refresh)
+        => DocumentChanged(canvas).Within(_ => refresh) >> InDocument(canvas, document => ModelChanged(canvas, document).PerTurn().Within(_ => refresh));
 
     internal static HostEvent<Unit> ModelChanged(Canvas canvas, Document document)
         => DocumentHistory.Changed(document.Undo)

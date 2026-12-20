@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -24,7 +24,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
             window.SetRGBAChannelColors(size, [.. colors.Select(static pixel => new Color4f(pixel.X, pixel.Y, pixel.Z, pixel.W))]);
             window.SaveRenderImageAs(path, saveAlpha: true);
         }).OnMainThread);
-        FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        using FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
         Memory2D<float> rgba = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA).OnMainThread);
         Memory2D<float> rgb = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGB).OnMainThread);
         Assert.Equal((size.Width * 4, size.Height), (rgba.Width, rgba.Height));
@@ -49,7 +49,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
             window.SetRGBAChannelColors(size, [.. colors.Select(static pixel => new Color4f(pixel.X, pixel.Y, pixel.Z, pixel.W))]);
             window.SaveRenderImageAs(path, saveAlpha: true);
         }).OnMainThread);
-        FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        using FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
         Memory2D<float> read = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA, region).OnMainThread);
 
         Assert.Equal((region.Width * 4, region.Height), (read.Width, read.Height));
@@ -66,7 +66,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
             using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
             window.SaveRenderImageAs(path, saveAlpha: true);
         }).OnMainThread);
-        FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        using FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
 
         await Expect.FailReasonAsync(file.Read(RenderWindow.StandardChannels.RGBA, new Rectangle(2, 0, size.Width, size.Height)).OnMainThread,
             RhinoReason.OutOfRange);
@@ -80,7 +80,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
             Assert.True(window.AddChannel(RenderWindow.StandardChannels.DistanceFromCamera));
             window.SaveRenderImageAs(path, saveAlpha: false);
         }).OnMainThread);
-        FrameFile opened = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        using FrameFile opened = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
         await File.WriteAllBytesAsync(path, [], TestContext.Current.CancellationToken);
 
         await Expect.FailReasonAsync(opened.Read(RenderWindow.StandardChannels.DistanceFromCamera).OnMainThread, RhinoReason.Unreadable);
@@ -101,7 +101,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
                     toSeq(depth.Index()).Iter(pixel => plane.SetValue(pixel.Index % size.Width, pixel.Index / size.Width, pixel.Item));
                 window.SaveRenderImageAs(path, saveAlpha: false);
             }).OnMainThread
-            from image in IO.lift(FilePath.From(path)).Bind(FrameFile.Open)
+            from image in use(IO.lift(FilePath.From(path)).Bind(FrameFile.Open))
             from pixels in image.Read(Channel).OnMainThread
             select (image.Size, image.Available, Enumerable.Range(0, pixels.Height).SelectMany(row => pixels.Span.GetRowSpan(row).ToArray()).ToArray()));
 

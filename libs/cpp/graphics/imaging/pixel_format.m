@@ -1,5 +1,6 @@
 #import "pixel_format.h"
 
+#include <stdckdint.h>
 #include <stdint.h>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,12 +27,12 @@
         TEXEL(Int, int32_t, Count); \
     case MTLPixelFormat##Format##32##Float: \
         TEXEL(Float, float, Count)
-#define ENCODED(Format, Bytes) \
+#define COMPRESSED(Format, Bytes) \
     case MTLPixelFormat##Format: \
         BLOCK(Bytes, 4, 4); \
     case MTLPixelFormat##Format##_sRGB: \
         BLOCK(Bytes, 4, 4, true)
-#define SIGNED(Format, Bytes) \
+#define COMPRESSED_NORMALIZED(Format, Bytes) \
     case MTLPixelFormat##Format##Unorm: \
     case MTLPixelFormat##Format##Snorm: \
         BLOCK(Bytes, 4, 4)
@@ -42,12 +43,22 @@
     case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
         BLOCK(16, Width, Height)
 
+static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption options) {
+    switch (options) {
+    case MTLBlitOptionNone:
+        return format;
+    case MTLBlitOptionDepthFromDepthStencil:
+        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
+    case MTLBlitOptionStencilFromDepthStencil:
+        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatStencil8 : MTLPixelFormatInvalid;
+    case MTLBlitOptionRowLinearPVRTC:
+    default:
+        return MTLPixelFormatInvalid;
+    }
+}
+
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
-    const bool combined = format == MTLPixelFormatDepth32Float_Stencil8;
-    const NSUInteger plane = options == MTLBlitOptionNone                                  ? format
-                             : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
-                             : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
-                                                                                           : MTLPixelFormatInvalid;
+    const NSUInteger plane = transfer_format(format, options);
     switch (plane) {
         CHANNELS(R, 1);
         CHANNELS(RG, 2);
@@ -90,20 +101,20 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     case MTLPixelFormatGBGR422:
     case MTLPixelFormatBGRG422:
         BLOCK(4, 2, 1);
-        ENCODED(BC1_RGBA, 8);
-        ENCODED(BC2_RGBA, 16);
-        ENCODED(BC3_RGBA, 16);
-        ENCODED(BC7_RGBAUnorm, 16);
-        ENCODED(ETC2_RGB8, 8);
-        ENCODED(ETC2_RGB8A1, 8);
-        ENCODED(EAC_RGBA8, 16);
-        SIGNED(BC5_RG, 16);
-        SIGNED(BC4_R, 8);
+        COMPRESSED(BC1_RGBA, 8);
+        COMPRESSED(BC2_RGBA, 16);
+        COMPRESSED(BC3_RGBA, 16);
+        COMPRESSED(BC7_RGBAUnorm, 16);
+        COMPRESSED(ETC2_RGB8, 8);
+        COMPRESSED(ETC2_RGB8A1, 8);
+        COMPRESSED(EAC_RGBA8, 16);
+        COMPRESSED_NORMALIZED(BC5_RG, 16);
+        COMPRESSED_NORMALIZED(BC4_R, 8);
     case MTLPixelFormatBC6H_RGBFloat:
     case MTLPixelFormatBC6H_RGBUfloat:
         BLOCK(16, 4, 4);
-        SIGNED(EAC_R11, 8);
-        SIGNED(EAC_RG11, 16);
+        COMPRESSED_NORMALIZED(EAC_R11, 8);
+        COMPRESSED_NORMALIZED(EAC_RG11, 16);
         ASTC(4, 4);
         ASTC(5, 4);
         ASTC(5, 5);
@@ -124,14 +135,36 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 }
 
 #undef ASTC
-#undef SIGNED
-#undef ENCODED
+#undef COMPRESSED_NORMALIZED
+#undef COMPRESSED
 #undef CHANNELS
 #undef NORMAL
 #undef BLOCK
 #undef TEXEL
 
-size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block) {
-    const size_t width = texture_type == MTLTextureType3D ? 2048U : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U : 16384U;
-    return texture_type == MTLTextureTypeTextureBuffer ? (block.bytes == 0U ? 0U : MIN(device.maxBufferLength / block.bytes, 1UL << 28U)) : (block.width == 0U ? 0U : 1U + (width - 1U) / block.width);
+pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_t row_stride, size_t image_stride) {
+    size_t row_bytes = 0U;
+    const bool row_fits = block.bytes != 0U && block.width != 0U && extent.width != 0U && !ckd_mul(&row_bytes, 1U + (extent.width - 1U) / block.width, block.bytes);
+    const size_t pitch = row_stride == 0U ? row_bytes : row_stride;
+    size_t preceding_rows = 0U;
+    size_t image_bytes = 0U;
+    const bool image_fits = row_fits && block.height != 0U && extent.height != 0U && pitch >= row_bytes && pitch % block.bytes == 0U
+                            && !ckd_mul(&preceding_rows, (extent.height - 1U) / block.height, pitch) && !ckd_add(&image_bytes, preceding_rows, row_bytes);
+    const size_t stride = image_stride == 0U ? image_bytes : image_stride;
+    size_t preceding_images = 0U;
+    size_t required = 0U;
+    return image_fits && extent.depth != 0U && stride >= image_bytes && stride % block.bytes == 0U && !ckd_mul(&preceding_images, extent.depth - 1U, stride)
+                   && !ckd_add(&required, preceding_images, image_bytes)
+               ? (pixel_transfer){.row_stride = pitch, .image_stride = stride, .image_bytes = image_bytes, .required_bytes = required}
+               : (pixel_transfer){};
+}
+
+size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
+    const bool apple2 = type != MTLTextureType3D && [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
+    return type == MTLTextureType3D ? 2048U : type == MTLTextureTypeTextureBuffer ? (size_t)1U << (apple2 ? 26U : 28U) : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U : apple2 ? 8192U : 16384U;
+}
+
+size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block) {
+    const size_t width = pixel_texture_maximum_width(device, type);
+    return block.width != 0U && block.bytes != 0U ? MIN(1U + (width - 1U) / block.width, device.maxBufferLength / block.bytes) : 0U;
 }

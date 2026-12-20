@@ -1,9 +1,9 @@
 using LanguageExt.Traits.Domain;
-using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;
@@ -65,7 +65,7 @@ public static class AppSettings {
         Of(
             IO.lift(static () => NodaTime.Duration.FromMilliseconds(CommandAliasList.InstantAliasDelayMilliseconds)),
             static delay => IO.lift(Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1)))
-                .Bind(static milliseconds => IO.lift(() => CommandAliasList.InstantAliasDelayMilliseconds = milliseconds).Map(static _ => unit)));
+                .Bind(static milliseconds => IO.lift(() => ignore(CommandAliasList.InstantAliasDelayMilliseconds = milliseconds))));
 
     public static Preference<Option<string>> Shortcut(KeyboardKey key, ModifierKey modifier)
         => Of(
@@ -96,7 +96,7 @@ public static class AppSettings {
         Of(
             IO.lift(static () => Conversions.Rows(PackageManagerSettings.Sources?.Split(PackageSource.Separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Traverse(PackageSource.Validated).As()),
-            static sources => IO.lift(() => PackageManagerSettings.Sources = string.Join(PackageSource.Separator, sources.Map(static source => (string)source))).Map(static _ => unit));
+            static sources => IO.lift(() => ignore(PackageManagerSettings.Sources = string.Join(PackageSource.Separator, sources.Map(static source => (string)source)))));
 
     public static Preference<bool> SearchPath(FolderPath folder)
         => Of(
@@ -144,7 +144,7 @@ public static class AppSettings {
 
     // --- [HOSTS]
 
-    private static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
+    internal static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
 
-    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
+    internal static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
 }

@@ -1,10 +1,11 @@
 using Microsoft.CodeAnalysis.Testing;
+using Taraz.Rhino;
 using Taraz.Rhino.Eto;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.Eto;
 
-public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoCodeFix, CSharpCodeFixTest<PlatformTwinRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class PlatformTwinTests : CodeFixVerifier<PlatformMemberRule, RhinoCodeFix, CSharpCodeFixTest<PlatformMemberRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyGrasshopperFontsMeasureInLogicalPixels()
         => VerifyAnalyzerAsync("""
@@ -14,7 +15,7 @@ public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoC
         internal static class Labels {
             internal static float CanvasHeight() {
                 Font font = StandardFonts.Sans();
-                return {|TRZ2203:font.LineHeight|};
+                return {|TRH0503:font.LineHeight|};
             }
 
             internal static float ControlHeight() => SystemFonts.Label().LineHeight;
@@ -30,13 +31,13 @@ public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoC
 
         internal static class Shortcuts {
             internal static bool Includes(Keys keys)
-                => {|TRZ2203:keys.HasFlag(HostUtils.RunningOnOSX ? Keys.Application : Keys.Control)|};
+                => {|TRH0503:keys.HasFlag(HostUtils.RunningOnOSX ? Keys.Application : Keys.Control)|};
 
             internal static bool Exact(Keys keys)
-                => {|TRZ2203:keys == (!HostUtils.RunningOnOSX ? Keys.Control : Keys.Application)|};
+                => {|TRH0503:keys == (!HostUtils.RunningOnOSX ? Keys.Control : Keys.Application)|};
 
             internal static bool EtoIncludes(Keys keys)
-                => {|TRZ2203:keys.HasFlag(Eto.Platform.Instance.IsMac ? Keys.Application : Keys.Control)|};
+                => {|TRH0503:keys.HasFlag(Eto.Platform.Instance.IsMac ? Keys.Application : Keys.Control)|};
 
             internal static bool Physical(Keys keys) => keys.HasFlag(Keys.Control);
             internal static bool AnyCommand(Keys keys) => keys.HasCommand();
@@ -57,7 +58,7 @@ public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoC
             protected override void AddOutputs(OutputAdder outputs) { }
 
             protected override void Process(IDataAccess data) {
-                {|TRZ2203:document.Views.Redraw()|};
+                {|TRH0503:document.Views.Redraw()|};
                 document.RedrawAndReturnImmediately();
             }
 

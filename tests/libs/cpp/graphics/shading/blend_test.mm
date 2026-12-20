@@ -1,19 +1,12 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
-#include <span>
-#include <utility>
 #include <vector>
 
 #include "catch2/tolerance.hpp"
@@ -25,33 +18,30 @@ extern "C" {
 
 namespace {
 
-using shading::probe;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::array association_cases{shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Coverage division distinguishes hidden color from the smallest normal half alpha", "[gpu][shading][alpha]") {
+TEST_CASE_METHOD(shading::Probes, "Coverage division distinguishes hidden color from the smallest normal half alpha", "[gpu][shading][alpha]") {
     constexpr std::array alpha{0.0F, 0x1p-14F, 0.125F, 0.75F};
     const auto inputs = alpha | std::views::transform([](float coverage) static {
         const auto factor = coverage > 0 ? coverage : 1.0F;
         return std::array{factor, factor * 2, -factor, coverage};
     }) | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 4>, association_cases>("association_probe", inputs.size(), inputs);
-    std::ranges::for_each(std::views::indices(alpha.size()), [&](std::size_t index) {
-        const auto coverage = alpha[index];
+    std::ranges::for_each(result.zip(alpha, inputs), [](const auto& observation) static {
+        const auto& [coverage, input, unpremultiplied, repremultiplied, translucent] = observation;
         CAPTURE(coverage);
-        const auto values = std::span{result}.subspan(index * association_cases.size(), association_cases.size());
         const std::array straight{1.0F, 2.0F, -1.0F, coverage};
-        CHECK(values[shading_association_case_unpremultiplied] == (coverage > 0 ? straight : std::array<float, 4>{}));
-        CHECK(values[shading_association_case_repremultiplied] == (coverage > 0 ? inputs[index] : std::array<float, 4>{}));
-        CHECK(values[shading_association_case_translucent] == straight);
+        CHECK(unpremultiplied == (coverage > 0 ? straight : std::array<float, 4>{}));
+        CHECK(repremultiplied == (coverage > 0 ? input : std::array<float, 4>{}));
+        CHECK(translucent == straight);
     });
 }
 
-TEST_CASE("Half precision blends weight the overlap independently of the two exposed regions", "[gpu][shading][blend]") {
+TEST_CASE_METHOD(shading::Probes, "Half precision blends weight the overlap independently of the two exposed regions", "[gpu][shading][blend]") {
     const auto [mode, overlap] = GENERATE(table<Blending_mode_code, double (*)(double, double)>(
         {{blending_mode_code_normal, [](double, double source) { return source; }},
             {blending_mode_code_screen, [](double backdrop, double source) { return 1 - (1 - backdrop) * (1 - source); }},
@@ -61,20 +51,19 @@ TEST_CASE("Half precision blends weight the overlap independently of the two exp
     constexpr std::array front{0.75F, 0.25F, 0.5F};
     const auto rows = std::views::indices(coverages.size() * coverages.size())
                       | std::views::transform([&coverages](std::size_t index) { return std::array{coverages[index / coverages.size()], coverages[index % coverages.size()]}; });
-    const auto pixels = rows
-                        | std::views::transform([&](const auto& row) {
-                              const auto [back_alpha, front_alpha] = row;
-                              return std::array{
-                                  std::array{back_alpha * back[0], back_alpha * back[1], back_alpha * back[2], back_alpha},
-                                  std::array{front_alpha * front[0], front_alpha * front[1], front_alpha * front[2], front_alpha}
-                              };
-                          })
-                        | std::views::join
-                        | std::ranges::to<std::vector<std::array<float, 4>>>();
+    const auto pixels = rows | std::views::transform([&](const auto& row) {
+        const auto [back_alpha, front_alpha] = row;
+        const auto associated = [](std::array<float, 3> color, float alpha) static {
+            const auto [red, green, blue] = color;
+            return std::array{alpha * red, alpha * green, alpha * blue, alpha};
+        };
+        return std::array{associated(back, back_alpha), associated(front, front_alpha)};
+    }) | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 4>>("blend_alpha_probe", rows.size(), pixels, std::array{std::uint32_t(mode)});
     std::ranges::for_each(std::views::zip(rows, result), [&](const auto& entry) {
         const auto [row, actual] = entry;
-        const auto [back_alpha, front_alpha] = std::pair{double(std::get<0>(row)), double(std::get<1>(row))};
+        const auto back_alpha = double(row[0]);
+        const auto front_alpha = double(row[1]);
         CAPTURE(mode, back_alpha, front_alpha);
         const auto exposed = [&](std::size_t channel) {
             const auto x = double(back[channel]);

@@ -1,9 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
+using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ClockProjectionTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task ProjectingOneInstantReadsTheProviderExactlyOnce()
         => VerifyCodeFixAsync(
@@ -13,11 +14,11 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
         using NodaTime.Extensions;
 
         internal static class Timeline {
-            internal static Instant Wrapped(TimeProvider clock) => {|TRZ3031:clock.ToClock().GetCurrentInstant()|};
+            internal static Instant Wrapped(TimeProvider clock) => {|TNET0602:clock.ToClock().GetCurrentInstant()|};
 
-            internal static Instant Utc(TimeProvider clock) => {|TRZ3031:Instant.FromDateTimeUtc(clock.GetUtcNow().UtcDateTime)|};
-            internal static Instant Converted(TimeProvider clock) => {|TRZ3031:clock.GetUtcNow().UtcDateTime.ToInstant()|};
-            internal static Instant Static(Func<TimeProvider> acquire) => {|TRZ3031:Instant.FromDateTimeOffset(acquire().GetUtcNow())|};
+            internal static Instant Utc(TimeProvider clock) => {|TNET0602:Instant.FromDateTimeUtc(clock.GetUtcNow().UtcDateTime)|};
+            internal static Instant Converted(TimeProvider clock) => {|TNET0602:clock.GetUtcNow().UtcDateTime.ToInstant()|};
+            internal static Instant Static(Func<TimeProvider> acquire) => {|TNET0602:Instant.FromDateTimeOffset(acquire().GetUtcNow())|};
         }
         """,
             """
@@ -35,7 +36,7 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
         """);
 
     [Fact]
-    public Task QualifiesATypeTheFileDoesNotImportAndLeavesAnExtensionItCannotReach()
+    public Task QualifiesAnUnimportedTypeAndPreservesAReadWhenAnInstanceMethodShadowsTheExtension()
         => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
             TestCode = """
         using System;
@@ -45,11 +46,13 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
         internal sealed class ReadingClock : TimeProvider {
             public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 
-            internal Instant Offset() => {|TRZ3031:GetUtcNow().ToInstant()|};
+            internal Instant Offset() => {|TNET0602:GetUtcNow().ToInstant()|};
+
+            internal Instant GetCurrentInstant() => Instant.MinValue;
         }
 
         internal static class Timeline {
-            internal static DateTimeZone Zone(TimeProvider clock) => {|TRZ3031:clock.ToZonedClock().Zone|};
+            internal static DateTimeZone Zone(TimeProvider clock) => {|TNET0602:clock.ToZonedClock().Zone|};
         }
         """,
             FixedState = {
@@ -62,7 +65,9 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
                 internal sealed class ReadingClock : TimeProvider {
                     public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 
-                    internal Instant Offset() => {|TRZ3031:GetUtcNow().ToInstant()|};
+                    internal Instant Offset() => {|TNET0602:GetUtcNow().ToInstant()|};
+
+                    internal Instant GetCurrentInstant() => Instant.MinValue;
                 }
 
                 internal static class Timeline {

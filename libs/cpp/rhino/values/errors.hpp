@@ -17,15 +17,15 @@ namespace rhino::values {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 enum class Rhino_error : std::uint8_t {
-    declined = static_cast<std::uint8_t>(rhino_status_declined),
-    missing = static_cast<std::uint8_t>(rhino_status_missing),
-    invalid = static_cast<std::uint8_t>(rhino_status_invalid),
-    out_of_range = static_cast<std::uint8_t>(rhino_status_out_of_range),
-    mismatched = static_cast<std::uint8_t>(rhino_status_mismatched),
-    circular = static_cast<std::uint8_t>(rhino_status_circular),
-    unsupported = static_cast<std::uint8_t>(rhino_status_unsupported),
-    out_of_memory = static_cast<std::uint8_t>(rhino_status_out_of_memory),
-    failed = static_cast<std::uint8_t>(rhino_status_failed)
+    declined = rhino_status_declined,
+    missing = rhino_status_missing,
+    invalid = rhino_status_invalid,
+    out_of_range = rhino_status_out_of_range,
+    mismatched = rhino_status_mismatched,
+    circular = rhino_status_circular,
+    unsupported = rhino_status_unsupported,
+    out_of_memory = rhino_status_out_of_memory,
+    failed = rhino_status_failed
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,7 +35,7 @@ constexpr auto status_of(Rhino_error refusal) noexcept -> rhino_status { return 
 constexpr auto status_of(const std::expected<void, Rhino_error>& result) noexcept -> rhino_status { return result ? rhino_status_done : status_of(result.error()); }
 
 constexpr auto outcome_of(rhino_status status) noexcept -> std::expected<void, Rhino_error> {
-    return status == rhino_status_done ? std::expected<void, Rhino_error>{} : std::unexpected{magic_enum::enum_cast<Rhino_error>(std::to_underlying(status)).value_or(Rhino_error::failed)};
+    return status == rhino_status_done ? std::expected<void, Rhino_error>{} : std::unexpected{magic_enum::enum_contains(status) ? static_cast<Rhino_error>(status) : Rhino_error::failed};
 }
 
 template <typename Value>

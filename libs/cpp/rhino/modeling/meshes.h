@@ -42,8 +42,11 @@ typedef enum rhino_mesh_boolean_kind : uint32_t {
     rhino_mesh_boolean_kind_union,
     rhino_mesh_boolean_kind_intersection,
     rhino_mesh_boolean_kind_difference,
-    rhino_mesh_boolean_kind_split
+    rhino_mesh_boolean_kind_split,
+    rhino_mesh_boolean_kind_self_union
 } rhino_mesh_boolean_kind;
+
+typedef enum rhino_mesh_boolean_outcome : uint32_t { rhino_mesh_boolean_outcome_declined, rhino_mesh_boolean_outcome_unchanged, rhino_mesh_boolean_outcome_changed } rhino_mesh_boolean_outcome;
 
 typedef enum rhino_mesh_boolean_fact_kind : uint32_t {
     rhino_mesh_boolean_fact_kind_open_cut_end,
@@ -137,6 +140,12 @@ typedef struct rhino_mesh_boolean_fact {
     uint32_t reserved;
 } rhino_mesh_boolean_fact;
 
+typedef struct rhino_mesh_boolean_observer {
+    void* _Nullable context;
+    void (*_Nullable progress)(void* _Nullable context, double fraction);
+    const rhino_rows* _Nullable log;
+} rhino_mesh_boolean_observer;
+
 // --- [FIELDS]
 
 typedef struct rhino_mesh_topology {
@@ -166,6 +175,14 @@ typedef struct rhino_mesh_topology {
 [[gnu::nothrow]] rhino_status rhino_mesh_join_create(const void* meshes, const rhino_color* _Nullable missing_colors, size_t count, void* _Nullable* _Nonnull result);
 
 [[gnu::nothrow]] rhino_status rhino_mesh_boolean_create(const void* first, const void* _Nullable second, const rhino_mesh_boolean* boolean, void* meshes, rhino_rows facts);
+
+[[gnu::nothrow]] rhino_status rhino_mesh_boolean_create_reported(const void* first,
+    const void* _Nullable second,
+    const rhino_mesh_boolean* boolean,
+    void* meshes,
+    const rhino_rows* _Nullable facts,
+    const rhino_mesh_boolean_observer* _Nullable observer,
+    rhino_mesh_boolean_outcome* outcome);
 
 // --- [FIELDS]
 

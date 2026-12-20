@@ -1,9 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
+using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FillTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task FillCoversEveryElementInEitherDirection()
         => VerifyCodeFixAsync(
@@ -12,15 +12,15 @@ public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSh
 
         internal static class Buffers {
             internal static void Reset(Span<int> cells, int value) {
-                {|TRZ3126:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}
+                {|TNET0503:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}
             }
 
             internal static void Backward<T>(Span<T> cells, T value) {
-                {|TRZ3126:for (int last = cells.Length - 1; last >= 0; last--) cells[last] = value;|}
+                {|TNET0503:for (int last = cells.Length - 1; last >= 0; last--) cells[last] = value;|}
             }
 
             internal static void Paint(Span<byte> pixels, byte shade) {
-                {|TRZ3126:foreach (ref byte pixel in pixels) pixel = shade;|}
+                {|TNET0503:foreach (ref byte pixel in pixels) pixel = shade;|}
             }
         }
         """,
@@ -44,16 +44,14 @@ public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSh
 
     [Fact]
     public Task ReportsAnArrayLoopWithoutAFix()
-        => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         internal static class Buffers {
             internal static void Reset(int[] cells, int value) {
-                {|TRZ3126:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}
+                {|TNET0503:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}
             }
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task FillCannotSkipAReadOrReuseAValueThatChangesEachIteration()

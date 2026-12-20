@@ -3,10 +3,10 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 using Rhino;
 
 namespace Arches.Commands;
@@ -15,24 +15,24 @@ namespace Arches.Commands;
 
 internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = false) {
     private static readonly Atom<ArchIncrements> s_current = Atom(new ArchIncrements());
-    private static readonly Notation.Spatial s_length = new();
     private static readonly int s_binaryPrecision = double.ILogB(1d / (double.BitIncrement(1d) - 1d));
 
     internal static ArchIncrements Current => s_current.Value;
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_current).Signal();
 
-    private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => SettingsNode.Current
-        .Map(static node => Preference.Of(node, new Key.Named(nameof(ArchIncrements)), new ArchIncrements())));
+    private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => Preference.Current(new Key.Named(nameof(ArchIncrements)), new ArchIncrements()));
 
     internal static IO<Unit> Load => Store.Bind(static store => store.Read.Bind(Applied));
 
-    private static IO<Unit> Applied(ArchIncrements next) => s_current.SwapIO(_ => next).Map(unit);
+    private static IO<Unit> Applied(ArchIncrements next) => s_current.SwapMaybeIO(prior => prior == next ? None : Some(next)).Map(unit);
 
     internal Seq<Graduation> Lengths(DocumentUnits units, double span)
         => PartsOfSpan
-            ? toSeq(Enumerable.Range(0, 1 + int.Clamp(double.ILogB(span / units.Tolerances.Absolute), 0, s_binaryPrecision)).Reverse()
-                .Select(power => new Graduation(double.ScaleB(span, -power), s_length)))
+            ? Dyadic(span, -int.Clamp(double.ILogB(span / units.Tolerances.Absolute), 0, s_binaryPrecision), 0)
             : Graduation.Linear(units);
+
+    internal static Seq<Graduation> Dyadic(double start, int from, int to)
+        => toSeq(Range(from, int.Max(0, to - from + 1))).Map(power => new Graduation(double.ScaleB(start, power), Scale.Length.Notation));
 
     internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), new CommandInput.Document(static run =>
         from store in Store

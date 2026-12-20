@@ -101,8 +101,8 @@ public static class Instances {
         Seq<(int Index, ExplodedPiece Piece)> indexed = pieces.Map(static (piece, index) => (Index: index, Piece: piece)).Strict();
         Seq<(int Index, ExplodedPiece.Geometry Piece)> geometries = indexed.Choose(static row => row.Piece is ExplodedPiece.Geometry geometry ? Some((row.Index, geometry)) : None).Strict();
         Seq<(int Index, ExplodedPiece.Nested Piece)> nestedRows = indexed.Choose(static row => row.Piece is ExplodedPiece.Nested nested ? Some((row.Index, nested)) : None).Strict();
-        return (from transformed in Scopes.Acquired(Scopes.Transfer(geometries.Map(static row =>
-                    EditStage.Geometry<GeometryBase>().Apply(row.Piece.Shape, [Step.Transformed<GeometryBase>(row.Piece.Xform)]))))
+        return (from transformed in geometries.MapM(static row => Scopes.Retained(row.Piece.Shape,
+                    EditStage.Geometry<GeometryBase>().Apply(row.Piece.Shape, [Step.Transformed<GeometryBase>(row.Piece.Xform)])))
                 from geometryIds in transformed.IsEmpty
                     ? IO.pure(Seq<Guid>())
                     : ObjectEdits.Add(doc, transformed.Zip(geometries).Map(static pair => new GeometryPair(pair.First, Some(pair.Second.Piece.Attributes))).Strict())

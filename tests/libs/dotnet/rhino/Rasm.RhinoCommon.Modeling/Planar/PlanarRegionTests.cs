@@ -33,7 +33,7 @@ public sealed class PlanarRegionTests {
     public async Task APointWithinThePlaneToleranceProjectsOntoThePlane(double factor) {
         PlanarSubject input = new(Plane.WorldYZ) { Points = [new(factor * ModelGrid.Model.Absolute, 7, -3)] };
         PlanarEnclosure enclosure = await RhinoHost.RunAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
-        Assert.Equal(new Point3d(0, 7, -3), Assert.IsType<PlanarEnclosure.Single>(enclosure).Location);
+        Assert.Equal(new Point3d(0, 7, -3), Assert.IsType<Point3d>(enclosure.Value));
     }
 
     [Theory]

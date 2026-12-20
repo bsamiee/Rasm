@@ -214,7 +214,7 @@ One `Command` holds text, image, shortcut, and state for every menu and toolbar 
 - `Shortcut` is a `Keys` chord the menu dispatches
 - `MapPlatformCommand(systemCommand, command)` binds a platform edit command, and `SupportedPlatformCommands` lists their names
 - `MenuBar.IncludeSystemItems` places platform items where each platform expects them
-- `ContextMenu.Show(control, location)` at a `null` location opens at the pointer, and `Opening` refreshes state before display
+- Pass a control-relative location to `ContextMenu.Show(control, location)`. On macOS a null location requires an event or key window. `Opening` refreshes state before display
 
 ```csharp
 internal static class Actions {

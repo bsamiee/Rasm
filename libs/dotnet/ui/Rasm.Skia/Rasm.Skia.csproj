@@ -1,0 +1,106 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Version>0.1.0</Version>
+        <Description>Interfaces as pure state transitions, drawn and driven by any host</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
+    </ItemGroup>
+
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+        <PackageReference Include="System.Reactive" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Mathematics">
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="System.Numerics.Tensors" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="GraphShape" />
+        <PackageReference Include="QuikGraph" />
+        <PackageReference Include="Singulink.Collections.Weak" />
+        <PackageReference Include="Sugiyama" />
+        <PackageReference Include="SuperLinq" />
+    </ItemGroup>
+
+    <ItemGroup Label="Geospatial">
+        <PackageReference Include="NetTopologySuite" />
+        <PackageReference Include="ProjNET" />
+    </ItemGroup>
+
+    <ItemGroup Label="Color">
+        <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
+    </ItemGroup>
+
+    <ItemGroup Label="Typography">
+        <PackageReference Include="HarfBuzzSharp" />
+        <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
+        <PackageReference Include="ICU4N" />
+        <PackageReference Include="Meziantou.Framework.Unicode" />
+        <PackageReference Include="SkiaSharp.HarfBuzz" />
+        <PackageReference Include="Topten.RichTextKit" />
+        <PackageReference Include="UnicodeInformation" />
+    </ItemGroup>
+
+    <ItemGroup Label="Documents">
+        <PackageReference Include="AngleSharp" />
+        <PackageReference Include="DiffPlex" />
+        <PackageReference Include="Markdig" />
+    </ItemGroup>
+
+    <ItemGroup Label="Parsing">
+        <PackageReference Include="NCalc.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="User Interface">
+        <PackageReference Include="IconPacks.Lucide" />
+        <PackageReference Include="MessageFormat" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
+        <PackageReference Include="SkiaSharp.Resources" />
+        <PackageReference Include="SkiaSharp.Skottie" />
+        <PackageReference Include="Svg.Animation" />
+        <PackageReference Include="Svg.Custom" />
+        <PackageReference Include="Svg.Model" />
+        <PackageReference Include="Svg.Skia" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Messages">
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+</Project>

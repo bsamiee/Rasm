@@ -274,7 +274,7 @@ private final class DenoiserHandle: Sendable {
         try withExtendedLifetime(job) { () throws(RenderingError) in
             let request = unsafe DenoiseRequest(
                 image: job.image.native, output: job.output?.native ?? .init(), albedo: albedo?.native ?? .init(), normal: normal?.native ?? .init(), width: width, height: height,
-                inputScale: inputScale, kind: kind, quality: quality.native, flags: flags, memoryBudgetMiB: memoryBudgetMiB ?? 0, reserved: 0)
+                inputScale: inputScale, kind: kind, quality: quality.native, flags: flags, memoryBudgetMiB: memoryBudgetMiB ?? .max, reserved: 0)
             switch unsafe OpaquePointer(bitPattern: address) {
             case let raw?:
                 try unsafe runtime.execute(raw, request: request)

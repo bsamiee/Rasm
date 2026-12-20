@@ -1,5 +1,6 @@
 use core::future::ready;
 use core::mem::DropGuard;
+use core::ops::Range;
 use core::pin::pin;
 use core::time::Duration;
 use std::collections::{BTreeSet, VecDeque};
@@ -108,10 +109,10 @@ impl Generation {
 
     pub(super) async fn run(self: Arc<Self>, relay: Relay) {
         let _stop = self.stopping.drop_guard_ref();
-        let started = Instant::now();
-        let spawned = self.stopping.run_until_cancelled(relay.command.spawn(&self.launch)).await;
+        let startup = Instant::now()..time::sleep(relay.timeouts.startup_timeout).deadline();
+        let spawned = self.stopping.run_until_cancelled(relay.command.spawn(&self.launch, startup.end)).await;
         let outcome = match spawned {
-            Some(Ok((child, reader, writer))) => self.serve(&relay, started, child, (reader, writer)).await,
+            Some(Ok((child, reader, writer))) => self.serve(&relay, startup, child, (reader, writer)).await,
             Some(Err(reason)) => Err(Arc::from([Cause::Launch { reason }])),
             None => Ok(()),
         };
@@ -126,7 +127,7 @@ impl Generation {
         drop(self.ended.send_replace(Some(ended)));
     }
 
-    async fn serve<T, E, A>(self: &Arc<Self>, relay: &Relay, started: Instant, mut child: rasm_cli::process::Group, transport: T) -> Result<(), Arc<[Cause]>>
+    async fn serve<T, E, A>(self: &Arc<Self>, relay: &Relay, startup: Range<Instant>, mut child: rasm_cli::process::Group, transport: T) -> Result<(), Arc<[Cause]>>
     where
         T: IntoTransport<RoleClient, E, A>,
         E: core::error::Error + Send + Sync + 'static,
@@ -142,7 +143,7 @@ impl Generation {
             })
         });
         let reaping = child.reap(GRACE, self.stopping.cancelled().map(|()| GRACE), OptionFuture::from(stderr)).inspect(|_| self.stopping.cancel());
-        let (reaped, session) = join(reaping, self.session(relay, started, transport)).await;
+        let (reaped, session) = join(reaping, self.session(relay, startup, transport)).await;
         let status = reaped.as_ref().map_or_else(|error| Report::new(error).to_string(), |(status, _)| status.to_string());
         let exited = Cause::Exited { status, stderr: tail.into() };
         tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&exited), "server stopped");
@@ -153,7 +154,7 @@ impl Generation {
         }
     }
 
-    async fn session<T, E, A>(self: &Arc<Self>, relay: &Relay, started: Instant, transport: T) -> Result<(), Option<Cause>>
+    async fn session<T, E, A>(self: &Arc<Self>, relay: &Relay, startup: Range<Instant>, transport: T) -> Result<(), Option<Cause>>
     where
         T: IntoTransport<RoleClient, E, A>,
         E: core::error::Error + Send + Sync + 'static,
@@ -163,12 +164,12 @@ impl Generation {
             ClientLifecycleMode::Auto { preferred_versions: ProtocolVersion::KNOWN_VERSIONS.iter().rev().cloned().collect(), legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE) };
         let upstream = Upstream { directory: relay.command.directory.clone(), notifier: relay.notifier.clone(), generation: Arc::downgrade(self) };
         let connecting = serve_client_with_lifecycle_and_ct(upstream, transport, lifecycle, self.stopping.clone());
-        let running = time::timeout(relay.timeouts.startup_timeout, connecting)
+        let running = time::timeout_at(startup.end, connecting)
             .await
             .map_err(|elapsed| Some(Cause::Handshake { reason: Box::new(Either::Left(elapsed)) }))?
             .map_err(|error| Some(Cause::Handshake { reason: Box::new(Either::Right(error)) }))?;
         let info = running.peer_info().ok_or_else(|| Some(Cause::Handshake { reason: Box::new(Either::Right(ClientInitializeError::ExpectedInitResult(None))) }))?;
-        let cost = started.elapsed();
+        let cost = startup.start.elapsed();
         tracing::debug!(protocol = %info.protocol_version, ?cost, "server linked");
         self.activity.send_modify(|held| {
             held.idle_at = Instant::now();

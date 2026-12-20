@@ -52,7 +52,7 @@ public sealed record Scatter(
             return Density.Map(value => float.Min(value, (float)occupancy));
         }).IfNone(Density);
 
-    public EffectNeeds Needs => EffectNeeds.FromLeaves(this);
+    public EffectNeeds Needs => Size.Needs + Density.Needs + Brightness.Needs;
 
     public EffectNeeds Timed(EffectClock clock) => Life.Exists(static life => life > NodaTime.Duration.Zero) ? Needs + clock.Needs : Needs;
 }

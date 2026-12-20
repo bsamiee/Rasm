@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <bit>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "rhino/interactive/hosts/attachments.h"
@@ -28,11 +30,24 @@ struct Focused_input {
     bool entering;
 };
 
+struct Idle_work {
+    Idle_work() = default;
+    Idle_work(const Idle_work&) = delete;
+    auto operator=(const Idle_work&) -> Idle_work& = delete;
+    Idle_work(Idle_work&&) = delete;
+    auto operator=(Idle_work&&) -> Idle_work& = delete;
+    virtual ~Idle_work();
+
+    virtual auto perform(scene::Clock::time_point now) -> bool = 0;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [VIEWPORTS]
 
-inline auto captures(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.IsPrinting() || pipeline.InViewCapture(); }
+inline auto captures(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw(); }
+
+inline constexpr auto serial_of = [](const CRhinoViewport& viewport) static { return viewport.RuntimeSerialNumber(); };
 
 inline auto covers(unsigned int document, const CRhinoViewport& viewport) -> bool { return document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber(); }
 
@@ -61,14 +76,36 @@ auto conduit_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit>;
 
 auto add(State& state, rhino_handle list, const rhino_host& host, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
+auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void;
+
+template <typename Work>
+    requires std::invocable<Work&, scene::Clock::time_point> && std::same_as<std::invoke_result_t<Work&, scene::Clock::time_point>, bool>
+auto when_idle(const ON_UUID& product, Work work) -> void {
+    struct Pending final : Idle_work {
+        explicit Pending(Work operation)
+            : work{std::move(operation)} {}
+
+        auto perform(scene::Clock::time_point now) -> bool override { return std::invoke(work, now); }
+
+        Work work;
+    };
+
+    when_idle(product, std::make_unique<Pending>(std::move(work)));
+}
+
 auto rebind(const State& state, rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error>;
 
 auto focus(State& state, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto focused_input(unsigned int document) -> std::optional<Focused_input>;
 
-auto parse_value(const scene::List& list, std::uint32_t component, std::uint32_t format_index, const ON_wString& text, std::optional<const CRhinoDoc&> document)
-    -> std::expected<double, scene::Parse_error>;
+auto parse_value(const scene::List& list,
+    const scene::Rows& rows,
+    std::uint32_t component,
+    std::uint32_t format_index,
+    const ON_wString& text,
+    std::optional<const CRhinoDoc&> document,
+    ON::active_space space = ON::model_space) -> std::expected<double, scene::Parse_error>;
 
 auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;
 

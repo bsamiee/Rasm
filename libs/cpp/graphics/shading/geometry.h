@@ -45,9 +45,7 @@ struct Ray_segment {
     float3 direction;
 };
 
-static inline auto unit(const float3 vector) -> float3 { return vector * metal::fast::rsqrt(metal::length_squared(vector) + FLT_MIN); }
-
-static inline auto sample_position(const uint2 position) -> float2 { return float2(position) + 0.5F; }
+static inline auto unit(const float3 vector) -> float3 { return safe_normalize(vector); }
 
 static inline auto inside_extent(const float2 pixel, const uint2 size) -> bool { return metal::all(pixel >= 0.0F) && metal::all(pixel < float2(size)); }
 
@@ -67,9 +65,9 @@ static inline auto unproject_point(const metal::float4x4 inverse, const uint2 si
 static inline auto screen_ray(const metal::float4x4 inverse, const uint2 size, const float2 pixel) -> Ray_segment {
     const float2 ndc = clip_to_ndc(pixel, float2(size));
     const float4 near = inverse[0] * ndc.x + inverse[1] * ndc.y + inverse[3];
-    const float4 middle = near + 0.5F * inverse[2];
-    const float3 start = near.xyz / near.w;
-    return {start, unit(middle.xyz / middle.w - start)};
+    const float4 depth = inverse[2];
+    const float3 direction = metal::fma(-near.xyz, float3(depth.w), depth.xyz * near.w);
+    return {near.xyz / near.w, unit(direction)};
 }
 
 static inline auto view_depth_along(const float3 origin, const float3 forward, const float3 point) -> float { return metal::dot(point - origin, forward); }
@@ -90,15 +88,18 @@ static inline auto plane_uv(const float3 origin, const float3 across_axis, const
 }
 
 static inline auto plane_hit(const float3 origin, const float3 across_axis, const float3 up_axis, const Ray_segment ray) -> float {
-    const float3 normal = metal::cross(across_axis, up_axis);
+    const float3 normal = unit(metal::cross(unit(across_axis), unit(up_axis)));
     const float denominator = metal::dot(normal, ray.direction);
-    return metal::abs(denominator) > 1e-7F ? metal::dot(normal, origin - ray.origin) / denominator : INFINITY;
+    return metal::abs(denominator) > FLT_EPSILON * metal::length(ray.direction) ? metal::dot(normal, origin - ray.origin) / denominator : INFINITY;
 }
 
 static inline auto across(const float3 normal) -> float3 { return unit(metal::cross(metal::abs(normal.z) < 0.875F ? float3(0.0F, 0.0F, 1.0F) : float3(0.0F, 1.0F, 0.0F), normal)); }
 
-static inline auto basis(const float3 axis) -> metal::float3x3 {
-    const float3 tangent = across(axis);
+static inline auto basis(const float3 direction, const float3 preferred = float3(0.0F)) -> metal::float3x3 {
+    const float3 axis = unit(direction);
+    const float3 guide = unit(preferred);
+    const float3 projected = safe_normalize(metal::cross(metal::cross(axis, guide), axis), FLT_EPSILON * FLT_EPSILON);
+    const float3 tangent = metal::any(projected != 0.0F) ? projected : across(axis);
     return metal::float3x3(tangent, metal::cross(axis, tangent), axis);
 }
 
@@ -107,16 +108,18 @@ static inline auto lifted(const float3 point, const float3 normal, const float b
     return point + normal * metal::max(bias, 8.0F * FLT_EPSILON * magnitude);
 }
 
+static inline auto cap_direction(const float2 bearing, const float offset) -> float3 { return float3(bearing * metal::sqrt(metal::max(0.0F, offset * (2.0F - offset))), 1.0F - offset); }
+
 static inline auto cone_offset(const metal::float3x3 frame, const float offset, const float azimuth) -> float3 {
-    const float cosine = 1.0F - offset;
-    const float radial = metal::fast::sqrt(metal::max(0.0F, offset * (2.0F - offset)));
-    return frame * float3(radial * metal::fast::cospi(2.0F * azimuth), radial * metal::fast::sinpi(2.0F * azimuth), cosine);
+    const float turn = 2.0F * azimuth;
+    return frame * cap_direction(float2(metal::fast::cospi(turn), metal::fast::sinpi(turn)), offset);
 }
 
 static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 { return cone_offset(frame, 1.0F - cosine, azimuth); }
 
 static inline auto progressive_sample(const uint index, const float2 scramble) -> float2 {
-    return metal::fract(scramble + float2(float(index) * 0.6180339887498948F, float(metal::reverse_bits(index)) * 0x1p-32F));
+    const uint2 sequence(index * 0x9E3779B9U, metal::reverse_bits(index));
+    return metal::fract(scramble + unit_draws(sequence));
 }
 
 static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }

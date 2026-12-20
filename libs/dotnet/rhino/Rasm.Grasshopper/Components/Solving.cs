@@ -9,7 +9,6 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Linguistic;
 using Grasshopper2.Types.Numeric;
-using GrasshopperIO;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Ports;
@@ -30,6 +29,8 @@ internal interface IPinned {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Iteration<TInput>(TInput Input, Solving At) where TInput : notnull;
+
+public readonly union PortData<T>(Pear<T>, Twig<T>, Tree<T>) where T : notnull;
 
 public sealed record Once<T>(T Value) where T : notnull;
 
@@ -56,73 +57,100 @@ public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
 internal sealed record IterationPreview(int Index, Action<DisplayBag, CancellationToken> Draw);
 
 internal sealed class IterationWrites {
-    private readonly Atom<Option<Seq<Action>>> _pending = Atom(Some(Seq<Action>()));
+    private readonly Atom<(Option<Seq<Action>> Writes, Seq<Action> Notices)> _pending = Atom((Some(Seq<Action>()), Seq<Action>()));
 
-    internal Unit Add(Action write) => ignore(_pending.Swap(held => held.Map(writes => writes.Add(write))));
+    internal Unit Add(Action write) => ignore(_pending.Swap(held => (held.Writes.Map(writes => writes.Add(write)), held.Notices)));
 
-    internal Unit Reject() => ignore(_pending.Swap(static _ => None));
+    internal Unit Notify(Action send, bool reject = false)
+        => ignore(_pending.Swap(held => (reject ? None : held.Writes, held.Notices.Add(send))));
 
-    internal Unit Commit(CancellationToken token) {
-        token.ThrowIfCancellationRequested();
-        return _pending.Value.Iter(static writes => writes.Iter(static write => write()));
+    internal Seq<Action> Results(bool accepted) {
+        (Option<Seq<Action>> writes, Seq<Action> notices) = _pending.Value;
+        return accepted ? notices + writes.IfNone([]) : notices;
     }
 }
 
 internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document, Component owner, PortSet ports) {
     private readonly Lazy<Option<(LengthUnit Units, double Absolute, double Relative, double Angle)>> _units = new(() => document.Map(static model =>
         (model.ModelUnits, model.ModelAbsoluteTolerance, model.ModelRelativeTolerance, model.ModelAngleToleranceRadians)));
-    private readonly Lazy<(HashMap<(Side Side, Name Key), int> Indices, HashMap<Name, Seq<int>> Series, HashMap<int, Port> Outputs)> _layout =
-        new(() => Laid(owner, ports));
-    private readonly Atom<Fin<Unit>> _ready = Atom(Fin.Succ(unit));
-    private readonly Atom<Seq<Message>> _notices = Atom(Seq<Message>());
-    private readonly Atom<Seq<(int Iteration, string Text)>> _labels = Atom(Seq<(int, string)>());
-    private readonly Atom<HashMap<int, Paths>> _paths = Atom(HashMap<int, Paths>());
+    private readonly Lazy<ParameterLayout> _layout = new(() => new(owner, ports));
+    private Seq<Action>[] _pending = [];
+    private volatile Fin<Unit> _status = unit;
+    private HashMap<Widgets.WidgetInstances, Seq<object>> _widgets;
+    private Seq<IterationPreview> _previews;
+    private Seq<(int Iteration, string Text)> _labels;
+    private HashMap<int, Paths> _paths;
 
     internal EnvIO Environment { get; } = environment;
     internal Option<RhinoDoc> Document { get; } = document;
     internal Option<(LengthUnit Units, double Absolute, double Relative, double Angle)> Units => _units.Value;
     internal Option<Widgets.PoseFrame> Frame { get; init; }
     internal Option<AnimationFrame> Animation { get; init; }
-    internal FleetingCustomData Published { get; } = new();
-    internal Fin<Unit> Ready => _ready.Value;
-    internal Seq<Message> Notices => _notices.Value;
-    internal HashMap<(Side Side, Name Key), int> Indices => _layout.Value.Indices;
-    internal HashMap<Name, Seq<int>> Series => _layout.Value.Series;
-    internal HashMap<int, Port> Outputs => _layout.Value.Outputs;
+    internal bool Ready => _status.IsSucc;
+    internal ParameterLayout Layout => _layout.Value;
 
-    internal string Caption
-        => Ready.IsFail ? string.Empty : string.Join(", ", _labels.Value
-            .OrderBy(static entry => entry.Iteration).Select(static entry => entry.Text).Distinct(StringComparer.Ordinal));
+    internal ITree Shaped(int index, ITree tree) => _paths.Find(index).Map(tree.WithPaths).IfNone(tree);
 
-    internal ITree Shaped(int index, ITree tree) => _paths.Value.Find(index).Map(tree.WithPaths).IfNone(tree);
+    internal Unit Kept(int index, Paths paths) => ignore(_paths = _paths.AddOrUpdate(index, paths));
 
-    internal Unit Kept(int index, Paths paths) => ignore(_paths.Swap(held => held.AddOrUpdate(index, paths)));
+    internal Unit Labelled(int iteration, string text) => ignore(_labels = _labels.Add((iteration, text)));
 
-    internal Unit Labelled(int iteration, string text) => ignore(_labels.Swap(held => held.Add((iteration, text))));
+    internal void Stage(Widgets.WidgetInstances source, object row)
+        => _widgets = _widgets.AddOrUpdate(source, _widgets.Find(source).IfNone([]).Add(row));
 
-    internal Fin<T> Step<T>(Func<IO<T>> phase) {
-        Fin<T> stepped = Ready.Bind(_ => Run(phase));
-        _ = _ready.Swap(ready => ready.Bind(_ => stepped.Map(static _ => unit)));
-        return stepped;
+    internal void Preview(IterationPreview preview) => _previews = _previews.Add(preview);
+
+    internal SolutionData Publish(SolutionData computed, Action<string> label) {
+        solution.Token.ThrowIfCancellationRequested();
+        Fin<Unit> status = _status;
+        SolutionData result = status.Match(Succ: _ => Accepted(computed), Fail: error => Discarded(computed, error));
+        _ = Document.Iter(model => result.CustomData.Set(nameof(ComponentRun), model.RuntimeSerialNumber));
+        _ = Conversions.Present(owner.State.RelevantId == solution.Id, status).Iter(outcome => label(outcome.IsFail ? string.Empty
+            : string.Join(", ", _labels.OrderBy(static entry => entry.Iteration).Select(static entry => entry.Text).Distinct(StringComparer.Ordinal))));
+        return result;
     }
 
-    private Fin<T> Run<T>(Func<IO<T>> phase)
-        => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment)) | @catch(error => Noted<T>(error)));
-
-    private IO<T> Noted<T>(Error error)
-        => when(SolveNotice.Cancels(error), IO.lift(() => { solution.Cancel(); })).As()
-            >> _notices.SwapIO(held => held + SolveNotice.Of(error).Choose(notice => notice.Native(solution.Id))).Map(unit)
-            >> IO.fail<T>(error);
-
-    private static (HashMap<(Side Side, Name Key), int> Indices, HashMap<Name, Seq<int>> Series, HashMap<int, Port> Outputs) Laid(Component owner, PortSet ports) {
-        Seq<(Name Key, int Index)> inputs = toSeq(owner.Parameters.Inputs).Map(static (parameter, index) => (Wire.Keyed(parameter), index)).Strict();
-        HashMap<(Side Side, Name Key), int> indices = toHashMap(inputs.Map<((Side, Name), int)>(static row => ((Side.Input, row.Key), row.Index))
-            + toSeq(owner.Parameters.Outputs).Map<((Side, Name), int)>(static (parameter, index) => ((Side.Output, Wire.Keyed(parameter)), index)));
-        return (indices,
-            toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label, StringComparer.Ordinal))
-                .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict()))),
-            toHashMap(ports.Outputs.Choose(port => indices.Find((Side.Output, port.Key)).Map(index => (index, port)))));
+    private SolutionData Accepted(SolutionData result) {
+        _ = Some(_widgets).Filter(static rows => !rows.IsEmpty).Iter(rows => result.CustomData.Set(nameof(Widgets.WidgetInstances), rows));
+        _ = Some(_previews).Filter(static rows => !rows.IsEmpty)
+            .Iter(rows => result.CustomData.Set(nameof(IterationPreview), toSeq(rows.OrderBy(static row => row.Index)).Strict()));
+        return result;
     }
+
+    private SolutionData Discarded(SolutionData computed, Error error) {
+        SolutionData result = SolutionData.Empty(solution.Id);
+        result.Duration = computed.Duration;
+        result.AddMessages(computed.Messages);
+        result.CustomData.Set(nameof(Ready), false);
+        _ = Layout.Inputs.Iter(input => result.SetTree(input.InstanceId, computed.Tree(input.InstanceId)));
+        _ = Layout.Outputs.Iter(output => result.SetTree(output.InstanceId,
+            computed.Tree(output.InstanceId) is { } tree ? tree.WithoutPaths(tree.Paths) : Garden.ITreeEmpty()));
+        _ = SolveNotice.Of(error).Choose(notice => notice.Native(solution.Id)).Iter(result.AddMessage);
+        return result;
+    }
+
+    internal Fin<T> Step<T>(Func<IO<T>> phase)
+        => Admitted(() => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment))));
+
+    internal Unit Prepare(int count) => ignore(_pending = new Seq<Action>[count]);
+
+    internal Unit Stage(int index, Seq<Action> actions) => ignore(_pending[index] = actions);
+
+    internal Unit Commit() {
+        Seq<Action>[] batches = _pending;
+        _pending = [];
+        return ignore(Admitted(() => Try.lift(() => toSeq(batches).Bind(static batch => batch).Iter(write => {
+            solution.Token.ThrowIfCancellationRequested();
+            write();
+        })).Run()));
+    }
+
+    private Fin<T> Admitted<T>(Func<Fin<T>> apply)
+        => _status.Bind(_ => apply().MapFail(error => {
+            _status = error;
+            _ = Conversions.Present(SolveNotice.Cancels(error), solution).Iter(static current => current.Cancel());
+            return error;
+        }));
 }
 
 public sealed class Solving : IProgress<double> {
@@ -140,7 +168,7 @@ public sealed class Solving : IProgress<double> {
 
     public int Count => Access.Iterations;
 
-    public IDocumentObject Owner => _host.Owner;
+    public Component Owner => _host.Owner;
 
     public Option<RhinoDoc> Document => _run.Document;
 
@@ -158,13 +186,11 @@ public sealed class Solving : IProgress<double> {
 
     public Option<NodaTime.Duration> Playback => Animation.Map(static frame => frame.Time);
 
-    internal Seq<Solving> Iterations { get; init; } = [];
+    public Seq<Solving> Iterations { get; internal init; } = [];
 
     internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
 
-    internal Fin<int> Located(Port port, Side side) => _run.Indices.Find((side, port.Key)).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side)));
-
-    internal Seq<int> Repeated(Name key) => _run.Series.Find(key).IfNone([]);
+    internal ParameterLayout Layout => _run.Layout;
 
     internal Unit Write(Action write) => _writes.Add(write);
 
@@ -177,46 +203,72 @@ public sealed class Solving : IProgress<double> {
             _ => () => Access.SetTree(index, tree),
         });
 
-    internal Unit Publish(object row) => Write(() => _run.Published.Add(row));
+    internal Unit Publish<T>(Widgets.WidgetInstances<T> source, Widgets.Instance<T> row) where T : notnull => Write(() => _run.Stage(source, row));
 
-    internal Unit Preview(Action<DisplayBag, CancellationToken> draw) => Publish(new IterationPreview(Index, draw));
+    internal Unit Preview(Action<DisplayBag, CancellationToken> draw) => Write(() => _run.Preview(new IterationPreview(Index, draw)));
 
-    internal Unit Commit() => _writes.Commit(Token);
+    internal Unit Finished(Func<Fin<Unit>> solve)
+        => Try.lift(solve).Run().Match(
+            Succ: _ => _run.Stage(Index, _writes.Results(accepted: true)),
+            Fail: error => Rejected(error));
 
-    internal Option<T> Pinned<T>(Guid id) where T : notnull
-        => Conversions.Present(Access.GetItem(id, out T value), value).Match(Some: static held => Some(held), None: () => Pin<T>(id));
+    internal Unit Rejected(Error error, MessageLevel absent = MessageLevel.Error)
+        => SolveNotice.Cancels(error) ? SolveNotice.Reported(Access, error, absent)
+            : _run.Stage(Index, _writes.Results(accepted: false).Add(() => SolveNotice.Reported(Access, error, absent)));
 
-    private Option<T> Pin<T>(Guid id) where T : notnull {
-        _host.Owner.Pins.GetPin(id, out IParameter pin);
+    internal Option<T> Pinned<T>(Guid id) where T : notnull => Conversions.Present(Access.GetItem(id, out T value), value) || Pinned<T>(Owner, id);
+
+    internal static Option<T> Pinned<T>(Component owner, Guid id) where T : notnull {
+        owner.Pins.GetPin(id, out IParameter pin);
         return Optional(pin as IParameter<T>).Bind(static parameter => toSeq(parameter.PersistentData.NonNullItems).Head)
             || Optional(pin as IDefaultPin<T>).Map(static defaults => defaults.Fallback);
     }
 
+    // --- [PORTS]
+
+    public IO<Option<PortData<T>>> Data<T>(Port<T> input) where T : notnull
+        => IO.lift(() => Ports.Bound(Side.Input, input).Read(this).Bind(Fin<Option<PortData<T>>> (value) => value switch {
+            null => Option<PortData<T>>.None,
+            Pear<T> pear => Some<PortData<T>>(pear),
+            Twig<T> twig => Some<PortData<T>>(twig),
+            Tree<T> tree => Some<PortData<T>>(tree),
+            _ => Fault.Of(RhinoReason.Mismatched, (input.Key, value.GetType())),
+        }));
+
+    public IO<T> Read<T>(Port<T> input) where T : notnull
+        => IO.lift(() => Ports.Bound(Side.Input, input).Read(this).Bind(value => Conversions.Cast<Pear<T>>(value, input.Key)).Map(static pear => pear.Item));
+
+    public IO<Unit> Write<T>(Port<T> output, T item) where T : notnull => IO.lift(() => Assigned(output, item));
+
+    public IO<Unit> Write<T>(Port<T> output, PortData<T> data) where T : notnull => IO.lift(() => Assigned(output, data.Value));
+
+    internal Fin<Unit> Assigned(Port port, object? value) {
+        Port bound = Ports.Bound(Side.Output, port);
+        return Layout.Located(bound, Side.Output).Bind(index => bound.Wire.Write(this, index, bound, value));
+    }
+
+    public IO<Unit> Draw(Action<DisplayBag, CancellationToken> draw) => IO.lift(() => Preview(draw));
+
     // --- [READS]
 
     public bool Changed(LambdaExpression member)
-        => Ports.Inputs.Filter(PortSet.Matching(member))
+        => Ports.Select(member, Side.Input)
             .Exists(port => port.Placement is Placement.Repeated
-                ? Repeated(port.Key).Exists(Access.HasInputChanged)
-                : Located(port, Side.Input).Exists(Access.HasInputChanged));
+                ? Layout.Repeated(port.Key).Exists(Access.HasInputChanged)
+                : Layout.Located(port, Side.Input).Exists(Access.HasInputChanged));
 
-    internal Fin<Conditions> Conditions
-        => from tolerances in Tolerance
-           select new Conditions(tolerances) { Progress = Some(Progress) };
+    internal Fin<Conditions> Conditions => Tolerance.Map(tolerances => new Conditions(tolerances) { Progress = Some(Progress) });
 
     internal Fin<Tolerances> Tolerance
-        => from size in (Measured(AbsoluteTolerancePin.Id) || _run.Units.Map(static units => units.Absolute))
-               .ToFin(Fault.Of(RhinoReason.Unavailable, AbsoluteTolerancePin.Id))
-           from fraction in (Measured(RelativeTolerancePin.Id) || _run.Units.Map(static units => units.Relative))
-               .ToFin(Fault.Of(RhinoReason.Unavailable, RelativeTolerancePin.Id))
-           from rotation in (Turned || _run.Units.Map(static units => units.Angle))
-               .ToFin(Fault.Of(RhinoReason.Unavailable, AngularTolerancePin.Id))
+        => from size in Measured<double>(AbsoluteTolerancePin.Id, identity, _run.Units.Map(static units => units.Absolute))
+           from fraction in Measured<double>(RelativeTolerancePin.Id, identity, _run.Units.Map(static units => units.Relative))
+           from rotation in Measured<Angle>(AngularTolerancePin.Id, static turn => turn.Radians, _run.Units.Map(static units => units.Angle))
            from validated in Tolerances.Validated(size, fraction, rotation)
            select validated;
 
-    private Option<double> Measured(Guid pin) => Conversions.Present(Access.GetItem(pin, out double value) && value is not < 0d, value);
-
-    private Option<double> Turned => Conversions.Present(Access.GetItem(AngularTolerancePin.Id, out Angle turn) && turn.Radians is not < 0d, turn.Radians);
+    private Fin<double> Measured<T>(Guid pin, Func<T, double> read, Option<double> fallback) where T : struct
+        => (Conversions.Present(Access.GetItem(pin, out T value), value).Map(read).Filter(static amount => amount is not < 0d) || fallback)
+            .ToFin(Fault.Of(RhinoReason.Unavailable, pin));
 
     internal Fin<LengthUnit> Length
         => Access.GetItem(UnitSystemPin.Id, out Grasshopper2.Parameters.Standard.UnitSystem units) && units is not null
@@ -250,8 +302,8 @@ public sealed class Solving : IProgress<double> {
     // --- [EFFECTS]
 
     public IO<Unit> Notify(params Seq<SolveNotice> notices)
-        => when(notices.Exists(static notice => notice.Level is MessageLevel.Error), IO.lift(_writes.Reject)).As()
-            >> IO.lift(() => notices.Iter(notice => notice.Sent(Access)));
+        => IO.lift(() => _writes.Notify(() => notices.Iter(notice => notice.Sent(Access)),
+            notices.Exists(static notice => notice.Level is MessageLevel.Error)));
 
     public IO<Unit> Label(string text) => IO.lift(() => Write(() => _run.Labelled(Index, text)));
 

@@ -4,7 +4,6 @@
 #include <memory>
 
 #include "rhino/values/callbacks.hpp"
-#include "rhino/values/identities.h"
 
 namespace rhino::document {
 
@@ -42,10 +41,10 @@ struct rhino_session final : rhino::values::Protected_region::Retire_node {
     rhino_session(const ON_UUID& product, std::uint32_t first);
     ~rhino_session() noexcept;
 
-    std::unique_ptr<rhino::document::Holds> document;
-    std::unique_ptr<rhino::events::Watchers> events;
-    std::unique_ptr<rhino::render::Holds> render;
-    std::shared_ptr<rhino::viewport::Displays> viewport;
-    std::unique_ptr<rhino::interactive::State> interactive;
+    const std::unique_ptr<rhino::document::Holds> document;
+    const std::unique_ptr<rhino::events::Watchers> events;
+    const std::unique_ptr<rhino::render::Holds> render;
+    const std::shared_ptr<rhino::viewport::Displays> viewport;
+    const std::unique_ptr<rhino::interactive::State> interactive;
     const std::uint32_t first_pool;
 };

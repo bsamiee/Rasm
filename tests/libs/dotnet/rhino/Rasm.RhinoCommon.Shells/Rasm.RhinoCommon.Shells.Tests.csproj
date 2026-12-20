@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Plug-in shells the Rasm.RhinoCommon.Shells generator writes for inline plug-in sources</Description>
+        <Description>Compiles inline plug-in definitions and their generated Rhino entry points and host overrides.</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -11,10 +11,6 @@
     <ItemGroup Label="Analyzer Authoring">
         <PackageReference Include="Microsoft.CodeAnalysis.Common" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

@@ -1,3 +1,5 @@
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
@@ -7,9 +9,10 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Typography;
+using Rasm.RhinoCommon.Widgets.Pictures;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Typography;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets.Hosts;
 
@@ -69,14 +72,9 @@ public class DisplayListBenchmarks {
                     from units in DocumentUnits.Read(document)
                     let state = new WidgetState<BaySpan>(snapshot, source.Write, document, units, None, None, None, history, shaping)
                     select (Build(state), state)
-                from prepared in Scopes.Serialized<(WidgetPeer<BaySpan> Peer, ShownWidget Shown)>(serialize =>
-                    from scope in IO.env
-                    let pictures = Atom(Seq<CameraPicture>())
-                    let readiness = Atom(HashMap<CameraPicture.FrameKey, bool>())
-                    let peer = new WidgetPeer<BaySpan>(drawn, document, defined, pictures, readiness, unitIO, serialize, scope)
-                    from shown in peer.Added
-                    select ((peer, shown), unitIO))
-                select (prepared.Peer, prepared.Shown, store)),
+                from first in defined
+                from peer in WidgetPeer<BaySpan>.Mount(drawn, document, first, defined, Atom(Seq<CameraPicture>()), Atom(HashMap<CameraPicture.FrameKey, bool>()), unitIO)
+                select (peer, peer.Widget, store)),
             (prepared, cancellation) => {
                 (_peer, _shown, _store) = prepared;
                 _toSecond = true;

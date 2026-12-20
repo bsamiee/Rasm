@@ -1,8 +1,9 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.Threading.Channels;
 using BenchmarkDotNet.Diagnosers;
-using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
@@ -46,20 +47,12 @@ internal sealed class MetalGpuCollector : CaseDiagnoser, IDisposable {
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class MetalGpuHandler : IInProcessDiagnoserHandler, IDisposable {
+public sealed class MetalGpuHandler : IterationHandler {
     private readonly CommandBuffers _buffers = MetalGpuCollector.Active;
-    private readonly IterationRecorder<long> _recorder;
     private (long Expected, long Failures) _base;
 
-    public MetalGpuHandler() => _recorder = new(() => _buffers.Expected, ClosedAsync, OpenedAsync);
-
-    public void Initialize(string? serializedConfig) { }
-
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) => _recorder.HandleAsync(signal, cancellationToken);
-
-    public string SerializeResults() => _recorder.SerializeResults();
-
-    public void Dispose() => _recorder.Dispose();
+    private protected override IIterationRecorder Open(string? serializedConfig)
+        => new IterationRecorder<long>(() => _buffers.Expected, ClosedAsync, OpenedAsync);
 
     private async ValueTask OpenedAsync(CancellationToken cancellationToken) {
         (long expected, long failures, _) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
@@ -85,15 +78,13 @@ public sealed class MetalGpuHandler : IInProcessDiagnoserHandler, IDisposable {
 }
 
 internal sealed class CommandBuffers : IDisposable {
-    private readonly Lock _gate = new();
     private readonly MeterListener _listener;
     private readonly ThreadLocal<Option<double>> _gpuSeconds = new(static () => None);
+    private readonly Channel<Fin<Completion>> _completions = Channel.CreateUnbounded<Fin<Completion>>(new UnboundedChannelOptions { SingleReader = true });
 
     private long _expected;
-    private long _completed;
+    private long _taken;
     private long _failures;
-    private Seq<Fin<Completion>> _completions = [];
-    private (long Target, TaskCompletionSource Reached)? _waiter;
 
     internal CommandBuffers() {
         _listener = new MeterListener {
@@ -124,28 +115,21 @@ internal sealed class CommandBuffers : IDisposable {
 
     internal async ValueTask<(long Expected, long Failures, Seq<Completion> Completions)> DrainedAsync(CancellationToken cancellationToken) {
         long target = Expected;
-        TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_gate) {
-            _waiter = _completed < target ? (target, reached) : null;
-            _ = _waiter is null && reached.TrySetResult();
+        Fin<Completion>[] taken = await PendingAsync().ToArrayAsync(cancellationToken).ConfigureAwait(false);
+        return (target, Interlocked.Read(ref _failures), toSeq(taken).Traverse(identity).As().ThrowIfFail());
+
+        async IAsyncEnumerable<Fin<Completion>> PendingAsync() {
+            while (_taken < target || _completions.Reader.TryPeek(out _)) {
+                Fin<Completion> completion = await _completions.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                _taken++;
+                yield return completion;
+            }
         }
-
-        try {
-            await reached.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-        } finally {
-            lock (_gate)
-                _waiter = _waiter is { Reached: var pending } && pending == reached ? null : _waiter;
-        }
-
-        Seq<Fin<Completion>> taken;
-        lock (_gate)
-            (taken, _completions) = (_completions, Seq<Fin<Completion>>());
-
-        return (target, Interlocked.Read(ref _failures), taken.Traverse(identity).As().ThrowIfFail());
     }
 
     public void Dispose() {
         _listener.Dispose();
+        _ = _completions.Writer.TryComplete();
         _gpuSeconds.Dispose();
     }
 
@@ -154,10 +138,7 @@ internal sealed class CommandBuffers : IDisposable {
         _gpuSeconds.Value = None;
         Fin<Completion> completion = gpu.Map(gpuSeconds => new Completion(gpuSeconds, seconds))
             .ToFin(Error.New("Metal schedule duration arrived without a preceding GPU duration on the same thread."));
-        lock (_gate) {
-            (_completions, _completed) = (_completions.Add(completion), _completed + 1L);
-            _waiter = _waiter is { } pending && _completed >= pending.Target && pending.Reached.TrySetResult() ? null : _waiter;
-        }
+        _ = _completions.Writer.TryWrite(completion);
     }
 }
 

@@ -57,7 +57,7 @@ public closed record ObjectQuery {
                 _ => [],
             }).Find(document),
             Picked => [],
-            Ids { Values: var ids } => Conversions.Rows(ids.Distinct().Map(document.Objects.Find)),
+            Ids { Values: var ids } => Relationship.Found(document, ids),
             Matching { Pattern: var pattern } => toSeq(document.Objects.Forwards)
                 .Filter(Matches(pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*")).Strict(),
             Region { Window: var window, Fuzz: var fuzz } => toSeq(document.Objects.Forwards)
@@ -183,12 +183,10 @@ public sealed partial class Relationship {
     public Seq<IDocumentObject> Reach(Document document, Seq<Guid> roots, int depth, Func<IDocumentObject, bool> through) {
         Lazy<Connectivity> graph = new(() => document.Objects.Connectivity);
         return Reachability.From(
-            Found(document, roots),
-            members => Found(document, Next(document, graph, members.Map(static member => member.InstanceId))).Filter(through),
-            depth).Strict();
+            Found(document, roots), members => Found(document, Next(document, graph, members.Map(static member => member.InstanceId))).Filter(through), depth).Strict();
     }
 
-    private static Seq<IDocumentObject> Found(Document document, Seq<Guid> ids) => Conversions.Rows(ids.Distinct().Map(document.Objects.Find));
+    internal static Seq<IDocumentObject> Found(Document document, Seq<Guid> ids) => Conversions.Rows(ids.Distinct().Map(document.Objects.Find));
 
     private static Seq<Guid> Kin<TKey>(Document document, Seq<Guid> ids, Func<Type, Option<TKey>> key) {
         Func<Type, Option<TKey>> known = memoUnsafe(key);

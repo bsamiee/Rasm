@@ -17,15 +17,13 @@ static inline auto gaussian_weight(const T squared, const float sigma) -> T {
 
 static inline auto karis_weight(const float4 color) -> float { return 1.0F / (1.0F + metal::max(rec709_luma(color.rgb), 0.0F)); }
 
-static inline auto blur_average(const metal::float2x4 sum) -> float4 { return sum[0] / metal::max(sum[1], float4(FLT_MIN)); }
+static inline auto footprint_taps(const float footprint, const float budget) -> float { return metal::max(1.0F, metal::min(metal::ceil(footprint), metal::floor(budget))); }
+
+static inline auto blur_average(const metal::float2x4 sum) -> float4 { return safe_div(float4(sum[0]), float4(sum[1])); }
 
 template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_cubic(const Tap tap, const float2 grid, const float2 interval) -> float4 {
-    const float4 x = cubic_bspline_axis(grid.x);
-    const float4 y = cubic_bspline_axis(grid.y);
-    const float2 first = float2(x.x, y.x) * interval;
-    const float2 last = float2(x.y, y.y) * interval;
-    return blur_average(tap(first, x.z * y.z) + tap(float2(last.x, first.y), x.w * y.z) + tap(float2(first.x, last.y), x.z * y.w) + tap(last, x.w * y.w));
+    return blur_average(cubic_bspline_taps([&](const float2 point, const float weight) { return tap(point * interval, weight); }, grid, bool2(true)));
 }
 
 template <typename Tap, typename Weight>

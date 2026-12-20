@@ -1,6 +1,6 @@
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Skia.Editing.Quantities;
 using Rhino;
 using Rhino.UI;
 
@@ -45,16 +45,14 @@ public static class RhinoQuantities {
         internal double Shown(double based, LengthUnit length)
             => notation switch {
                 Notation.Spatial { Power: var power } => based * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, in length), power),
-                Notation.Angle { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
-                Notation.Physical { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
+                Notation.Angle or Notation.Physical => notation.UnitInfo.Map(unit => unit.ConversionFromBase.Evaluate(based).ToDouble()).IfNone(based),
                 Notation.Number or Notation.Time => based,
             };
 
         internal double Based(double shown, LengthUnit length)
             => notation switch {
                 Notation.Spatial { Power: var power } => shown * double.Pow(LengthUnit.Scale(in length, in LengthUnit.Meters), power),
-                Notation.Angle { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
-                Notation.Physical { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
+                Notation.Angle or Notation.Physical => notation.UnitInfo.Map(unit => unit.ConversionToBase.Evaluate(shown).ToDouble()).IfNone(shown),
                 Notation.Number or Notation.Time => shown,
             };
 
@@ -65,12 +63,9 @@ public static class RhinoQuantities {
                     3 => $"{symbol}³",
                     _ => symbol,
                 }),
-                Notation.Angle { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
-                Notation.Physical { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
+                Notation.Angle or Notation.Physical => notation.UnitInfo.Map(static unit => UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, LocalText.Culture)),
                 Notation.Number { Suffix: var suffix } => Conversions.Present(suffix),
                 Notation.Spatial or Notation.Time => None,
             };
     }
-
-    private static UnitsNet.UnitInfo Info(UnitsNet.UnitKey unit) => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit);
 }

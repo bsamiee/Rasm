@@ -4,9 +4,10 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.UI.Editing.Values;
+using Rasm.Skia.Editing.Values;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
@@ -18,11 +19,8 @@ namespace Rasm.RhinoCommon.Render.Settings;
 
 public closed record RenderView {
     public sealed record Active : RenderView;
-
     public sealed record Specific(string Viewport) : RenderView;
-
     public sealed record Named(string View) : RenderView;
-
     public sealed record Snapshot(string State) : RenderView;
 
     public Step<RenderSettings> Chosen
@@ -64,7 +62,6 @@ public closed record RenderView {
 
 public closed record RenderSize {
     public sealed record Viewport : RenderSize;
-
     public sealed record Fixed(Size Pixels) : RenderSize {
         public Option<(double Density, UnitSystem Unit)> Print { get; init; }
     }
@@ -82,17 +79,19 @@ public closed record RenderSize {
         }));
 
     public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new Viewport(), .. toSeq(presets).Map<RenderSize>(static size => new Fixed(size))];
+
+    public static IO<Seq<RenderSize>> Offered(RenderSettingsSource source) => source switch {
+        RenderSettingsSource.Live { Document: var doc } => IO.lift(() => Offered(doc.CustomRenderSizes)).OnMainThread,
+        RenderSettingsSource.Section { Host: var host } => SectionModels.Read(host, Provider.RhinoSettings, static data => IO.lift(() => Offered(data.GetCustomRenderSizes()))),
+        RenderSettingsSource.Archive or RenderSettingsSource.Detached => RenderSettingsSource.Read(source, static settings => IO.lift(() => Offered([settings.ImageSize]))),
+    };
 }
 
 public closed record RenderRegion {
     public sealed record Full : RenderRegion;
-
     public sealed record Action : RenderRegion;
-
     public sealed record Title : RenderRegion;
-
     public sealed record Share(UnitRect Area) : RenderRegion;
-
     public sealed record Pixels(Rectangle Area) : RenderRegion;
 
     public static Option<Share> Around(CameraView camera, Seq<BoundingBox> bounds, int padPixels, int minimumPixels)
@@ -149,28 +148,26 @@ public closed record RenderRegion {
         => area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
             && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height;
 
+    public static Fin<Rectangle> Within(Size extent, Option<Rectangle> region = default) {
+        Rectangle area = region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, extent));
+        return Fits(area, extent) ? area : Fault.Of(RhinoReason.OutOfRange, (area, extent));
+    }
+
     public Fin<Rectangle> Of(Size extent, SafeFrame frame)
         => (this switch {
             Full => new Rectangle(System.Drawing.Point.Empty, extent),
-            Action => Guide(extent, frame.Enabled && frame.ActionFrameOn, frame.ActionFrameXScale, frame.ActionFrameLinked switch {
-                true => frame.ActionFrameXScale,
-                false => frame.ActionFrameYScale,
-            }),
-            Title => Guide(extent, frame.Enabled && frame.TitleFrameOn, frame.TitleFrameXScale, frame.TitleFrameLinked switch {
-                true => frame.TitleFrameXScale,
-                false => frame.TitleFrameYScale,
-            }),
+            Action => Guide(extent, frame.Enabled && frame.ActionFrameOn, frame.ActionFrameXScale, frame.ActionFrameYScale, frame.ActionFrameLinked),
+            Title => Guide(extent, frame.Enabled && frame.TitleFrameOn, frame.TitleFrameXScale, frame.TitleFrameYScale, frame.TitleFrameLinked),
             Share { Area: var area } => Rectangle.FromLTRB(
                 Edge(extent.Width, (float)area.Low.X), Edge(extent.Height, (float)area.Low.Y), Edge(extent.Width, (float)area.High.X), Edge(extent.Height, (float)area.High.Y)),
             Pixels { Area: var area } => area,
-        })
-            .Bind(rectangle => Fault.Unless(
-                    Fits(rectangle, extent), RhinoReason.OutOfRange, (rectangle, extent))
-                .Map(_ => rectangle));
+        }).Bind(rectangle => Within(extent, rectangle));
 
-    private Fin<Rectangle> Guide(Size extent, bool on, double across, double down)
-        => Fault.Unless(on, RhinoReason.Missing, this).Map(_ => Rectangle.FromLTRB(
-            Edge(extent.Width, (1d - across) / 2d), Edge(extent.Height, (1d - down) / 2d), Edge(extent.Width, (1d + across) / 2d), Edge(extent.Height, (1d + down) / 2d)));
+    private Fin<Rectangle> Guide(Size extent, bool visible, double across, double down, bool linked)
+        => from enabled in Fault.Unless(visible, RhinoReason.Missing, this)
+           let vertical = linked ? across : down
+           select Rectangle.FromLTRB(Edge(extent.Width, (1d - across) / 2d), Edge(extent.Height, (1d - vertical) / 2d),
+               Edge(extent.Width, (1d + across) / 2d), Edge(extent.Height, (1d + vertical) / 2d));
 
     private static int Edge(int side, double fraction) => fraction is 1d ? side : int.CreateSaturating((float)fraction * side);
 }
@@ -178,9 +175,6 @@ public closed record RenderRegion {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RenderFraming {
-    internal static IO<Size> SizeOf(RhinoDoc doc, RenderSettings settings)
-        => settings.UseViewportSize ? IO.lift(RenderView.Of(settings)).Bind(view => view.ViewportSize(doc)) : IO.pure(settings.ImageSize);
-
     public static ReadModel<Size> Extent { get; } = new(
         DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
         static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));

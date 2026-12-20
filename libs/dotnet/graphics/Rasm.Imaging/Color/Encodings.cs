@@ -14,14 +14,18 @@ namespace Rasm.Imaging.Color;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
+    private static readonly Transfer s_linear = new Transfer.Linear();
+
     public static ColorEncoding Srgb { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
+
+    public static ColorEncoding Linear(Gamut gamut) => new(gamut, s_linear);
 
     public void AppendDigest(XxHash128 hash) => hash.Matrix(Gamut.ToXyz).Text(Transfer.ToValue());
 
     // --- [CICP]
 
     private static readonly Seq<(CicpTransferCharacteristics Code, Transfer Function)> s_characteristics = [
-        (CicpTransferCharacteristics.Linear, new Transfer.Linear()),
+        (CicpTransferCharacteristics.Linear, s_linear),
         (CicpTransferCharacteristics.Iec61966_2_1, Transfer.Gamma.Srgb),
         (CicpTransferCharacteristics.ItuRBt709_6, Transfer.Gamma.Rec709),
         (CicpTransferCharacteristics.ItuRBt601_7, Transfer.Gamma.Rec709),
@@ -52,27 +56,26 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     // --- [TRANSFORMS]
 
+    public ColorTransform Encode => Transfer.Transform(decode: false, Gamut);
+
+    public ColorTransform Decode => Transfer.Transform(decode: true, Gamut);
+
     public ColorTransform To(ColorEncoding target)
         => this == target ? ColorTransform.Of([]) : RelativeWhite(target) switch {
-            1f when Gamut == target.Gamut => ColorTransform.Of([Transfer.Decode, target.Transfer.Encode]),
-            var scale => ColorTransform.Of([Transfer.Decode, new ColorTransform.Affine(LinearTo(target, scale)), target.Transfer.Encode]),
+            1f when Gamut == target.Gamut => ColorTransform.Of([Decode, target.Encode]),
+            var scale => ColorTransform.Of([Decode, new ColorTransform.Affine(LinearTo(target, scale)), target.Encode]),
         };
 
-    internal Fin<Func<Vector4, Vector4>> Transform(ColorEncoding target)
-        => from source in Response(Transfer)
-           from destination in Response(target.Transfer)
-           let linear = LinearTo(target, RelativeWhite(target))
-           select new Func<Vector4, Vector4>(sample => {
-               Vector3 color = Vector3.Transform(new(source.Light(sample.X), source.Light(sample.Y), source.Light(sample.Z)), linear);
-               return new(destination.Signal(color.X), destination.Signal(color.Y), destination.Signal(color.Z), sample.W);
-           });
+    internal Func<Vector4, Vector4> Transform(ColorEncoding target) {
+        (Func<Vector3, Vector3> light, _) = Transfer.Response(Gamut);
+        (_, Func<Vector3, Vector3> signal) = target.Transfer.Response(target.Gamut);
+        Matrix4x4 linear = LinearTo(target, RelativeWhite(target));
+        return sample => new(signal(Vector3.Transform(light(sample.AsVector3()), linear)), sample.W);
+    }
 
     private float RelativeWhite(ColorEncoding target) => (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance);
 
     private Matrix4x4 LinearTo(ColorEncoding target, float scale) => Gamut.MatrixTo(target.Gamut) * Matrix4x4.CreateScale(scale);
-
-    private static Fin<(Func<float, float> Light, Func<float, float> Signal)> Response(Transfer transfer)
-        => transfer.Response.ToFin(Fault.Of(ImagingReason.Unsupported, transfer));
 
     // --- [ICC]
 
@@ -81,15 +84,17 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     private static readonly Func<Gamut, Matrix4x4> s_colorants = memo(static (Gamut gamut) => Gamut.Columns(gamut.Configuration, ColourSpace.RgbLinear, s_pcs, ColourSpace.Xyz));
 
     public static Option<ColorEncoding> Of(IccProfile profile)
-        => Try.lift(() => (Data: profile.ToByteArray(), Space: profile.Header.DataColorSpace)).Run().ToOption().Bind(source =>
-            IccTags.Of(source.Data).Filter(static tags => !tags.Elements.ContainsKey(IccProfileTag.AToB0)).Bind(tags => source.Space switch {
-                IccColorSpaceType.Rgb =>
-                    from gamut in Primaries(tags)
-                    from transfer in tags.Matched([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc])
-                    select new ColorEncoding(gamut, transfer),
-                IccColorSpaceType.Gray => tags.Matched([IccProfileTag.GrayTrc]).Map(static transfer => new ColorEncoding(Gamut.StandardRgb, transfer)),
-                _ => None,
-            }));
+        => Try.lift(() => (Data: profile.ToByteArray(), profile.Header)).Run().ToOption()
+            .Filter(static source => source.Header.ProfileConnectionSpace is IccColorSpaceType.CieXyz)
+            .Bind(source => IccTags.Of(source.Data)
+                .Bind(tags => source.Header.DataColorSpace switch {
+                    IccColorSpaceType.Rgb =>
+                        from gamut in Primaries(tags)
+                        from transfer in tags.Matched([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc])
+                        select new ColorEncoding(gamut, transfer),
+                    IccColorSpaceType.Gray => tags.Matched([IccProfileTag.GrayTrc]).Map(static transfer => new ColorEncoding(Gamut.StandardRgb, transfer)),
+                    _ => None,
+                }));
 
     public Option<IccProfile> Icc(Option<DateTimeOffset> created = default)
         => from curve in Trc
@@ -193,11 +198,18 @@ internal sealed record IccCurve(float Gamma, float Scale = 1f, float Offset = 0f
     public static Option<IccCurve> Of(Transfer transfer)
         => transfer switch {
             Transfer.Linear => Some(new IccCurve(1f)),
-            Transfer.Gamma { Offset: 0f, Exponent: var exponent } => Some(new IccCurve(exponent)),
-            Transfer.Gamma gamma => Some(ExponentStyle.Joint(new(gamma.Exponent), new(gamma.Offset)))
-                .Map(joint => new IccCurve(gamma.Exponent, 1f / (1f + gamma.Offset), gamma.Offset / (1f + gamma.Offset), joint.Slope.X, joint.Knee.X)),
+            Transfer.Gamma gamma => Some(Of(gamma)),
             Transfer.Pq or Transfer.Hlg or Transfer.AcesCc or Transfer.Log => None,
         };
+
+    public static IccCurve Of(Transfer.Gamma gamma) {
+        if (gamma.Offset is 0f)
+            return new IccCurve(gamma.Exponent);
+
+        (Vector3 knee, Vector3 slope) = ExponentStyle.Joint(new(gamma.Exponent), new(gamma.Offset));
+        float scale = 1f + gamma.Offset;
+        return new IccCurve(gamma.Exponent, 1f / scale, gamma.Offset / scale, slope.X, knee.X);
+    }
 
     public static Option<IccCurve> Of(uint function, Seq<float> held)
         => function switch {
@@ -223,8 +235,9 @@ internal sealed record IccTags(HashMap<IccProfileTag, ReadOnlyMemory<byte>> Elem
                from offset in Word(data, at + 4).Filter(offset => offset >= 132 + 12 * count && offset % 4 is 0)
                from length in Word(data, at + 8).Filter(static length => length >= 8)
                from element in Part(data[..(int)size], offset, length)
-               select ((IccProfileTag)tag, element)).As()
-           where rows.Map(static row => row.Item1).Distinct().Count == count
+               select (Tag: (IccProfileTag)tag, Data: element)).As()
+           where rows.Map(static row => row.Tag).Distinct().Count == count && rows.ForAll(static row => row.Tag is not (
+               IccProfileTag.AToB0 or IccProfileTag.AToB1 or IccProfileTag.AToB2 or IccProfileTag.DToB0 or IccProfileTag.DToB1 or IccProfileTag.DToB2 or IccProfileTag.DToB3))
            select new IccTags(toHashMap(rows));
 
     public Option<Transfer> Matched(Seq<IccProfileTag> channels)

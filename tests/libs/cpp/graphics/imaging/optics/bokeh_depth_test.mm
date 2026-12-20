@@ -7,7 +7,6 @@
 #include <bit>
 #include <cstddef>
 #include <limits>
-#include <vector>
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
@@ -30,7 +29,7 @@ TEST_CASE("Defocus changes sign through the split focal plane and clips only aft
         const Bokeh_depth_parameters settings{
             .radius_scale = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 10, .least = 0.2F}, .focus_distance = 4, .focus_distance_residual = 0.5F, .cap = 6, .pad = 0
         };
-        const auto actual = image.color_program("bokeh_depth", settings, std::vector(scales.size(), std::array{distance, 0.0F, 0.0F, 1.0F}), {mask});
+        const auto actual = image.color_program("bokeh_depth", settings, image.solid({distance, 0.0F, 0.0F, 1.0F}, scales.size()), {mask});
         image.each_pixel(actual, [&](std::size_t x, std::size_t, const auto& texel) {
             CAPTURE(x);
             const float radius = std::clamp(scales[x] * ratio, -settings.cap, settings.cap);

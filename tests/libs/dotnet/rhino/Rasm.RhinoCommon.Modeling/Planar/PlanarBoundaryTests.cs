@@ -19,7 +19,7 @@ public sealed class PlanarBoundaryTests {
             Point3d[] corners = [plane.PointAt(-3, 2), plane.PointAt(longSide - 3, 2), plane.PointAt(longSide - 3, shortSide + 2), plane.PointAt(-3, shortSide + 2)];
             PlanarSubject input = new(plane) { Points = [corners[2], corners[0], plane.PointAt(longSide / 2d - 3d, shortSide / 2d + 2d), corners[3], corners[1]] };
             (Line diameter, Line _, PlanarEnclosure enclosure) = await RhinoHost.RunAsync(PlanarEnclosure.LeastWidth(ModelGrid.Model, input));
-            Rectangle3d bounds = Assert.IsType<PlanarEnclosure.Rectangle>(enclosure).Bounds;
+            Rectangle3d bounds = Assert.IsType<Rectangle3d>(enclosure.Value);
             Assert.Equal(longSide * shortSide, bounds.Area, 2d * (longSide + shortSide) * ModelGrid.Model.Absolute);
             Assert.Equal(shortSide, diameter.Length, ModelGrid.Model.Absolute);
             Assert.All(corners, corner => RhinoHost.PointsClose(corner, Enumerable.Range(0, 4).Select(bounds.Corner).MinBy(corner.DistanceTo), ModelGrid.Model.Absolute));
@@ -31,7 +31,7 @@ public sealed class PlanarBoundaryTests {
         Point3d start = plane.PointAt(-2, 4);
         Point3d end = plane.PointAt(9, 4);
         PlanarSubject input = new(plane) { Points = [plane.PointAt(0, 4), end, start, plane.PointAt(3, 4)] };
-        Line line = Assert.IsType<PlanarEnclosure.Segment>(await RhinoHost.RunAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input))).Line;
+        Line line = Assert.IsType<Line>((await RhinoHost.RunAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input))).Value);
         Assert.Equal(11d, line.Length, ModelGrid.Model.Absolute);
         Assert.Contains(start, new[] { line.From, line.To });
         Assert.Contains(end, new[] { line.From, line.To });
@@ -44,7 +44,7 @@ public sealed class PlanarBoundaryTests {
             Point3d east = plane.PointAt(width, 0);
             Point3d north = plane.PointAt(0, height);
             PlanarSubject scan = new(plane) { Points = [plane.PointAt(width / 4d, height / 3d), east, origin, north] };
-            Triangle3d triangle = Assert.IsType<PlanarEnclosure.Triangle>(await RhinoHost.RunAsync(PlanarEnclosure.LeastTriangle(ModelGrid.Model, scan))).Bounds;
+            Triangle3d triangle = Assert.IsType<Triangle3d>((await RhinoHost.RunAsync(PlanarEnclosure.LeastTriangle(ModelGrid.Model, scan))).Value);
             Assert.Equal((double)width * height / 2d, triangle.Area, 2d * (width + height) * ModelGrid.Model.Absolute);
             Assert.All(Seq(origin, east, north), point => Assert.Contains(Seq(triangle.A, triangle.B, triangle.C),
                 vertex => vertex.DistanceTo(point) <= ModelGrid.Model.Absolute));

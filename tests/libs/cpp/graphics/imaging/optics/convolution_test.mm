@@ -1,10 +1,10 @@
-#import <Metal/MTLTypes.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
@@ -30,9 +30,9 @@ TEST_CASE("Convolution weighs each clamped neighbour by the tap at its offset", 
     constexpr Convolution window{.width = 3U, .height = 2U, .origin_x = -1, .origin_y = 0, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
     constexpr std::array weights{1.0F / 8, 2.0F / 8, 3.0F / 8, -1.0F / 8, 5.0F / 8, -2.0F / 8};
     with_image(width, height, [&](const Image& image) {
-        const auto ramp = [](auto x, auto y) static { return static_cast<float>(x + 10 * y); };
+        const auto ramp = [](int x, int y) static { return static_cast<float>(x + (2 * width * y)); };
         const auto input = image.plane(width, height, [&](std::size_t x, std::size_t y) {
-            const float value = ramp(x, y);
+            const float value = ramp(static_cast<int>(x), static_cast<int>(y));
             return std::array{value, 2 * value, -value, 1.0F};
         });
         const auto actual = image.pass(entry, {input}, {image.uniform(window), image.uniform(metal_grid_origin{}), checked(image.gpu.upload(weights))}, {}, MTLSizeMake(4, 2, 1));
@@ -50,7 +50,9 @@ TEST_CASE("Convolution weighs each clamped neighbour by the tap at its offset", 
 }
 
 TEST_CASE("Convolution sums every tap of a window deeper than the widest blur a host requests", "[gpu][optics]") {
-    const auto [across, down] = GENERATE(table<std::uint32_t, std::uint32_t>({{16384U, 1U}, {1U, 16384U}, {128U, 128U}}));
+    constexpr auto taps = static_cast<std::uint32_t>(Image::table_width);
+    constexpr auto square = 1U << ((std::bit_width(taps) - 1U) / 2U);
+    const auto [across, down] = GENERATE_COPY(table<std::uint32_t, std::uint32_t>({{taps, 1U}, {1U, taps}, {square, square}}));
     CAPTURE(across, down);
     constexpr auto side = 2UZ;
     with_image(side, side, [&](const Image& image) {

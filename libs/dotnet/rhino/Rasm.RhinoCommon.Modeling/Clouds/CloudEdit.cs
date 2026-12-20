@@ -1,9 +1,12 @@
 using QuikGraph;
 using QuikGraph.Algorithms;
+using QuikGraph.Collections;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Analysis;
+using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using SuperLinq;
 
@@ -12,6 +15,8 @@ namespace Rasm.RhinoCommon.Modeling.Clouds;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record CloudEdit : GeometryEdit<PointCloud> {
+    public sealed record Positions(params Seq<(int At, ControlChange Change)> Changes) : CloudEdit;
+
     public sealed record Normals(int Neighbors) : CloudEdit;
 
     public sealed record Subsample(int Points) : CloudEdit;
@@ -24,6 +29,8 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
 
     public override unsafe Step<PointCloud> Stepped(Conditions conditions)
         => this switch {
+            Positions positions => Step.Write<PointCloud>(cloud => ControlChange.Moved(positions.Changes,
+                at => Conversions.Within(at, cloud.Count).Map(_ => cloud[at].Location), (at, point) => ignore(cloud[at].Location = point)).Map(unit)),
             Normals { Neighbors: var count } => Step.Write<PointCloud>(cloud =>
                 from token in cancelToken
                 let locations = cloud.GetPoints()
@@ -38,11 +45,8 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
                 let normals = Oriented(fitted, locations, near, token)
                 from written in IO.lift(() => normals.ForEach((normal, at) => cloud[at].Normal = normal))
                 select unit),
-            Subsample { Points: var count } => Step.Then<PointCloud>(cloud =>
-                from valid in IO.lift(Fault.Unless(count >= 0, RhinoReason.OutOfRange, count))
-                from token in cancelToken
-                from sampled in Calls.Of(() => cloud.GetRandomSubsample((uint)count, token, conditions.Progress.ValueUnsafe()))
-                select sampled),
+            Subsample { Points: < 0 and var count } => Step.Then<PointCloud>(_ => IO.fail<PointCloud>(Fault.Of(RhinoReason.OutOfRange, count))),
+            Subsample sample => Step.Then<PointCloud>(cloud => Shapes<PointCloud>.Computed(token => cloud.GetRandomSubsample((uint)sample.Points, token, conditions.Progress.ValueUnsafe()))),
             Merge merge => Step.Write<PointCloud>(cloud => Calls.OnGeometry([merge.Other], IO.lift(() => cloud.Merge(merge.Other)))),
             Remove { Points.IsEmpty: true } => Step.Write<PointCloud>(static _ => unitIO),
             Remove remove => Step.At<PointCloud>(ComponentIndexType.PointCloudPoint, remove.Points, static (cloud, held) => {
@@ -70,12 +74,14 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
     // --- [NORMALS]
 
     private static Vector3d[] Oriented(Seq<Vector3d> normals, Point3d[] locations, Seq<Seq<int>> near, CancellationToken token) {
-        ILookup<int, (int To, double Sign)> tree = near
+        STaggedUndirectedEdge<int, double>[] forest = [.. near
             .SelectMany(static (indices, at) => indices.Where(index => index != at).Select(index => (Low: int.Min(at, index), High: int.Max(at, index))))
             .Distinct()
             .Select(pair => new STaggedUndirectedEdge<int, double>(pair.Low, pair.High, normals[pair.Low] * normals[pair.High]))
             .ToUndirectedGraph<int, STaggedUndirectedEdge<int, double>>()
-            .MinimumSpanningTreeKruskal(static edge => 1d - double.Abs(edge.Tag))
+            .MinimumSpanningTreeKruskal(static edge => 1d - double.Abs(edge.Tag))];
+        ForestDisjointSet<int> components = TopologyGraph.Partition(Enumerable.Range(0, locations.Length), forest.Select(static edge => (edge.Source, edge.Target)));
+        ILookup<int, (int To, double Sign)> tree = forest
             .SelectMany(static edge => Seq((From: edge.Source, To: edge.Target, edge.Tag), (From: edge.Target, To: edge.Source, edge.Tag)))
             .ToLookup(static step => step.From, static step => (step.To, double.CopySign(1d, step.Tag)));
 
@@ -90,12 +96,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
             return normal * (locations[at] - center) < 0d ? patch.Map(static row => (row.At, -row.Normal)) : patch;
         }
 
-        return toSeq(Enumerable.Range(0, locations.Length))
-            .Fold((Seen: HashSet<int>(), Patches: Seq<Seq<(int At, Vector3d Normal)>>()), (forest, root) => {
-                Seq<(int At, Vector3d Normal)> patch = forest.Seen.Contains(root) ? [] : Patch(root);
-                return patch.IsEmpty ? forest : (forest.Seen.TryAddRange(patch.Map(static row => row.At)), forest.Patches.Add(patch));
-            })
-            .Patches.SelectMany(static patch => patch)
+        return Enumerable.Range(0, locations.Length).DistinctBy(components.FindSet).SelectMany(root => Patch(root))
             .ToArrayByIndex(locations.Length, static row => row.At, static row => row.Normal);
     }
 }

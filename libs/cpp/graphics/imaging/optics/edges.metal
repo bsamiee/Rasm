@@ -10,15 +10,17 @@
 
 [[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
     const float value = metal::max3(color.r, color.g, color.b);
-    const float range = sat(color.rgb) + FLT_EPSILON;
+    const float range = sat(color.rgb);
     const float2 sector = color.r >= value ? float2(color.g - color.b, 0.0F) : color.g >= value ? float2(color.b - color.r, 2.0F) : float2(color.r - color.g, 4.0F);
-    const float phase = (sector.x / range + sector.y) / 3.0F;
-    return float4(float2(metal::cospi(phase), metal::sinpi(phase)) * (0.5F * M_1_PI_F), 0.0F, color.a);
+    const float phase = (safe_div(sector.x, range) + sector.y) / 3.0F;
+    const float chroma = safe_div(range, metal::max(metal::abs(value), range));
+    return float4(float2(metal::cospi(phase), metal::sinpi(phase)) * (chroma / math_tau), 0.0F, color.a);
 }
 
 [[stitchable]] auto edge_source_saturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
     const float value = metal::max3(color.r, color.g, color.b);
-    return float4(float3(sat(color.rgb) / (metal::abs(value) + FLT_EPSILON)), color.a);
+    const float range = sat(color.rgb);
+    return float4(float3(safe_div(range, metal::max(metal::abs(value), range))), color.a);
 }
 
 [[stitchable]] auto edge_source_value(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(metal::max3(color.r, color.g, color.b)), color.a); }
@@ -36,7 +38,7 @@
     metal::texture2d<float, metal::access::read> total [[texture(2)]],
     constant Edge_fold& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(edge_folded(parameters.first != 0U ? float4(0.0F) : total.read(position), response.read(position), parameters), position);
+    output.write(edge_folded(parameters.first != 0U ? float4(0.0F) : total.read(position), response.read(position), parameters.strongest), position);
 }
 
 [[kernel]] void edge_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -68,8 +70,8 @@
             return metal::mix(1.0F, metal::saturate(metal::max3(response.r, response.g, response.b)), parameters.width_by_strength);
         };
         const float width = varied(parameters.width, uv) * (parameters.width_by_strength > 0.0F ? narrowed() : 1.0F);
-        const float distance = metal::fast::distance(float2(position), seed);
-        return metal::min(metal::saturate(width), metal::saturate(0.5F * width + 0.5F - distance));
+        const float2 offset = float2(position) - seed;
+        return stroke_coverage(offset, metal::length(offset), width);
     };
     const float coverage = seed.x >= 0.0F ? painted() : 0.0F;
     const float4 ink = line.read(uint2(0U)) * coverage;

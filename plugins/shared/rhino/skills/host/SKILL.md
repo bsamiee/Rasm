@@ -40,7 +40,8 @@ Rhino and its router follow host rules:
 - Documents hold the listener a slot names, and a Rhino opened from Dock or Finder waits at its Start window with no document
 - Launch arguments reach a new instance alone, so a Rhino at its Start window leaves it through File > New or a quit and the launch above
 - Tool calls with no slot listed start a Rhino that takes focus, and one already at its Start window fails that start with `startup_timeout`
-- Listeners start where RhinoAI's MCP auto-load option is on and one of its agents is enabled, or where `RHINO_MCP_AUTOSTART_PORT` holds a value
+- Listeners start with each document when RhinoAI's MCP auto-load option is on or `RHINO_MCP_AUTOSTART_PORT` is set, unless an administrator disallows MCP
+- When Rhino is inactive, use a pointer action in its window to open an Eto menu. An accessibility press can leave the menu without an event or key window and abort Rhino
 - Start, progress, Settings, and About panels hide while Rhino is inactive, and a window capture still shows them
 - `close_slot` closes a router-started process. Closing an adopted process goes through its application and can prompt to save
 - Rhino 9.4 on macOS can ignore viewport hover in the background. Observe the expected widget state after delivery

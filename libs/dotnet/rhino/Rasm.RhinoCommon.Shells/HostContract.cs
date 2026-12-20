@@ -16,7 +16,7 @@ internal static class Spelling {
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
     private static readonly SymbolDisplayFormat s_described = Signature
-        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType | SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
+        .AddMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType)
         .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters | SymbolDisplayGenericsOptions.IncludeTypeConstraints);
 
     internal static string Name(ISymbol symbol) => symbol.ToDisplayString(s_type);
@@ -29,6 +29,9 @@ internal static class Spelling {
         => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None && SyntaxFacts.GetContextualKeywordKind(name) is SyntaxKind.None ? name : $"@{name}";
 
     internal static string Unique(Func<string, bool> taken, string preferred) => taken(preferred) ? Unique(taken, $"_{preferred}") : preferred;
+
+    internal static string Call(IMethodSymbol method)
+        => $"{Name(method.ContainingType)}.{Identifier(method.Name)}<{Name(method.TypeArguments[0])}>";
 
     internal static bool IsTypeRepresentable(ITypeSymbol type)
         => type switch {
@@ -107,7 +110,7 @@ internal sealed record Boundary(IAssemblySymbol Bind, ImmutableHashSet<string> C
 
 internal sealed record Callback(
     string Member,
-    string Path,
+    Func<string, string> Access,
     string TypeText,
     string Source,
     ImmutableArray<IParameterSymbol> Inputs,
@@ -115,35 +118,23 @@ internal sealed record Callback(
     bool Projected,
     bool Invoked,
     string? Unrepresentable = null) {
-    internal static Callback Of(ITypeSymbol type, string member, string path, string source, bool projected)
-        => type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
-            ? new(member, path, Spelling.Name(type), source, invoke.Parameters, invoke.ReturnType, projected, Invoked: true)
-            : new(member, path, Spelling.Name(type), source, [], type, projected, Invoked: false);
-
-    internal static IEnumerable<Callback> Projections(ITypeSymbol type, Boundary boundary, string? member, string path)
+    internal static IEnumerable<Callback> Read(ITypeSymbol type, string? member = null, Boundary? boundary = null, string path = "")
         => type switch {
-            INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.SelectMany(element => Projections(element.Type, boundary, element.Name, $"{path}.{Spelling.Identifier(element.Name)}")),
-            INamedTypeSymbol { TypeKind: TypeKind.Class } owned when SymbolEqualityComparer.Default.Equals(owned.ContainingAssembly, boundary.Bind) && Declared(owned) is { IsEmpty: false } declared
-                => declared.Select(symbol => Lifted(symbol, owned, boundary, path)),
-            _ => [Of(type, member ?? path, path, Spelling.Described(type), projected: member is not null)],
+            INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.SelectMany(element => Read(element.Type, element.Name, boundary, $"{path}.{Spelling.Identifier(element.Name)}")),
+            INamedTypeSymbol { TypeKind: TypeKind.Class } owned when boundary is not null && SymbolEqualityComparer.Default.Equals(owned.ContainingAssembly, boundary.Bind)
+                && Declared(owned) is { IsEmpty: false } declared => declared.Select(symbol => Lifted(symbol, owned, boundary, path)),
+            INamedTypeSymbol { DelegateInvokeMethod: { } invoke } => [
+                new(member ?? "", root => root + path, Spelling.Name(type), Spelling.Described(type), invoke.Parameters, invoke.ReturnType, member is not null, Invoked: true),
+            ],
+            _ => [new(member ?? "", root => root + path, Spelling.Name(type), Spelling.Described(type), [], type, member is not null, Invoked: false)],
         };
 
-    internal static IEnumerable<Callback> Leaves(ITypeSymbol type, string member, string path)
-        => type is INamedTypeSymbol { IsTupleType: true } tuple
-            ? tuple.TupleElements.SelectMany(element => Leaves(element.Type, element.Name, $"{path}.{Spelling.Identifier(element.Name)}"))
-            : [Of(type, member, path, Spelling.Described(type), projected: true)];
-
-    internal static ImmutableArray<ShellFinding> Collisions(string subject, IEnumerable<Callback> callbacks, SourceSite site)
-        => [
-            .. callbacks.Where(static callback => callback.Projected)
-                .GroupBy(static callback => callback.Member, StringComparer.Ordinal)
-                .Where(static group => group.Skip(1).Any())
-                .Select(group => new ShellFinding.CollidingProjection(
-                    subject,
-                    group.Key,
-                    string.Join("; ", group.Select(static callback => callback.Source).OrderBy(static text => text, StringComparer.Ordinal)),
-                    site)),
-        ];
+    internal static IEnumerable<Diagnostic> Collisions(string subject, IEnumerable<Callback> callbacks, Location site)
+        => callbacks.Where(static callback => callback.Projected)
+            .GroupBy(static callback => callback.Member, StringComparer.Ordinal)
+            .Where(static group => group.Skip(1).Any())
+            .Select(group => ShellDiagnostics.s_collidingProjection.At(site, subject, group.Key,
+                string.Join("; ", group.Select(static callback => callback.Source).OrderBy(static text => text, StringComparer.Ordinal))));
 
     private static ImmutableArray<ISymbol> Declared(INamedTypeSymbol owned)
         => [
@@ -155,46 +146,31 @@ internal sealed record Callback(
         ];
 
     private static Callback Lifted(ISymbol symbol, INamedTypeSymbol owner, Boundary boundary, string path) {
-        string source = $"{(symbol.IsStatic ? Spelling.Name(owner) : path)}.{Spelling.Identifier(symbol.Name)}";
+        string Access(string root) => $"{(symbol.IsStatic ? Spelling.Name(owner) : root + path)}.{Spelling.Identifier(symbol.Name)}";
+        string source = Spelling.Described(symbol);
         return symbol switch {
-            IMethodSymbol method when Spelling.DelegateRepresentable(method)
-                => new(method.Name, source, Spelling.Delegate(method), Spelling.Described(method), method.Parameters, method.ReturnType, Projected: true, Invoked: true),
-            IMethodSymbol method
-                => new(method.Name, source, "", Spelling.Described(method), method.Parameters, method.ReturnType, Projected: true, Invoked: true,
-                    Unrepresentable: $"Projected method {Spelling.Described(method)} cannot be represented by System.Func or System.Action"),
+            IMethodSymbol method => new(method.Name, Access, Spelling.Delegate(method), source, method.Parameters, method.ReturnType, Projected: true, Invoked: true,
+                Spelling.DelegateRepresentable(method) ? null : $"Projected method {source} cannot be represented by System.Func or System.Action"),
             IPropertySymbol { Type: INamedTypeSymbol { DelegateInvokeMethod: { } invoke } type } property when !boundary.Shares(type) && boundary.Passable(invoke)
-                => new(property.Name, $"{source}.Invoke", Spelling.Delegate(invoke), Spelling.Described(property), invoke.Parameters, invoke.ReturnType, Projected: true, Invoked: true),
-            IPropertySymbol { Type: INamedTypeSymbol { DelegateInvokeMethod: not null } type } property => Of(type, property.Name, source, Spelling.Described(property), projected: true),
-            IPropertySymbol property when !property.ReturnsByRef && !property.ReturnsByRefReadonly && Spelling.IsTypeRepresentable(property.Type)
-                => new(property.Name, $"() => {source}", $"System.Func<{Spelling.Name(property.Type)}>", Spelling.Described(property), [], property.Type, Projected: true, Invoked: true),
-            IPropertySymbol property
-                => new(property.Name, source, "", Spelling.Described(property), [], property.Type, Projected: true, Invoked: true,
-                    Unrepresentable: $"Projected property {Spelling.Described(property)} cannot be represented by System.Func"),
-            _ => Of(owner, symbol.Name, source, Spelling.Described(symbol), projected: true),
+                => new(property.Name, root => $"{Access(root)}.Invoke", Spelling.Delegate(invoke), source, invoke.Parameters, invoke.ReturnType, Projected: true, Invoked: true),
+            IPropertySymbol { Type: INamedTypeSymbol { DelegateInvokeMethod: { } invoke } type } property
+                => new(property.Name, Access, Spelling.Name(type), source, invoke.Parameters, invoke.ReturnType, Projected: true, Invoked: true),
+            IPropertySymbol property => new(property.Name, root => $"() => {Access(root)}", $"System.Func<{Spelling.Name(property.Type)}>", source, [], property.Type, Projected: true, Invoked: true,
+                property.ReturnsByRef || property.ReturnsByRefReadonly || !Spelling.IsTypeRepresentable(property.Type) ? $"Projected property {source} cannot be represented by System.Func" : null),
+            _ => throw new ArgumentOutOfRangeException(nameof(symbol)),
         };
     }
 }
 
 // --- [SURFACE] -------------------------------------------------------------------------
 
-internal closed record InputMatch {
-    internal sealed record Matched(ISymbol Member) : InputMatch;
-
-    internal sealed record Missing : InputMatch;
-
-    internal sealed record Ambiguous(string Candidates) : InputMatch;
-}
-
-internal closed record OverrideMatch {
-    internal sealed record Matched(ISymbol Slot, string Callback, HostOverride Plan) : OverrideMatch;
-
-    internal sealed record Missing : OverrideMatch;
-
-    internal sealed record Ambiguous(string Candidates) : OverrideMatch;
-}
-
-internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, ILookup<string, ISymbol> Members, ImmutableArray<ISymbol> Abstracts, bool IsSkinHost, bool HasEtoApplication) {
-    private const string SkinMetadataName = "Rhino.Runtime.Skin";
+internal sealed record HostSurface(
+    Compilation Compilation,
+    Binding Binding,
+    ILookup<string, ISymbol> Members,
+    ImmutableArray<ISymbol> Abstracts,
+    bool IsSkinHost,
+    bool HasEtoApplication) {
     private const string EtoApplicationMetadataName = "Eto.Forms.Application";
     private sealed record Slot(ISymbol Member, ImmutableArray<IParameterSymbol> Parameters, ITypeSymbol Target, string Inherited) {
         internal bool IsVoid => Target.SpecialType is SpecialType.System_Void;
@@ -227,9 +203,10 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
                 matched.Ordinal + 1);
     }
 
-    private sealed record Synthesis(ISymbol Member, HostOverride Plan, (bool Exact, int Skipped, int Typed) Rank);
+    private sealed record Synthesis(ISymbol Member, string Code, (bool Exact, int Skipped, int Typed) Rank);
 
-    internal static HostSurface Of(Compilation compilation, ITypeSymbol host) {
+    internal static HostSurface Of(Compilation compilation, Binding binding) {
+        ITypeSymbol host = binding.Host;
         ImmutableArray<ISymbol> visible = [
             .. Spelling.Bases(host)
                 .SelectMany(static type => type.GetMembers())
@@ -246,103 +223,94 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
                 })
                 .Select(static shadowed => shadowed.First()),
         ];
-        bool isSkinHost = compilation.GetTypeByMetadataName(SkinMetadataName) is { } skinType
+        bool isSkinHost = compilation.GetTypeByMetadataName(Binding.Skin) is { } skinType
             && Spelling.Bases(host).Any(type => SymbolEqualityComparer.Default.Equals(type, skinType));
         bool hasEtoApplication = isSkinHost && compilation.GetTypeByMetadataName(EtoApplicationMetadataName) is not null;
         return new(
             compilation,
-            host,
+            binding,
             unshadowed.ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase),
             [.. visible.Where(static member => member is { IsStatic: false, IsAbstract: true }).OrderBy(Spelling.Described, StringComparer.Ordinal)],
             isSkinHost,
             hasEtoApplication);
     }
 
-    internal bool Taken(string name) => Spelling.Bases(Host).Any(type => !type.GetMembers(name).IsEmpty);
+    internal bool Taken(string name) => Spelling.Bases(Binding.Host).Any(type => !type.GetMembers(name).IsEmpty);
 
     // --- [INPUTS]
 
-    internal InputMatch Input(IParameterSymbol parameter) {
-        IEnumerable<(ISymbol Member, bool? Exact)> compatible = Named(parameter.Name).Select(member => (Member: member, Exact: Exactness(member, parameter)))
-            .Where(static fit => fit.Exact is not null);
-        return Spelling.Best(compatible, static fit => fit.Exact is true) switch {
-            [] => new InputMatch.Missing(),
-            [var one] => new InputMatch.Matched(one.Member),
-            var tied => new InputMatch.Ambiguous(Spelling.Listed(tied.Select(static fit => fit.Member))),
-        };
-    }
+    internal (ISymbol? Member, Diagnostic? Error) Input(IParameterSymbol parameter)
+        => Selected(parameter.Name, Spelling.Best(
+            Named(parameter.Name).Select(member => (Member: member, Exact: Exactness(member, parameter))).Where(static fit => fit.Exact is not null),
+            static fit => fit.Exact is true).Select(static fit => fit.Member).ToImmutableArray(), static member => member, ShellDiagnostics.s_missingInput);
 
-    internal ImmutableArray<ShellFinding> Refusals(string subject, IParameterSymbol input, InputMatch match, SourceSite site)
-        => match switch {
-            InputMatch.Matched => [],
-            InputMatch.Missing => [new ShellFinding.MissingInput(subject, input.Name, Host.Name, site)],
-            InputMatch.Ambiguous { Candidates: var candidates } => [new ShellFinding.AmbiguousHostMember(subject, input.Name, Host.Name, candidates, site)],
+    private (T? Value, Diagnostic? Error) Selected<T>(string name, ImmutableArray<T> best, Func<T, ISymbol> member, DiagnosticDescriptor missing) where T : class
+        => best switch {
+            [] => (null, missing.At(Binding.Site, Binding.Name, name, Binding.Host.Name)),
+            [var only] => (only, null),
+            _ => (null, ShellDiagnostics.s_ambiguousMember.At(Binding.Site, Binding.Name, name, Binding.Host.Name, Spelling.Listed(best.Select(member)))),
         };
 
     private bool? Exactness(ISymbol member, IParameterSymbol parameter)
         => (member, parameter.Type) switch {
             (IMethodSymbol { Arity: 0 }, { SpecialType: SpecialType.System_Delegate }) => false,
-            (IPropertySymbol { GetMethod: not null } property, INamedTypeSymbol { DelegateInvokeMethod: { Parameters.IsEmpty: true, ReturnsVoid: false } invoke })
+            (IPropertySymbol { GetMethod: { } getter } property,
+                INamedTypeSymbol { DelegateInvokeMethod: { Parameters.IsEmpty: true, ReturnsVoid: false, ReturnsByRef: false, ReturnsByRefReadonly: false } invoke })
+                when Visible(Compilation, getter)
                 => Spelling.Accepts(Compilation, property.Type, invoke.ReturnType) ? Spelling.Same(property.Type, invoke.ReturnType) : null,
-            (IPropertySymbol { GetMethod: not null } property, not INamedTypeSymbol { DelegateInvokeMethod: not null })
+            (IPropertySymbol { GetMethod: { } getter } property, not INamedTypeSymbol { DelegateInvokeMethod: not null })
+                when Visible(Compilation, getter)
                 => Spelling.Accepts(Compilation, property.Type, parameter.Type) ? Spelling.Same(property.Type, parameter.Type) : null,
             (IMethodSymbol { Arity: 0 } method, INamedTypeSymbol { DelegateInvokeMethod: { } invoke }) when Callable(method, invoke)
-                => Spelling.Same(method.ReturnType, invoke.ReturnType) && method.Parameters.Zip(invoke.Parameters, static (target, supplied) => Spelling.Same(target.Type, supplied.Type)).All(static exact => exact),
+                => Spelling.Same(method.ReturnType, invoke.ReturnType)
+                    && method.Parameters.Zip(invoke.Parameters, static (target, supplied) => Spelling.Same(target.Type, supplied.Type)).All(static exact => exact),
             _ => null,
         };
 
     private bool Callable(IMethodSymbol method, IMethodSymbol invoke)
         => method.Parameters.Length == invoke.Parameters.Length
+            && method.ReturnsByRef == invoke.ReturnsByRef && method.ReturnsByRefReadonly == invoke.ReturnsByRefReadonly
             && (method.ReturnsVoid, invoke.ReturnsVoid) switch {
                 (true, true) => true,
+                (false, false) when method.ReturnsByRef || method.ReturnsByRefReadonly => Spelling.Same(method.ReturnType, invoke.ReturnType),
                 (false, false) => Spelling.Accepts(Compilation, method.ReturnType, invoke.ReturnType),
                 _ => false,
             }
             && method.Parameters.Zip(invoke.Parameters, (target, supplied) => target.RefKind == supplied.RefKind && target.RefKind switch {
-                RefKind.Ref or RefKind.Out => Spelling.Same(supplied.Type, target.Type),
-                _ => Spelling.Accepts(Compilation, supplied.Type, target.Type),
+                RefKind.None => Spelling.Accepts(Compilation, supplied.Type, target.Type),
+                _ => Spelling.Same(supplied.Type, target.Type),
             }).All(static fits => fits);
 
     // --- [OVERRIDES]
 
-    internal (ImmutableArray<OverrideMatch.Matched> Matched, ImmutableArray<ShellFinding> Findings) Overrides(string subject, IEnumerable<Callback> callbacks, SourceSite site) {
-        ImmutableArray<(Callback Callback, OverrideMatch Match)> resolved = [.. callbacks.Select(callback => (callback, Override(callback)))];
-        ImmutableArray<OverrideMatch.Matched> matched = [.. resolved.Select(static row => row.Match).OfType<OverrideMatch.Matched>()];
-        ImmutableHashSet<ISymbol> implemented = matched.Select(static row => row.Slot).ToImmutableHashSet(SymbolEqualityComparer.Default);
-        return (matched, [
-            .. resolved.SelectMany(row => Refusals(subject, row.Callback, row.Match, site)),
-            .. matched.GroupBy(static row => row.Slot, SymbolEqualityComparer.Default)
-                .Where(static group => group.Skip(1).Any())
-                .Select(group => new ShellFinding.CollidingProjection(
-                    subject,
-                    Spelling.Described(group.Key),
-                    string.Join(", ", group.Select(static row => row.Callback).OrderBy(static name => name, StringComparer.Ordinal)),
-                    site)),
-            .. Abstracts.Where(required => !implemented.Contains(Root(required)))
-                .Select(required => new ShellFinding.MissingAbstractMember(subject, Spelling.Described(required), Host.Name, site)),
-        ]);
+    internal (ImmutableArray<string> Code, ImmutableArray<Diagnostic> Errors) Overrides(ImmutableArray<Callback> callbacks, string receiver) {
+        ImmutableArray<(string Name, Synthesis? Choice, Diagnostic? Error)> resolved = [
+            .. from callback in callbacks
+               where callback.Projected
+               let candidates = Named(callback.Member).Where(Overridable).Select(member => Synthesized(member, callback, receiver)).OfType<Synthesis>()
+               let match = Selected(callback.Member, Spelling.Best(candidates, static row => row.Rank), static row => row.Member, ShellDiagnostics.s_missingOverride)
+               select (callback.Member, match.Value, match.Error),
+        ];
+        ILookup<ISymbol, string> implemented = resolved.Where(static row => row.Choice is not null)
+            .ToLookup(static row => Root(row.Choice!.Member), static row => row.Name, SymbolEqualityComparer.Default);
+        return (
+            [.. resolved.Select(static row => row.Choice).OfType<Synthesis>().OrderBy(static row => row.Member.Name, StringComparer.Ordinal)
+                .ThenBy(static row => row.Code, StringComparer.Ordinal).Select(static row => row.Code)],
+            [
+                .. resolved.Select(static row => row.Error).OfType<Diagnostic>(),
+                .. implemented.Where(static group => group.Skip(1).Any()).Select(group => ShellDiagnostics.s_collidingProjection.At(
+                    Binding.Site, Binding.Name, Spelling.Described(group.Key), string.Join(", ", group.OrderBy(static name => name, StringComparer.Ordinal)))),
+                .. Abstracts.Where(required => !implemented.Contains(Root(required)))
+                    .Select(required => ShellDiagnostics.s_missingAbstract.At(Binding.Site, Binding.Name, Spelling.Described(required), Binding.Host.Name)),
+            ]);
     }
 
-    private ImmutableArray<ShellFinding> Refusals(string subject, Callback callback, OverrideMatch match, SourceSite site)
-        => match switch {
-            OverrideMatch.Matched => [],
-            OverrideMatch.Missing => [new ShellFinding.MissingOverride(subject, callback.Member, Host.Name, site)],
-            OverrideMatch.Ambiguous { Candidates: var candidates } => [new ShellFinding.AmbiguousHostMember(subject, callback.Member, Host.Name, candidates, site)],
-        };
-
-    private OverrideMatch Override(Callback callback)
-        => Spelling.Best(Named(callback.Member).Where(Overridable).Select(member => Synthesized(member, callback)).OfType<Synthesis>(), static synthesis => synthesis.Rank) switch {
-            [] => new OverrideMatch.Missing(),
-            [var one] => new OverrideMatch.Matched(Root(one.Member), callback.Member, one.Plan),
-            var tied => new OverrideMatch.Ambiguous(Spelling.Listed(tied.Select(static synthesis => synthesis.Member))),
-        };
-
-    private Synthesis? Synthesized(ISymbol member, Callback callback)
+    private Synthesis? Synthesized(ISymbol member, Callback callback, string receiver)
         => Slot.Of(member) is { } slot
             && Mapped(slot, callback.Inputs, Mapping.Empty) is { } mapping
             && Body(slot, [.. slot.Parameters.Where(parameter => parameter.RefKind is RefKind.Ref or RefKind.Out && !mapping.Outputs.Contains(parameter.Ordinal))], callback.Result,
-                callback.Invoked ? $"{callback.Path}({string.Join(", ", mapping.Arguments)})" : callback.Path) is { } body
-            ? new(member, new HostOverride(member.Name, Access(member), member.ToDisplayString(Spelling.Signature), body), (
+                callback.Invoked ? $"{callback.Access(receiver)}({string.Join(", ", mapping.Arguments)})" : callback.Access(receiver)) is { } body
+            ? new(member, $"{Access(member)} override {member.ToDisplayString(Spelling.Signature)} {body}", (
                 Exact: slot.Parameters.Length == callback.Inputs.Length
                     && slot.Parameters.Zip(callback.Inputs, static (held, wanted) => held.RefKind == wanted.RefKind && Spelling.Same(held.Type, wanted.Type)).All(static exact => exact),
                 Skipped: -Math.Abs(slot.Parameters.Length - callback.Inputs.Length),
@@ -440,68 +408,11 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
             _ => "",
         };
 
-    internal static ISymbol Root(ISymbol member)
+    private static ISymbol Root(ISymbol member)
         => member switch {
             IMethodSymbol { OverriddenMethod: { } method } => Root(method),
             IPropertySymbol { OverriddenProperty: { } property } => Root(property),
             IEventSymbol { OverriddenEvent: { } overridden } => Root(overridden),
             _ => member,
-        };
-}
-
-// --- [CONSTRAINTS] ---------------------------------------------------------------------
-
-internal static class Constraints {
-    internal static ImmutableArray<IMethodSymbol> MostSpecific(Compilation compilation, INamedTypeSymbol type, IEnumerable<IMethodSymbol> operations) {
-        ImmutableArray<IMethodSymbol> matched = [.. operations.Where(operation => Satisfies(compilation, operation.TypeParameters[0], type))];
-        return [
-            .. matched
-                .Where(held => !matched.Any(other => !SymbolEqualityComparer.Default.Equals(other, held)
-                    && Implies(compilation, type, other.TypeParameters[0], held.TypeParameters[0])
-                    && !Implies(compilation, type, held.TypeParameters[0], other.TypeParameters[0])))
-                .OrderBy(Spelling.Described, StringComparer.Ordinal),
-        ];
-    }
-
-    private static bool Implies(Compilation compilation, INamedTypeSymbol type, ITypeParameterSymbol narrow, ITypeParameterSymbol wide)
-        => (wide.AllowsRefLikeType || !narrow.AllowsRefLikeType)
-            && (!wide.HasConstructorConstraint || narrow.HasConstructorConstraint || narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint)
-            && (!wide.HasValueTypeConstraint || narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint)
-            && (!wide.HasUnmanagedTypeConstraint || narrow.HasUnmanagedTypeConstraint)
-            && (!wide.HasNotNullConstraint
-                || narrow.HasNotNullConstraint
-                || narrow.HasValueTypeConstraint
-                || narrow.HasUnmanagedTypeConstraint
-                || (narrow.HasReferenceTypeConstraint && narrow.ReferenceTypeConstraintNullableAnnotation is not NullableAnnotation.Annotated))
-            && (!wide.HasReferenceTypeConstraint
-                || narrow.HasReferenceTypeConstraint
-                || narrow.ConstraintTypes.Any(static constraint => constraint is {
-                    TypeKind: TypeKind.Class, SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum),
-                }))
-            && wide.ConstraintTypes.All(wanted => wanted.SpecialType switch {
-                SpecialType.System_Object => true,
-                SpecialType.System_ValueType when narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint => true,
-                _ => narrow.ConstraintTypes.Any(held => Fits(compilation, Substitute(compilation, held, narrow, type), Substitute(compilation, wanted, wide, type))),
-            });
-
-    private static bool Satisfies(Compilation compilation, ITypeParameterSymbol parameter, INamedTypeSymbol type)
-        => (!type.IsRefLikeType || parameter.AllowsRefLikeType)
-            && (!parameter.HasReferenceTypeConstraint || type.IsReferenceType)
-            && (!parameter.HasValueTypeConstraint || type is { IsValueType: true, IsRefLikeType: false, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T })
-            && (!parameter.HasUnmanagedTypeConstraint || type is { IsUnmanagedType: true, IsRefLikeType: false })
-            && (!parameter.HasNotNullConstraint || type.OriginalDefinition.SpecialType is not SpecialType.System_Nullable_T)
-            && (!parameter.HasConstructorConstraint || type.IsValueType || (!type.IsAbstract && type.InstanceConstructors.Any(static constructor =>
-                constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public })))
-            && parameter.ConstraintTypes.All(constraint => Fits(compilation, type, Substitute(compilation, constraint, parameter, type)));
-
-    private static bool Fits(Compilation compilation, ITypeSymbol supplied, ITypeSymbol wanted)
-        => compilation.ClassifyConversion(supplied, wanted) is { IsIdentity: true } or { IsImplicit: true, IsReference: true } or { IsImplicit: true, IsBoxing: true };
-
-    private static ITypeSymbol Substitute(Compilation compilation, ITypeSymbol type, ITypeParameterSymbol parameter, ITypeSymbol argument)
-        => type switch {
-            ITypeParameterSymbol held when SymbolEqualityComparer.Default.Equals(held, parameter) => argument,
-            INamedTypeSymbol { IsGenericType: true } named => named.ConstructedFrom.Construct([.. named.TypeArguments.Select(held => Substitute(compilation, held, parameter, argument))]),
-            IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Substitute(compilation, array.ElementType, parameter, argument), array.Rank),
-            _ => type,
         };
 }

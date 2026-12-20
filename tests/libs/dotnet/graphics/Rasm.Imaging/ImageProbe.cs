@@ -39,7 +39,7 @@ internal sealed record IccReport(
 
 internal sealed record JpegHeaderReport(ImmutableArray<int> Factors, int? AdobeTransform);
 
-internal sealed record SampleReport(string Name, string Gamut, string Transfer, bool Associated, ImmutableArray<ImmutableArray<float>> Pixels, float Tolerance);
+internal sealed record SampleReport(string Name, string Gamut, string Transfer, string Alpha, ImmutableArray<ImmutableArray<float>> Pixels, float Tolerance);
 
 internal sealed record SamplesReport(ImmutableArray<SampleReport> Samples);
 

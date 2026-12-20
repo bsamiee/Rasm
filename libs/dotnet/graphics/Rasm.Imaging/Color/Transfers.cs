@@ -29,36 +29,47 @@ public closed partial record Transfer : IConvertible<string> {
 
     private static (double White, double Peak, double Black, double HlgWhite) Levels(DynamicRange range) => (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel);
 
-    public ColorTransform Encode
+    public ColorTransform Encode => Transform(decode: false, Gamut.Rec2020);
+
+    public ColorTransform Decode => Transform(decode: true, Gamut.Rec2020);
+
+    internal ColorTransform Transform(bool decode, Gamut working)
         => this switch {
             Linear => ColorTransform.Of([]),
-            Gamma gamma => new ColorTransform.Exponent(gamma.Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev, new(gamma.Exponent), new(gamma.Offset)),
-            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve),
-            Log or Pq or Hlg or AcesCc => new ColorTransform.Transfer(this),
+            Gamma gamma => new ColorTransform.Exponent((gamma.Offset > 0f, decode) switch {
+                (true, true) => ExponentStyle.MonCurveFwd,
+                (true, false) => ExponentStyle.MonCurveRev,
+                (false, true) => ExponentStyle.BasicFwd,
+                (false, false) => ExponentStyle.BasicRev,
+            }, new(gamma.Exponent), new(gamma.Offset)),
+            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: decode),
+            Hlg => new ColorTransform.Transfer(this, Inverted: decode) { Working = working },
+            Log or Pq or AcesCc => new ColorTransform.Transfer(this, Inverted: decode),
         };
 
-    public ColorTransform Decode
-        => this switch {
-            Linear => ColorTransform.Of([]),
-            Gamma gamma => new ColorTransform.Exponent(gamma.Offset > 0f ? ExponentStyle.MonCurveFwd : ExponentStyle.BasicFwd, new(gamma.Exponent), new(gamma.Offset)),
-            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: true),
-            Log or Pq or Hlg or AcesCc => new ColorTransform.Transfer(this, Inverted: true),
-        };
+    internal (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Response(Gamut working) => s_responses((this, working));
 
-    internal Option<(Func<float, float> Light, Func<float, float> Signal)> Response => s_responses(this);
-
-    private static readonly Func<Transfer, Option<(Func<float, float> Light, Func<float, float> Signal)>> s_responses =
-        memo<Transfer, Option<(Func<float, float>, Func<float, float>)>>(static transfer => transfer switch {
-            Gamma gamma => IccCurve.Of(gamma).Map(static curve => ((Func<float, float>)curve.Light, (Func<float, float>)curve.Signal)),
-            Pq { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Pq.ToLinear(signal, range),
-                light => (float)RgbModels.Rec2100Pq.FromLinear(light, range))),
-            Hlg { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Hlg.ToLinear(signal, range),
-                light => (float)RgbModels.Rec2100Hlg.FromLinear(light, range))),
-            AcesCc => Some<(Func<float, float>, Func<float, float>)>((static signal => (float)RgbModels.Acescc.ToLinear(signal),
-                static light => (float)RgbModels.Acescc.FromLinear(light))),
-            Log log => Some(log.Functions),
-            Linear => Some<(Func<float, float>, Func<float, float>)>((identity<float>, identity<float>)),
+    private static readonly Func<(Transfer Function, Gamut Working), (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal)> s_responses
+        = memo(static (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) ((Transfer Function, Gamut Working) encoding) => encoding.Function switch {
+            Gamma gamma => Channels(GammaResponse(gamma)),
+            Pq { Range: var range } => Channels((
+                signal => (float)RgbModels.Rec2100Pq.ToLinear(float.Clamp(signal, 0f, 1f), range),
+                light => (float)RgbModels.Rec2100Pq.FromLinear(double.Clamp(light, 0d, 10_000d / range.WhiteLuminance), range))),
+            Hlg hlg => hlg.Response(encoding.Working.Luminance),
+            AcesCc => Channels((static signal => (float)RgbModels.Acescc.ToLinear(signal), static light => (float)RgbModels.Acescc.FromLinear(light))),
+            Log log => Channels(log.Functions),
+            Linear => (identity, identity),
         });
+
+    private static (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Channels((Func<float, float> Light, Func<float, float> Signal) pair)
+        => (Channels(pair.Light), Channels(pair.Signal));
+
+    private static Func<Vector3, Vector3> Channels(Func<float, float> curve) => color => new(curve(color.X), curve(color.Y), curve(color.Z));
+
+    private static (Func<float, float> Light, Func<float, float> Signal) GammaResponse(Gamma gamma) {
+        IccCurve curve = IccCurve.Of(gamma);
+        return (curve.Light, curve.Signal);
+    }
 
     // --- [TEXT]
 
@@ -76,8 +87,7 @@ public closed partial record Transfer : IConvertible<string> {
             Gamma gamma => gamma.Key.IfNone(() => gamma.Offset is 0f
                 ? string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}")
                 : string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}:{gamma.Offset}")),
-            Pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
-            Hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
+            Pq or Hlg => string.Create(CultureInfo.InvariantCulture, $"{(this is Pq ? PqForm : HlgForm)}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
             AcesCc => "acescc",
             Log log => log.Key,
         };
@@ -87,8 +97,11 @@ public closed partial record Transfer : IConvertible<string> {
             : value.Split(':') switch {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As()
                     .Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
-                [PqForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
-                [HlgForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
+                [(PqForm or HlgForm) and var form, .. { Length: >= 1 and <= 4 } levels] => toSeq(levels).Traverse(Number<double>).As().Bind(read => {
+                    DynamicRange defaults = DynamicRange.High;
+                    DynamicRange range = new(read[0], read.At(1).IfNone(defaults.MaxLuminance), read.At(2).IfNone(defaults.MinLuminance), read.At(3).IfNone(defaults.HlgWhiteLevel));
+                    return form is PqForm ? Pq.Of(range).Map(static Transfer (pq) => pq) : Hlg.Of(range).Map(static Transfer (hlg) => hlg);
+                }),
                 [GammaForm or PqForm or HlgForm, ..] => Fault.Of(ImagingReason.Malformed, value),
                 _ => Fault.Of(ImagingReason.Missing, value),
             };
@@ -99,10 +112,6 @@ public closed partial record Transfer : IConvertible<string> {
     }
 
     protected virtual bool PrintMembers(StringBuilder builder) => builder.Append(ToValue()).Length > 0;
-
-    private static Fin<DynamicRange> Display(string[] levels)
-        => toSeq(levels).Traverse(Number<double>).As().Map(static read => new DynamicRange(
-            read[0], read.At(1).IfNone(DynamicRange.High.MaxLuminance), read.At(2).IfNone(DynamicRange.High.MinLuminance), read.At(3).IfNone(DynamicRange.High.HlgWhiteLevel)));
 
     private static Fin<DynamicRange> Displayed(DynamicRange range)
         => Fault.Unless(
@@ -123,7 +132,7 @@ public closed partial record Transfer : IConvertible<string> {
 
         public static Gamma Srgb { get; } = new(2.4f, 0.055f, "srgb");
         public static Gamma Rec1886 { get; } = new(2.4f);
-        internal static Gamma Rec709 { get; } = new(1f / 0.45f, 0.099f, "rec709");
+        public static Gamma Rec709 { get; } = new(1f / 0.45f, 0.099f, "rec709");
 
         public float Exponent { get; }
         public float Offset { get; }
@@ -148,12 +157,42 @@ public closed partial record Transfer : IConvertible<string> {
     }
 
     public sealed record Hlg : Transfer {
+        private static readonly DynamicRange s_scene = new(DynamicRange.High.WhiteLuminance, DynamicRange.High.MaxLuminance, 0d, hlgWhiteLevel: 1d);
+
         private Hlg(DynamicRange range) => Luminance = Levels(range);
 
         public static Hlg High { get; } = new(DynamicRange.High);
         internal static Hlg Standard { get; } = new(DynamicRange.Standard);
 
         public static Fin<Hlg> Of(DynamicRange range) => Displayed(range).Map(static displayed => new Hlg(displayed));
+
+        public (float Scale, float Offset) BlackSignalAdjustment(bool decode) {
+            double lift = double.Sqrt(3d * double.Pow(Luminance.Black / Luminance.Peak, 1d / SystemGamma));
+            double span = 1d - lift;
+            return decode ? ((float)span, (float)lift) : ((float)(1d / span), (float)(-lift / span));
+        }
+
+        private double SystemGamma => (Luminance.Peak / DynamicRange.High.MaxLuminance) switch {
+            >= 0.4d and <= 2d and var peak => double.FusedMultiplyAdd(0.42d, double.Log10(peak), 1.2d),
+            var peak => 1.2d * double.Pow(1.111d, double.Log2(peak)),
+        };
+
+        internal (Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) Response(Vector3 weights) {
+            double gamma = SystemGamma;
+            (float decodeScale, float decodeOffset) = BlackSignalAdjustment(decode: true);
+            (float encodeScale, float encodeOffset) = BlackSignalAdjustment(decode: false);
+            float scale = (float)(Luminance.White / Luminance.Peak);
+            Func<Vector3, Vector3> light = Channels(static code => (float)RgbModels.Rec2100Hlg.ToLinear(code, s_scene));
+            Func<Vector3, Vector3> signal = Channels(static scene => (float)RgbModels.Rec2100Hlg.FromLinear(scene, s_scene));
+            return (
+                code => Adapt(light(Vector3.Max(Vector3.FusedMultiplyAdd(new(decodeScale), code, new(decodeOffset)), Vector3.Zero)), gamma) / scale,
+                color => Vector3.FusedMultiplyAdd(new(encodeScale), signal(Adapt(Vector3.Max(color, Vector3.Zero) * scale, 1d / gamma)), new(encodeOffset)));
+
+            Vector3 Adapt(Vector3 color, double power) => Vector3.Dot(color, weights) switch {
+                > 0f and var luminance => color / luminance * (float)double.Pow(luminance, power),
+                _ => Vector3.Zero,
+            };
+        }
     }
 
     public sealed record AcesCc : Transfer;

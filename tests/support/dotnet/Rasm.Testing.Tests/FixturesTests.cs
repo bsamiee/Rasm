@@ -9,6 +9,12 @@ namespace Rasm.Testing.Tests;
 public sealed class FixturesTests(Fixtures fixtures) {
     private static IXunitTest Current => Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
 
+    private static async ValueTask<Fixtures> StartedAsync() {
+        Fixtures own = new();
+        await own.OnTestStartingAsync(Current);
+        return own;
+    }
+
     private sealed class Disposable(Func<ValueTask> dispose) : IAsyncDisposable {
         public ValueTask DisposeAsync() => dispose();
     }
@@ -22,8 +28,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
     public Task FinishSettlesNewestFirstExactlyOnceAndRetainsEveryFailure()
         => Gen.Bool.Array[0, 8].SampleAsync(async refusals => {
             Atom<Seq<(int Fixture, TestResult Result)>> settled = Atom(Seq<(int Fixture, TestResult Result)>());
-            Fixtures own = new();
-            await own.OnTestStartingAsync(Current);
+            Fixtures own = await StartedAsync();
             await Assert.AllAsync(refusals.Index(), async entry => {
                 Assert.Equal(entry.Index, await own.TakeAsync(IO.pure(new Fixture<int>(entry.Index, result =>
                     IO.lift(() => settled.Swap(prior => prior.Add((entry.Index, result)))).Bind(_ => when(entry.Item, IO.fail<Unit>(Error.New(entry.Index + 1, "refused"))))))));
@@ -46,8 +51,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
         TaskCompletionSource<bool> settling = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource allowTeardown = new(TaskCreationOptions.RunContinuationsAsynchronously);
         FormatException refused = new("teardown failed after cancellation");
-        Fixtures own = new();
-        await own.OnTestStartingAsync(test);
+        Fixtures own = await StartedAsync();
         await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, _ => IO.liftAsync<Unit>(async environment => {
             settling.SetResult(environment.Token.IsCancellationRequested);
             await allowTeardown.Task.WaitAsync(runner);
@@ -70,8 +74,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
         CancellationToken runner = TestContext.Current.CancellationToken;
         TestContext.SetForTest(test, TestEngineStatus.Running, runner);
         using TestContext cancelled = Assert.IsType<TestContext>(TestContext.Current);
-        Fixtures own = new();
-        await own.OnTestStartingAsync(test);
+        Fixtures own = await StartedAsync();
         Atom<int> disposals = Atom(0);
         TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -113,10 +116,9 @@ public sealed class FixturesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task OpeningThatFinishesAfterTheTestReleasesItsDirectory() {
-        Fixtures own = new();
+        Fixtures own = await StartedAsync();
         TaskCompletionSource<Fixture<DirectoryInfo>> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IXunitTest test = Current;
-        await own.OnTestStartingAsync(test);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         Task<DirectoryInfo> taking = own.TakeAsync(token => new ValueTask<Fixture<DirectoryInfo>>(opened.Task.WaitAsync(token))).AsTask();
         TestContext.SetForTest(test, TestEngineStatus.CleaningUp, cancellation, TestResultState.FromException(0, new FormatException()));
@@ -137,8 +139,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ThrowingSettlementStillReleasesTheOlderFixture() {
-        Fixtures own = new();
-        await own.OnTestStartingAsync(Current);
+        Fixtures own = await StartedAsync();
         string path = await own.PathAsync(nameof(ThrowingSettlementStillReleasesTheOlderFixture));
         try {
             await File.WriteAllTextAsync(path, nameof(ThrowingSettlementStillReleasesTheOlderFixture), TestContext.Current.CancellationToken);
@@ -153,8 +154,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ASettlementThatCancelsItsOwnEffectStillReleasesOlderFixtures() {
-        Fixtures own = new();
-        await own.OnTestStartingAsync(Current);
+        Fixtures own = await StartedAsync();
         string path = await own.PathAsync(nameof(ASettlementThatCancelsItsOwnEffectStillReleasesOlderFixtures));
         try {
             await File.WriteAllTextAsync(path, nameof(path), TestContext.Current.CancellationToken);
@@ -212,8 +212,8 @@ public sealed class FixturesTests(Fixtures fixtures) {
     [InlineData(true)]
     public void DisposingAgainLeavesTheNewOwnerAtTheReleasedPath(bool removedBeforeDisposal) {
         using TemporaryFolder folder = new();
-        string root = folder.Root.FullName;
-        DirectoryInfo nested = Directory.CreateDirectory(Path.Join(root, "nested"));
+        string root = folder.FullName;
+        DirectoryInfo nested = folder.Root.CreateSubdirectory("nested");
         File.WriteAllText(Path.Join(nested.FullName, "content"), "original");
 
         if (removedBeforeDisposal)
@@ -245,8 +245,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task PathsWithTheSameNameAreIndependentAndReleasedAtTestEnd() {
-        Fixtures own = new();
-        await own.OnTestStartingAsync(Current);
+        Fixtures own = await StartedAsync();
         string first;
         string second;
         try {

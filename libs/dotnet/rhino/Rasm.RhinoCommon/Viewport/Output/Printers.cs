@@ -1,5 +1,5 @@
 using System.Drawing;
-using Rasm.Drafting;
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -22,12 +22,8 @@ public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
     public Option<Guid> Mode { get; init; }
 
     public unsafe IO<T> Read<T>(Func<PixelView, T> read)
-        => IO.lift(() =>
-            from tiles in Native.Sent(Mode, mode => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read),
-                rows => HostNative.rhino_print_tile_draw((void*)Interop.NativeNonConstPointer(Page), mode, Area, *rows), this))
-            from tile in tiles.Head.ToFin(Fault.Of(RhinoReason.Missing, this))
-            from value in tile
-            select value).OnMainThread;
+        => IO.lift(() => Captures.Pixels(this, read, rows => Native.Sent(Mode, mode =>
+            HostNative.rhino_print_tile_draw((void*)Interop.NativeNonConstPointer(Page), mode, Area, *rows)), Page)).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

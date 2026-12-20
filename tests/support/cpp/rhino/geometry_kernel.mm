@@ -1,36 +1,45 @@
-#include "rhino/geometry_kernel.hpp"
+#include "geometry_kernel.hpp"
 
-#include <catch2/catch_test_case_info.hpp>
-#include <catch2/internal/catch_enforce.hpp>
-#include <catch2/reporters/catch_reporter_event_listener.hpp>
-#include <catch2/reporters/catch_reporter_registrars.hpp>
+#include <os/log.h>
 
-#include <algorithm>
+#include <cstddef>
 #include <expected>
-#include <format>
-#include <optional>
-#include <utility>
+
+#include "rhino/values/callbacks.hpp"
+
+extern "C" auto TL_Begin() -> int;
+extern "C" auto TL_End() -> int;
 
 namespace {
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Geometry_kernel_run final : public Catch::EventListenerBase {
-public:
-    using Catch::EventListenerBase::EventListenerBase;
-
-    auto testCaseStarting(const Catch::TestCaseInfo&) -> void override {
-        const auto started = kernel_ ? std::expected<void, int>{} : test::Geometry_kernel::open().transform([this](test::Geometry_kernel&& kernel) { kernel_.emplace(std::move(kernel)); });
-        const auto failure = started ? std::nullopt : std::optional{started.error()};
-        std::ranges::for_each(failure, [](int status) static { Catch::throw_runtime_error(std::format("TL_Begin returned {}", status)); });
-    }
-
-private:
-    std::optional<test::Geometry_kernel> kernel_;
+struct Kernel_lifetime {
+    rhino::values::Unfair_lock gate;
+    mutable std::size_t leases{};
 };
+
+constinit const Kernel_lifetime lifetime{};
 
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+namespace test {
 
-CATCH_REGISTER_LISTENER(Geometry_kernel_run)
+auto Geometry_kernel::open() -> std::expected<Geometry_kernel, int> {
+    return lifetime.gate.run([] static -> std::expected<Geometry_kernel, int> {
+        const int status = lifetime.leases == 0U ? TL_Begin() : 0;
+        const auto started = status == 0 ? std::expected<void, int>{} : std::unexpected{status};
+        return started.transform([] static noexcept {
+            ++lifetime.leases;
+            return Geometry_kernel{};
+        });
+    });
+}
+
+auto Geometry_kernel::release() noexcept -> void {
+    const int status = lifetime.gate.run([] static noexcept { return --lifetime.leases == 0U ? TL_End() : 0; });
+    if (status != 0) {
+        os_log_fault(OS_LOG_DEFAULT, "TL_End returned %d", status);
+        __builtin_verbose_trap("Rhino geometry kernel", "TL_End failed");
+    }
+}
+
+}

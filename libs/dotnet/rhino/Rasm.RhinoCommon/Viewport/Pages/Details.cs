@@ -1,4 +1,4 @@
-using Rasm.Drafting;
+using Rasm.Drafting.Scales;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -79,29 +79,17 @@ public static class Details {
 
     // --- [WRITES]
 
-    public static IO<Guid> Add(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection,
+    public static IO<Guid> Add(RhinoPageView page, string title, Either<BoundingBox, NurbsCurve> frame, DefinedViewportProjection projection,
         Option<DetailState> state = default, Option<CameraFit> fit = default)
-        => Add(page, title, IO.pure(frame), projection, state, None, fit);
-
-    public static IO<Guid> Add(RhinoPageView page, string title, NurbsCurve boundary, DefinedViewportProjection projection,
-        Option<DetailState> state = default, Option<CameraFit> fit = default)
-        => Add(page, title, IO.lift(() => boundary.GetBoundingBox(accurate: true)), projection, state, Some(boundary), fit);
-
-    private static IO<Guid> Add(RhinoPageView page, string title, IO<BoundingBox> frame, DefinedViewportProjection projection,
-        Option<DetailState> state, Option<NurbsCurve> boundary, Option<CameraFit> fit)
-        => Calls.Of(() => page.Document).Bind(doc => Commits.Commit(doc, nameof(Add),
-            from area in frame
-            from detail in Added(page, title, area, projection)
+        => Calls.Of(() => page.Document).Bind(doc => Commits.Commit(doc, nameof(Add), EditTransaction.Run(transaction =>
+            from area in IO.lift(() => frame.IfRight(static boundary => boundary.GetBoundingBox(accurate: true)))
+            from valid in IO.lift(Fault.Unless(area.IsValid && area.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, area))
+            from detail in transaction.Apply(Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection)),
+                added => Calls.Accepted(() => doc.Objects.Delete(added.Id, quiet: true)))
             let target = new ViewportSet.One(new ViewportTarget.Detail(detail.Id, page.MainViewport.Id))
-            let fitting = fit.Match(Some: camera => camera.Apply(doc, target, new Redraw.Silent()).Map(unit), None: () => unitIO)
-            from configured in (fitting >> Written(doc, detail.Id, state.IfNone(static () => new DetailState()), boundary))
-                | @catch(error => Calls.Accepted(() => doc.Objects.Delete(detail.Id, quiet: true))
-                    .MapFail(failed => Error.Many(error, failed)) >> IO.fail<Unit>(error))
-            select detail.Id)).Map(static written => written.Value).OnMainThread;
-
-    private static IO<DetailViewObject> Added(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection)
-        => IO.lift(Fault.Unless(frame.IsValid && frame.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, frame))
-            .Bind(_ => Calls.Of(() => page.AddDetailView(title, new Point2d(frame.Min), new Point2d(frame.Max), projection)));
+            from fitted in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
+            from configured in Written(doc, detail.Id, state.IfNone(static () => new DetailState()), frame.ToOption())
+            select detail.Id))).Map(static written => written.Value).OnMainThread;
 
     public static IO<Unit> Write(RhinoDoc doc, Guid detail, DetailState wanted, Option<NurbsCurve> boundary = default)
         => Commits.Commit(doc, nameof(Write), Written(doc, detail, wanted, boundary)).Map(unit);
@@ -135,8 +123,8 @@ public static class Details {
         => from valid in IO.lift(() => Fault.Unless(boundary.IsValid && boundary.IsClosed && boundary.IsInPlane(Plane.WorldXY, doc.PageAbsoluteTolerance),
                RhinoReason.Invalid, boundary))
            from copy in use(() => new NurbsCurve(boundary))
-           from scaled in Calls.Accepted(() => copy.Transform(Transform.Scale(Point3d.Origin, LengthUnit.Scale(doc.PageUnits, in LengthUnit.Millimeters))))
-           from planar in Calls.Accepted(() => copy.Transform(Transform.PlanarProjection(Plane.WorldXY)))
+           let scale = Transform.Scale(Point3d.Origin, LengthUnit.Scale(doc.PageUnits, in LengthUnit.Millimeters))
+           from planar in Calls.Accepted(() => copy.Transform(scale * Transform.PlanarProjection(Plane.WorldXY)))
            from assigned in IO.lift(() => { geometry.Boundary = copy; })
            select assigned;
 

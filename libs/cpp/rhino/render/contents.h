@@ -51,8 +51,6 @@ typedef struct rhino_bake_need {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_content_discard(void* content);
-
 // --- [DATA]
 
 [[gnu::nothrow]] rhino_status rhino_content_data_register(rhino_content_data_key key);

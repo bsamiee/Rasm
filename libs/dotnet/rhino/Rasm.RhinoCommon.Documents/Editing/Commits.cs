@@ -50,68 +50,74 @@ public static class Commits {
             (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, edit)),
         }).Bind(committed => when(echo && committed.Recording is not Recording.Empty, IO.lift(() => RhinoApp.WriteLine(name))).As().Map(_ => committed)).OnMainThread;
 
-    private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, string name, IO<T> edit)
-        => IO.env.Bind(scope => (
-            from docSerial in IO.lift(() => doc.RuntimeSerialNumber)
-            from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
-            from outcome in IO.liftVAsync(() => edit.RunAsync(scope)).Try().runFin.As()
-            from live in Live(docSerial)
-            from committed in live.Match<IO<Committed<T>>>(
-                Some: open =>
-                    from ended in (open.CurrentUndoRecordSerialNumber == serial
-                            ? IO.lift(() => Fault.Unless(open.EndUndoRecord(serial), RhinoReason.Declined, serial)).OnMainThread
-                            : unitIO)
-                        .MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
-                    from position in IO.lift(() => System.Array.FindIndex(open.GetUndoRecords(), record => record.SerialNumber == serial)).OnMainThread
-                    from finished in outcome.Match<IO<Committed<T>>>(
-                        Succ: value => IO.pure(new Committed<T>(value, position >= 0 ? new Recording.Own(serial) : new Recording.Empty())),
-                        Fail: error => Rollback(docSerial, serial, position)
-                            .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Committed<T>>(error))
-                    select finished,
-                None: () => outcome.Match<IO<Committed<T>>>(
-                    Succ: static value => IO.pure(new Committed<T>(value, new Recording.Empty())),
-                    Fail: IO.fail<Committed<T>>))
-            select committed).Uninterrupted);
+    private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, string name, IO<T> edit) {
+        return IO.env.Bind(Run);
 
-    private static IO<Unit> Rollback(uint docSerial, uint serial, int position)
-        => position switch {
-            < 0 => unitIO,
-            _ => Live(docSerial).Bind(live => live.Match(
-                Some: open => (
-                    from expected in IO.lift(() => open.GetUndoRecords() is var records && records.Length > position && records[position].SerialNumber == serial
-                        ? Fin.Succ(toSeq(records.Take(position + 1)).Map(static record => record.SerialNumber).Strict())
-                        : Fault.Of(RhinoReason.Mismatched, serial, position))
-                    from step in UndoRecords.UndoTo(open, serial)
-                    from matched in IO.lift(Fault.Unless(step.Completed == expected.Count, RhinoReason.Mismatched, (serial, step.Completed, expected.Count)))
-                    from stillLive in Live(docSerial)
-                    from cleared in stillLive.Match(
-                        Some: active => IO.lift(() => toSeq(active.GetRedoRecords()).Map(static record => record.SerialNumber).Strict() switch {
-                            { IsEmpty: true } => unitIO,
-                            var redos when redos == expected.Rev() => IO.lift(active.ClearRedoRecords),
-                            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, serial, position)),
-                        }).Flatten(),
-                        None: static () => unitIO)
-                    select unit).OnMainThread,
-                None: static () => unitIO)),
-        };
+        IO<Committed<T>> Run(EnvIO scope)
+            => (from docSerial in IO.lift(() => doc.RuntimeSerialNumber)
+                from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
+                from outcome in IO.liftVAsync(() => edit.RunAsync(scope)).Try().runFin.As()
+                from committed in IO.lift(() => Finish(docSerial, serial, outcome)).OnMainThread
+                select committed).Uninterrupted;
+
+        static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome)
+            => RhinoDoc.FromRuntimeSerialNumber(document) is { IsClosing: false } open
+                ? Complete(open, serial, outcome)
+                : outcome.Map(static value => new Committed<T>(value, new Recording.Empty()));
+
+        static Fin<Committed<T>> Complete(RhinoDoc open, uint serial, Fin<T> outcome) {
+            Fin<Unit> ended = Try.lift<Unit>(() => Fault.Unless(
+                open.CurrentUndoRecordSerialNumber != serial || open.EndUndoRecord(serial), RhinoReason.Declined, serial)).Run();
+            return ended.MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
+                .Bind(_ => outcome.Match<Fin<Committed<T>>>(
+                    Succ: value => new Committed<T>(value,
+                        !open.IsClosing && open.GetUndoRecords().Any(record => record.SerialNumber == serial) ? new Recording.Own(serial) : new Recording.Empty()),
+                    Fail: Rejected));
+
+            Fin<Committed<T>> Rejected(Error original)
+                => Try.lift<Unit>(() => Rollback(open, serial)).Run()
+                    .MapFail(failure => Error.Many(Seq(original, failure)))
+                    .Bind(_ => Fin.Fail<Committed<T>>(original));
+        }
+    }
+
+    private static Fin<Unit> Rollback(RhinoDoc doc, uint serial) {
+        return doc is { IsClosing: false, UndoActive: false, RedoActive: false, CurrentUndoRecordSerialNumber: 0u }
+            && doc.GetUndoRecords() is [{ SerialNumber: var head }, ..] && head == serial
+            ? Reverted()
+            : unit;
+
+        Fin<Unit> Reverted() {
+            uint document = doc.RuntimeSerialNumber;
+            bool redoEmpty = doc.GetRedoRecords().Length is 0;
+            return Fault.Unless(doc.Undo(), RhinoReason.Declined, serial).Map(_ =>
+                Optional(RhinoDoc.FromRuntimeSerialNumber(document))
+                    .Filter(open => redoEmpty && !open.IsClosing && open.CurrentUndoRecordSerialNumber is 0u
+                        && open.GetRedoRecords() is [{ SerialNumber: var redo }] && redo == serial)
+                    .Iter(static open => open.ClearRedoRecords()));
+        }
+    }
 
     // --- [REDRAW]
 
     public static IO<T> Drawn<T>(RhinoDoc doc, Redraw redraw, IO<T> body) {
         return redraw switch {
             Redraw.Silent => body,
-            Redraw.View view => IO.lift(() => doc.RuntimeSerialNumber).OnMainThread.Bind(serial =>
-                body.Ensuring(Live(serial).Bind(live => live.Match(Some: _ => IO.lift(view.Target.Redraw), None: static () => unitIO)).OnMainThread)),
-            Redraw.AllViews all => IO.lift(() => doc.RuntimeSerialNumber).OnMainThread.Bind(serial =>
-                body.Ensuring(Live(serial).Bind(live => live.Match(Some: open => IO.lift(() => open.Views.Redraw(all.Deferred)), None: static () => unitIO)).OnMainThread)),
-            Redraw.Overlays overlays => IO.lift(() => doc.RuntimeSerialNumber).OnMainThread.Bind(serial =>
-                body.Ensuring(Live(serial).Bind(live => live.Match<IO<Unit>>(
-                    Some: open => IO.lift(() => overlays.Target
-                        .Match(Some: static view => Seq(view), None: () => toSeq(open.Views.GetViewList(ViewTypeFilter.All)))
-                        .Iter(static view => view.RedrawOverlays())),
-                    None: static () => unitIO)).OnMainThread)),
+            Redraw.View view => WithRedraw(_ => IO.lift(view.Target.Redraw)),
+            Redraw.AllViews all => WithRedraw(open => IO.lift(() => open.Views.Redraw(all.Deferred))),
+            Redraw.Overlays overlays => WithRedraw(open => RedrawOverlays(open, overlays.Target)),
             Redraw.Suppressed suppressed => IO.env.Bind(scope => WithoutRedraw(scope, suppressed)),
         };
+
+        IO<T> WithRedraw(Func<RhinoDoc, IO<Unit>> repaint) {
+            return IO.lift(() => doc.RuntimeSerialNumber).OnMainThread.Bind(Ensure);
+
+            IO<T> Ensure(uint serial) => body.Ensuring(Live(serial).Bind(live => live.Map(repaint).IfNone(unitIO)).OnMainThread);
+        }
+
+        static IO<Unit> RedrawOverlays(RhinoDoc open, Option<RhinoView> target)
+            => IO.lift(() => target.Match(Some: static view => Seq(view), None: () => toSeq(open.Views.GetViewList(ViewTypeFilter.All)))
+                .Iter(static view => view.RedrawOverlays()));
 
         IO<T> WithoutRedraw(EnvIO scope, Redraw.Suppressed suppressed) {
             IO<T> work = IO.liftVAsync(() => body.RunAsync(scope));

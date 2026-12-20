@@ -2,8 +2,7 @@ using System.Collections.Specialized;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using QuikGraph;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -11,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
+using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -96,13 +96,16 @@ public sealed record DefinitionGraph {
         ILookup<Guid, Guid> containers = relations[RelationKind.MemberOf].ToLookup(static edge => edge.Source.Id, static edge => edge.Target.Id);
         ILookup<bool, ComponentRelation> instances = relations[RelationKind.InstanceOf].ToLookup(instance => containers.Contains(instance.Source.Id));
         HashSet<Guid> filled = toHashSet(relations[RelationKind.MemberOf].Select(static edge => edge.Target.Id));
+        Seq<RelationKind> arrowKinds = [RelationKind.FirstArrow, RelationKind.SecondArrow, RelationKind.LeaderArrow];
+        Seq<(Guid Block, Guid Style)> arrows = arrowKinds.Bind(kind => toSeq(relations[kind]).Map(static edge => (Block: edge.Target.Id, Style: edge.Source.Id)))
+            + archive.Dangling.Choose(link => arrowKinds.Exists(kind => kind == link.Kind) ? link.Reference.ToOption().Map(target => (Block: target, Style: link.Source)) : None);
         return Of(
             toSeq(archive.Components.Vertices).Filter(static vertex => vertex.Type is ModelComponentType.InstanceDefinition).Map(static vertex => vertex.Id).Strict(),
             toSeq(from instance in instances[true]
                   from container in containers[instance.Source.Id]
                   select new MemberReference(container, instance.Source.Id, instance.Target.Id)),
             toHashMap(instances[false].GroupBy(static instance => instance.Target.Id, static instance => instance.Source.Id).Select(static placed => (placed.Key, toSeq(placed).Strict()))),
-            HashMap<Guid, Seq<Guid>>(),
+            ByArrowBlock(arrows),
             archive.Sources.Filter((id, _) => !filled.Contains(id)),
             from link in archive.Dangling
             where link.Kind == RelationKind.InstanceOf
@@ -112,13 +115,11 @@ public sealed record DefinitionGraph {
     }
 
     internal static HashMap<Guid, Seq<Guid>> ArrowUsage(RhinoDoc doc)
-        => toHashMap(DimensionStyles.Table.Live(doc)
-            .Bind(static style => Seq(style.ArrowBlockId1, style.ArrowBlockId2, style.LeaderArrowBlockId)
-                .Filter(static id => id != Guid.Empty)
-                .Distinct()
-                .Map(blockId => (Block: blockId, Style: style.Id)))
-            .GroupBy(static pair => pair.Block, static pair => pair.Style)
-            .Select(static group => (group.Key, toSeq(group).Strict())));
+        => ByArrowBlock(DimensionStyles.Table.Live(doc).Bind(static style => RelationKind.Arrows(style).Map(arrow => (arrow.Target, style.Id))));
+
+    private static HashMap<Guid, Seq<Guid>> ByArrowBlock(Seq<(Guid Block, Guid Style)> arrows)
+        => toHashMap(arrows.GroupBy(static pair => pair.Block, static pair => pair.Style)
+            .Select(static group => (group.Key, toSeq(group.Distinct()).Strict())));
 
     private static DefinitionGraph Of(
         Seq<Guid> definitions,
@@ -271,19 +272,27 @@ public static class Definitions {
             new Redraw.Silent()).Map(static _ => unit).OnMainThread;
 
     public static IO<Unit> EditMembers(
-        RhinoDoc doc, Guid definition, Func<RhinoObject, Seq<Step<ObjectAttributes>>> editAttributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> editGeometry = default)
-        => Commits.Commit(doc, nameof(EditMembers),
+        RhinoDoc doc, Guid definition, Func<RhinoObject, Seq<Step<ObjectAttributes>>> editAttributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> editGeometry = default) {
+        return Commits.Commit(doc, nameof(EditMembers),
             (from local in Local(doc, definition)
              let parts = Conversions.Rows(local.GetObjects())
-             from geometries in Scopes.Acquired(Scopes.Transfer(parts.Map(part =>
-                 editGeometry.Match(
-                     Some: steps => EditStage.Geometry<GeometryBase>().Apply(part.Geometry, steps(part)),
-                     None: () => Calls.Copied(part.Geometry)))))
-             from attributes in Scopes.Acquired(Scopes.Transfer(parts.Map(part =>
-                 Calls.Of(part.Attributes.Duplicate).Bind(copy => Scopes.Retained(copy, EditStage.InPlace<ObjectAttributes>().Apply(copy, editAttributes(part)))))))
+             from geometries in parts.MapM(EditedGeometry)
+             from attributes in parts.MapM(EditedAttributes)
              from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(local.Index, geometries, attributes))
              select modified).Bracket(),
             new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+
+        IO<GeometryBase> EditedGeometry(RhinoObject part) {
+            GeometryBase live = part.Geometry;
+            return editGeometry.Match(
+                Some: steps => Scopes.Retained(live, EditStage.Geometry<GeometryBase>().Apply(live, steps(part))),
+                None: () => IO.pure(live));
+        }
+
+        IO<ObjectAttributes> EditedAttributes(RhinoObject part)
+            => Scopes.Acquired(Calls.Of(part.Attributes.Duplicate))
+                .Bind(copy => Scopes.Retained(copy, EditStage.InPlace<ObjectAttributes>().Apply(copy, editAttributes(part))));
+    }
 
     // --- [EDITS]
 
@@ -307,7 +316,7 @@ public static class Definitions {
                  Seq<IO<GeometryBase>> geometries = geometry.Map(part => part is InstanceReferenceGeometry reference && reference.ParentIdefId == definition
                      ? IO.lift<GeometryBase>(() => new InstanceReferenceGeometry(reference.ParentIdefId, reference.Xform * origin))
                      : Calls.Copied(part));
-                 Seq<IO<ObjectAttributes>> attributes = parts.Map(static part => Calls.Of<ObjectAttributes>(part.Attributes.Duplicate));
+                 Seq<IO<ObjectAttributes>> attributes = parts.Map(static part => Calls.Of(part.Attributes.Duplicate));
                  return geometry.Exists(part => part is InstanceReferenceGeometry reference && reference.ParentIdefId == definition)
                      ? (from movedGeometry in Scopes.Acquired(Scopes.Transfer(geometries))
                         from copiedAttributes in Scopes.Acquired(Scopes.Transfer(attributes))
@@ -410,5 +419,5 @@ public static class Definitions {
                 (dress.ObjectId, dress.LayerIndex, dress.LinetypeIndex, dress.MaterialIndex, dress.SectionStyleIndex) = (Guid.Empty, 0, -1, -1, RhinoMath.UnsetIntIndex);
                 dress.RemoveFromAllGroups();
             })
-            select (member.Geometry.DataCRC(0u), EditStage.Hash(dress), references)).Bracket();
+            select (member.Geometry.DataCRC(0u), ComponentContent.Hash(dress), references)).Bracket();
 }

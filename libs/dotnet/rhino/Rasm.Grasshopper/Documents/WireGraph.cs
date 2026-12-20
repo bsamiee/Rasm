@@ -22,15 +22,15 @@ public sealed class WireGraph {
         Graph = connectivity.AllNodes.Select(static node => node.Id)
             .ToBidirectionalGraph(id => connectivity.FindImmediateOutputs(id).Select(target => new SEquatableEdge<Guid>(id, target.Id)), allowParallelEdges: false)
             .ToArrayBidirectionalGraph();
-        Components = Graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
-        (Ranks, _layers) = Ranked(Components);
-        Cycles = toSeq(Components.Vertices)
+        IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> components = Components();
+        (Ranks, _layers) = Ranked(components);
+        Cycles = toSeq(components.Vertices)
             .Filter(static component => component.VertexCount > 1 || !component.IsEdgesEmpty)
             .Map(static component => toSeq(component.Vertices).Strict())
             .Strict();
         _redundant = new(() => {
-            BidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> reduced = Components.ComputeTransitiveReduction();
-            FrozenSet<SEquatableEdge<Guid>> shortcuts = Components.Edges.Where(edge => !reduced.ContainsEdge(edge.Source, edge.Target)).SelectMany(static edge => edge.Edges).ToFrozenSet();
+            BidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> reduced = components.ComputeTransitiveReduction();
+            FrozenSet<SEquatableEdge<Guid>> shortcuts = components.Edges.Where(edge => !reduced.ContainsEdge(edge.Source, edge.Target)).SelectMany(static edge => edge.Edges).ToFrozenSet();
             return toSeq(Graph.Edges.Where(shortcuts.Contains)).Strict();
         });
     }
@@ -39,7 +39,8 @@ public sealed class WireGraph {
 
     public ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>> Graph { get; }
 
-    public IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> Components { get; }
+    public IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> Components()
+        => Graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
 
     public Seq<Seq<Guid>> Cycles { get; }
 
@@ -51,6 +52,11 @@ public sealed class WireGraph {
 
     public Seq<Guid> Sinks => toSeq(Graph.Vertices.Where(vertex => Graph.IsOutEdgesEmpty(vertex))).Strict();
 
+    public static Option<(IParameter Source, IParameter Target)> Endpoints(Document document, WireEnds wire)
+        => from source in Optional(document.Objects.FindParameter(wire.Source))
+           from target in Optional(document.Objects.FindParameter(wire.Target))
+           select (source, target);
+
     public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair)
         => Optional(document.Objects.Find(pair.Target)).ToSeq()
             .Bind(static target => target.Cons(target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow).Map<IDocumentObject>(static pin => pin) : []))
@@ -60,15 +66,9 @@ public sealed class WireGraph {
                 .Map(source => new WireEnds(source, parameter.InstanceId)))
             .Strict();
 
-    public Seq<Guid> Upstream(Guid node)
-        => Graph.ContainsVertex(node)
-            ? Reachability.From(Seq(node), frontier => frontier.Bind(vertex => toSeq(Graph.InEdges(vertex)).Map(static edge => edge.Source)))
-            : [];
+    public Seq<Guid> Upstream(Guid node) => toSeq(_connectivity.FindAllInputs(node)).Map(static source => source.Id).Strict();
 
-    public Seq<Guid> Downstream(Guid node)
-        => Graph.ContainsVertex(node)
-            ? Reachability.From(Seq(node), frontier => frontier.Bind(vertex => toSeq(Graph.OutEdges(vertex)).Map(static edge => edge.Target)))
-            : [];
+    public Seq<Guid> Downstream(Guid node) => toSeq(_connectivity.FindAllOutputs(node)).Map(static target => target.Id).Strict();
 
     public WireGraph WithoutRelays(bool dangling = true, bool simple = true, bool complex = false)
         => new(_connectivity.WithoutRelays(dangling, simple, complex));

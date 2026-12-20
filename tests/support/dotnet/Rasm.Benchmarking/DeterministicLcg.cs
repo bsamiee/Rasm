@@ -6,7 +6,7 @@ namespace Rasm.Benchmarking;
 
 public readonly record struct DeterministicLcg(uint State) {
     public const uint DefaultSeed = 42u;
-    private const double Scale = 1d / (1L << (sizeof(uint) * 8));
+    private const double Scale = 1d / (uint.MaxValue + 1d);
 
     public (uint Value, DeterministicLcg Next) NextUInt32() {
         uint next = unchecked(State * 1_664_525u + 1_013_904_223u);
@@ -15,8 +15,7 @@ public readonly record struct DeterministicLcg(uint State) {
 
     public (float Value, DeterministicLcg Next) NextSingle() {
         (uint raw, DeterministicLcg next) = NextUInt32();
-        float sample = raw * (float)Scale;
-        return (sample switch { 1f => float.BitDecrement(1f), _ => sample }, next);
+        return (float.Min(raw * (float)Scale, float.BitDecrement(1f)), next);
     }
 
     public (double Value, DeterministicLcg Next) NextSigned() => NextRange(-1d, 1d);

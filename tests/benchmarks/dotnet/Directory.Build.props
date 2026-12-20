@@ -4,26 +4,24 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Benchmarks">
-        <BenchmarkDotNetGenerated>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))).Equals('.bdn'))</BenchmarkDotNetGenerated> <!-- BenchmarkDotNet writes its build project to <benchmark>/.bdn/<id>/gen.csproj -->
         <DebugType>portable</DebugType>
     </PropertyGroup>
 
-    <PropertyGroup Label="BenchmarkDotNet Generated Project" Condition="'$(BenchmarkDotNetGenerated)' == 'true'">
-        <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
-        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-        <RestoreLockedMode>false</RestoreLockedMode>
-        <GenerateDocumentationFile>false</GenerateDocumentationFile>
-        <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
-    </PropertyGroup>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Testing" Condition="'$(BenchmarkDotNetGenerated)' != 'true'">
-        <PackageReference Include="BenchmarkDotNet" />
-        <PackageReference Include="BenchmarkDotNet.Annotations" />
-    </ItemGroup>
-
-    <ItemGroup Label="Workspace Projects" Condition="'$(BenchmarkDotNetGenerated)' != 'true'">
-        <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
-    </ItemGroup>
+    <Choose>
+        <When Condition="$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))).Equals('.bdn'))">
+            <PropertyGroup Label="BenchmarkDotNet Generated Project">
+                <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
+                <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+                <RestoreLockedMode>false</RestoreLockedMode>
+                <GenerateDocumentationFile>false</GenerateDocumentationFile>
+                <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
+            </PropertyGroup>
+        </When>
+        <Otherwise>
+            <ItemGroup Label="Testing">
+                <PackageReference Include="BenchmarkDotNet;BenchmarkDotNet.Annotations" />
+                <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
+            </ItemGroup>
+        </Otherwise>
+    </Choose>
 </Project>

@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Telemetry;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.SnapShots;

@@ -9,6 +9,7 @@
 #import <QuartzCore/CALayer.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "weak_symbol.h"
@@ -58,9 +59,14 @@ __attribute__((objc_runtime_visible))
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] static inline bool ca_layer_has_corner_radii() {
-    struct objc_method* const getter = class_getInstanceMethod(CALayer.class, @selector(cornerRadii));
+    const Class layer = CALayer.class;
+    const Method getter = class_getInstanceMethod(layer, @selector(cornerRadii));
     const char* const encoding = getter != nullptr ? method_getTypeEncoding(getter) : nullptr;
-    return encoding != nullptr && strncmp(encoding, @encode(struct CACornerRadii), sizeof(@encode(struct CACornerRadii)) - 1) == 0;
+    const Method setter = class_getInstanceMethod(layer, @selector(setCornerRadii:));
+    char* const argument = setter != nullptr ? method_copyArgumentType(setter, 2U) : nullptr;
+    const bool matches = argument != nullptr && strcmp(argument, @encode(struct CACornerRadii)) == 0;
+    free(argument);
+    return matches && encoding != nullptr && strncmp(encoding, @encode(struct CACornerRadii), sizeof(@encode(struct CACornerRadii)) - 1) == 0;
 }
 
 [[gnu::nothrow]] static inline bool ca_context_is_available() { return CAContext.class != Nil; }

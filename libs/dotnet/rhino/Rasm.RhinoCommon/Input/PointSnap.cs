@@ -29,10 +29,10 @@ public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPl
     public static DraftingAids Current(RhinoViewport viewport) => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
 
     public Option<Line> Lattice(Vector3d direction)
-        => Settings.GridSnap && Grid.SnapSpacing is > 0d and < double.PositiveInfinity && direction.Length is > 0d and < double.PositiveInfinity
+        => Settings.GridSnap && Grid.SnapSpacing is > 0d and < double.PositiveInfinity && direction.Unitize()
             ? Seq(Grid.Plane, Plane.WorldXY)
                 .Find(plane => Seq(plane.XAxis, plane.YAxis, plane.ZAxis).Exists(axis => direction.IsParallelTo(axis) is not 0))
-                .Map(plane => new Line(plane.Origin, plane.Origin + Grid.SnapSpacing / direction.Length * direction))
+                .Map(plane => new Line(plane.Origin, Grid.SnapSpacing * direction))
             : None;
 
     public Option<(Plane Plane, double Spacing)> Lattice(Plane movement)

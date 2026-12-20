@@ -58,8 +58,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
 
-    public static IO<T> Bound<T>(IO<T> body)
-        => (IO.lift(static () => new RhinoProcess.HostSkin()).Bind(static skin => RhinoProcess.Bound(skin)).OnMainThread >> body.OnMainThread).Bracket();
+    public static IO<T> Bound<T>(IO<T> body) => (RhinoProcess.Bound().OnMainThread >> body.OnMainThread).Bracket();
 
     public static IO<T> Native<T>(IO<T> body) => (RhinoProcess.Native.OnMainThread >> body.OnMainThread).Bracket();
 
@@ -83,13 +82,13 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         });
 
     public static IO<Fixture<RhinoDoc>> Document
-        => Usable >> (IO.env.Bind(static env => IO.lift(env.Token.ThrowIfCancellationRequested)) >> RhinoProcess.Opened(RhinoPlatform.Mode))
-            .Bind(doc => IO.lift(() => {
+        => Usable >> RhinoProcess.Opened(RhinoPlatform.Mode)
+            .Transferring(static doc => IO.lift(() => {
                 uint serial = doc.RuntimeSerialNumber;
                 return OwnedFixture(doc, result =>
                     when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Current.Pending), Attached(serial)).As()
                         .Ensuring(WithLiveDocument(serial, _ => RhinoProcess.Closed(doc)).Map(unit)));
-            })).OnMainThread;
+            }), static doc => RhinoProcess.Closed(doc).OnMainThread).OnMainThread;
 
     internal static Fixture<T> OwnedFixture<T>(T value, Func<TestResult, IO<Unit>> settle) {
         ITestContext context = TestContext.Current;

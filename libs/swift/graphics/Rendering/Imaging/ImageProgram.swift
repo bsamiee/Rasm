@@ -31,7 +31,7 @@ public struct ImageColorProgram: Sendable {
 
     public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil, linkage: Linkage = .stitched) async throws(RenderingError) {
         try RenderingError.require(!steps.isEmpty, .parameters)
-        let encoded = try Self.convertingAlpha(in: steps, from: alpha, to: outputAlpha ?? alpha).map { step throws(RenderingError) in try step.encode() }
+        let encoded = try Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha).map { step throws(RenderingError) in try step.encode() }
         let inputs = Array(encoded.lazy.flatMap(\.record.reads).uniqued(on: { ObjectIdentifier($0) }))
         try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()

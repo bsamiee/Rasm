@@ -45,11 +45,14 @@ public closed record CurveRebuild {
 
     public sealed record Refit(double Accuracy) : CurveRebuild;
 
-    public (int Points, double Accuracy) Settings
+    public (SweepRebuild Mode, int Points, double Accuracy) Settings
+        => Match(static () => (SweepRebuild.None, 0, 0d), static count => (SweepRebuild.Rebuild, count, 0d), static accuracy => (SweepRebuild.Refit, 0, accuracy));
+
+    internal TResult Match<TResult>(Func<TResult> original, Func<int, TResult> rebuild, Func<double, TResult> refit)
         => this switch {
-            AsIs => (0, 0d),
-            Points { Count: var count } => (count, 0d),
-            Refit { Accuracy: var accuracy } => (0, accuracy),
+            AsIs => original(),
+            Points points => rebuild(points.Count),
+            Refit fit => refit(fit.Accuracy),
         };
 }
 

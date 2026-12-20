@@ -1,0 +1,328 @@
+using System.Numerics;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Input;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
+using Rasm.Skia.Parts;
+using Rasm.Skia.Plotting;
+using Rasm.Skia.Styling;
+using Rasm.Skia.Typography;
+using SkiaSharp;
+using Topten.RichTextKit;
+using UnitsNet;
+
+namespace Rasm.Skia;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public closed record View {
+
+    // --- [FACTS]
+
+    private static readonly Entrance s_fade = new Entrance.Fade();
+
+    public static View Empty { get; } = new Layers();
+
+    public Option<Key> Key { get; init; }
+    public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
+    public Look Style { get; init; } = Look.None;
+    public Behavior Behavior { get; init; } = Behavior.None;
+    public Entrance Entrance { get; init; } = s_fade;
+    public Accessible Spoken { get; init; } = Accessible.Derived;
+
+    // --- [COMPOSITION]
+
+    public static View Divider(PhysicalAxis container)
+        => new Layers {
+            Style = new(StyleRole.Divider),
+            Spoken = Accessible.Derived with { Role = AccessRole.Separator, Orientation = container.Cross },
+        }.Stretched(container.Cross);
+
+    public View WithState(StyleState state) => this with { Style = Style.WithState(state) };
+
+    public View Styled(Look style) => this with { Style = Style.Combine(style) };
+
+    public View LabelledBy(Key label) => this with { Spoken = Spoken with { LabelledBy = label } };
+
+    public View Resized(PhysicalAxis along, Sizing extent)
+        => this with { BoxSizing = along.Map(horizontal: BoxSizing with { Width = extent }, vertical: BoxSizing with { Height = extent }) };
+
+    public View Stretched(PhysicalAxis along) {
+        Sizing held = along.Map(horizontal: BoxSizing.Width, vertical: BoxSizing.Height);
+        return held.Stretches ? this : Resized(along, Sizing.Fill with { Limits = held.Limits });
+    }
+
+    public View Grown() => Stretched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Vertical);
+
+    // --- [PROJECTIONS]
+
+    internal Option<TCase> Case<TCase>() where TCase : View => this is TCase matched ? Some(matched) : None;
+
+    internal bool AcceptsBackground => this is not (Mark or Image);
+
+    internal bool Covers => this is Mark or Text or Glyph or Image or Native;
+
+    internal bool Shrinks => this is Grid or List or Scroll or Plotted or Image;
+
+    internal bool InheritsStates => Style.Role.IsNone || this is Text or Glyph;
+
+    internal bool Hovers => Behavior.Help.IsSome || this is Mark { Key.IsSome: true }
+        or Plotted { Hovered.IsSome: true } or Plotted { Pointed.IsSome: true } or Plotted { Crosshair.IsSome: true };
+
+    internal Option<Text> Written
+        => this switch {
+            Mark { Figure: Figure.Label { Spans: var spans } } => new Text(spans),
+            Text text => text,
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Glyph or Image or Native or Component => None,
+        };
+
+    internal Option<PhysicalAxis> MainAxis
+        => this switch {
+            Flex { Axis: var axis } => axis,
+            List { Axis: var axis } => axis,
+            Scroll { Axis: var axis } => axis,
+            Overflowing { Axis: var axis } => axis,
+            Fitted { Along: var along } => along,
+            Grid or Layers or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
+        };
+
+    internal Option<Figure> Traced => this is Mark { Figure: var figure } ? Some(figure) : None;
+
+    internal Option<Figure> Inspectable => this is Mark { Inspect: true, Figure: var figure } ? Some(figure) : None;
+
+    internal bool Clips(View child) => this is Scroll || (this is Plotted && child is Mark);
+
+    // --- [CASES]
+
+    public sealed record Flex(PhysicalAxis Axis, params Seq<View> Views) : View {
+        public Gap Gap { get; init; } = Gap.Cell;
+        public UnitPoint Align { get; init; }
+        public bool Wraps { get; init; }
+        public Option<Baseline> Baseline { get; init; }
+    }
+
+    public sealed record Grid(Tracks Columns, params Seq<Seq<View>> Rows) : View {
+        public UnitPoint Align { get; init; }
+    }
+
+    public sealed record List(PhysicalAxis Axis, Seq<Key> Keys, Func<Key, View> Element) : View {
+        public Option<Metric> Extent { get; init; }
+        public Option<Tracks> Across { get; init; }
+        public UnitPoint Align { get; init; }
+        public StyleRole Rows { get; init; } = StyleRole.ListRow;
+        public Option<Func<Key, float>> Estimate { get; init; }
+        public Option<Func<Key, float>> ExactExtent { get; init; }
+        public bool VariableExtent { get; init; }
+        public Option<Key> Anchor { get; init; }
+
+        internal bool UsesVariableExtent => VariableExtent || Estimate.IsSome || ExactExtent.IsSome;
+    }
+
+    public sealed record Scroll(PhysicalAxis Axis, View Content) : View {
+        public Option<UnitPoint> Snap { get; init; }
+        public Option<Seq<Key>> Follows { get; init; }
+        public bool KeepsEnd { get; init; }
+    }
+
+    public sealed record Layers(params Seq<View> Views) : View {
+        public UnitPoint Align { get; init; }
+    }
+
+    public sealed record Fitted(View First, params Seq<View> Others) : View {
+        public Option<PhysicalAxis> Along { get; init; }
+    }
+
+    public sealed record Overflowing(PhysicalAxis Axis, Seq<View> Views, Func<Seq<Key>, View> Rest) : View {
+        public CollapseEnd From { get; init; } = CollapseEnd.End;
+        public UnitPoint Align { get; init; }
+        public HashSet<Key> Kept { get; init; }
+    }
+
+    public sealed record Opening(View Owner, Lazy<View> Opened) : View {
+        public Opening(View owner, Func<View> opened) : this(owner, new Lazy<View>(opened)) { }
+
+        public Trigger Trigger { get; init; } = new Trigger.Press();
+        public Tier Tier { get; init; } = Tier.Menu;
+        public UnitPoint Side { get; init; } = UnitPoint.Bottom;
+        public Gap Gap { get; init; } = Gap.Row;
+        public bool Flips { get; init; } = true;
+        public Option<IO<Unit>> Dismissed { get; init; }
+    }
+
+    public sealed record Plotted(PlotPlane Plane, params Seq<Pinned> Views) : View {
+        public Seq<Guide> Guides { get; init; }
+        public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
+        public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
+        public Option<Func<Nearest, View>> Crosshair { get; init; }
+    }
+
+    public sealed record Mark(Figure Figure) : View {
+        public bool Inspect { get; init; } = true;
+    }
+
+    public sealed record Text(params Seq<Span> Spans) : View {
+        public Option<TypeRole> Role { get; init; }
+        public Option<int> MaxLines { get; init; }
+        public Option<float> MaxHeight { get; init; }
+        public Fraction Truncation { get; init; } = Fraction.MaxValue;
+        public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
+        public Fraction VerticalAlignment { get; init; }
+        public Option<string> Placeholder { get; init; }
+
+        public string Content => string.Concat(Spans.Map(static span => span.Text));
+    }
+
+    public sealed record Glyph(Icon Icon) : View;
+
+    public sealed record Image(ImageSource Source) : View {
+        public ImageRules Rules { get; init; } = ImageRules.Default;
+    }
+
+    public sealed record Native(Key Control) : View;
+
+    public abstract record Component : View {
+        public abstract View Drawn(Context context);
+    }
+
+    public sealed record Adaptive(Func<Context, View> Draw) : Component {
+        public override View Drawn(Context context) => Draw(context);
+    }
+}
+
+public sealed record Pinned(Vector2 At, View View) {
+    public Option<Vector2> Span { get; init; }
+    public UnitPoint Align { get; init; }
+}
+
+public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
+    internal sealed class Measurement(LayoutPass pass, Seq<Key> path) {
+        internal LayoutPass Pass { get; private set; } = pass;
+        internal Seq<Key> Path { get; } = path;
+
+        internal View Drawn(View.Component component, Context context) {
+            try {
+                return component.Drawn(context with { Scope = Some(this) });
+            } finally {
+                Pass = Pass with { Prior = [] };
+            }
+        }
+    }
+
+    internal Option<Cascade> Enclosing { get; init; }
+    internal Option<Measurement> Scope { get; init; }
+    public Option<Seq<Key>> Hovered { get; init; }
+    public float Height { get; init; } = float.PositiveInfinity;
+
+    public bool RightToLeft => Format.Culture.TextInfo.IsRightToLeft;
+
+    public bool IsHovered(Key key)
+        => Hovered.Exists(path => new Key.Path([key]).Segments is { IsEmpty: false } run
+            && new Key.Path(path).Segments.AsSpan().IndexOf(run.AsSpan()) >= 0);
+
+    public SKSize Measure(View view, Option<SKSize> offered = default) {
+        SKSize asked = offered.IfNone(new SKSize(Width, Height));
+        SKSize room = new(float.MaxNumber(0f, asked.Width), float.MaxNumber(0f, asked.Height));
+        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Shaping, Format, Tier, Width) { Hovered = Hovered })
+            with { Width = float.MinNumber(room.Width, Width), Height = room.Height };
+        Seq<Key> path = Scope.Map(static held => held.Path).IfNone([]).Add(view.Key.IfNone(static () => new Key.Position(0)));
+        Cascade cascade = Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
+        return Layouts.Preferred(pass, Layouts.Built(pass, cascade, path, view, pass.Prior.Find(path), Some(room)), room);
+    }
+}
+
+public sealed record Look(Option<StyleRole> Role) {
+    public static Look None { get; } = new(Option<StyleRole>.None);
+
+    public HashSet<StyleState> States { get; init; }
+    public Option<Angle> Tint { get; init; }
+    public Option<DataSeries> Series { get; init; }
+    public Fraction Opacity { get; init; } = Fraction.MaxValue;
+    public Option<SKMatrix> Transform { get; init; }
+    public Option<MotionLevel> Motion { get; init; }
+    public StyleSheet Rules { get; init; } = StyleSheet.Empty;
+
+    public static Look Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new([(role, style)]) };
+
+    public Look WithState(StyleState state) => this with { States = States.TryAdd(state) };
+
+    public Look Combine(Look rhs)
+        => new(rhs.Role | Role) {
+            States = States + rhs.States,
+            Tint = rhs.Tint | Tint,
+            Series = rhs.Series | Series,
+            Opacity = new Fraction((float)Opacity * (float)rhs.Opacity),
+            Transform = Transform.Bind(first => rhs.Transform.Map(first.PostConcat)) || rhs.Transform || Transform,
+            Motion = rhs.Motion | Motion,
+            Rules = Rules.Combine(rhs.Rules),
+        };
+}
+
+public sealed record Behavior : Monoid<Behavior> {
+    public static Behavior None { get; } = new();
+
+    static Behavior Monoid<Behavior>.Empty => None;
+
+    public Option<Part> Part { get; init; }
+    public Seq<Command<Unit>> Menu { get; init; }
+    public Option<View> Help { get; init; }
+    public Option<Uri> Link { get; init; }
+    public Option<Lift> Lift { get; init; }
+    public Option<Drop> Drop { get; init; }
+    public Option<Expiry> Expires { get; init; }
+
+    public Behavior Combine(Behavior rhs)
+        => ReferenceEquals(this, None) ? rhs
+            : ReferenceEquals(rhs, None) ? this
+            : new() {
+                Part = rhs.Part | Part,
+                Menu = Menu + rhs.Menu,
+                Help = rhs.Help | Help,
+                Link = rhs.Link | Link,
+                Lift = rhs.Lift | Lift,
+                Drop = rhs.Drop | Drop,
+                Expires = rhs.Expires | Expires,
+            };
+}
+
+public sealed record Expiry(NodaTime.Duration Lifetime, IO<Unit> Elapsed) {
+    public static Fin<Expiry> Validated(NodaTime.Duration lifetime, IO<Unit> elapsed)
+        => Fault.Unless(lifetime > NodaTime.Duration.Zero, SkiaReason.Range, lifetime).Map(_ => new Expiry(lifetime, elapsed));
+}
+
+public closed record Trigger {
+    internal Seq<Act> Acts
+        => this switch {
+            Press or Typed => [Act.Press, Act.Confirm],
+            Secondary or Held => [Act.ShowMenu],
+            Hover => [],
+        };
+
+    internal bool AtPointer => this is Secondary;
+
+    internal Option<AccessRole> AnchorRole => this is Press ? Some(AccessRole.PopUpButton) : None;
+
+    internal Option<NodaTime.Duration> Hovered
+        => this switch {
+            Hover { Delay: var delay } => delay,
+            Press { Delay: var delay } => delay,
+            Secondary or Typed or Held => None,
+        };
+
+    public sealed record Hover(NodaTime.Duration Delay) : Trigger;
+
+    public sealed record Press : Trigger {
+        public Option<NodaTime.Duration> Delay { get; init; }
+    }
+
+    public sealed record Secondary : Trigger;
+
+    public sealed record Typed : Trigger {
+        public Option<Key> Scope { get; init; }
+    }
+
+    public sealed record Held : Trigger;
+}

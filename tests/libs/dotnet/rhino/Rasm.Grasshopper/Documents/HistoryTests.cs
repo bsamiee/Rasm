@@ -182,8 +182,11 @@ public sealed class HistoryTests {
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
             from cancelled in IO.liftVAsync(() => DocumentEdit.Apply(graph.Document, ("Change", "Balance"),
                 new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
-                new DocumentEdit.Assign(graph.Component.Parameters.Input(1), Garden.TreeFromList([19d])),
-                new DocumentEdit.Effect(_ => RhinoHost.CancelBeforeResume(source))).RunAsync(source.Token)).Try().Run().As()
+                new DocumentEdit.Effect(_ => {
+                    IParameter input = graph.Component.Parameters.Input(1);
+                    return (new PersistentDataAction(input, Guid.NewGuid()),
+                        IO.lift(() => ignore(input.PersistentDataWeak = Garden.TreeFromList([19d]))) >> RhinoHost.CancelBeforeResume(source));
+                })).RunAsync(source.Token)).Try().Run().As()
             from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
             select (cancelled, Assert.Single(Definition.Output<double>(graph.Component).AllItems), graph.Document.Undo.CentralUndoSequence.Count())).Bracket());
         Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));

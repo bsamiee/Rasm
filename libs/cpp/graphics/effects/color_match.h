@@ -8,10 +8,12 @@
 
 namespace color_match {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr constant float span = 1.25F;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto axis(const uint round, const uint seed) -> float3 {
     const float2 random = unit_draws(pcg(uint3(seed, round, 193U))).xy;
@@ -26,7 +28,7 @@ static inline auto bin_of(const float3 rgb, const float3 direction, const uint b
 template <typename Lookup>
 static inline auto sampled(const float2 uv, const metal::texture2d<float> source, const Lookup& lookup) -> float4 {
     const float4 straight = unpremultiply(source.sample(linear, uv));
-    return float4(lookup(straight.rgb), straight.a);
+    return straight.a > 0.0F ? float4(lookup(straight.rgb), straight.a) : float4(0.0F);
 }
 
 static inline auto sample_point(const uint2 at, const uint2 extent, const uint seed) -> float2 { return (float2(at) + unit_draws(pcg(uint3(at, seed))).xy) / float2(extent); }
@@ -38,42 +40,57 @@ static inline auto correction(const uint id, const uint bins, const Cumulative& 
     const float2 totals = cumulative(bins - 1U);
     const float original = (float(id) + 0.5F) / float(bins);
     const auto quantile = [&] {
-        const float held = (id > 0U ? cumulative(id - 1U).x : 0.0F) + cumulative(id).x;
-        const float target = metal::saturate(0.5F * held / totals.x) * totals.y;
-        const uint bin = partition_point(0U, bins - 1U, [&](const uint at) {
-            const float rank = cumulative(at).y;
-            return rank == 0.0F || rank < target;
-        });
-        const float before = bin > 0U ? cumulative(bin - 1U).y : 0.0F;
+        const float previous = id > 0U ? cumulative(id - 1U).x : 0.0F;
+        const float rank = 0.5F * (previous + cumulative(id).x);
+        const float target = metal::min(rank * (totals.y / totals.x), totals.y);
+        const uint bin = partition_point(0U, bins - 1U, [&](const uint at) { return cumulative(at).y < target; });
         const float through = cumulative(bin).y;
-        const float fraction = through > before ? metal::saturate((target - before) / (through - before)) : 0.0F;
-        return (float(bin) + fraction) / float(bins);
+        const auto interpolated = [&] {
+            const float before = bin > 0U ? cumulative(bin - 1U).y : 0.0F;
+            return (float(bin) + (target - before) / (through - before)) / float(bins);
+        };
+        const auto gap = [&] {
+            const uint end = partition_point(bin + 1U, bins, [&](const uint at) { return cumulative(at).y <= target; });
+            return metal::clamp(original, target > 0.0F ? float(bin + 1U) / float(bins) : 0.0F, float(end) / float(bins));
+        };
+        return through > target ? interpolated() : gap();
     };
     return metal::all(totals > 0.0F) ? 2.0F * span * (quantile() - original) : 0.0F;
 }
 
 static inline auto remapped(const float3 rgb, const float3 direction, const metal::texture2d<float> curve, const float adaptation) -> float3 {
-    const float3 lab = rgb_to_oklab(rgb);
-    const float correction = curve.sample(linear, float2(coordinate(metal::dot(lab, direction)), 0.5F)).r;
-    return oklab_to_rgb(lab + adaptation * correction * direction);
+    const auto shifted = [&] {
+        const float3 lab = rgb_to_oklab(rgb);
+        const float correction = curve.sample(linear, float2(coordinate(metal::dot(lab, direction)), 0.5F)).r * adaptation;
+        return correction != 0.0F ? oklab_to_rgb(lab + correction * direction) : rgb;
+    };
+    return adaptation != 0.0F ? shifted() : rgb;
 }
 
 template <typename Read>
 static inline auto smoothed(const uint3 id, const int last, const Read& read) -> float3 {
-    const float scale = 1.0F / float(last);
-    const auto correction = [&](const int3 offset) {
-        const uint3 node = uint3(metal::clamp(int3(id) + offset, 0, last));
-        return read(node) - float3(node) * scale;
+    const float3 center = read(id);
+    const auto filtered = [&] {
+        const int3 point = int3(id);
+        const auto history = [&](const int3 offset) {
+            const int3 node = point + offset;
+            return metal::all(node >= 0 && node <= last) ? read(uint3(node)) - center : float3(0.0F);
+        };
+        const auto pair = [&](const int3 step) { return history(step) + history(-step); };
+        const float3 excess = (float3(point == 0) - float3(point == last)) / float(last);
+        return center + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1)) - excess) / 12.0F;
     };
-    const auto pair = [&](const int3 step) { return correction(step) + correction(-step); };
-    const float3 smooth = correction(int3(0)) * 0.5F + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1))) / 12.0F;
-    return float3(id) * scale + smooth;
+    return last > 0 ? filtered() : center;
 }
 
 template <typename Lookup>
 static inline auto applied(const float4 source, const float amount, const Lookup& lookup) -> float4 {
-    const float3 domain = metal::saturate(unpremultiply(source).rgb);
-    return float4(source.rgb + source.a * amount * (metal::saturate(lookup(domain)) - domain), source.a);
+    const auto corrected = [&] {
+        const float3 domain = metal::saturate(unpremultiply(source).rgb);
+        const float3 residual = metal::saturate(lookup(domain)) - domain;
+        return float4(metal::fma(residual, float3(source.a * amount), source.rgb), source.a);
+    };
+    return source.a > 0.0F && amount != 0.0F ? corrected() : source;
 }
 
 }

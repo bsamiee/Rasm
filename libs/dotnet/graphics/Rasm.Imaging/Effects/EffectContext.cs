@@ -10,7 +10,7 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.UI.Editing.Values;
+using Rasm.Skia.Editing.Values;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
@@ -72,7 +72,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public bool Rendering { get; init; }
 
     public bool DisplayReferred { get; init; }
-    public bool Formed => DisplayReferred || Signal is not Transfer.Linear;
+    public bool Formed => DisplayReferred;
     public ColorEncoding Encoding => new(Working, Signal);
     public GaussLegendreRule Integration => s_rules(Samples);
 
@@ -122,28 +122,12 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal PixelPass Field(ProceduralField field) => new PixelPass.Generated(Extent, field);
 
-    internal EffectResult Layer(ProceduralField field, Func<PixelPass, PixelPass>? finish = null) {
-        PixelPass generated = Field(field);
-        PixelPass pass = finish?.Invoke(generated) ?? generated;
-        return field switch {
-            ProceduralField.Rays or ProceduralField.Flare or Finishing.Leak
-                or ProceduralField.Starfield { Settings.SkyExposure: 0f }
-                or ProceduralField.Particles { Covering: false }
-                or ProceduralField.NoiseLayer { Glow.IsSome: true, Flame.IsNone: true } => new EffectResult.Light(pass),
-            ProceduralField.RampGradient or ProceduralField.CornerColors or ProceduralField.ColorFieldLayer or ProceduralField.Stripes or ProceduralField.Grid
-                or ProceduralField.Starfield or ProceduralField.Particles or ProceduralField.NoiseLayer
-                or Drafting.SurfaceMarks or Drafting.Bands => new EffectResult.Layer(pass),
-            Matching or Enhancement or Reprojection or Shading
-                or Finishing.Debanding or Finishing.Antialiasing or Finishing.EncodeGain or Finishing.DecodeGain or Finishing.Engraving
-                or ProceduralField.Normals or ProceduralField.Tiled or ProceduralField.Spectral or ProceduralField.Distance or ProceduralField.Focus
-                or ProceduralField.ScatterCoverage or ProceduralField.Spread or ProceduralField.Surface or ProceduralField.Glyphs or ProceduralField.Noise
-                or ProceduralField.STMap or ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.SkyProfile or ProceduralField.SkyKey
-                or ProceduralField.LevelKey or ProceduralField.GeometryKey
-                or ProceduralField.Peaks or ProceduralField.Fog or ProceduralField.CellMeans or ProceduralField.MosaicCells or ProceduralField.MosaicSites
-                or ProceduralField.Halftone or ProceduralField.GlyphTiles or ProceduralField.ReferenceScene or ProceduralField.ShapeLayer or ProceduralField.ShapeCopies
-                or ProceduralField.Bolt or ProceduralField.GlitchOffsets or ProceduralField.GlitchCorruption or ProceduralField.VideoSync => pass,
-        };
-    }
+    internal EffectResult Picture(ProceduralField field) => Field(field);
+
+    internal EffectResult Light(ProceduralField field) => new EffectResult.Light(Field(field));
+
+    internal EffectResult Layer(ProceduralField field, Func<PixelPass, PixelPass>? finish = null)
+        => new EffectResult.Layer(finish is null ? Field(field) : finish(Field(field)));
 
     // --- [DISPLAYS]
 
@@ -153,6 +137,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     // --- [COLORS]
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
+
+    internal PixelPass Decoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Decode);
+
+    internal PixelPass Encoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Encode);
 
     public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working, RampSampling.Endpoint);
 

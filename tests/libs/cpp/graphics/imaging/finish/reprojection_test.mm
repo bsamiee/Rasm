@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
@@ -34,7 +35,7 @@ TEST_CASE("Relighting sums the first and last lights and reads an isolated inter
                 return attributes[attribute];
             });
             const Depth_relight record{
-                .camera = Surface{.extent = image.extent}.camera(),
+                .camera = Surface{.image = image}.camera(),
                 .discontinuity = 0.5F,
                 .shadow_bias = 0.01F,
                 .roughness = 0.5F,
@@ -77,9 +78,18 @@ TEST_CASE("Motion blur preserves constant color at the largest tap count", "[gpu
     with_image(side, side, [](const Image& image) static {
         constexpr std::array color{0.25F, 0.5F, 0.75F, 1.0F};
         constexpr Camera_blur blur{.discontinuity = 0.5F, .shutter = 1, .reach = 200, .taps = 255, .tile = side};
-        const auto actual = image.pass("camera_motion_blur",
-            {image.solid(color, side, side), image.solid({120, 50, 1, 0}, side, side), image.solid({120, 50, 5, 1}), image.solid({5, 5, 5, 1}, side, side)},
-            {image.uniform(blur), image.uniform(metal_grid_origin{})});
+        const auto velocity = image.solid({120, 50, 1, 0}, side, side);
+        const auto depth = image.solid({5, 5, 5, 1}, side, side);
+        const MTLSize grid = MTLSizeMake(1U + (image.extent.width - 1U) / blur.tile, 1U + (image.extent.height - 1U) / blur.tile, 1U);
+        const auto maximum = checked(image.gpu.texture(grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
+        const std::vector<test::metal::Buffer_binding> buffers{{.index = 0, .buffer = image.uniform(blur)}, {.index = 1, .buffer = image.uniform(metal_grid_origin{})}};
+        const auto actual = image.pass(
+            {.entry = "camera_motion_blur",
+                .buffers = buffers,
+                .textures = {{.index = 1, .texture = image.solid(color, side, side)}, {.index = 2, .texture = velocity}, {.index = 3, .texture = maximum}, {.index = 4, .texture = depth}}},
+            {test::metal::Dispatch{
+                .entry = "camera_motion_maximum", .grid = grid, .buffers = buffers, .textures = {{.index = 0, .texture = maximum}, {.index = 1, .texture = velocity}, {.index = 2, .texture = depth}}
+            }});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& texel) {
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(color, test::Tolerance{.absolute = 1e-5}));

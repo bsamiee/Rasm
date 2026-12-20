@@ -4,6 +4,10 @@
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/color.h"
+#endif
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct metal_noise_window {
@@ -60,37 +64,36 @@ static inline auto emulsion(const float2 point, const float radius, const uint f
     const int2 corner = int2(local.x + local.y > 1.0F);
     const float3 x = local.x - float3(float(corner.x), 1.0F, 0.0F);
     const float3 y = local.y - float3(float(corner.y), 0.0F, 1.0F);
-    const float3 fall = metal::max(0.75F - (x * x + x * y + y * y), 0.0F);
-    const float3 weights = metal::fast::normalize(fall * fall);
-    const auto draw = [&](const int2 delta) { return normal_draws(int4(base + delta, 0, 0), field); };
-    return weights.x * draw(corner) + weights.y * draw(int2(1, 0)) + weights.z * draw(int2(0, 1));
+    const float3 support = metal::max(0.75F - metal::fma(x, x + y, y * y), 0.0F);
+    const float3 weights = metal::normalize(support * support);
+    const auto draw = [&](const int2 delta, const float weight) { return weight > 0.0F ? weight * normal_draws(int4(base + delta, 0, 0), field) : float4(0.0F); };
+    return draw(corner, weights.x) + draw(int2(1, 0), weights.y) + draw(int2(0, 1), weights.z);
 }
 
 static inline auto film_grain(const float4 color, const uint2 position, const uint2 extent, const Grain_parameters parameters) -> float4 {
     const float level = metal::max(metal::dot(float3(parameters.luminance), unpremultiply_translucent(color).rgb), 0.0F);
     const float2 passed = metal::smoothstep(0.0F, 1.0F, (level - float2(0.0F, parameters.onset)) * float2(parameters.slopes));
-    const float3 zones = float3(1.0F - passed.x, passed.x - passed.y, passed.y);
-    const float weight = metal::dot(zones, float3(parameters.shadows, parameters.midtones, parameters.highlights));
+    const float fades = metal::mix(metal::mix(parameters.shadows, parameters.midtones, passed.x), parameters.highlights, passed.y);
     const bool scanned = !metal::is_null_texture(parameters.draws);
     const metal_noise_window window = noise_window(parameters.window, extent);
-    const float3 sizes = float3(parameters.sizes) * window.short_side;
+    const float3 radii = float3(parameters.sizes) * window.short_side;
+    const float3 resolved = scanned ? float3(1.0F) : metal::saturate(2.0F * radii);
+    const float4 deviation = fades * float4(parameters.mix) * float4(resolved, resolved.y);
     const auto drawn = [&] {
         const uint field = seeded(parameters.seed);
-        const float2 point = float2(position) + 0.5F + float2(window.start);
-        const float4 common = emulsion(point, sizes.y, field);
-        constexpr float2 turn_red{0.93969262F, 0.34202014F};
-        constexpr float2 turn_blue{0.93969262F, -0.34202014F};
-        const float red = parameters.mix.x == 0.0F ? common.x : emulsion(rotation(turn_red) * point, sizes.x, branch(field, 1U)).x;
-        const float blue = parameters.mix.z == 0.0F ? common.z : emulsion(rotation(turn_blue) * point, sizes.z, branch(field, 2U)).z;
-        return float4(red, common.y, blue, common.w);
+        const float2 point = float2(position) + float2(window.start) + 0.5F;
+        const float4 common = metal::any(deviation.yw != 0.0F) ? emulsion(point, radii.y, field) : float4(0.0F);
+        constexpr float2 turn{0.93969262F, 0.34202014F};
+        const auto layer = [&](const uint channel, const float facing, const uint stream) {
+            return deviation[channel] != 0.0F ? emulsion(rotation(turn * float2(1.0F, facing)) * point, radii[channel], branch(field, stream))[channel] : 0.0F;
+        };
+        return float4(layer(0U, 1.0F, 1U), common.y, layer(2U, -1.0F, 2U), common.w);
     };
     const auto exposed = [&] {
-        const float3 footprint = scanned ? float3(1.0F) : metal::saturate(2.0F * sizes);
-        const float4 deviation = weight * float4(parameters.mix) * float4(footprint, footprint.y);
         const float4 draws = scanned ? parameters.draws.read(position) : drawn();
-        const float4 changes = deviation * (draws - 0.5F * deviation);
+        const float4 changes = deviation * metal::fma(deviation, float4(-0.5F), draws);
         return float4(color.rgb * metal::fast::exp(changes.xyz + changes.w), color.a);
     };
-    return weight == 0.0F ? color : exposed();
+    return metal::any(deviation != 0.0F) ? exposed() : color;
 }
 #endif

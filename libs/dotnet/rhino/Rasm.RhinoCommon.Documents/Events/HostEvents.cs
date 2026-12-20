@@ -36,16 +36,22 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     // --- [REACTIONS]
 
     public IO<Unit> Within(Func<TArgs, IO<Unit>> react, Delivery delivery = Delivery.Raised)
-        => Scopes.Attached(Scopes.Acquired(atomIO(value: true), static live => live.SwapIO(static _ => false).Map(unit))
-            .Bind(live => Subscribe(args => {
-                IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO);
-                IO<Unit> run = IO.lift(() => ignore(Session.Run(reaction, Label)));
+        => Scopes.Attached(
+            from scope in IO.env
+            from owner in IO.lift(static () => Session.Current.ToOption())
+            from live in Scopes.Acquired(atomIO(value: true), static held => held.SwapIO(static _ => false).Map(unit))
+            from subscribed in Subscribe(args => {
+                IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO).Scoped(Some(scope));
+                IO<Unit> run = IO.lift(() => ignore(owner.Match(Some: session => session.Run(reaction, Label), None: () => Session.Run(reaction, Label))));
                 ignore((delivery switch {
                     Delivery.Raised when !RhinoApp.InvokeRequired => run,
                     Delivery.Raised or Delivery.Posted => MainLoop.Post(run),
-                    Delivery.Started => MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(reaction, Label)))),
+                    Delivery.Started => MainLoop.Post(IO.lift(() => ignore(owner.Match(
+                        Some: session => session.StartAsync(reaction, Label),
+                        None: () => Session.StartAsync(reaction, Label))))),
                 }).Run());
-            })));
+            })
+            select unit);
 
     // --- [FILTERS]
 
@@ -81,7 +87,8 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     private IO<Source<TArgs>> OpenFeedFrom(Func<Channel<TArgs>> create)
         => Scopes.Attached(Scopes.Acquired(IO.lift(create), static channel => IO.lift(() => ignore(channel.Writer.TryComplete())))
-            .Bind(channel => Subscribe(args => ignore(channel.Writer.TryWrite(args))).Map(_ => Source.lift(channel))));
+            .Bind(channel => Subscribe(args => ignore(channel.Writer.TryWrite(args)
+                || channel.Writer.TryComplete(Fault.Of(RhinoReason.Busy, Label).ToException()))).Map(_ => Source.lift(channel))));
 }
 
 public record DocumentEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe, Func<TArgs, Option<uint>> Document)

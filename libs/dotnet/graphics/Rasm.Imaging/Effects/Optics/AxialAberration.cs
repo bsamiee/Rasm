@@ -1,0 +1,28 @@
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Pixels;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+
+namespace Rasm.Imaging.Effects.Optics;
+
+public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialAberration> {
+    public static Seq<DomainRule<AxialAberration>> Domains { get; } = [
+        DomainRule.Of(static (AxialAberration state) => state.Radius.Value, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 0.04d)) }),
+    ];
+
+    public static AxialAberration Default { get; } = new();
+
+    public Varying<ShortSideLength> Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(20d));
+    public Iris Aperture { get; init; } = Defocus.Default.Aperture;
+    [Range(0d, 1d)] public float Red { get; init; } = 0.5f;
+    [Range(0d, 1d)] public float Green { get; init; }
+    [Range(0d, 1d)] public float Blue { get; init; } = 1f;
+
+    public EffectNeeds Needs => (float)Radius.Value is 0f ? EffectNeeds.None : Radius.Needs;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => (float)Radius.Value is 0f ? Option<EffectResult>.None
+            : context.Varied(input, Radius).Bind(radius => Defocus.Blurred(input, context.Extent, Aperture, 0d, radius, new Vector4(Red, Green, Blue, 0f)));
+}

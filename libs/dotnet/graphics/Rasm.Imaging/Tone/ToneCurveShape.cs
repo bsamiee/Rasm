@@ -57,7 +57,7 @@ public closed record ToneCurveShape {
         double filmPower = slope / paperPower;
         double delta = black is 0f ? 0d
             : double.Log(Metering.MiddleGray / black) / slope + (SpecialFunctions.Log1p(-blackResponse) - SpecialFunctions.Log1p(-grayResponse)) / filmPower;
-        double filmFog = black is 0f ? 0d : Metering.MiddleGray / (2d * double.Exp(delta / 2d) * double.Sinh(delta / 2d));
+        double filmFog = black is 0f ? 0d : Metering.MiddleGray / SpecialFunctions.Expm1(delta);
         Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
         return Fault.Unless(black is >= 0f and < Metering.MiddleGray, ImagingReason.Range, black)
             .Bind(_ => curve.Validated()).Map(ToneCurveShape (_) => curve);
@@ -66,7 +66,7 @@ public closed record ToneCurveShape {
     public static ToneCurveShape Piecewise(float toeStrength, float toeLength, float shoulderAngle, float gamma, float shoulderStrength, float shoulderLength) {
         double toeX = 0.5d * double.Pow(double.Clamp(toeLength, 0d, 1d), 2.2d);
         double toeY = (1d - double.Clamp(toeStrength, 0d, 1d)) * toeX;
-        double shoulderX = toeX + (1d - double.Clamp(shoulderLength, 1e-5d, 1d)) * (1d - toeY);
+        double shoulderX = toeX + (1d - double.Clamp(shoulderLength, 1e-5d, 1d - 1e-5d)) * (1d - toeY);
         double stops = double.Max(shoulderStrength, 0d);
         double white = toeX - toeY + double.Exp2(stops);
         double overshoot = double.Clamp(shoulderAngle, 0d, 1d) * stops;

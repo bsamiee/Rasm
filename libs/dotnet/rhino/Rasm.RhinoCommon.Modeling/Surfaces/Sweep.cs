@@ -3,9 +3,9 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
+using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Solids;
-using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -36,20 +36,22 @@ public closed record ProfilePlacing {
 
     // --- [STATIONS]
 
-    public IO<Seq<(Curve Profile, double At)>> Stations(Conditions conditions, Rail rail, Seq<Curve> profiles)
-        => (this, profiles) switch {
-            (At { Parameters: var parameters }, var given) when !given.IsEmpty && given.Count == parameters.Count => IO.lift(() => {
-                Interval domain = rail.Path.Domain;
-                return Calls.Each(parameters, (at, index) =>
-                    Fault.Unless(domain.IncludesParameter(at), RhinoReason.OutOfRange, (domain, at), index).Map(_ => (Profile: given[index], At: at)));
-            }),
-            (Driven { Basis: var basis, Spacing: var spacing, Placement: var placement }, [var profile])
-                => from placed in IO.lift(() => new FrameArray.Along(rail, spacing).Placements(conditions.Tolerances, basis, placement))
-                   from present in IO.lift(Fault.Unless(!placed.IsEmpty, RhinoReason.Missing, spacing))
-                   from copies in Scopes.Acquired(Scopes.Transfer(placed.Map(row => EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(row.Xform)]))))
-                   select copies.Zip(placed, static (copy, row) => (Profile: copy, At: row.Station.Parameter)),
-            (At or Driven or AsDrawn or OnBoth, var given) => IO.fail<Seq<(Curve Profile, double At)>>(Fault.Of(RhinoReason.Mismatched, (Placing: this, Profiles: given.Count))),
-        };
+    public IO<TResult> WithProfiles<TResult>(Conditions conditions, Rail rail, Seq<Curve> profiles, Func<Seq<Curve>, Seq<double>, IO<TResult>> action)
+        => Calls.OnGeometry([.. rail.Guides, .. profiles], ((this, profiles) switch {
+            (AsDrawn, { IsEmpty: false }) => IO.pure(profiles).Bind(given => action(given, [])),
+            (At { Parameters: var at }, { IsEmpty: false }) when profiles.Count == at.Count =>
+                from domain in IO.lift(() => rail.Path.Domain)
+                from accepted in IO.lift(Calls.Each(at, (t, index) => Fault.Unless(domain.IncludesParameter(t), RhinoReason.OutOfRange, (domain, t), index)))
+                from result in action(profiles, at)
+                select result,
+            (Driven drive, [var profile]) =>
+                from placed in IO.lift(() => new FrameArray.Along(rail, drive.Spacing).Placements(conditions.Tolerances, drive.Basis, drive.Placement))
+                from present in IO.lift(Fault.Unless(!placed.IsEmpty, RhinoReason.Missing, drive.Spacing))
+                from copies in Scopes.Acquired(Transformed.Copies<Curve>([profile], placed.Map(static row => row.Xform)))
+                from result in action(copies.Values, placed.Map(static row => row.Station.Parameter))
+                select result,
+            (At or Driven or AsDrawn or OnBoth, _) => IO.fail<TResult>(Fault.Of(RhinoReason.Mismatched, (Placing: this, Profiles: profiles.Count))),
+        }).Bracket());
 }
 
 public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
@@ -60,18 +62,14 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
         public bool Cap { get; init; }
 
         internal IO<Seq<Brep>> Swept(Tolerances tolerances, Curve profile)
-            => Scopes.Acquired(Cap && this is not Revolved { Rail.IsNone: true }
-                ? Scopes.Acquired(Open(tolerances, profile)).Bind(pieces => Scopes.Transfer(pieces.Map(brep =>
-                    Calls.Maybe(() => brep.CapPlanarHoles(tolerances.Absolute))
-                        .Bind(static capped => IO.lift(capped.ToFin(Fault.Of(RhinoReason.Declined, nameof(Brep.CapPlanarHoles)))))))).Bracket()
-                : Open(tolerances, profile)).Bind(static made => made.MapM(BrepEdit.Outward)).BracketFail();
+            => BrepEdit.Outward(Open(tolerances, profile), Conversions.Present(Cap && this is not Revolved { Rail.IsNone: true }, tolerances.Absolute));
 
         private IO<Seq<Brep>> Open(Tolerances tolerances, Curve profile)
             => this switch {
                 Straight { BothSides: true, Taper.IsSome: true } straight => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, straight)),
                 Straight { Direction: var direction } when !direction.IsValid || direction.IsZero => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.OutOfRange, direction)),
                 Straight { Direction: var direction, BothSides: true } =>
-                    Scopes.Retained(profile, EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(Transform.Translation(-direction))]))
+                    Scopes.Acquired(Recipe<Curve>.Apply(profile, Step.Transformed<Curve>(Transform.Translation(-direction))))
                         .Bind(start => Faced(() => Surface.CreateExtrusion(start, 2d * direction))).Bracket(),
                 Straight { Direction: var direction, Taper: var taper } => taper.Match(
                     Some: held => Calls.Many(() => {
@@ -122,24 +120,12 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
         public Option<Point3d> End { get; init; }
         public CurveRebuild Fit { get; init; } = new CurveRebuild.AsIs();
 
-        internal IO<Seq<Brep>> Perform(Func<Brep[]> sweep, Func<int, Brep[]> rebuild, Func<double, Brep[]> refit)
-            => Calls.Many(() => Fit switch {
-                CurveRebuild.AsIs => sweep(),
-                CurveRebuild.Points points => rebuild(points.Count),
-                CurveRebuild.Refit held => refit(held.Accuracy),
-            });
-
         internal IO<Seq<Brep>> Drawn(Tolerances tolerances, Seq<Curve> profiles) {
             Point3d start = Conversions.Unset(Start);
             Point3d end = Conversions.Unset(End);
-            (int count, double accuracy) = Fit.Settings;
-            SweepRebuild rebuild = Fit switch {
-                CurveRebuild.AsIs => SweepRebuild.None,
-                CurveRebuild.Points => SweepRebuild.Rebuild,
-                CurveRebuild.Refit => SweepRebuild.Refit,
-            };
+            (SweepRebuild rebuild, int count, double accuracy) = Fit.Settings;
             return this switch {
-                OnRail one => IO.lift(() => Framed(one.Rail)).Bind(rail => Calls.Many(() => Brep.CreateFromSweep(
+                OnRail one => IO.lift(() => one.Rail.ForSweep).Bind(rail => Calls.Many(() => Brep.CreateFromSweep(
                     rail.Path, profiles, start, end, rail.Frame, rail.Up, Closed, one.Blend, one.Miter, tolerances.Absolute, rebuild, count, accuracy, one.RefitRail))),
                 OnRails { InParts: true } two when Fit is CurveRebuild.AsIs && !two.MaintainHeight && two.AutoAdjust && Start.IsNone && End.IsNone && !two.Constrained =>
                     Calls.Many(() => Brep.CreateFromSweepInParts(two.First, two.Second, profiles, [], Closed, tolerances.Absolute)),
@@ -203,29 +189,25 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
             Guided sweep when profiles.IsEmpty => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Mismatched, (sweep.Placing, profiles.Count))),
             Guided sweep when sweep.Placing is not ProfilePlacing.AsDrawn && (sweep.Start.IsSome || sweep.End.IsSome)
                 => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (sweep.Placing, sweep.Start, sweep.End))),
-            OnRail { Placing: ProfilePlacing.AsDrawn } one => one.Drawn(conditions.Tolerances, profiles).Map(static made => new Shapes<Brep>(made)),
+            Guided { Placing: ProfilePlacing.AsDrawn } drawn => drawn.Drawn(conditions.Tolerances, profiles).Map(static made => new Shapes<Brep>(made)),
             OnRail { Placing: ProfilePlacing.OnBoth } one => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Mismatched, (one.Placing, profiles.Count))),
             OnRail one =>
-                (from frame in IO.lift(() => Framed(one.Rail))
-                 from supported in IO.lift(Fault.Unless(one.RefitRail && frame.Frame is not SweepFrame.AlignWithSurface,
-                     RhinoReason.Unsupported, (one.Placing, one.RefitRail, one.Rail.Alignment)))
-                 from stations in one.Placing.Stations(conditions, one.Rail, profiles)
-                 let shapes = stations.Map(static row => row.Profile)
-                 let parameters = stations.Map(static row => row.At)
-                 let sweeper = new SweepOneRail {
-                     SweepTolerance = conditions.Tolerances.Absolute,
-                     AngleToleranceRadians = conditions.Tolerances.Angle,
-                     ClosedSweep = one.Closed,
-                     GlobalShapeBlending = one.Blend is SweepBlend.Global,
-                     MiterType = (int)one.Miter,
-                 }
-                 from aligned in when(frame.Frame is SweepFrame.Roadlike, IO.lift(() => sweeper.SetRoadlikeUpDirection(frame.Up))).As()
-                 from made in one.Perform(
-                     () => sweeper.PerformSweep(frame.Path, shapes, parameters),
-                     count => sweeper.PerformSweepRebuild(frame.Path, shapes, parameters, count),
-                     accuracy => sweeper.PerformSweepRefit(frame.Path, shapes, parameters, accuracy))
-                 select new Shapes<Brep>(made)).Bracket(),
-            OnRails { Placing: ProfilePlacing.AsDrawn } two => two.Drawn(conditions.Tolerances, profiles).Map(static made => new Shapes<Brep>(made)),
+                from frame in IO.lift(() => one.Rail.ForSweep)
+                from supported in IO.lift(Fault.Unless(one.RefitRail && frame.Frame is not SweepFrame.AlignWithSurface,
+                    RhinoReason.Unsupported, (one.Placing, one.RefitRail, one.Rail.Alignment)))
+                let sweeper = new SweepOneRail {
+                    SweepTolerance = conditions.Tolerances.Absolute,
+                    AngleToleranceRadians = conditions.Tolerances.Angle,
+                    ClosedSweep = one.Closed,
+                    GlobalShapeBlending = one.Blend is SweepBlend.Global,
+                    MiterType = (int)one.Miter,
+                }
+                from aligned in when(frame.Frame is SweepFrame.Roadlike, IO.lift(() => sweeper.SetRoadlikeUpDirection(frame.Up))).As()
+                from made in one.Placing.WithProfiles(conditions, one.Rail, profiles, (shapes, parameters) => Calls.Many(() => one.Fit.Match(
+                    () => sweeper.PerformSweep(frame.Path, shapes, parameters),
+                    count => sweeper.PerformSweepRebuild(frame.Path, shapes, parameters, count),
+                    accuracy => sweeper.PerformSweepRefit(frame.Path, shapes, parameters, accuracy))))
+                select new Shapes<Brep>(made),
             OnRails { Placing: ProfilePlacing.OnBoth { Parameters: var pairs }, InParts: false } two when !two.Constrained && profiles.Count != pairs.Count =>
                 IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Mismatched, (profiles.Count, Stations: pairs.Count))),
             OnRails { Placing: ProfilePlacing.OnBoth { Parameters: var pairs }, InParts: false } two when !two.Constrained =>
@@ -245,27 +227,18 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                 }
                 let firsts = stations.Map(static pair => pair.First)
                 let seconds = stations.Map(static pair => pair.Second)
-                from made in two.Perform(
+                from made in Calls.Many(() => two.Fit.Match(
                     () => sweeper.PerformSweep(two.First, two.Second, profiles, firsts, seconds),
                     count => sweeper.PerformSweepRebuild(two.First, two.Second, profiles, firsts, seconds, count),
-                    accuracy => sweeper.PerformSweepRefit(two.First, two.Second, profiles, firsts, seconds, accuracy))
+                    accuracy => sweeper.PerformSweepRefit(two.First, two.Second, profiles, firsts, seconds, accuracy)))
                 select new Shapes<Brep>(made),
             OnRails two => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, two)),
         });
-
-    private static Fin<(Curve Path, SweepFrame Frame, Vector3d Up)> Framed(Rail rail)
-        => rail.Alignment switch {
-            Alignment.Freeform => (rail.Path, SweepFrame.Freeform, Vector3d.Unset),
-            Alignment.Roadlike { Up: var up } => Fault.Unless(up.IsValid && !up.IsZero, RhinoReason.Invalid, up)
-                .Map(_ => (rail.Path, Frame: SweepFrame.Roadlike, Up: up)),
-            Alignment.Surface { Trim.Edge: null } surface => Fault.Of(RhinoReason.Mismatched, surface.Trim.TrimIndex),
-            Alignment.Surface { Trim: var trim } => (trim, SweepFrame.AlignWithSurface, Vector3d.Unset),
-            Alignment.Frenet frenet => Fault.Of(RhinoReason.Unsupported, (frenet, nameof(Sweep))),
-        };
 }
 
 public sealed record Pipe(Law Radius) : IOperation<Curve, Shapes<Brep>> {
     public Spacing Spacing { get; init; } = new Spacing.Count(2);
+    public CurveMeasure RadiusMeasure { get; init; } = CurveMeasure.NormalizedLength;
     public Option<Law> Inner { get; init; }
     public PipeCapMode Cap { get; init; } = PipeCapMode.Round;
     public bool LocalBlending { get; init; }
@@ -273,12 +246,12 @@ public sealed record Pipe(Law Radius) : IOperation<Curve, Shapes<Brep>> {
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Curve rail)
         => Calls.OnGeometry([rail],
-            from stations in IO.lift(() => Spacing.Normalized(conditions.Tolerances, rail))
+            from stations in IO.lift(() => Spacing.Coordinates(conditions.Tolerances, rail, RadiusMeasure))
             from present in IO.lift(Fault.Unless(!stations.IsEmpty, RhinoReason.Missing, Spacing))
             let domain = rail.Domain
             from samples in IO.lift(Calls.Each(stations, (station, index) => {
-                double outer = Radius.At(station.Normalized);
-                Option<double> inner = Inner.Map(law => law.At(station.Normalized));
+                double outer = Radius.At(station.Coordinate);
+                Option<double> inner = Inner.Map(law => law.At(station.Coordinate));
                 return Fault.Unless(outer is > 0d and < double.PositiveInfinity && inner.ForAll(radius => radius > 0d && radius < outer),
                         RhinoReason.OutOfRange, (station.Parameter, outer, inner), index)
                     .Map(_ => (Parameter: domain.NormalizedParameterAt(station.Parameter), Outer: outer, Inner: inner));

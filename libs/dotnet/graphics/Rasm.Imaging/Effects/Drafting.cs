@@ -5,9 +5,9 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Editing.Values;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -45,7 +45,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
     [Description("Minimum projected aspect when choosing the mark scale")]
     public Option<Fraction> MinimumProjectionAspect { get; init; }
 
-    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth, GuideRole.Normal] };
+    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from camera in context.View

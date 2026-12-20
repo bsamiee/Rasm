@@ -14,6 +14,7 @@ using QuikGraph.Collections;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using SuperLinq;
 
 namespace Rasm.Grasshopper.Canvases;
@@ -107,19 +108,14 @@ public closed record ObjectPlacement {
     public sealed record Grid(SnapSpace Snaps) : ObjectPlacement {
         public Option<double> Cutoff { get; init; }
 
-        public (PointF Point, Option<string> Description) Snap(PointF pivot)
-            => Cutoff.Match(
-                Some: cutoff => {
-                    ArgumentOutOfRangeException.ThrowIfNegative(cutoff);
-                    Snaps.Snap(pivot.X, pivot.Y, cutoff, out double x, out double y, out string description);
-                    return double.Hypot(x - pivot.X, y - pivot.Y) <= cutoff
-                        ? (new PointF((float)x, (float)y), Optional(description))
-                        : (pivot, Option<string>.None);
-                },
-                None: () => {
-                    Snaps.Snap(pivot.X, pivot.Y, out double x, out double y, out string description);
-                    return (new PointF((float)x, (float)y), Optional(description));
-                });
+        public (PointF Point, Option<string> Description) Snap(PointF pivot) {
+            double cutoff = Cutoff.IfNone(double.MaxValue);
+            ArgumentOutOfRangeException.ThrowIfNegative(cutoff);
+            Snaps.Snap(pivot.X, pivot.Y, cutoff, out double x, out double y, out string description);
+            return double.Hypot(x - pivot.X, y - pivot.Y) <= cutoff
+                ? (new PointF((float)x, (float)y), Optional(description))
+                : (pivot, None);
+        }
     }
 
     // --- [TEXT]
@@ -223,14 +219,14 @@ public closed record ObjectPlacement {
             GroupObject group => toSeq(group.Content).Strict(),
             _ => Seq<IDocumentObject>(),
         });
-        LanguageExt.HashSet<Guid> leaves = toHashSet((items + Reachability.From(items, members => members.Bind(contents)))
+        HashSet<Guid> leaves = toHashSet((items + Reachability.From(items, members => members.Bind(contents)))
             .Filter(item => contents(item).IsEmpty).Map(static item => item.InstanceId));
         return toSeq(document.Objects.Forwards).Filter(item => leaves.Contains(item.InstanceId)).Strict();
     }
 
     // --- [NUDGES]
 
-    private sealed record Nudge(Document Document, Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Rows, LanguageExt.HashSet<Keys> Pressed) {
+    private sealed record Nudge(Document Document, Seq<(IDocumentObject Object, PivotAction Prior, PointF Latest)> Rows, HashSet<Keys> Pressed) {
         internal static Nudge Of(Document document)
             => new(document, Movable(document, toSeq(document.Objects.SelectedObjects)).Map(static row => (row, new PivotAction(row), row.Attributes.Pivot)).Strict(), []);
 
@@ -251,7 +247,7 @@ public closed record ObjectPlacement {
                 (_, 0) => unitIO,
                 (true, _) => original,
                 (false, var count) => DocumentEdit.Apply(Document, ("Nudge", count is 1 ? "Object" : "Objects"),
-                        new DocumentEdit.Effect(actions => IO.lift(() => changed.Iter(row => actions.Add(row.Prior))))).Map(unit)
+                        changed.Map<DocumentEdit>(row => new DocumentEdit.Effect(_ => (row.Prior, unitIO)))).Map(unit)
                     | @catch(error => original >> IO.fail<Unit>(error)),
             };
         }
@@ -300,7 +296,7 @@ public closed record ObjectPlacement {
 
         private Response Up(KeyEventArgs args)
             => _gesture.Value.Filter(nudge => nudge.Pressed.Contains(args.Key)).Map(nudge => nudge with { Pressed = nudge.Pressed.Remove(args.Key) }).Match(
-                Some: rest => rest.Pressed.IsEmpty ? Finish(End(restore: false)) : ignore(_gesture.Swap(_ => Some(rest))).Return(Response.Handled),
+                Some: rest => rest.Pressed.IsEmpty ? Finish(End(restore: false)) : ignore(atomic(() => _gesture.Swap(_ => Some(rest)))).Return(Response.Handled),
                 None: static () => Response.Ignored);
 
         private IO<Unit> Moved(KeyEventArgs args)
@@ -312,7 +308,7 @@ public closed record ObjectPlacement {
                    select (Offset: Offset(direction, args.Modifiers), Nudge: _gesture.Value.Filter(active => ReferenceEquals(active.Document, document))
                        .IfNone(() => Nudge.Of(document))))
                from stepped in input.Traverse(row => row.Nudge.Step(row.Offset, args.Key)).As()
-               from shown in stepped.Bind(static next => next).Traverse(next => _gesture.SwapIO(_ => Some(next))
+               from shown in stepped.Bind(static next => next).Traverse(next => _gesture.Exchange(_ => Some(next))
                    >> IO.lift(() => args.Handled = true)
                    >> unless(ReferenceEquals(_canvas.FocusObject, _responder), IO.lift(() => _canvas.PushFocus(_responder)).Map(unit))
                    >> IO.lift(_canvas.Invalidate)).As()
@@ -350,42 +346,23 @@ public closed record ObjectPlacement {
             Seq<int> order = toSeq(Enumerable.Range(0, placed.Count)
                 .OrderBy(at => (axis.Edge(placed[at].Bounds, 0.5f), axis.Edge(placed[at].Bounds, 0f), at))).Strict();
             (_, Seq<(int A, int B)> pairs) = order.Fold(
-                (Horizon: Map<float, (float End, Seq<int> Owners)>(), Pairs: Seq<(int A, int B)>()),
+                (Horizon: Map<float, Seq<int>>(), Pairs: Seq<(int A, int B)>()),
                 (state, current) => {
                     RectangleF box = placed[current].Bounds;
                     (float low, float high) = (across.Edge(box, 0f), across.Edge(box, 1f));
-                    Seq<(float Key, (float End, Seq<int> Owners) Value)> ranged = low < high
-                        ? toSeq(state.Horizon.FindRangePairs(low, high)).Filter(entry => entry.Key < high)
+                    Seq<int> At(float edge) => state.Horizon.FindExactOrPredecessor(edge).Map(static row => row.Value).IfNone([]);
+                    Seq<(float Start, Seq<int> Owners)> covered = low < high
+                        ? toSeq(state.Horizon.FindRangePairs(low, high)).Filter(row => row.Key > low && row.Key < high).Cons((low, At(low))).Strict()
                         : [];
-                    Seq<(float Start, float End, Seq<int> Owners)> hits =
-                        (state.Horizon.FindPredecessor(low).Filter(entry => entry.Value.End > low).ToSeq() + ranged)
-                        .Map(static entry => (Start: entry.Key, entry.Value.End, entry.Value.Owners)).Strict();
-                    Seq<int> blockers = hits.Bind(static hit => hit.Owners).Distinct()
-                        .Filter(owner => separates(placed[owner].Bounds, box)).Strict();
-                    Seq<(int A, int B)> nextPairs = state.Pairs + blockers.Map(owner => (A: owner, B: current));
-                    LanguageExt.HashSet<int> blocked = toHashSet(blockers);
-                    bool Retained(int owner) => !blocked.Contains(owner);
-                    Seq<(float Start, float End, Seq<int> Owners)> covered = low < high ? hits : [];
-                    Map<float, (float End, Seq<int> Owners)> pruned = state.Horizon.RemoveRange(covered.Map(static hit => hit.Start));
-                    Map<float, (float End, Seq<int> Owners)> withLeft = covered.Head.Filter(hit => hit.Start < low)
-                        .Fold(pruned, (map, hit) => map.Add(hit.Start, (low, hit.Owners)));
-                    Map<float, (float End, Seq<int> Owners)> withTails = covered.Last.Filter(hit => hit.End > high)
-                        .Fold(withLeft, (map, hit) => map.Add(high, (hit.End, hit.Owners)));
-                    (Map<float, (float End, Seq<int> Owners)> filled, float cursor) = covered.Fold(
-                        (Map: withTails, Cursor: low),
-                        (held, hit) => {
-                            Seq<int> kept = hit.Owners.Filter(Retained).Strict();
-                            float start = float.Max(hit.Start, low);
-                            float end = float.Min(hit.End, high);
-                            Map<float, (float End, Seq<int> Owners)> gap = !kept.IsEmpty && start > held.Cursor
-                                ? held.Map.Add(held.Cursor, (start, Seq(current)))
-                                : held.Map;
-                            return kept.IsEmpty ? held : (gap.Add(start, (end, kept.Add(current))), end);
-                        });
-                    Map<float, (float End, Seq<int> Owners)> nextHorizon = low >= high ? state.Horizon
-                        : cursor < high ? filled.Add(cursor, (high, Seq(current)))
-                        : filled;
-                    return (nextHorizon, nextPairs);
+                    Seq<int> blockers = covered.Bind(static row => row.Owners).Distinct().Filter(owner => separates(placed[owner].Bounds, box)).Strict();
+                    HashSet<int> blocked = toHashSet(blockers);
+                    Seq<(float Start, Seq<int> Owners)> spans = covered
+                        .Map(row => (row.Start, row.Owners.Filter(owner => !blocked.Contains(owner)).Add(current))).Strict();
+                    Map<float, Seq<int>> next = spans.IsEmpty ? state.Horizon : state.Horizon
+                        .RemoveRange(covered.Map(static row => row.Start))
+                        .AddOrUpdateRange(spans.AsEnumerable().Where((row, index) => index is 0 || row.Owners != spans[index - 1].Owners))
+                        .TryAdd(high, At(high));
+                    return (next, state.Pairs + blockers.Map(owner => (A: owner, B: current)));
                 });
             return (order, pairs.Strict());
         }
@@ -450,24 +427,21 @@ public closed record ObjectPlacement {
                         _ => [],
                     });
 
-            Lazy<Seq<(Constraint Level, float Distance, Option<Variable> Fixed)>> levels = new(() => axis == Orientation.Vertical
-                ? toSeq(document.Objects.AllWires).Choose(wire => (
+            Expression Endpoint(Option<int> at, float coordinate)
+                => at.Map<Expression>(index => pivots[index] + ((double)coordinate - Coordinate(index))).IfNone(coordinate);
+
+            bool level = placements.Exists(static item => item is Level);
+            bool tidyWires = settings.AlignWires && placements.Exists(static item => item is Tidy);
+            Seq<Constraint> levels = axis is Orientation.Vertical && (level || tidyWires)
+                ? toSeq(document.Objects.AllWires).Choose(wire =>
                     from source in End(wire.Source).Filter(static end => end.Ends.HasOutlet)
                     from target in End(wire.Target).Filter(static end => end.Ends.HasInlet)
                     where source.At != target.At
-                    let delta = source.Ends.Outlet.Y - target.Ends.Inlet.Y
-                    select (Source: source.At, Target: target.At, Delta: delta)).Bind(row => (row.Source, row.Target) switch {
-                        (var left, var right) when left.IsSome && right.IsSome =>
-                            from source in left
-                            from target in right
-                            let offset = row.Delta + Coordinate(target) - Coordinate(source)
-                            select (Constraint.Equal(pivots[target] - pivots[source], offset, Strength.Medium), float.Abs(row.Delta), Option<Variable>.None),
-                        (var left, _) when left.IsSome => left.Map(source => (
-                            Constraint.Equal(pivots[source], Coordinate(source) - row.Delta, Strength.Medium), float.Abs(row.Delta), Some(pivots[source]))),
-                        (_, var right) => right.Map(target => (
-                            Constraint.Equal(pivots[target], Coordinate(target) + row.Delta, Strength.Medium), float.Abs(row.Delta), Some(pivots[target]))),
-                    })).Strict()
-                : []);
+                    let start = source.Ends.Outlet.Y
+                    let end = target.Ends.Inlet.Y
+                    where level || float.Abs(start - end) <= settings.WireRadius
+                    select Constraint.Equal(Endpoint(source.At, start), Endpoint(target.At, end), Strength.Medium)).Strict()
+                : [];
             Seq<Constraint> AlignedTogether(Align alignment) {
                 float fraction = alignment.Edge;
                 float position = alignment.Coordinate.IfNone(() => Alignment(alignment, boxes));
@@ -477,8 +451,8 @@ public closed record ObjectPlacement {
             Lazy<Seq<Constraint>> tidy = new(Tidied);
             Seq<Constraint> Tidied() {
                 Seq<(int A, int B)> horizontal = Horizon(Orientation.Horizontal, placed, SeparatesHorizontally).Pairs;
-                Seq<(int A, int B)> adjacent = axis == Orientation.Horizontal ? horizontal : vertical.Value.Pairs;
-                Seq<(int A, int B)> cross = axis == Orientation.Horizontal ? vertical.Value.Pairs : horizontal;
+                Seq<(int A, int B)> adjacent = axis is Orientation.Horizontal ? horizontal : vertical.Value.Pairs;
+                Seq<(int A, int B)> cross = axis is Orientation.Horizontal ? vertical.Value.Pairs : horizontal;
                 Seq<float> edges = s_sides.Filter(edge => axis.Aligning(edge).Exists(rule => settings.Rules.HasFlag(rule))).Strict();
                 return adjacent.Map(pair => Constraint.LessEqual(Side(pair.A, 1f), Side(pair.B, 0f), Strength.Required))
                     + (axis.SpacesGaps(settings) ? adjacent.Map(pair => Constraint.Equal(Between(pair.A, pair.B), axis.Gap(settings), Strength.Strong)) : [])
@@ -488,17 +462,13 @@ public closed record ObjectPlacement {
                         .Select(near => Some(Constraint.Equal(Side(pair.A, near.Fraction), Side(pair.B, near.Fraction), Strength.Strong))).FirstOrDefault());
             }
 
-            bool allWires = placements.Exists(static placement => placement is Level);
-            bool nearbyWires = settings.AlignWires && placements.Exists(static placement => placement is Tidy);
-            Seq<(Constraint Level, float Distance, Option<Variable> Fixed)> levelled = allWires ? levels.Value
-                : nearbyWires ? levels.Value.Filter(row => row.Distance <= settings.WireRadius).Strict() : [];
             Seq<Constraint> constraints = (placements.Bind(placement => placement switch {
                 Align align when align.Axis == axis => AlignedTogether(align),
                 Space space when space.Axis == axis => Spaced(toSeq(_indices.OrderBy(at => Edge(at, 0f))), space.Gap),
                 Align or Space => [],
                 Level => [],
                 Tidy => tidy.Value,
-                Layered when axis == Orientation.Horizontal => layers.Value.Zip(layers.Value.Tail, static (a, b) => (A: a, B: b, Boundary: new Variable()))
+                Layered when axis is Orientation.Horizontal => layers.Value.Zip(layers.Value.Tail, static (a, b) => (A: a, B: b, Boundary: new Variable()))
                     .Bind(row => row.A.Map(a => Constraint.LessEqual(Side(a, 1f), row.Boundary, Strength.Strong))
                         + row.B.Map(b => Constraint.GreaterEqual(Side(b, 0f) - row.Boundary, axis.Gap(settings), Strength.Strong)))
                     + layers.Value.Bind(layer => layer.Zip(layer.Tail, (a, b) => Constraint.Equal(Side(a, 0f), Side(b, 0f), Strength.Strong))),
@@ -507,13 +477,14 @@ public closed record ObjectPlacement {
                     Constraint.GreaterEqual(Side(at, 0f), axis.Edge(frame.Bounds, 0f), Strength.Strong),
                     Constraint.LessEqual(Side(at, 1f), axis.Edge(frame.Bounds, 1f), Strength.Strong))),
                 Grid grid => snapped(grid).Map((point, at) => Constraint.Equal(pivots[at], axis.Coordinate(point), Strength.Strong)),
-            }) + levelled.Map(static row => row.Level)).Distinct().Strict();
+            }) + levels).Distinct().Strict();
             Seq<(Variable Head, Variable Term)> links = constraints.Bind(static constraint => toSeq(constraint.Expression.Terms)
                 .Map(term => (constraint.Expression.Terms[0].Variable, term.Variable))).Strict();
             ForestDisjointSet<Variable> components = new(pivots.Count);
             links.Map(static link => link.Term).Distinct().Iter(components.MakeSet);
             links.Iter(link => components.Union(link.Head, link.Term));
-            LanguageExt.HashSet<Variable> fixedComponents = toHashSet(levelled.Choose(static row => row.Fixed).Map(components.FindSet));
+            HashSet<Variable> fixedComponents = toHashSet(levels.Filter(static row => row.Expression.Terms.Count is 1)
+                .Map(row => components.FindSet(row.Expression.Terms[0].Variable)));
             ILookup<Variable, Constraint> groups = constraints.ToLookup(constraint => components.FindSet(constraint.Expression.Terms[0].Variable));
             void Settled(IGrouping<Variable, int> component) {
                 Option<int> anchor = Conversions.Present(!fixedComponents.Contains(component.Key), component.MinBy(at => (Coordinate(at), at)));

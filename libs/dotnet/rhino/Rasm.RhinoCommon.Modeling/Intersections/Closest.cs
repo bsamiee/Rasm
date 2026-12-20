@@ -4,13 +4,17 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
+using Rhino.Geometry.Intersect;
 using Rhino.Runtime;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ClosestPoint(Point3d Point, Option<ComponentIndex> Component, Seq<double> Parameters, Option<Vector3d> Normal);
+public sealed record ClosestPoint(Point3d Point, Option<ComponentIndex> Component, Seq<double> Parameters, Option<Vector3d> Normal) {
+    public Option<Vector3d> Tangent { get; init; }
+}
 
 public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther, double Distance) {
     public Option<int> Candidate { get; init; }
@@ -81,7 +85,7 @@ public closed record Closest {
         => subject switch {
             Curve curve => curve.ClosestPoint(point, out double t, reach) && curve.PointAt(t) is var at
                 ? Some(new ClosestPoint(at, curve is PolyCurve polycurve ? Some(new ComponentIndex(ComponentIndexType.PolycurveSegment, polycurve.SegmentIndex(t))) : None,
-                    [t], Some(curve.TangentAt(t))))
+                    [t], None) { Tangent = Conversions.Present(curve.TangentAt(t)).Filter(static direction => !direction.IsZero) })
                 : None,
             BrepFace face => face.ClosestPointOnFace(point, out double u, out double v, reach) && face.PointAt(u, v) is var at
                 ? Some(new ClosestPoint(at, Some(new ComponentIndex(ComponentIndexType.BrepFace, face.FaceIndex)), [u, v], Conversions.Present(face.OrientedNormalAt(u, v))))
@@ -91,7 +95,9 @@ public closed record Closest {
                 ? Some(new ClosestPoint(at, None, [u, v], Conversions.Present(surface.NormalAt(u, v))))
                 : None,
             Brep brep => brep.ClosestPoint(point, out Point3d at, out ComponentIndex component, out double s, out double t, reach, out Vector3d normal)
-                ? Some(new ClosestPoint(at, Some(component), component.ComponentIndexType is ComponentIndexType.BrepEdge ? [s] : [s, t], Conversions.Present(normal)))
+                ? Some(component.ComponentIndexType is ComponentIndexType.BrepEdge
+                    ? new ClosestPoint(at, component, [s], None) { Tangent = Conversions.Present(normal) }
+                    : new ClosestPoint(at, component, [s, t], Conversions.Present(normal)))
                 : None,
             Mesh mesh => Optional(mesh.ClosestMeshPoint(point, reach)).Map(found => new ClosestPoint(
                 found.Point, Some(found.ComponentIndex), found.ComponentIndex.ComponentIndexType switch {
@@ -116,7 +122,7 @@ public closed record Closest {
         return Conversions.Required(brep).Bind(solid => Reached(solid, point, reach));
     }
 
-    private static Fin<double> Reach(Option<double> within)
+    internal static Fin<double> Reach(Option<double> within)
         => within.Match(
             Some: static reach => Fault.Unless(reach > 0d, RhinoReason.OutOfRange, reach).Map(_ => double.IsPositiveInfinity(reach) ? 0d : reach),
             None: static () => 0d);
@@ -131,7 +137,26 @@ public closed record Interior {
         [MethodShape]
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
-        public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options) => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).BracketFail();
+        public static IO<TResult> With<TResult>(SubD subd, SubDToBrepOptions options, Func<Solid, IO<TResult>> read)
+            => Calls.OnGeometry([subd], Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).Bind(read).Bracket());
+
+        public Fin<Seq<Interval>> Intervals(Tolerances tolerances, Line axis, Interval parameters) {
+            Line span = new(axis.PointAt(parameters.T0), axis.PointAt(parameters.T1));
+            using LineCurve? path = parameters is { IsValid: true, IsIncreasing: true } && span.IsValid
+                ? new LineCurve(span, parameters.T0, parameters.T1)
+                : null;
+            double absolute = tolerances.Absolute;
+            double minimum = absolute / axis.Length;
+            return path switch {
+                null => Fault.Of(RhinoReason.Invalid, (axis, parameters)),
+                _ when Intersection.CurveBrep(path, Brep, absolute, tolerances.Angle, out double[] knots)
+                    => toSeq(knots.Where(parameter => parameters.IncludesParameter(parameter))
+                        .Append(parameters.T0).Append(parameters.T1).Distinct().Order()
+                        .Window(2, static pair => new Interval(pair[0], pair[1]))
+                        .Where(piece => piece.Length > minimum && Brep.IsPointInside(axis.PointAt(piece.Mid), absolute, strictlyIn: true))).Strict(),
+                _ => Fault.Of(RhinoReason.Declined, (Brep.ObjectType, span)),
+            };
+        }
     }
 
     public sealed record Closed : Interior {
@@ -164,14 +189,15 @@ public closed record Interior {
 
     internal IO<Interior> Detached
         => this switch {
-            Solid { Brep: { IsDocumentControlled: true } brep }
-                => Scopes.Acquired(Calls.Copied(brep)).Bind(static copy => IO.lift(Solid.Validated(copy).Map(static Interior (held) => held))),
-            Closed { Mesh: { IsDocumentControlled: true } mesh }
-                => Scopes.Acquired(Calls.Copied(mesh)).Bind(static copy => IO.lift(Closed.Validated(copy).Map(static Interior (held) => held))),
-            Planar { Curve: { IsDocumentControlled: true } curve } planar
-                => Scopes.Acquired(Calls.Copied(curve)).Bind(copy => IO.lift(Planar.Validated(copy, planar.Plane).Map(static Interior (held) => held))),
-            Solid or Closed or Planar => IO.pure(this),
+            Solid solid => DetachedFrom(solid.Brep, Solid.Validated),
+            Closed closed => DetachedFrom(closed.Mesh, Closed.Validated),
+            Planar planar => DetachedFrom(planar.Curve, curve => Planar.Validated(curve, planar.Plane)),
         };
+
+    private IO<Interior> DetachedFrom<T, TInterior>(T geometry, Func<T, Fin<TInterior>> wrap) where T : GeometryBase where TInterior : Interior
+        => geometry.IsDocumentControlled
+            ? Scopes.Acquired(Calls.Copied(geometry)).Bind(copy => IO.lift(wrap(copy).Map(static Interior (held) => held)))
+            : IO.pure(this);
 
     // --- [SIDES]
 

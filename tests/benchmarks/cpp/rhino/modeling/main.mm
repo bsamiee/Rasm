@@ -7,14 +7,20 @@
 
 #include "bench/runner.hpp"
 #include "deformation.hpp"
+#include "rhino/runtime.hpp"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto bench::register_benchmarks() -> void {
     ON::Begin();
-    benchmark::RegisterBenchmark("modeling/morph_apply/lattice", modeling::morph_apply)->ArgName("points")->RangeMultiplier(8)->Range(512, 262'144)->Arg(4'103)->Complexity(benchmark::oAuto);
-    std::ranges::for_each(magic_enum::enum_values<modeling::Cage_axis>(), [](modeling::Cage_axis axis) {
-        benchmark::RegisterBenchmark(std::format("modeling/cage_refine/{}", magic_enum::enum_name(axis)), modeling::cage_refine, axis)
+    constexpr auto run = [](benchmark::State& state, auto operation, auto... arguments) static {
+        @autoreleasepool {
+            with_geometry_kernel(state, [&] { operation(state, arguments...); });
+        }
+    };
+    benchmark::RegisterBenchmark("modeling/morph_apply/lattice", run, modeling::morph_apply)->ArgName("points")->RangeMultiplier(8)->Range(512, 262'144)->Arg(4'103)->Complexity(benchmark::oAuto);
+    std::ranges::for_each(magic_enum::enum_values<modeling::Cage_axis>(), [&](modeling::Cage_axis axis) {
+        benchmark::RegisterBenchmark(std::format("modeling/cage_refine/{}", magic_enum::enum_name(axis)), run, modeling::cage_refine, axis)
             ->ArgName("side")
             ->RangeMultiplier(2)
             ->Range(4, 16)

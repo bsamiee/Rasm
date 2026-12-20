@@ -194,14 +194,14 @@ private enum PreparedPass: Sendable {
                 scope.dispatchNetwork(intermediatesHeap: heap)
             }
         case .vector(let pipeline, let buffers, let target):
+            let threads = MTLSize(width: target.width, height: target.height, depth: 1)
+            let group = try Renderer.threadgroupSize(for: .threads(threads), pipeline: pipeline)
             let table = try buffers.bindResolve(output: target, into: &graph)
             let usages = buffers.reads + [PassResourceUsage(resource: target, access: .write(stages: .dispatch))]
-            try graph.computePass(label: "Vector resolve", usages: usages) { scope in
+            try graph.computePass(label: label, usages: usages) { scope in
                 scope.setComputePipelineState(pipeline)
                 scope.setArgumentTable(table)
-                let width = pipeline.threadExecutionWidth
-                let height = min(target.height, pipeline.maxTotalThreadsPerThreadgroup / width)
-                scope.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: target.width, height: target.height, depth: 1), threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
+                scope.encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
             }
         case .vectorRaster(let raster): try raster.encode(into: &graph)
         case .native(let label, let usages, let body): try graph.computePass(label: label, usages: usages, body)
@@ -512,9 +512,9 @@ public final class Renderer: Sendable {
             switch target.usage {
             case _ where scene.prefersRaster(target): return .vectorRaster(try await prepareVectorRaster(scene: scene, target: target, ring: ring, library: library))
             case let usage where usage.contains(.shaderWrite):
+                async let resolve = Result { () async throws(RenderingError) in try await library.vectorComputePipeline(coverage: scene.coverage) }
                 let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
-                let pipeline = try await library.computePipeline(functionName: "vector_resolve_compute")
-                return .vector(pipeline: pipeline, buffers: buffers, target: target)
+                return .vector(pipeline: try await resolve.get(), buffers: buffers, target: target)
             default: throw .init(.unmet(.textureUsage(.shaderWrite)))
             }
         default: return try Self.prepareImmediate(operation, device: device, history: ring.history)
@@ -626,8 +626,7 @@ public final class Renderer: Sendable {
         let render = Pass.Render(descriptor: descriptor, label: label, rasterization: .init())
         let attachments = try render.attachments(on: device)
         async let resolve = Result { () async throws(RenderingError) in
-            try await library.renderPipeline(
-                vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount)
+            try await library.vectorRenderPipeline(colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount, coverage: scene.coverage)
         }
         async let geometry = Result { () async throws(RenderingError) in try await ring.vectors.raster(for: scene) }
         return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), geometry: try await geometry.get(), scene: scene)

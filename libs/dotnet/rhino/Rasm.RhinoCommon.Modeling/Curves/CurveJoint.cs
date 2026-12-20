@@ -21,24 +21,21 @@ public sealed record CurvePick(Curve Curve, double Parameter) {
 
 [SmartEnum]
 public sealed partial class CornerTrim {
-    public static readonly CornerTrim Joined = new(join: true, trim: true, finished: static (conditions, joining, sides, corners) =>
-        joining.Run(conditions, toSeq(sides.Interleave(corners))).Bind(static joined => joined.Only).Map(static only => Seq(only)));
-    public static readonly CornerTrim Trimmed = new(join: false, trim: true, finished: static (_, _, sides, corners) =>
-        Calls.Many(() => sides.Interleave(corners).Select(static piece => piece.DuplicateCurve())));
-    public static readonly CornerTrim Kept = new(join: false, trim: false, finished: static (_, _, _, corners) =>
-        Calls.Many(() => corners.Map(static corner => corner.DuplicateCurve())));
+    public static readonly CornerTrim Joined = new();
+    public static readonly CornerTrim Trimmed = new();
+    public static readonly CornerTrim Kept = new();
 
-    internal bool Join { get; }
-
-    internal bool Trim { get; }
-
-    [UseDelegateFromConstructor]
-    private partial IO<Seq<Curve>> Finished(Conditions conditions, CurveCombination.Joined joining, Seq<Curve> sides, Seq<Curve> corners);
-
-    internal IO<Seq<Curve>> Chamfer(Conditions conditions, CurveCombination.Joined joining, Seq<(Curve Curve, CurveEnd Entry)> sides)
-        => Scopes.Acquired(Calls.Many<Curve>(() => sides.Zip(sides.Tail, static (before, after) =>
-                new LineCurve(Tip(before.Curve, before.Entry is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start), Tip(after.Curve, after.Entry)))))
-            .Bind(corners => Finished(conditions, joining, sides.Map(static side => side.Curve), corners)).Bracket();
+    internal IO<Seq<Curve>> Chamfer(Conditions conditions, CurveCombination.Joined joining, Seq<(Curve Curve, CurveEnd Entry)> sides) {
+        IO<Seq<Curve>> corners = Calls.Many<Curve>(() => sides.Zip(sides.Tail, static (before, after) =>
+            new LineCurve(Tip(before.Curve, before.Entry is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start), Tip(after.Curve, after.Entry))));
+        return Map(
+            joined: Scopes.Acquired(corners).Bind(lines => joining.Single(conditions, toSeq(sides.Map(static side => side.Curve).Interleave(lines))))
+                .Map(static only => Seq(only)).Bracket(),
+            trimmed: (from lines in Scopes.Acquired(corners)
+                      from copies in Scopes.Transfer(sides.Map(static side => Calls.Of(side.Curve.DuplicateCurve)))
+                      select toSeq(copies.Interleave(lines)).Strict()).BracketFail(),
+            kept: corners);
+    }
 
     internal static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
 }
@@ -110,7 +107,7 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                     subject.First.Curve, subject.First.End is CurveEnd.Start, continuity, subject.Second.Curve, subject.Second.End is CurveEnd.End, preserve, average)),
                 Fillet { Radius: var radius, Trim: var trim, ArcExtension: var extension } => Calls.Many(() => Curve.CreateFilletCurves(
                     subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point,
-                        radius, trim.Join, trim.Trim, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+                    radius, trim == CornerTrim.Joined, trim != CornerTrim.Kept, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
                 Chamfer chamfer when chamfer.First is not (> 0d and < double.PositiveInfinity) || chamfer.Second is not (> 0d and < double.PositiveInfinity) =>
                     IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.OutOfRange, chamfer)),
                 Chamfer { First: var first, Second: var second, Trim: var trim } =>

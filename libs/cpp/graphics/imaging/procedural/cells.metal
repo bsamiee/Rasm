@@ -7,66 +7,25 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/shading/voronoi.h"
 
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Mosaic_hit {
-    float value;
-    float2 site;
-    int2 cell;
-};
+struct Mosaic_frame {
+    float2 scale;
+    float center;
 
-struct Mosaic_ranked {
-    Mosaic_hit first;
-    Mosaic_hit second;
+    auto origin(const uint2 slots) const -> int2 {
+        const float2 padding = metal::max(metal::floor(0.5F * (float2(slots) - metal::ceil(1.0F / scale))) - 1.0F, 1.0F);
+        return int2(metal::floor(-0.5F / scale - center) - padding);
+    }
+
+    auto uv(const float2 site) const -> float2 { return (site + center) * scale + 0.5F; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto mosaic_origin(const float2 pixels, const float pitch, const float2 center) -> int2 { return int2(metal::floor(-0.5F * pixels / pitch - center)) - 1; }
-
-inline auto mosaic_cell_bound(const float2 point, const float2 cell, const float randomness) -> float {
-    return metal::length_squared(metal::max(metal::max(cell - point, point - (cell + randomness)), 0.0F));
-}
-
-inline auto mosaic_ranked(const Lattice_point lattice, const metal_voronoi_parameters cells, const uint field) -> Mosaic_ranked {
-    const Mosaic_hit farthest{INFINITY, float2(0.0F), int2(0)};
-    const auto nearer = [&](const Mosaic_ranked held, const float4 offset) {
-        const float4 site = cell_site(lattice.cell, offset, 2, cells.randomness, field);
-        const float order = cell_order(site - lattice.local, 2, cells.exponent);
-        const Mosaic_hit found{order, lattice.origin.xy + site.xy, lattice.cell.xy + int2(offset.xy)};
-        return order < held.first.value ? Mosaic_ranked{found, held.first} : order < held.second.value ? Mosaic_ranked{held.first, found} : held;
-    };
-    const Mosaic_ranked empty{farthest, farthest};
-    const auto identity = [](const Mosaic_ranked nearest) { return nearest; };
-    const auto euclidean = [&](const Mosaic_ranked held, const float4 offset) {
-        return mosaic_cell_bound(lattice.local.xy, offset.xy, cells.randomness) < held.first.value ? nearer(held, offset) : held;
-    };
-    return cells.exponent == 2.0F && cells.randomness > 0.0F ? lattice_fold<5>(empty, 2, euclidean, identity) : lattice_fold<3>(empty, 2, nearer, identity);
-}
-
-inline auto mosaic_edge(const Lattice_point lattice, const Mosaic_ranked nearest, const metal_voronoi_parameters cells, const uint field) -> float3 {
-    const float2 center = nearest.first.site - lattice.origin.xy;
-    const auto bisector = [&](const float2 site) {
-        const float2 heading = safe_normalize(site - center);
-        return float3(heading, metal::any(heading != 0.0F) ? metal::dot(0.5F * (center + site) - lattice.local.xy, heading) : INFINITY);
-    };
-    const auto euclidean = [&] {
-        const float distance = metal::sqrt(nearest.first.value);
-        const auto closest = [&](const float3 held, const float4 offset) {
-            const float reach = distance + 2.0F * held.z;
-            const auto refined = [&] {
-                const float3 edge = bisector(cell_site(lattice.cell, offset, 2, cells.randomness, field).xy);
-                return edge.z < held.z ? edge : held;
-            };
-            return mosaic_cell_bound(lattice.local.xy, offset.xy, cells.randomness) < reach * reach ? refined() : held;
-        };
-        return lattice_fold<5>(float3(0.0F, 0.0F, INFINITY), 2, closest, [](const float3 edge) { return edge; });
-    };
-    return cells.exponent == 2.0F && cells.randomness > 0.0F ? euclidean() : bisector(nearest.second.site - lattice.origin.xy);
-}
 
 inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, const uint2 glyph, const uint side, const float2 local) -> float {
     const uint2 origin = glyph * side;
@@ -84,7 +43,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     return side > 1U ? filtered() : atlas.read(origin).a;
 }
 
-inline auto mean_color(const float4 stored) -> float4 { return stored.a <= 0.0F ? float4(0.0F) : stored.a < 1.0F ? stored : premultiply(stored); }
+inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ? float4(stored.rgb, metal::saturate(stored.a)) : float4(0.0F); }
 
 }
 
@@ -113,14 +72,15 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a <= 0.0F 
     metal::texture2d<float, metal::access::read> grout [[texture(3)]],
     constant Mosaic_finish& finish [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 grid = float2(texture_extent(means));
-    const float2 period = float2(texture_extent(output)) / grid;
-    const float2 point = (float2(position) + 0.5F) / period;
-    const float2 local = metal::fract(point) - 0.5F;
-    const float2 edge = (0.5F - metal::abs(local)) * period;
-    const float2 normal = metal::select(float2(0.0F, metal::sign(local.y)), float2(metal::sign(local.x), 0.0F), bool2(edge.x < edge.y));
-    const uint2 cell = metal::min(uint2(point), texture_extent(means) - 1U);
-    output.write(tiled_color(input.read(position), means.read(cell), grout.read(uint2(0U)), metal::min(edge.x, edge.y), normal, finish), position);
+    const float4 source = input.read(position);
+    const auto tiled = [&] {
+        const uint2 size = texture_extent(means);
+        const float2 period = float2(texture_extent(output)) / float2(size);
+        const float2 point = shading::sample_position(position) / period;
+        const uint2 cell = metal::min(uint2(point), size - 1U);
+        return tiled_color(source, means.read(cell), [&] { return grout.read(uint2(0U)); }, cell_seam(metal::fract(point) - 0.5F, period), finish);
+    };
+    output.write(source.a == 0.0F ? source : tiled(), position);
 }
 
 [[kernel]] void mosaic_site_means(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -131,23 +91,30 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a <= 0.0F 
     const float2 pixels = float2(texture_extent(reference));
     const float2 fine_size = float2(texture_extent(fine));
     const metal_voronoi_parameters voronoi = parameters.cells.voronoi;
-    const float2 center = float2(0.5F * (1.0F - voronoi.randomness));
-    const int2 cell = mosaic_origin(pixels, parameters.pitch, center) + int2(position);
+    const Mosaic_frame frame{parameters.pitch / pixels, 0.5F * (1.0F - voronoi.randomness)};
+    const int2 cell = frame.origin(texture_extent(output)) + int2(position);
     const uint field = seeded(parameters.seed);
     const float2 site = float2(cell) + cell_site(int4(cell, 0, 0), float4(0.0F), 2, voronoi.randomness, field).xy;
-    constexpr float span = 2.5F;
-    const uint samples = metal::clamp(uint(metal::ceil(span * parameters.pitch)), 4U, 10U);
-    const float step = span / float(samples);
-    const auto uv_of = [&](const float2 query) __attribute__((always_inline)) { return (query + center) * parameters.pitch / pixels + 0.5F; };
-    const auto read_fine = [&](const float2 uv)
-                               __attribute__((always_inline)) { return mean_color(bilinear(fine, metal::saturate(uv) * fine_size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp)); };
-    const auto mean = fold_grid(uint2(samples), metal::float2x4(0.0F), [&](const uint2 tap, const metal::float2x4 held) {
-        const float2 query = site + ((float2(tap) + 0.5F) * step - 0.5F * span);
-        const float2 uv = uv_of(query);
-        const bool inside = metal::all(uv >= 0.0F && uv <= 1.0F) && metal::all(mosaic_ranked(lattice_split(Noise_point(query)), voronoi, field).first.cell == cell);
+    const float reach = voronoi.randomness == 0.0F ? 0.5F : cell_site_reach(2, voronoi.randomness, voronoi.exponent);
+    const float2 low = metal::max(frame.uv(site - reach), 0.0F);
+    const float2 high = metal::min(frame.uv(site + reach), 1.0F);
+    const uint2 samples = uint2(metal::clamp(metal::ceil((high - low) * fine_size), 1.0F, 10.0F));
+    const float2 step = (high - low) / float2(samples);
+    const auto read_fine = [&](const float2 uv) __attribute__((always_inline)) {
+        constexpr auto wrap = metal_wrap_mode_code_clamp;
+        return bilinear(fine, metal::saturate(uv) * fine_size, wrap, wrap, float2(0.0F), [](const float4 value) { return mean_color(value); });
+    };
+    const auto sample = [&](const uint index, const metal::float2x4 held) {
+        const uint2 tap(index % samples.x, index / samples.x);
+        const float2 uv = metal::fma(float2(tap) + 0.5F, step, low);
+        const float2 query = (uv - 0.5F) / frame.scale - frame.center;
+        const auto owner = [&] { return voronoi_nearest({query, voronoi.randomness, field}, voronoi.exponent).cell.xy; };
+        const bool inside = voronoi.randomness == 0.0F || metal::all(owner() == cell);
         return inside ? metal::float2x4(held[0] + read_fine(uv), held[1] + 1.0F) : held;
-    });
-    output.write(mean[1].x > 0.0F ? mean[0] / mean[1].x : read_fine(uv_of(site)), position);
+    };
+    const uint taps = metal::all(high > low) ? samples.x * samples.y : 0U;
+    const auto mean = fold(0U, taps, 1U, metal::float2x4(0.0F), sample);
+    output.write(mean[1].x > 0.0F ? mean[0] / mean[1].x : read_fine(frame.uv(site)), position);
 }
 
 [[kernel]] void mosaic_sites(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -157,32 +124,53 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a <= 0.0F 
     constant Mosaic_sites& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 pixels = float2(texture_extent(output));
-    const float2 point = pixel_offset(position, pixels) / parameters.pitch;
+    const float pixel = 1.0F / parameters.pitch;
+    const float2 point = pixel_offset(position, pixels) * pixel;
     const uint field = seeded(parameters.seed);
     const metal_noise_source_parameters cells = parameters.cells;
-    const bool plain = cells.basis == metal_noise_basis_code_voronoi && cells.dimensions == 2 && cells.octaves.detail == 0.0F && cells.distortion == 0.0F && cells.voronoi.smoothness == 0.0F
-                       && cells.voronoi.feature == metal_voronoi_feature_code_f1;
-    const auto color_at = [&](const float2 site, const bool fallback = false) {
-        const float2 uv = metal::saturate(site * parameters.pitch / pixels + 0.5F);
-        constexpr metal_wrap_mode_code clamp = metal_wrap_mode_code_clamp;
-        return fallback ? bilinear(input, uv * pixels, clamp, clamp) : bilinear(means, uv * float2(texture_extent(means)), clamp, clamp);
+    const float reach = mosaic_finish_reach(parameters.finish);
+    const float4 source = input.read(position);
+    const float2 slots = float2(texture_extent(means));
+    const auto color_at = [&](const auto image, const float2 site) {
+        constexpr auto clamp = metal_wrap_mode_code_clamp;
+        return bilinear(image, (site * parameters.pitch / pixels + 0.5F) * float2(texture_extent(image)), clamp, clamp);
     };
-    const auto tile = [&](const float4 mean, const float distance = INFINITY, const float2 normal = float2(0.0F)) {
-        return tiled_color(input.read(position), mean, grout.read(uint2(0U)), distance, normal, parameters.finish);
-    };
+    const auto tile = [&](const float4 mean, const float3 edge) { return tiled_color(source, mean, [&] { return grout.read(uint2(0U)); }, edge, parameters.finish); };
+    const float3 interior(INFINITY, 0.0F, 0.0F);
     const auto cellular = [&] {
-        const float2 center = float2(0.5F * (1.0F - cells.voronoi.randomness));
-        const Lattice_point lattice = lattice_split(Noise_point(point - center));
-        const Mosaic_ranked hit = mosaic_ranked(lattice, cells.voronoi, field);
-        const bool edged = parameters.finish.grout > 0.0F || parameters.finish.bevel > 0.0F;
-        const float3 edge = edged ? mosaic_edge(lattice, hit, cells.voronoi, field) : float3(0.0F, 0.0F, INFINITY);
-        const uint2 slot = uint2(hit.first.cell - mosaic_origin(pixels, parameters.pitch, center));
-        const float2 site = hit.first.site + center;
-        const bool assigned = parameters.pitch >= 1.0F;
-        const float4 mean = assigned && metal::all(slot < texture_extent(means)) ? means.read(slot) : color_at(site, assigned);
-        return tile(mean, metal::max(0.0F, edge.z) * parameters.pitch, edge.xy);
+        const auto voronoi = cells.voronoi;
+        const bool plain = cells.dimensions == 2 && cells.octaves.detail == 0.0F && cells.distortion == 0.0F && voronoi.smoothness == 0.0F && voronoi.feature == metal_voronoi_feature_code_f1;
+        const Mosaic_frame frame{parameters.pitch / pixels, plain ? 0.5F * (1.0F - voronoi.randomness) : 0.0F};
+        const float4 at(point - frame.center, 0.0F, 0.0F);
+        const uint stream = branch(field, 0U);
+        const auto domain = noise_warp({at, cells.dimensions}, cells.distortion, stream, pixel);
+        const bool euclidean = voronoi.feature == metal_voronoi_feature_code_distance_to_edge || voronoi.feature == metal_voronoi_feature_code_n_sphere_radius || voronoi.exponent == 2.0F;
+        const float exponent = euclidean ? 2.0F : voronoi.exponent;
+        const Cell_lattice lattice{domain.point, voronoi.randomness, field};
+        const auto hit = plain || reach > 0.0F ? voronoi_nearest(lattice, exponent) : Voronoi_site{};
+        const float2 site = plain ? lattice.point.origin.xy + hit.site.xy + frame.center : voronoi_sample(domain.point, cells.octaves, voronoi, field, domain.span).site.xy;
+        const auto border = [&] {
+            const auto face = euclidean || voronoi.randomness == 0.0F ? voronoi_edge(lattice, hit).plane : voronoi_metric_edge(lattice, hit, exponent, reach * domain.span, domain.span);
+            const auto derivative = [&](const float4 step) {
+                const float4 next = noise_warp({at + step, cells.dimensions}, cells.distortion, stream, pixel).point.at;
+                return metal::dot(face.normal, next - domain.point.at);
+            };
+            const float2 gradient = cells.distortion == 0.0F ? face.normal.xy * pixel : float2(derivative(float4(pixel, 0.0F, 0.0F, 0.0F)), derivative(float4(0.0F, pixel, 0.0F, 0.0F)));
+            const float slope = metal::length(gradient);
+            return slope > 0.0F ? float3(face.distance / slope, gradient / slope) : interior;
+        };
+        const auto assigned = [&] {
+            const uint2 size = texture_extent(means);
+            const uint2 slot = uint2(hit.cell.xy - frame.origin(size));
+            return metal::all(slot < size) ? means.read(slot) : color_at(input, site);
+        };
+        return tile(plain && parameters.pitch >= 1.0F ? assigned() : color_at(means, site), reach > 0.0F ? border() : interior);
     };
-    output.write(plain ? cellular() : tile(color_at(basis_sample(cells, float4(point, 0.0F, 0.0F), field).site.xy)), position);
+    const auto regular = [&] {
+        const float2 period = pixels / slots;
+        return tile(color_at(means, point), reach > 0.0F ? cell_seam(metal::fract(shading::sample_position(position) / period) - 0.5F, period) : interior);
+    };
+    output.write(source.a == 0.0F ? source : cells.basis == metal_noise_basis_code_voronoi ? cellular() : regular(), position);
 }
 
 [[kernel]] void halftone_plates(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -193,8 +181,11 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a <= 0.0F 
     const float4 source = input.read(position);
     const float4 color = unpremultiply_translucent(source);
     const float2 point = pixel_offset(position, float2(texture_extent(output)));
-    const float4 stock = inks.get_width() > 1U ? inks.read(uint2(1U, 0U)) : float4(0.0F);
-    const float3 paper = inks.get_width() > 1U ? metal::mix(color.rgb, stock.rgb, stock.a) : color.rgb;
+    const auto stocked = [&] {
+        const float4 stock = inks.read(uint2(1U, 0U));
+        return metal::mix(color.rgb, stock.rgb, stock.a);
+    };
+    const float3 paper = inks.get_width() > 1U ? stocked() : color.rgb;
     const float3 printed = halftone_applied(color.rgb, point, inks.read(uint2(0U)).rgb, paper, parameters);
     output.write(color.a == 0.0F ? source : premultiply_translucent(float4(printed, color.a)), position);
 }
@@ -243,11 +234,21 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a <= 0.0F 
     const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
     const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).xy);
     const float2 cell_size = float2(pixels) / float2(texture_extent(means));
-    const float2 within = (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * cell_size / metal::max(cell_size.x, cell_size.y);
+    const float pitch = metal::max(cell_size.x, cell_size.y);
+    const float2 within = (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * cell_size / pitch;
     const float2 rotation = metal::is_null_texture(parameters.alignment) ? float2(1.0F, 0.0F) : parameters.alignment.read(cell).xy;
-    const float2 vector = float2(metal::dot(within, rotation), metal::dot(within, float2(-rotation.y, rotation.x)));
-    const float2 local = (vector + 0.5F) * float(parameters.side);
-    const float glyph_coverage = metal::all(local >= 0.0F && local < float(parameters.side)) ? glyph_sampled(atlas, glyph, parameters.side, local) : 0.0F;
+    const metal::float2x2 frame(rotation * float2(1.0F, -1.0F), rotation.yx);
+    const float side = float(parameters.side);
+    const float2 local = (frame * within + 0.5F) * side;
+    const auto cover = [&](const float2 tap) { return metal::all(tap >= 0.0F && tap < side) ? glyph_sampled(atlas, glyph, parameters.side, tap) : 0.0F; };
+    const float stretch = side / pitch;
+    const auto filtered = [&] {
+        const float separation = metal::saturate(stretch - 1.0F) * stretch / (2.0F * metal::sqrt(3.0F));
+        const float2 across = frame[0] * separation;
+        const float2 down = frame[1] * separation;
+        return 0.25F * (cover(local - across - down) + cover(local + across - down) + cover(local - across + down) + cover(local + across + down));
+    };
+    const float glyph_coverage = stretch > 1.0F ? filtered() : cover(local);
     const auto text = [&]() -> float3 {
         switch (parameters.coloring) {
         case glyph_coloring_code_input:

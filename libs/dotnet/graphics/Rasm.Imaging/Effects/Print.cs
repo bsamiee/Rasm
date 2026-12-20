@@ -5,9 +5,9 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Editing.Values;
 using UnitsNet;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
@@ -74,7 +74,7 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
                        grout, bevel, light, GroutColor, context.Encoding)
                    : fault,
            }
-           select Some(context.Layer(field));
+           select Some(context.Picture(field));
 }
 
 public sealed record Posterize(
@@ -196,13 +196,13 @@ public sealed record Halftone(
            let canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent)
            let centerOffset = context.Window.Map(region => new Vector2(region.Origin.X, region.Origin.Y)
                + new Vector2(context.Extent.Width - canvas.Width, context.Extent.Height - canvas.Height) * 0.5f).IfNone(Vector2.Zero)
-           let linear = context.Formed ? new PixelPass.Point(input, context.Signal.Decode) : input
+           let linear = context.Decoded(input)
            let screened = context.Field(new ProceduralField.Halftone(
                linear, Cyan, Magenta, Yellow, Key, Size.Pixels(canvas), CrossOnset, Shape, Separation, KeyColor, Paper,
                new ColorEncoding(context.Working, new Transfer.Linear())) {
                DotGain = DotGain, BlackReplacement = BlackReplacement, InkLimit = InkLimit, InkGamma = InkGamma, CenterOffset = centerOffset,
            })
-           select Some<EffectResult>(context.Formed ? new PixelPass.Point(screened, context.Signal.Encode) : screened);
+           select Some<EffectResult>(context.Encoded(screened));
 }
 
 public sealed record GlyphCells(
@@ -216,6 +216,9 @@ public sealed record GlyphCells(
     int Seed) : IEffect<GlyphCells>, IDomains<GlyphCells> {
     public static Seq<DomainRule<GlyphCells>> Domains { get; } = [
         DomainRule.Of(static (GlyphCells state) => state.Size, static _ => Scale.Free with { Usual = Some((0.01d, 0.08d)) }),
+        DomainRule.Of(static (GlyphCells state) => state.Saturation, static _ => Scale.Percent),
+        DomainRule.Of(static (GlyphCells state) => state.Jitter, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 1d)) }),
+        DomainRule.Of(static (GlyphCells state) => state.FollowEdges, static _ => Scale.Percent),
     ];
 
     public static GlyphCells Default { get; } =
@@ -248,7 +251,7 @@ public sealed record GlyphCells(
                FollowEdges is >= 0f and <= 1f && Saturation is >= 0f and <= 1f && Jitter is >= 0f and < float.PositiveInfinity,
                ImagingReason.Range, (FollowEdges, Saturation, Jitter))
            from glyphs in ProceduralField.Glyphs.Validated(Characters, Size.Pixels(context.Extent), Font)
-           select Some(context.Layer(new ProceduralField.GlyphTiles(
+           select Some(context.Picture(new ProceduralField.GlyphTiles(
                input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of(NoiseSequence.GlyphCells, Seed, Clock.At(context).Period)) {
                FollowEdges = FollowEdges, Aspect = Aspect.Map(static aspect => (float)aspect),
            }));

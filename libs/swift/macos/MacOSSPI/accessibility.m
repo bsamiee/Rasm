@@ -8,15 +8,17 @@
 
 static bool process_trusted(id _Nullable targets, bool prompt) {
     @autoreleasepool {
-        NSMutableDictionary<NSString*, id>* const options = [NSMutableDictionary dictionaryWithObject:@(prompt) forKey:(__bridge NSString*)kAXTrustedCheckOptionPrompt];
 #ifdef __MAC_27_3
         if (@available(macOS 27.3, *)) {
-            options[(__bridge NSString*)kAXTrustedCheckOptionTargetBundleIdentifier] = targets != nil ? targets : (__bridge NSString*)kAXTrustedCheckTargetAllApplications;
+            return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) @{
+                (__bridge NSString*)kAXTrustedCheckOptionPrompt : @(prompt),
+                (__bridge NSString*)kAXTrustedCheckOptionTargetBundleIdentifier : targets != nil ? targets : (__bridge NSString*)kAXTrustedCheckTargetAllApplications
+            }) != 0U;
         }
 #else
         (void)targets;
 #endif
-        return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options) != 0U;
+        return (prompt ? AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef) @{(__bridge NSString*)kAXTrustedCheckOptionPrompt : @YES}) : AXIsProcessTrusted()) != 0U;
     }
 }
 

@@ -6,7 +6,6 @@
 #include <array>
 #include <bit>
 #include <limits>
-#include <numbers>
 #include <optional>
 #include <utility>
 
@@ -75,21 +74,23 @@ TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved i
     CRhinoGumballFrame base;
     REQUIRE(base.SetFromPlane(ON_Plane::World_xy));
     base.m_scale_grip_distance = ON_3dVector{3.0, 4.0, 5.0};
+    base.m_scale_mode = 4;
+    constexpr double ratio = 2.0;
     auto scaled = base;
-    scaled.m_scale_grip_distance *= 2.0;
+    scaled.m_scale_grip_distance *= ratio;
     CRhinoGumballPickResult pick;
     pick.m_gumball_mode = mode;
-    const auto pane = gumball::pane_of(base, scaled, 4, pick);
+    const auto pane = gumball::pane_of(base, scaled, base.m_scale_mode, pick);
     REQUIRE(pane.has_value());
     CHECK_FALSE(pane->distance);
-    CHECK_THAT(pane->value, Catch::Matchers::WithinAbs(2.0, ON_ZERO_TOLERANCE));
+    CHECK_THAT(pane->value, Catch::Matchers::WithinAbs(ratio, ON_ZERO_TOLERANCE));
 }
 
 TEST_CASE("A gumball pane reads turns in degrees, axis drags in signed distance, and nothing in an idle mode", "[rhino][gumball]") {
     ON::Begin();
     const auto [mode, motion, value, distance] = GENERATE(table<GUMBALL_MODE, ON_Xform, std::optional<double>, bool>(
         {{gb_mode_translatex, ON_Xform::TranslationTransformation(7.0, 0.0, 0.0), 7.0, true},
-            {gb_mode_rotatez, ON_Xform::RotationTransformationFromAngleRadians(std::numbers::pi / 2.0, ON_3dVector::ZAxis, ON_3dPoint::Origin), 90.0, false},
+            {gb_mode_rotatez, ON_Xform::RotationTransformationFromAngleRadians(ON_RadiansFromDegrees(90.0), ON_3dVector::ZAxis, ON_3dPoint::Origin), 90.0, false},
             {gb_mode_cutx, ON_Xform::TranslationTransformation(-3.0, 0.0, 0.0), -3.0, true},
             {gb_mode_uvn_west, ON_Xform::TranslationTransformation(4.0, 0.0, 0.0), -4.0, true},
             {gb_mode_nothing, ON_Xform::TranslationTransformation(7.0, 0.0, 0.0), std::nullopt, false}}));
@@ -97,11 +98,12 @@ TEST_CASE("A gumball pane reads turns in degrees, axis drags in signed distance,
     CRhinoGumballFrame base;
     REQUIRE(base.SetFromPlane(ON_Plane::World_xy));
     REQUIRE(base.SetUvnDirections(ON_3dVector::XAxis, -ON_3dVector::XAxis, ON_3dVector::YAxis, -ON_3dVector::YAxis, ON_3dVector::ZAxis));
+    base.m_scale_mode = 0;
     auto moved = base;
     REQUIRE(moved.Transform(motion));
     CRhinoGumballPickResult pick;
     pick.m_gumball_mode = mode;
-    const auto pane = gumball::pane_of(base, moved, 0, pick);
+    const auto pane = gumball::pane_of(base, moved, base.m_scale_mode, pick);
     REQUIRE(pane.has_value() == value.has_value());
     CHECK(pane.transform(&Pane::distance).value_or(false) == distance);
     CHECK_THAT(pane.transform(&Pane::value).value_or(0.0), Catch::Matchers::WithinAbs(value.value_or(0.0), ON_ZERO_TOLERANCE));

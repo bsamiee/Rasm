@@ -7,9 +7,9 @@ using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.UI.Panes;
-using Rasm.UI.Eto.Panes;
-using Rasm.UI.Media;
-using Rasm.UI.Rendering;
+using Rasm.Eto.Panes;
+using Rasm.Skia.Media;
+using Rasm.Skia.Rendering;
 using SkiaSharp;
 using Xunit;
 

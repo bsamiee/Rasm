@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
@@ -15,6 +16,9 @@ public sealed record MeshCutting {
     public HostSetting CreateNgons { get; init; }
 
     public bool CompleteOpenCuts { get; init; }
+
+    internal static Seq<Finding> Diagnostics(Seq<Point3d> openCutEnds, Option<string> log = default)
+        => log.Map(static Finding (text) => new Finding.Log(text)).ToSeq() + Finding.Locations((DefectKind.BadIntersections, openCutEnds));
 
     internal IO<T> Options<T>(Conditions conditions, Func<T> fresh) where T : MeshSplitOptions
         => from log in use(static () => new TextLog())
@@ -40,7 +44,7 @@ public sealed record MeshPieces(params Seq<Mesh> Values) : Shapes<Mesh>(Values) 
 
     public Seq<Point3d> OpenCutEnds { get; init; }
 
-    public override Seq<GeometryBase> Geometry => base.Geometry + Remaining.Map(static GeometryBase (mesh) => mesh).ToSeq();
+    public override Seq<GeometryBase> Geometry => [.. Values, .. Remaining.ToSeq()];
 }
 
 public sealed record WalledMeshes(params Seq<Mesh> Values) : Shapes<Mesh>(Values) {
@@ -81,12 +85,12 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
     public IO<MeshPieces> Run(Conditions conditions, Mesh mesh) {
         IO<MeshPieces> Split(MeshCutting cutting, Func<MeshSplitOptions, Mesh[]?> cut)
-            => (from options in cutting.Options(conditions, static () => new MeshSplitOptions())
-                from pieces in Calls.Many(() => cut(options) ?? [], minimum: 0)
-                select new MeshPieces(pieces) {
-                    OpenCutEnds = Conversions.Rows(options.OpenCutEnds),
-                    Findings = Conversions.Present(options.TextLog.ToString()).Map(static Finding (text) => new Finding.Log(text)).ToSeq(),
-                }).Bracket();
+            => cutting.Options(conditions, static () => new MeshSplitOptions()).Bind(options =>
+                (from answer in Scopes.Captured(() => cut(options) ?? [], static rows => rows)
+                 from complete in options.CancellationToken.Active
+                 from pieces in Calls.Many(() => answer, minimum: 0)
+                 let ends = Conversions.Rows(options.OpenCutEnds)
+                 select new MeshPieces(pieces) { OpenCutEnds = ends, Findings = MeshCutting.Diagnostics(ends, Conversions.Present(options.TextLog.ToString())) }).BracketFail()).Bracket();
 
         static IO<MeshPieces> Pieces(Func<Mesh[]?> cut) => Calls.Many(() => cut() ?? [], minimum: 0).Map(static pieces => new MeshPieces(pieces));
 
@@ -158,11 +162,11 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
                      modes.Parameters.Iter(mode => extruder.SurfaceParameterMode = mode);
                      modes.Direction.Iter(mode => extruder.FaceDirectionMode = mode);
                  })
-                 from result in IO.lift(() => (Accepted: extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), Mesh: moved, Map: map))
-                 from walled in Scopes.Transfer(IO.pure(result.Mesh), moved =>
-                     IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, extruded.Components))
-                         .Bind(_ => Calls.Of(() => moved))
-                         .Map(valid => new WalledMeshes(valid) { Moved = toSeq(result.Map).Strict(), Walls = toSeq(extruder.GetWallFaces()).Strict() }))
+                 from walled in (from result in Scopes.Captured(() => (Accepted: extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), Mesh: moved, Map: map),
+                                     static answer => [answer.Mesh])
+                                 from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, extruded.Components))
+                                 from moved in Calls.Of(() => result.Mesh)
+                                 select new WalledMeshes(moved) { Moved = Conversions.Rows(result.Map), Walls = Conversions.Rows(extruder.GetWallFaces()) }).BracketFail()
                  select walled).Bracket(),
         });
 }

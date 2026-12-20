@@ -104,7 +104,7 @@ struct Noise_field {
     auto point(const float2 uv, const float2 extent) const -> float2 { return (uv - record.center) * extent / metal::min(extent.x, extent.y) * float2(1.0F, -1.0F); }
 
     template <typename Ramp>
-    auto light(const float2 position, const float2 extent, const Ramp ramp) const -> float4 {
+    auto light(const float2 position, const float2 extent, const float pixel, const Ramp ramp) const -> float4 {
         const float2 orthogonal(-record.axis.y, record.axis.x);
         const bool mist = record.depth > 0.0F;
         const auto noise = record.source;
@@ -132,12 +132,12 @@ struct Noise_field {
         };
         const auto glow = [](const float4 color) { return color.rgb; };
         const auto read = [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) { return number.value; };
-        return noise_light(field, position, extent, ramp, glow, read);
+        return noise_light(field, position, extent, ramp, glow, read, pixel / metal::min(extent.x, extent.y));
     }
 
     template <typename Ramp>
     auto shade(const Site at, const float2 position, const Ramp ramp, const metal::false_type) const -> float4 {
-        return light(position, at.extent(), ramp);
+        return light(position, at.extent(), at.pixel, ramp);
     }
 
     template <typename Ramp>
@@ -167,7 +167,7 @@ struct Noise_field {
     const Noise_field<false> field{record};
     const float2 extent(output.get_width(), output.get_height());
     const float2 position = field.point((float2(pixel) + 0.5F) / extent, extent);
-    output.write(field.light(position, extent, [](const float signal) { return float4(signal, 0.0F, 0.0F, 1.0F); }), pixel);
+    output.write(field.light(position, extent, 1.0F, [](const float signal) { return float4(signal, 0.0F, 0.0F, 1.0F); }), pixel);
 }
 
 struct Plasma_bands {
@@ -226,7 +226,7 @@ struct Lightning {
             const auto sweep = [&](const uint step, const float4 held) {
                 const int index = int(step);
                 const float2 next = node(index + 1);
-                const Field_sample joined = field_union({held.z, held.w}, field_capsule(point, held.xy, next, radius(index), radius(index + 1)), 0.0F);
+                const Field_sample joined = bolt_nearer({held.z, held.w}, field_capsule(point, held.xy, next, radius(index), radius(index + 1)));
                 return float4(next, joined.distance, joined.width);
             };
             const Field_sample empty = field_empty();
@@ -263,7 +263,7 @@ struct Lightning {
             const float sway = path.displacement * float(metal::min(int(bolt_limit_forks), path.depth));
             return branch.active && metal::abs(point.y - branch.start.y) <= branch.reach * (1.0F + sway) + support ? trace() : field_empty();
         };
-        const auto branches = [&](const uint index, const Field_sample held) { return field_union(held, forked(int(index)), 0.0F); };
+        const auto branches = [&](const uint index, const Field_sample held) { return bolt_nearer(held, forked(int(index))); };
         return path.taper > 0.0F && path.chance > 0.0F && length > 0.0F ? fold(1U, record.branches + 1U, 1U, trunk, branches) : trunk;
     }
 
@@ -390,7 +390,7 @@ struct Shape_composer {
         const metal_seed_parameters seed{as_type<int>(record.edge_seed), 0U, metal_seed_stream_shapes};
         const Shape_layer style{{}, record.grain, seed, pixel, -0.5F * record.rim, record.rim, record.roughness, 0U, record.frequency};
         const auto paint = [&](const Field_sample field, const float2 place, const float4 tint, const uint key, const Shape_layer brush) {
-            const float2 cover = shape_coverages(brush, field, place, key);
+            const float2 cover = shape_coverages(brush, field, place, key, pixel);
             return shape_paint(cover, float4(tint.rgb, tint.a * record.fill), tint);
         };
         const auto composed = [&] {

@@ -33,7 +33,7 @@ public sealed class SurfaceEditTests {
             double parameter = alongU ? fraction : 20d + 2d * fraction;
 
             using Surface result = await RhinoHost.RunAsync(
-                new SurfaceEdit.Knots(direction, new KnotChange.RemoveNearest(parameter)).Run(ModelGrid.Model, surface).Bind(static made => made.Only));
+                new SurfaceEdit.Knots(direction, new KnotChange.RemoveNearest(parameter)).Single(ModelGrid.Model, surface));
 
             NurbsSurface edited = Assert.IsType<NurbsSurface>(result);
             Assert.Equal(alongU ? [0d, 2d, 3d] : [0d, 1d, 2d, 3d], edited.KnotsU);
@@ -89,7 +89,7 @@ public sealed class SurfaceEditTests {
             using PlaneSurface patch = new(frame, new Interval(-3, 7), new Interval(2, 6));
 
             using Surface result = await RhinoHost.RunAsync(new SurfaceEdit.Reparameterize(SurfaceDirection.V, new Interval(-1, 1))
-                .Run(ModelGrid.Model, patch).Bind(static made => made.Only));
+                .Single(ModelGrid.Model, patch));
 
             Point3d expected = frame.PointAt(10d * u - 3d, 4d * v + 2d);
             RhinoHost.PointsClose(expected, result.PointAt(10d * u - 3d, 2d * v - 1d), ModelGrid.Model.Absolute);
@@ -101,7 +101,7 @@ public sealed class SurfaceEditTests {
     [Fact]
     public async Task TakingTheLowerPieceReleasesTheUpperPieceWithoutClosingTheOriginalSurface() {
         using PlaneSurface sheet = new(Plane.WorldYZ, new Interval(-4, 8), new Interval(1, 6));
-        DividedSurface split = await RhinoHost.RunAsync(new SurfaceDivision.At(SurfaceDirection.U, -1d).Run(ModelGrid.Model, sheet));
+        using DividedSurface split = await RhinoHost.RunAsync(new SurfaceDivision.At(SurfaceDirection.U, -1d).Run(ModelGrid.Model, sheet));
         Surface upper = Assert.Single(split.Upper);
 
         using Surface lower = await RhinoHost.RunAsync(split.Only);

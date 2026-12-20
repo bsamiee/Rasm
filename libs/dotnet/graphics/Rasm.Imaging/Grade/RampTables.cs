@@ -2,7 +2,7 @@ using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.UI.Editing.Values;
+using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Grade;
 
@@ -54,6 +54,6 @@ public sealed class RampTable {
                 double kelvins = 1d / double.Lerp(1d / low, 1d / high, double.Pow(position, power));
                 Vector4 light = gamut.Linear(new Wacton.Unicolour.Temperature(kelvins).Emission(gamut));
                 return light * new Vector4(new Vector3((float)double.Pow(kelvins / high, radiance)), 1f);
-            }));
+            }).Bind(table => Fault.Ensure(table, static held => held.Samples.All(static value => Vector4.AllWhereAllBitsSet(Vector4.IsFinite(value))), ImagingReason.Range)));
     }
 }

@@ -6,7 +6,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <ranges>
 #include <vector>
 
@@ -40,15 +39,14 @@ TEST_CASE("Offscreen labels lose their place and equal priorities keep drawing o
     };
     constexpr auto accepted = Verdict::accepted;
     constexpr auto refused = Verdict::refused;
-    auto [offset, expected] = GENERATE_COPY(table<std::size_t, std::array<Verdict, 12>>(
+    const auto [offset, expected] = GENERATE_COPY(table<std::size_t, std::array<Verdict, 12>>(
         {{0UZ, {accepted, refused, accepted, refused, accepted, accepted, refused, accepted, refused, refused, refused, accepted}},
             {1UZ, {refused, accepted, refused, refused, accepted, accepted, refused, accepted, refused, refused, refused, accepted}},
             {7UZ, {accepted, refused, accepted, refused, accepted, accepted, refused, accepted, refused, refused, refused, accepted}}}));
     CAPTURE(offset);
-    std::ranges::rotate(candidates, std::ranges::next(candidates.begin(), static_cast<std::ptrdiff_t>(offset), candidates.end()));
-    std::ranges::rotate(expected, std::ranges::next(expected.begin(), static_cast<std::ptrdiff_t>(offset), expected.end()));
-    std::vector<std::reference_wrapper<Candidate>> board{candidates.begin(), candidates.end()};
-    resolve_candidates(board, {}, view);
+    auto board = candidates | std::views::transform([](Candidate& label) static { return Label_slot{.candidate = label, .list = {}}; }) | std::ranges::to<std::vector>();
+    std::ranges::rotate(board, std::ranges::next(board.begin(), static_cast<std::ptrdiff_t>(offset), board.end()));
+    resolve_candidates(board, {}, {}, view);
     CHECK_THAT(candidates | std::views::transform(&Candidate::verdict), Catch::Matchers::RangeEquals(expected));
 }
 

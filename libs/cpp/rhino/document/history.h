@@ -48,8 +48,8 @@ typedef struct rhino_curve_proxy {
 } rhino_curve_proxy;
 
 typedef struct rhino_poly_edge {
-    const rhino_curve_proxy* segments;
-    const double* parameters;
+    const rhino_curve_proxy* _Nullable segments;
+    const double* _Nullable parameters;
     size_t segment_count;
     size_t parameter_count;
     int32_t evaluation_mode;
@@ -59,7 +59,7 @@ typedef struct rhino_poly_edge {
 typedef struct rhino_subd_edge_chain {
     rhino_object subd;
     uint32_t reserved;
-    const int32_t* edges;
+    const int32_t* _Nullable edges;
     size_t count;
 } rhino_subd_edge_chain;
 
@@ -83,6 +83,10 @@ typedef struct rhino_history_record_info {
 [[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
 
 [[gnu::nothrow]] rhino_status rhino_history_values_read_at(uint32_t document, int32_t table_index, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
+
+[[gnu::nothrow]] rhino_status rhino_history_geometries_read(uint32_t document, rhino_uuid record, int32_t slot, rhino_owned_rows rows);
+
+[[gnu::nothrow]] rhino_status rhino_history_geometries_read_at(uint32_t document, int32_t table_index, int32_t slot, rhino_owned_rows rows);
 
 [[gnu::nothrow]] rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
 

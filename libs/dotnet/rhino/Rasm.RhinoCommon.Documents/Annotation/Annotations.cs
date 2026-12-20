@@ -191,16 +191,17 @@ public static class Annotations {
     // --- [OUTLINES]
 
     public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<Transform> placement, Func<TextEntity, DimensionStyle, IO<Seq<Seq<T>>>> create) where T : GeometryBase
-        => (from copy in use(Calls.Copied(text))
-            from transformed in placement.Traverse(xform =>
-                from placing in DimensionStyles.Effective(doc, copy, None)
-                from moved in Calls.Accepted(() => copy.Transform(xform, placing))
-                from released in release(placing)
-                select released).As()
-            from style in DimensionStyles.Effective(doc, copy, None)
-            from backward in IO.lift(() => { style.DrawForward = false; })
-            from created in create(copy, style)
-            select created).Bracket().OnMainThread;
+        => IO.env.Bind(caller =>
+            (from copy in use(Calls.Copied(text))
+             from transformed in placement.Traverse(xform =>
+                 from placing in DimensionStyles.Effective(doc, copy, None)
+                 from moved in Calls.Accepted(() => copy.Transform(xform, placing))
+                 from released in release(placing)
+                 select released).As()
+             from style in DimensionStyles.Effective(doc, copy, None)
+             from backward in IO.lift(() => { style.DrawForward = false; })
+             from created in create(copy, style).Scoped(Some(caller))
+             select created).Bracket()).OnMainThread;
 
     public static IO<Seq<Seq<Curve>>> Curves(
         RhinoDoc doc, TextEntity text, bool allowOpen = false, bool makeSmallCaps = false, double smallCapsScale = 1d, double spacing = 0d, Option<Transform> placement = default)
@@ -219,9 +220,7 @@ public static class Annotations {
         => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateExtrusionsGrouped(style, makeSmallCaps, smallCapsScale, height, spacing)));
 
     private static IO<Seq<Seq<T>>> Grouped<T>(Func<System.Collections.Generic.List<T[]>?> create) where T : GeometryBase
-        => Scopes.Acquired(
-            IO.lift(() => Conversions.Required(create()).Map(static groups => toSeq(groups).Map(static group => Conversions.Rows(group)).Strict())),
-            static groups => IO.lift(() => Calls.Disposed(groups.Flatten())));
+        => IO.lift(() => Conversions.Required(create()).Map(static groups => toSeq(groups).Map(static group => Conversions.Rows(group)).Strict()));
 
     // --- [RICH_TEXT_RUNS]
 
@@ -274,7 +273,7 @@ public static class Annotations {
             FrozenDictionary<string, int> starts = texts.Zip(texts.Scan(0, static (at, text) => checked(at + text.Length)), static (text, at) => (text, at))
                 .ToFrozenDictionary(static row => row.text, static row => row.at, StringComparer.Ordinal);
             return Native.Sent(string.Concat(texts), joined => {
-                return Native.Pinned<rhino_text_run, Fin<byte>>(runs.Map(Lowered), pinned => Native.Value<byte>(
+                return Native.Pinned(runs.Map(Lowered), pinned => Native.Value<byte>(
                     annotation.AnnotationType,
                     _ => DocumentNative.rhino_annotation_runs_write((void*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)runs.Count),
                     annotation)).Map(static _ => unit);

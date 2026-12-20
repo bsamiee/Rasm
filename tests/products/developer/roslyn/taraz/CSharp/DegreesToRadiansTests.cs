@@ -1,9 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
+using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class DegreesToRadiansTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DegreesToRadiansTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task ConvertingAComputedAngleKeepsItsPrecisionAndEvaluatesItOnce()
         => VerifyCodeFixAsync(
@@ -11,11 +11,11 @@ public sealed class DegreesToRadiansTests : CodeFixVerifier<TemplateRule, CSharp
         using System;
 
         internal static class Angles {
-            internal static double Turn(Func<double> read) => {|TRZ3124:read() * Math.PI / 180|};
+            internal static double Turn(Func<double> read) => {|TNET0606:read() * Math.PI / 180|};
 
-            internal static float Tilt(float degrees) => {|TRZ3124:degrees * MathF.PI / 180|};
+            internal static float Tilt(float degrees) => {|TNET0606:degrees * MathF.PI / 180|};
 
-            internal static Half Convert(Half angle) => {|TRZ3124:angle * Half.Pi / (Half)180|};
+            internal static Half Convert(Half angle) => {|TNET0606:angle * Half.Pi / (Half)180|};
             internal static Half Gradians(Half angle) => angle * Half.Pi / (Half)200;
         }
         """,

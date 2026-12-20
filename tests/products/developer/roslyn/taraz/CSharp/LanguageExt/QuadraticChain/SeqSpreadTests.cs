@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.QuadraticChain;
 
-public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFix, CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SeqSpreadTests : CSharpRuleTest<SeqSpreadRule> {
     [Fact]
     public Task AppendingPreservesSourceOrderAndPrependingPlacesTheItemFirst()
         => VerifyCodeFixAsync(
@@ -13,13 +12,13 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
         using static LanguageExt.Prelude;
 
         internal static class Accumulated {
-            internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[.. held, value * 2]|});
-            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[value, .. held]|});
-            internal static Seq<int> Paired(Seq<int> values, System.Func<int> read) => values.Fold(Seq<int>(), (held, value) => {|TRZ1005:[.. held, read(), value, read()]|});
+            internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TNET1001:[.. held, value * 2]|});
+            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TNET1001:[value, .. held]|});
+            internal static Seq<int> Paired(Seq<int> values, System.Func<int> read) => values.Fold(Seq<int>(), (held, value) => {|TNET1001:[.. held, read(), value, read()]|});
             internal static Seq<int> Looped(int[] values) {
                 Seq<int> held = [];
                 foreach (int value in values)
-                    held = {|TRZ1005:[.. held, value]|};
+                    held = {|TNET1001:[.. held, value]|};
                 return held;
             }
         }
@@ -43,24 +42,22 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
 
     [Fact]
     public Task ReportsWithoutAFixASpreadHoldingACommentSeveralPrependedItemsOrAnArray()
-        => new CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
         internal static class Accumulated {
-            internal static Seq<int> Commented(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[.. /* source */ held, value]|});
-            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[value, value * 2, .. held]|});
+            internal static Seq<int> Commented(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TNET1001:[.. /* source */ held, value]|});
+            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TNET1001:[value, value * 2, .. held]|});
             internal static int[] Arrayed(int[] values) {
                 int[] copied = [];
                 foreach (int value in values)
-                    copied = {|TRZ1005:[.. copied, value]|};
+                    copied = {|TNET1001:[.. copied, value]|};
                 return copied;
             }
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task KeepsSpreadsOfSeedsAndOtherSequences()

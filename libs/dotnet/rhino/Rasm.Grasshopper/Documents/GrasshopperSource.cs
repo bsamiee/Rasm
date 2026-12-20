@@ -8,7 +8,7 @@ using Grasshopper2.Interop;
 using Grasshopper2.SpecialObjects;
 using Grasshopper2.UI.Canvas;
 using GrasshopperIO.DataBase;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -77,16 +77,16 @@ public closed record GrasshopperSource {
             .Strict());
 
     public static IO<Option<Bitmap>> ViewportThumbnail(FilePath path)
-        => Scopes.Acquired(IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path)
-            .Map(_ => Optional(DocumentIO.TryHarvestViewportThumbnail(path.To())))).OnMainThread);
+        => Scopes.Acquired(Harvest(path, static file => Optional(DocumentIO.TryHarvestViewportThumbnail(file))).OnMainThread);
 
     public static IO<Option<Bitmap>> CanvasThumbnail(FilePath path)
-        => Scopes.Acquired(IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path)
-            .Map(_ => Optional(DocumentIO.TryHarvestCanvasThumbnail(path.To())))).OnMainThread);
+        => Scopes.Acquired(Harvest(path, static file => Optional(DocumentIO.TryHarvestCanvasThumbnail(file))).OnMainThread);
 
     public static IO<Seq<string>> Scribbles(FilePath path)
-        => IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path)
-            .Map(_ => Conversions.Rows(DocumentIO.FindScribbleTexts(path.To()))));
+        => Harvest(path, static file => Conversions.Rows(DocumentIO.FindScribbleTexts(file)));
+
+    private static IO<T> Harvest<T>(FilePath path, Func<string, T> read)
+        => IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path).Map(_ => read(path.To())));
 
     internal static IO<Unit> Close(Document document)
         => IO.lift(() => {
@@ -122,27 +122,24 @@ public closed record GrasshopperSource {
             };
             document.File.FileOverwriteWarning = null;
             document.Modify();
-        });
+        }).OnMainThread;
 
     private static IO<Unit> Placed(Opening opening, Document document, Option<SessionEntry> recovered) {
         IO<Unit> Push(DocumentBag bag)
-            => (IO.lift(() => Fault.Unless(
-                    bag.Push(document, opening.Parent.ValueUnsafe()) && bag.Current == document, RhinoReason.Declined, document.Identity))
-                | @catch(error => IO.lift(() => Fault.Unless(bag.Index(document) < 0 || bag.Pop(document, accept: false), RhinoReason.Declined, document.Identity))
-                    .MapFail(rollback => Error.Many(error, rollback))
-                    .Bind(_ => IO.fail<Unit>(error)))).OnMainThread;
+            => (Scopes.Released(IO.lift(() => Fault.Unless(
+                    bag.Index(document) < 0 || bag.Pop(document, accept: false), RhinoReason.Declined, document.Identity)))
+                >> IO.lift(() => Fault.Unless(bag.Push(document, opening.Parent.ValueUnsafe()) && bag.Current == document,
+                    RhinoReason.Declined, document.Identity))).BracketFail().OnMainThread;
 
         IO<Unit> place = opening.Bag.Traverse(Push).As().Map(unit);
         return recovered.Filter(entry => opening.Bag.IsSome && entry.Kind is SessionEntryKind.Unnamed).Match(
             Some: entry => (
                 from destination in IO.lift(() => Conversions.Required(document.File.AutoSaveFilePath, subject: entry.Identity))
-                from placed in string.Equals(destination, entry.AutoSavePath, StringComparison.Ordinal)
-                    ? place
-                    : IO.lift(() => File.Move(entry.AutoSavePath, destination)) >>
-                        (place | @catch(error => IO.lift(() => File.Move(destination, entry.AutoSavePath))
-                            .MapFail(rollback => Error.Many(error, rollback))
-                            .Bind(_ => IO.fail<Unit>(error))))
-                select unit).OnMainThread.Uninterrupted,
+                from moved in when(!string.Equals(destination, entry.AutoSavePath, StringComparison.Ordinal),
+                    Scopes.Acquired(IO.lift(() => File.Move(entry.AutoSavePath, destination)),
+                        _ => IO.lift(() => File.Move(destination, entry.AutoSavePath)))).As()
+                from placed in place
+                select unit).BracketFail().OnMainThread.Uninterrupted,
             None: () => place);
     }
 
@@ -169,7 +166,7 @@ public closed record GrasshopperSource {
             from document in Scopes.Acquired(Read(opening, stored), Close)
             let recovery = stored.Bind(static file => file.Recovery)
             from restored in recovery.Traverse(entry => Restored(document, entry)).As()
-            from migrated in this is Migrated { Xml: var xml } ? Migrate(document, xml) : unitIO
+            from migrated in this is Migrated { Xml: var xml } ? Migrate(document, xml).OnMainThread : unitIO
             from late in when(requirements.IsNone && opening.RestorePlugins.IsSome,
                 opening.Restore(PluginRestore.Required(document))
                     >> IO.lift(() => ignore(document.Methods.RestorePlaceholders(Grasshopper2.Undo.ActionList.Empty))).OnMainThread).As()
@@ -181,7 +178,7 @@ public closed record GrasshopperSource {
     private static IO<Unit> Migrate(Document document, string xml)
         => from host in IO.lift(() => Conversions.Required(Grasshopper1.Instance, subject: nameof(Migrated)))
            from members in Calls.Many(() => host.CreateAndMigrate(xml, PointF.Empty))
-           from added in members.MapM(member => IO.lift(() => Fault.Unless(document.Objects.Add(member), RhinoReason.Declined, member.InstanceId)))
+           from added in members.IterM(member => IO.lift(() => Fault.Unless(document.Objects.Add(member), RhinoReason.Declined, member.InstanceId)))
            select unit;
 
     private IO<Document> Read(Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored)
@@ -262,8 +259,7 @@ public closed record GrasshopperTarget {
                 from encoded in DocumentEdit.Exclusive(document, IO.lift(() => {
                     Node node = Node.Create(nameof(Document));
                     document.Store(node, contents);
-                    using BinaryWriter writer = new(buffer, Encoding.UTF8, leaveOpen: true);
-                    GrasshopperIO.IO.WriteNodeToStream(node, writer, context: null);
+                    GrasshopperIO.IO.WriteNodeToStream(node, buffer, context: null);
                 }).OnMainThread)
                 from written in ReferenceEquals(stream, buffer) ? unitIO
                     : IO.liftAsync(environment => stream.WriteAsync(buffer.GetBuffer().AsMemory(0, checked((int)buffer.Length)), environment.Token).AsTask().ToUnit())

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/modeling/deformation/morphs.h"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
@@ -24,7 +25,7 @@ typedef enum rhino_localizer_kind : uint32_t {
     rhino_localizer_kind_convex
 } rhino_localizer_kind;
 
-typedef enum rhino_control_kind : uint32_t { rhino_control_kind_curves = 1, rhino_control_kind_surfaces = 2, rhino_control_kind_cage = 3 } rhino_control_kind;
+typedef enum rhino_control_kind : uint32_t { rhino_control_kind_unset, rhino_control_kind_curves, rhino_control_kind_surfaces, rhino_control_kind_cage } rhino_control_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -66,6 +67,21 @@ typedef struct rhino_control_definition {
     rhino_control_geometry geometry;
 } rhino_control_definition;
 
+typedef union rhino_control_reference {
+    rhino_interval curve_domain;
+    rhino_interval surface_domains[2];
+    rhino_xform world_to_parameter;
+} rhino_control_reference;
+
+typedef struct rhino_control_state {
+    rhino_control_kind kind;
+    int32_t archive_version;
+    uint32_t archive_opennurbs;
+    uint32_t reserved;
+    rhino_morph_settings settings;
+    rhino_control_reference reference;
+} rhino_control_state;
+
 typedef struct rhino_convex_region {
     const rhino_plane* _Nullable planes;
     size_t count;
@@ -91,6 +107,10 @@ typedef struct rhino_localizer {
 
 // --- [CAGES]
 
+[[gnu::nothrow]] rhino_status rhino_cage_create(const rhino_cage_definition* definition, void* _Nullable* _Nonnull cage);
+
+[[gnu::nothrow]] void rhino_cage_destroy(void* _Nullable cage);
+
 [[gnu::nothrow]] rhino_status rhino_cage_read(const void* geometry, rhino_cage* cage, void* homogeneous_points, void* knots, void* _Nullable localizers);
 
 [[gnu::nothrow]] rhino_status rhino_cage_localizers_read(const void* geometry, rhino_rows localizers, void* _Nullable retained);
@@ -102,6 +122,15 @@ typedef struct rhino_localizer {
 // --- [CONTROLS]
 
 [[gnu::nothrow]] rhino_status rhino_morph_control_create(const rhino_control_definition* definition, const rhino_localizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
+
+[[gnu::nothrow]] rhino_status rhino_morph_control_create_with_state(const rhino_control_definition* definition,
+    const rhino_control_state* _Nullable state,
+    const rhino_archive* _Nullable retained,
+    const rhino_localizer* _Nullable localizers,
+    size_t count,
+    void* _Nullable* _Nonnull control);
+
+[[gnu::nothrow]] rhino_status rhino_morph_control_read(const void* control, rhino_control_state* state, void* _Nullable guides, void* _Nullable retained);
 
 #pragma clang assume_nonnull end
 

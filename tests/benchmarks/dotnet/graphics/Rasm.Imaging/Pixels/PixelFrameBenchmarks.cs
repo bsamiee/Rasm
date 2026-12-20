@@ -80,8 +80,7 @@ public class PixelFrameBenchmarks {
         _samples = new float[3 * extent.Width * extent.Height];
         _samples.AsSpan().Fill(float.NaN);
         _ = Samples();
-        (Func<float, float> light, Func<float, float> signal) = ColorEncoding.Srgb.Transfer.Response
-            .IfNone(static () => throw new InvalidOperationException("sRGB transfer response is unavailable."));
+        (Func<float, float> light, Func<float, float> signal) = ColorEncoding.Srgb.Transfer.Response;
         DigestValidator.Require(nameof(Samples), !_samples.AsSpan().ContainsAnyExceptInRange(float.MinValue, float.MaxValue)
             && _samples.AsSpan().ContainsAnyExcept(_samples[0])
             && Enumerable.Range(0, extent.Width * extent.Height).All(index => {

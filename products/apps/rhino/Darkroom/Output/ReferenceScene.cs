@@ -1,5 +1,6 @@
-using System.Numerics;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.Numerics;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Random;
 using Rasm.Imaging.Color;
@@ -11,19 +12,17 @@ using Rasm.Metal;
 
 namespace Darkroom.Output;
 
-internal static class ReferenceScene {
-    internal static IO<PixelFrame> Rendered(ReferenceChoice choice, PixelExtent extent) {
-        ReferenceLighting lighting = choice.Distribution.Map(distribution => distribution.Rolled(choice.Seed)).IfNone(choice.Preset.Lighting);
-        ColorEncoding encoding = new(Gamut.StandardRgb, new Transfer.Linear());
-        return PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(lighting, choice.Seed)), extent)
-            .Map(frame => frame.As(frame.Content.Encoded(encoding)));
-    }
+internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
+    internal IO<PixelFrame> Rendered(PixelExtent extent)
+        => PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(
+                Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent)
+            .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
 
-    internal static FileMetadata Described(ReferenceChoice choice, FileMetadata metadata)
+    internal FileMetadata Described(FileMetadata metadata)
         => metadata with {
-            Fields = metadata.Fields.Add(nameof(ReferenceChoice.Seed), choice.Seed.ToString(CultureInfo.InvariantCulture))
-                .Add(choice.Distribution.IsSome ? nameof(ReferenceDistribution) : nameof(ReferencePreset),
-                    choice.Distribution.Map(static distribution => distribution.Key).IfNone(choice.Preset.Key)),
+            Fields = Distribution.Match(
+            Some: distribution => metadata.Fields.Add(nameof(ReferenceDistribution), distribution.Key),
+            None: () => metadata.Fields.Add(nameof(ReferencePreset), Preset.Key)).Add(nameof(Seed), Seed.ToString(CultureInfo.InvariantCulture))
         };
 }
 
@@ -56,15 +55,11 @@ internal sealed partial class ReferencePreset {
         Level = 0.04f, Gradient = new(0f, 0.25f), Tint = Gel.Cool, Highlights = [new(new(0.4f, 0.8f), 6f, 0.5f, new(0.8f, 0.9f, 1f))],
     });
     public static readonly ReferencePreset TopSky = new("top-sky", new() { Level = 0.08f, Gradient = new(0f, 0.95f), Tint = new(0.85f, 0.92f, 1f) });
-    public static readonly ReferencePreset Softbox = new("softbox", new() { Level = 0.5f, Highlights = [new(new(0f, 0.4f), 0.6f, 0.5f, Gel.Neutral)] });
-    public static readonly ReferencePreset SoftboxL = new("softbox-l", new() { Level = 0.18f, Highlights = [new(new(-0.6f, 0.35f), 0.9f, 0.8f, Gel.Neutral)] });
-    public static readonly ReferencePreset SoftboxR = new("softbox-r", new() { Level = 0.18f, Highlights = [new(new(0.6f, 0.35f), 0.9f, 0.8f, Gel.Neutral)] });
-    public static readonly ReferencePreset BeautyDish = new("beauty-dish", new() {
-        Level = 0.2f, Highlights = [new(new(0f, 0.45f), 1.6f, 0.9f, Gel.Neutral)], Rim = 0.25f,
-    });
-    public static readonly ReferencePreset RingLight = new("ring-light", new() {
-        Level = 0.18f, Highlights = [new(new(0f, 0f), 0.8f, 0.7f, Gel.Neutral)], Rim = 0.7f,
-    });
+    public static readonly ReferencePreset Softbox = new("softbox", Lit(0.5f, new(0f, 0.4f), 0.6f, 0.5f));
+    public static readonly ReferencePreset SoftboxL = new("softbox-l", Lit(0.18f, new(-0.6f, 0.35f), 0.9f, 0.8f));
+    public static readonly ReferencePreset SoftboxR = new("softbox-r", Lit(0.18f, new(0.6f, 0.35f), 0.9f, 0.8f));
+    public static readonly ReferencePreset BeautyDish = new("beauty-dish", Lit(0.2f, new(0f, 0.45f), 1.6f, 0.9f) with { Rim = 0.25f });
+    public static readonly ReferencePreset RingLight = new("ring-light", Lit(0.18f, Vector2.Zero, 0.8f, 0.7f) with { Rim = 0.7f });
     public static readonly ReferencePreset Clamshell = new("clamshell", new() {
         Level = 0.25f, Highlights = [new(new(0f, 0.6f), 1.2f, 0.7f, Gel.Neutral), new(new(0f, -0.6f), 1.2f, 0.45f, Gel.Neutral)],
     });
@@ -77,19 +72,15 @@ internal sealed partial class ReferencePreset {
     public static readonly ReferencePreset LowKey = new("low-key", new() {
         Level = 0.03f, Highlights = [new(new(0.45f, 0.2f), 2.2f, 1f, new(1f, 0.97f, 0.92f))], Vignette = 0.5f,
     });
-    public static readonly ReferencePreset Rembrandt = new("rembrandt", new() { Level = 0.06f, Highlights = [new(new(-0.5f, 0.45f), 1.6f, 1.1f, Gel.Warm)] });
-    public static readonly ReferencePreset RembrandtR = new("rembrandt-r", new() { Level = 0.06f, Highlights = [new(new(0.5f, 0.45f), 1.6f, 1.1f, Gel.Warm)] });
+    public static readonly ReferencePreset Rembrandt = new("rembrandt", Lit(0.06f, new(-0.5f, 0.45f), 1.6f, 1.1f, Gel.Warm));
+    public static readonly ReferencePreset RembrandtR = new("rembrandt-r", Lit(0.06f, new(0.5f, 0.45f), 1.6f, 1.1f, Gel.Warm));
     public static readonly ReferencePreset Loop = new("loop", new() { Level = 0.12f, Highlights = [new(new(0.35f, 0.3f), 1.4f, 0.95f, new(1f, 0.95f, 0.88f))] });
     public static readonly ReferencePreset Split = new("split", new() {
         Level = 0.05f, Highlights = [new(new(0.85f, 0.1f), 2f, 1.1f, new(1f, 0.97f, 0.92f))], Vignette = 0.35f,
     });
     public static readonly ReferencePreset UnderLight = new("under-light", new() { Level = 0.06f, Highlights = [new(new(0f, -0.7f), 1.6f, 1f, new(1f, 0.95f, 0.9f))] });
-    public static readonly ReferencePreset HairLight = new("hair-light", new() {
-        Level = 0.1f, Highlights = [new(new(0f, 0.5f), 1f, 0.5f, Gel.Neutral)], Rim = 0.9f,
-    });
-    public static readonly ReferencePreset Noir = new("noir", new() {
-        Level = 0.02f, Highlights = [new(new(-0.8f, 0.35f), 2.4f, 1.2f, Gel.Neutral)], Blinds = 6f, Vignette = 0.55f,
-    });
+    public static readonly ReferencePreset HairLight = new("hair-light", Lit(0.1f, new(0f, 0.5f), 1f, 0.5f) with { Rim = 0.9f });
+    public static readonly ReferencePreset Noir = new("noir", Lit(0.02f, new(-0.8f, 0.35f), 2.4f, 1.2f) with { Blinds = 6f, Vignette = 0.55f });
     public static readonly ReferencePreset TealOrange = new("teal-orange", new() {
         Level = 0.08f, Highlights = [new(new(0.6f, 0.25f), 1.2f, 0.9f, Gel.DeepWarm), new(new(-0.6f, -0.1f), 1f, 0.6f, Gel.Teal)],
     });
@@ -99,21 +90,13 @@ internal sealed partial class ReferencePreset {
     public static readonly ReferencePreset NeonBluePink = new("neon-blue-pink", new() {
         Level = 0.04f, Highlights = [new(new(-0.5f, 0f), 1.2f, 0.9f, Gel.Blue), new(new(0.55f, 0.3f), 1.2f, 0.9f, Gel.Pink)],
     });
-    public static readonly ReferencePreset Candlelight = new("candlelight", new() {
-        Level = 0.05f, Highlights = [new(new(0f, -0.1f), 1.8f, 1f, Gel.Fire)], Vignette = 0.5f,
-    });
+    public static readonly ReferencePreset Candlelight = new("candlelight", Lit(0.05f, new(0f, -0.1f), 1.8f, 1f, Gel.Fire) with { Vignette = 0.5f });
     public static readonly ReferencePreset Firelight = new("firelight", new() {
         Level = 0.06f, Gradient = new(0f, -0.1f), Tint = Gel.Fire, Highlights = [new(new(0f, -0.5f), 1f, 0.9f, Gel.Fire)], Vignette = 0.35f,
     });
-    public static readonly ReferencePreset Moonlight = new("moonlight", new() {
-        Level = 0.05f, Highlights = [new(new(-0.4f, 0.5f), 1.4f, 0.7f, Gel.Sky)], Vignette = 0.3f,
-    });
-    public static readonly ReferencePreset MoonlitWindow = new("moonlit-window", new() {
-        Level = 0.04f, Highlights = [new(new(0.5f, 0.2f), 1f, 0.8f, Gel.Sky)], Blinds = 5f, Vignette = 0.35f,
-    });
-    public static readonly ReferencePreset HorrorUp = new("horror-up", new() {
-        Level = 0.04f, Highlights = [new(new(0f, -0.7f), 1.6f, 1f, Gel.Green)], Vignette = 0.45f,
-    });
+    public static readonly ReferencePreset Moonlight = new("moonlight", Lit(0.05f, new(-0.4f, 0.5f), 1.4f, 0.7f, Gel.Sky) with { Vignette = 0.3f });
+    public static readonly ReferencePreset MoonlitWindow = new("moonlit-window", Lit(0.04f, new(0.5f, 0.2f), 1f, 0.8f, Gel.Sky) with { Blinds = 5f, Vignette = 0.35f });
+    public static readonly ReferencePreset HorrorUp = new("horror-up", Lit(0.04f, new(0f, -0.7f), 1.6f, 1f, Gel.Green) with { Vignette = 0.45f });
     public static readonly ReferencePreset Window = new("window", new() { Level = 0.12f, Highlights = [new(new(0.55f, 0.35f), 0.8f, 0.85f, new(1f, 0.98f, 0.92f))] });
     public static readonly ReferencePreset WindowBlind = new("window-blind", new() {
         Level = 0.1f, Highlights = [new(new(0.5f, 0.3f), 0.8f, 0.9f, Gel.Warm)], Blinds = 7f,
@@ -129,17 +112,16 @@ internal sealed partial class ReferencePreset {
     public static readonly ReferencePreset StreetLamp = new("street-lamp", new() {
         Level = 0.03f, Highlights = [new(new(0f, 0.4f), 2f, 1f, new(1f, 0.8f, 0.5f))], Vignette = 0.6f,
     });
-    public static readonly ReferencePreset StageSpot = new("stage-spot", new() {
-        Level = 0.02f, Highlights = [new(new(0f, 0.6f), 2.6f, 1.2f, Gel.Neutral)], Vignette = 0.6f,
-    });
+    public static readonly ReferencePreset StageSpot = new("stage-spot", Lit(0.02f, new(0f, 0.6f), 2.6f, 1.2f) with { Vignette = 0.6f });
     public static readonly ReferencePreset ConcertRgb = new("concert-rgb", new() {
         Level = 0.04f, Highlights = [new(new(-0.6f, 0.4f), 1.4f, 0.8f, Gel.Blue), new(new(0f, 0.5f), 1.4f, 0.8f, Gel.Magenta), new(new(0.6f, 0.4f), 1.4f, 0.8f, Gel.Cyan)],
     });
-    public static readonly ReferencePreset SciFi = new("sci-fi", new() {
-        Level = 0.06f, Highlights = [new(new(0.5f, 0f), 1f, 0.7f, Gel.Cyan)], Blinds = 4f, Vignette = 0.3f,
-    });
+    public static readonly ReferencePreset SciFi = new("sci-fi", Lit(0.06f, new(0.5f, 0f), 1f, 0.7f, Gel.Cyan) with { Blinds = 4f, Vignette = 0.3f });
 
     public ReferenceLighting Lighting { get; }
+
+    private static ReferenceLighting Lit(float ambient, Vector2 center, float sharpness, float intensity, Option<Vector3> color = default)
+        => new() { Level = ambient, Highlights = [new(center, sharpness, intensity, color.IfNone(Gel.Neutral))] };
 }
 
 [SmartEnum<string>]

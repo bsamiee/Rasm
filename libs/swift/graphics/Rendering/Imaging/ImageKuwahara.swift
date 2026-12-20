@@ -19,14 +19,14 @@ public enum ImageKuwahara: Sendable {
 
     public static func variedQuadrants(
         from source: any MTLTexture, integral: any MTLTexture, squares: any MTLTexture, radius: Float, into target: any MTLTexture, coverage: (any MTLTexture)? = nil, least: Float = 0,
-        finish: KuwaharaFinishParameters = .init()
+        finish: KuwaharaFinishParameters = .init(), fractional: Bool = false
     ) throws(RenderingError) -> Pass {
         let reads = coverage.map { [$0] } ?? []
         try ImageGPU.match([source, integral, squares], target)
         try ImageGPU.requireDisjoint(reads, from: target)
         try RenderingError.require(radius >= 0 && least.isFinite && max(radius, abs(radius * least)) <= Float(Int32.max / 2) && finish.isValid, .parameters)
         let settings = ImageGPU.attach(KuwaharaQuadrantVariedParameters(reach: .init(coverage: .init(), value: radius, least: least), finish: finish), [(\.reach.coverage, coverage)])
-        return ImageGPU.kernel("kuwahara_quadrants_varied", into: target, reading: [integral, squares, source], buffers: [.value(settings)], indirectReads: reads)
+        return ImageGPU.kernel(fractional ? "kuwahara_quadrants_fractional" : "kuwahara_quadrants_varied", into: target, reading: [integral, squares, source], buffers: [.value(settings)], indirectReads: reads)
     }
 
     private static func sectors(

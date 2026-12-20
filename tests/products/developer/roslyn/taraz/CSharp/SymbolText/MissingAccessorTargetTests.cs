@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Reflection;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.SymbolText;
 
-public sealed class MissingAccessorTargetTests : CodeFixVerifier<MissingAccessorTargetRule, CSharpCodeFix, CSharpCodeFixTest<MissingAccessorTargetRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class MissingAccessorTargetTests : CSharpRuleTest<MissingAccessorTargetRule> {
     [Fact]
     public Task ReportsAccessorsWhoseNameKindParametersOrResultMatchNoMember()
         => VerifyAnalyzerAsync(
@@ -14,25 +13,25 @@ public sealed class MissingAccessorTargetTests : CodeFixVerifier<MissingAccessor
 
             internal static class Accessors {
                 [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_position")]
-                internal static extern ref int {|TRZ3041:Position|}(MersenneTwister source);
+                internal static extern ref int {|TNET0701:Position|}(MersenneTwister source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_mti")]
-                internal static extern ref long {|TRZ3041:Widened|}(MersenneTwister source);
+                internal static extern ref long {|TNET0701:Widened|}(MersenneTwister source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "DoSample")]
-                internal static extern double {|TRZ3041:Static|}(MersenneTwister source);
+                internal static extern double {|TNET0701:Static|}(MersenneTwister source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoSample")]
-                internal static extern double {|TRZ3041:Sampled|}(MersenneTwister source, int count);
+                internal static extern double {|TNET0701:Sampled|}(MersenneTwister source, int count);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoSample")]
-                internal static extern float {|TRZ3041:Narrowed|}(MersenneTwister source);
+                internal static extern float {|TNET0701:Narrowed|}(MersenneTwister source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-                internal static extern MersenneTwister {|TRZ3041:Made|}(int a, int b, int c, int d, int e);
+                internal static extern MersenneTwister {|TNET0701:Made|}(int a, int b, int c, int d, int e);
 
                 [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Missing")]
-                internal static extern void {|TRZ3041:Named|}([UnsafeAccessorType("MathNet.Numerics.Random.MersenneTwister, MathNet.Numerics")] object? owner);
+                internal static extern void {|TNET0701:Named|}([UnsafeAccessorType("MathNet.Numerics.Random.MersenneTwister, MathNet.Numerics")] object? owner);
             }
             """);
 
@@ -65,13 +64,13 @@ public sealed class MissingAccessorTargetTests : CodeFixVerifier<MissingAccessor
                 internal static extern ref int Slot(Local source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Slot")]
-                internal static extern int {|TRZ3041:ByValue|}(Local source);
+                internal static extern int {|TNET0701:ByValue|}(Local source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Method)]
-                internal static extern int {|TRZ3041:Read|}(Local source);
+                internal static extern int {|TNET0701:Read|}(Local source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_other")]
-                internal static extern ref int {|TRZ3041:Missing|}(Local source);
+                internal static extern ref int {|TNET0701:Missing|}(Local source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_held")]
                 internal static extern ref int Sourced(Local source);

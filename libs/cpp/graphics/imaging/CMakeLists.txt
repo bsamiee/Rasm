@@ -10,16 +10,20 @@ else()
     add_library(rasm-imaging-shaders INTERFACE)
 endif()
 set(package_dependencies rasm-shading)
+file(GLOB_RECURSE layouts CONFIGURE_DEPENDS "*.h")
 if(TARGET rasm-effects-layouts)
     list(APPEND package_dependencies rasm-effects-layouts)
+    get_property(shared TARGET rasm-effects-layouts PROPERTY HEADER_SET_shared_layouts)
+    list(REMOVE_ITEM layouts ${shared})
 endif()
 target_link_libraries(rasm-imaging-shaders INTERFACE ${package_dependencies})
-file(GLOB_RECURSE layouts CONFIGURE_DEPENDS "*.h")
+list(REMOVE_ITEM layouts "${CMAKE_CURRENT_SOURCE_DIR}/grid.h")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 target_sources(
     rasm-imaging-shaders
     INTERFACE
         FILE_SET HEADERS BASE_DIRS ../.. FILES ${layouts}
         FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels}
+        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES grid.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ImagingLayout.apinotes
 )

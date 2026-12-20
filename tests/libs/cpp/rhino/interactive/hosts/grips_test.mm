@@ -34,13 +34,15 @@ TEST_CASE_METHOD(test::Headless_document, "A registered grip enabler remains usa
     auto* const object = document()->AddCurveObject(ON_Line{ON_3dPoint{1.0, 2.0, 3.0}, ON_3dPoint{4.0, 7.0, 11.0}});
     REQUIRE(object != nullptr);
     REQUIRE(object->GripsOn() == 0);
-    registered->TurnOnGrips(object);
-    CHECK(object->GripsOn() == CRhinoGripObject::curve_cv_grip);
-    object->EnableGrips(false);
+    const auto exercise = [object](const auto& enabler) {
+        enabler.TurnOnGrips(object);
+        CHECK(object->GripsOn() == CRhinoGripObject::curve_cv_grip);
+        object->EnableGrips(false);
+    };
+    exercise(*registered);
 
     const rhino::interactive::hosts::Grips reopened{id};
     const auto* const reopened_enabler = RhinoApp().FindGripsEnabler(id);
     REQUIRE(reopened_enabler == &*registered);
-    reopened_enabler->TurnOnGrips(object);
-    CHECK(object->GripsOn() == CRhinoGripObject::curve_cv_grip);
+    exercise(*reopened_enabler);
 }

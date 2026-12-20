@@ -10,7 +10,6 @@
 #include <functional>
 #include <ranges>
 #include <tuple>
-#include <vector>
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
@@ -27,7 +26,7 @@ TEST_CASE("Axial aberration conserves point energy independently across sharp an
     const auto sign = GENERATE(-1.0F, 1.0F);
     const auto scales = GENERATE(std::array{0.5F, 0.0F, 1.0F, 0.0F}, std::array{0.0F, 0.75F, 0.5F, 0.25F});
     CAPTURE(sign, scales);
-    constexpr int side = 11;
+    constexpr auto side = 11UZ;
     constexpr float cap = 4;
     with_image(side, side, [&](const Image& image) {
         const auto input = image.plane(side, side, [](std::size_t x, std::size_t y) static { return x == side / 2 && y == side / 2 ? std::array{1.0F, 1.0F, 1.0F, 1.0F} : std::array<float, 4>{}; });
@@ -44,8 +43,13 @@ TEST_CASE("Axial aberration conserves point energy independently across sharp an
             .depth = {}
         };
         const auto actual = image.pass("bokeh_gather", {input, image.solid(radius, side, side), image.solid(radius)}, {image.uniform(settings), image.uniform(metal_grid_origin{})});
-        const auto distances =
-            std::views::indices(side * side) | std::views::transform([](int pixel) static { return std::hypot(pixel % side - side / 2, pixel / side - side / 2); }) | std::ranges::to<std::vector>();
+        std::array<double, side * side> distances{};
+        std::ranges::transform(std::views::indices(distances.size()), distances.begin(), [](std::size_t pixel) static {
+            constexpr auto center = static_cast<double>(side - 1U) / 2.0;
+            const auto column = pixel % side;
+            const auto row = pixel / side;
+            return std::hypot(static_cast<double>(column) - center, static_cast<double>(row) - center);
+        });
         const auto profile = [&](float scale) {
             const auto disk = [reach = double(scale) * double(cap)](double distance) { return std::clamp(reach + 0.5 - distance, 0.0, 1.0); };
             const auto mass = std::ranges::fold_left(distances | std::views::transform(disk), 0.0, std::plus{});

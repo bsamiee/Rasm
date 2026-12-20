@@ -3,6 +3,7 @@ using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Types;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Wacton.Unicolour;
 
@@ -61,7 +62,7 @@ public closed record SkinEdit(PropertyId Property) {
             .Run()
             .MapFail(error => Fault.Of(RhinoReason.Invalid, text, inner: error))
             .Bind(static parsed => parsed.Diagnostics.Length is 0
-                ? FinSucc(parsed.Skin)
+                ? Fin.Succ(parsed.Skin)
                 : Fault.Of(RhinoReason.Invalid, toSeq(parsed.Diagnostics)));
 
     public static Fin<SkinDefinition> Standard(string name)
@@ -71,18 +72,11 @@ public closed record SkinEdit(PropertyId Property) {
         => edits.Traverse(static edit => Fault.Unless(SkinProperties.IsValid(edit.Property), RhinoReason.Invalid, edit.Property)).As()
             .Bind(_ => {
                 SkinDefinition result = basis.Duplicate();
-                (Seq<SkinEdit> tail, Seq<Func<SkinDefinition, Fin<SkinDefinition>>> steps) = edits.Fold(
-                    (Pending: Seq<SkinEdit>(), Steps: Seq<Func<SkinDefinition, Fin<SkinDefinition>>>()),
-                    static (state, edit) => edit switch {
-                        Freeze freeze => (
-                            [],
-                            state.Steps.Add(skin => ApplyBatch(skin, state.Pending).Bind(held => Try.lift(() => {
-                                held.Freeze(freeze.Property);
-                                return held;
-                            }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, SkinProperties.ToToken(freeze.Property), inner: error))))),
-                        Set or Clear => (state.Pending.Add(edit), state.Steps),
-                    });
-                return steps.Add(skin => ApplyBatch(skin, tail)).FoldM(result, static (skin, step) => step(skin)).As();
+                return edits.FoldM(Seq<SkinEdit>(), (pending, edit) => edit is Freeze freeze
+                    ? ApplyBatch(result, pending).Bind(skin => Try.lift(() => skin.Freeze(freeze.Property)).Run()
+                        .MapFail(error => Fault.Of(RhinoReason.Invalid, SkinProperties.ToToken(freeze.Property), inner: error)))
+                        .Map(static _ => Seq<SkinEdit>())
+                    : pending.Add(edit)).As().Bind(tail => ApplyBatch(result, tail));
             });
 
     public static Seq<SkinEdit> Diff(SkinDefinition basis, SkinDefinition target)
@@ -104,12 +98,9 @@ public closed record SkinEdit(PropertyId Property) {
     private static Fin<SkinDefinition> ApplyBatch(SkinDefinition result, Seq<SkinEdit> batch) {
         Seq<SkinEdit> effective = toSeq(batch.GroupBy(static edit => edit.Property).Select(static group => group.Last())).Strict();
         return effective.IsEmpty
-            ? FinSucc(result)
+            ? result
             : Try.lift(() => effective.Iter(edit => ignore(result.Unbind(edit.Property)))).Run()
-                .Bind(_ => effective.Choose(static edit => edit switch {
-                    Set set => Some(set),
-                    Clear or Freeze => None,
-                }).FoldM(unit, (_, set) => Try.lift(() => {
+                .Bind(_ => effective.Choose(static edit => Optional(edit as Set)).FoldM(unit, (_, set) => Try.lift(() => {
                     result.Bind(set.Property, set.Binding);
                     return unit;
                 }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, SkinProperties.ToToken(set.Property), inner: error))).As())

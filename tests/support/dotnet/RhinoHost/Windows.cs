@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -13,14 +14,17 @@ namespace Rasm.RhinoCommon.Host;
 internal static partial class RhinoPlatform {
     internal static partial Option<string> AlertLog => None;
 
-    internal static partial void Prepare(string application) {
+    internal static partial Action? Prepare(string application) {
         Resolver.Initialize(new FileInfo(application) switch {
             { Exists: false } => throw new FileNotFoundException("Rhino core DLL is missing.", application),
             { DirectoryName: { } parent } => parent,
             _ => throw new InvalidOperationException($"Rhino core DLL has no parent folder: {application}."),
         });
         Func<AssemblyName, string?> path = PlugInAssemblyPath(Resolver.RhinoSystemDirectory);
-        AssemblyLoadContext.Default.Resolving += (context, name) => path(name) is { } found ? context.LoadFromAssemblyPath(found) : null;
+        AssemblyLoadContext.Default.Resolving += Resolve;
+        return () => AssemblyLoadContext.Default.Resolving -= Resolve;
+
+        Assembly? Resolve(AssemblyLoadContext context, AssemblyName name) => path(name) is { } found ? context.LoadFromAssemblyPath(found) : null;
     }
 
     internal static Func<AssemblyName, string?> PlugInAssemblyPath(string system) {
@@ -79,7 +83,19 @@ internal static partial class RhinoPlatform {
         }
     }
 
-    internal static partial IDisposable? Profile(string hostKind) => null;
+    internal static partial HostProfile Profile(DirectoryInfo home, string hostKind) {
+        string temporary = home.CreateSubdirectory("Temp").FullName;
+        Seq<(string Name, string Value)> variables = [
+            ("HOME", home.FullName), ("USERPROFILE", home.FullName), ("TEMP", temporary), ("TMP", temporary),
+            ("APPDATA", home.CreateSubdirectory(Path.Join("AppData", "Roaming")).FullName),
+            ("LOCALAPPDATA", home.CreateSubdirectory(Path.Join("AppData", "Local")).FullName),
+        ];
+        Seq<IO<Unit>> reset = variables.Map(static item => Set(item.Name, Environment.GetEnvironmentVariable(item.Name))).Strict();
+        return new(["/notemplate", $"/scheme={hostKind}-{home.Name}"],
+            Calls.Each(variables.Map(static item => Set(item.Name, item.Value))).Map(unit), Calls.Each(reset).Map(unit));
+
+        static IO<Unit> Set(string name, string? value) => IO.lift(() => Environment.SetEnvironmentVariable(name, value));
+    }
 
     internal static partial void RequestWindowedLicense() { }
 

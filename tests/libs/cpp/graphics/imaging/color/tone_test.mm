@@ -86,12 +86,12 @@ TEST_CASE("An ACES rendering gives neutral light its flared contrast curve and t
         const auto settings = [&](bool direction) { return Aces_parameters{.tables = handle, .rendering = rendering, .inverted = static_cast<std::uint32_t>(direction)}; };
         const auto& input = inverted ? display : scene;
         const auto& expected = inverted ? scene : display;
+        const auto plane = image.plane(input, input.size());
         const auto matches = [&](const auto& actual) { CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6, 5e-4})); };
         std::ranges::for_each(magic_enum::enum_values<Program_linkage>(), [&](Program_linkage linkage) {
             CAPTURE(linkage);
-            matches(image.color_program(inverted ? "aces_inverse" : "aces_forward", settings(inverted), input, {tables}, linkage));
+            matches(image.color_program(inverted ? "aces_inverse" : "aces_forward", settings(inverted), plane, {tables}, linkage));
         });
-        const auto plane = image.plane(input, input.size());
         const auto origin = image.uniform(metal_grid_origin{});
         matches(image.pass("color_aces", {plane}, {image.uniform(settings(inverted)), origin}, {tables}));
         matches(image.pass("color_aces", {plane}, {image.uniform(settings(!inverted)), origin}, {tables}, {}, {{.index = 1, .value = inverted}}));
@@ -125,11 +125,9 @@ TEST_CASE("Local tone interpolates weighted stops across slice pairs and exclude
             .threadgroup = MTLSizeMake(16, 16, 1),
             .threadgroups = cell
         };
-        const auto actual = test::metal::rgba32f_pass(image.gpu,
-            {.entry = "local_tone",
-                .grid = image.extent,
-                .buffers = {{.buffer = image.uniform(grade)}},
-                .textures = {{.index = 1, .texture = input}, {.index = 2, .texture = samples}, {.index = 3, .texture = slabs}, {.index = 4, .texture = broad}}},
+        const auto actual = image.pass({.entry = "local_tone",
+                                           .buffers = {{.buffer = image.uniform(grade)}},
+                                           .textures = {{.index = 1, .texture = input}, {.index = 2, .texture = samples}, {.index = 3, .texture = slabs}, {.index = 4, .texture = broad}}},
             {place, splat});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
             constexpr std::array stops{51.0 / 22, 75.0 / 26, 1.5, 0.0};

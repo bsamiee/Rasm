@@ -11,14 +11,14 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Editing;
-using Rasm.UI.Eto;
-using Rasm.UI.Eto.Panes;
-using Rasm.UI.Hosting;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Layout;
-using Rasm.UI.Mounting;
-using Rasm.UI.Typography;
+using Rasm.Skia.Editing;
+using Rasm.Eto;
+using Rasm.Eto.Panes;
+using Rasm.Skia.Hosting;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Mounting;
+using Rasm.Skia.Typography;
 using SkiaSharp;
 
 namespace Rasm.Grasshopper.Canvases;
@@ -39,9 +39,10 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
            from covered in host.Cover
            from appearance in host.Appearance
            from source in IO.lift(() => Bound(canvas, document, State(canvas, document)))
-           from store in Scopes.Acquired(Store.Open(source, appearance.Format))
+           from store in Scopes.Acquired(Skia.Editing.Store.Open(source, appearance.Format))
            from layout in Layout
            from session in Scopes.Acquired(Interface.Open(host, store, layout, Clock))
+           from watched in host.Watch
            select unit;
 
     private IO<StateSource<SessionLayout>> Layout
@@ -51,14 +52,16 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
                 select Preference.Stored<SessionLayout>(node, key).Map(stored => Pinned(stored.IfNone(Fallback)), static layout => Some(Pinned(layout))).State)
             .IfNone(() => StateSource.Held(Fallback)));
 
-    private SessionLayout Fallback => Pinned(new SessionLayout(Interface.Start.IfNone(Key.Slot.Tools)));
+    private SessionLayout Fallback => Pinned(Interface.InitialLayout);
 
     private static SessionLayout Pinned(SessionLayout layout) => layout with { Panel = PanelState.Undocked };
 
     private static StateSource<TState> Bound(Canvas canvas, Document document, StateSource<TState> source) {
         IO<Unit> active = IO.lift(() => Fault.Unless(ReferenceEquals(canvas.Document, document), RhinoReason.Mismatched, document.Identity));
-        return new((active >> source.Read).OnMainThread, source.Changed, commit => (active >> source.Write(commit)).OnMainThread) {
-            Locked = source.Locked,
+        return source.Through(boundary => boundary with {
+            Read = (active >> boundary.Read).OnMainThread,
+            Write = commit => (active >> boundary.Write(commit)).OnMainThread,
+        }) with {
             Settlement = source.Settlement with { Accept = (active >> source.Settlement.Accept).OnMainThread },
         };
     }
@@ -70,6 +73,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
+    private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private bool OwnsDocument => ReferenceEquals(canvas.Document, document);
     private bool Interacting => canvas.FocusObject is PanInteraction or ZoomInteraction;
     private bool Moving => _motion.Value.IsSome || Interacting;
@@ -98,11 +102,13 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
         };
     }
 
-    public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer)
+    public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
+
+    internal IO<Unit> Watch
         => from prior in IO.lift(static () => Ref(Option<Stage>.None))
            let measure = fun((Stage next) => when(OwnsDocument && prior.Value != Some(next),
-               prior.Exchange(_ => Some(next)).Bind(last => answer(new HostSignal.Staged(next)).Map(unit)
-                   .Catch(error => prior.SwapIO(current => current == Some(next) ? last : current).Bind(_ => IO.fail<Unit>(error))).As())).As())
+               prior.Exchange(_ => Some(next)).Bind(last => _answer(new HostSignal.Staged(next)).Map(unit)
+                   .Catch(error => prior.Exchange(current => current == Some(next) ? last : current).Bind(_ => IO.fail<Unit>(error))).As())).As())
            let restage = Stage.Bind(measure)
            let settle = IO.lift(() => Interacting).Bind(held => unless(held, Scopes.Clear(_motion)
                >> IO.lift(() => prior.Value.Exists(stage => stage.Moving != Moving)).Bind(changed => when(changed, restage).As())).As())
@@ -110,12 +116,12 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
                .Bind(resting => when(resting, Scopes.Replace(_motion, MainLoop.Idle.Within(_ => settle)).Scoped(Some(_scope))).As()) >> restage
            from forwarded in docked.Hosted.Listen(signal => signal switch {
                HostSignal.Staged staged => IO.lift(() => Staged(staged.Stage)).Bind(measure).Map(static _ => false),
-               HostSignal.Appeared appeared => OwnsDocument ? answer(new HostSignal.Appeared(Appeared(appeared.Appearance))) : IO.pure(value: false),
-               HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed or HostSignal.Animating => OwnsDocument ? answer(signal) : IO.pure(value: false),
+               HostSignal.Appeared appeared => OwnsDocument ? _answer(new HostSignal.Appeared(Appeared(appeared.Appearance))) : IO.pure(value: false),
+               HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed or HostSignal.Animating => OwnsDocument ? _answer(signal) : IO.pure(value: false),
            })
            from watched in (
                from appeared in CanvasAppearance.Watch(canvas).Within(_ => when(OwnsDocument,
-                   Appearance.Bind(appearance => answer(new HostSignal.Appeared(appearance))) >> restage).As())
+                   Appearance.Bind(appearance => _answer(new HostSignal.Appeared(appearance))).Map(unit) >> restage).As())
                from modified in CanvasEvents.ModelChanged(canvas, document).PerTurn().Within(_ => restage)
                from settled in Scopes.Released(Scopes.Clear(_motion))
                from projected in HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
@@ -147,11 +153,11 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
         => IO.lift(() => Conversions.Cast<NSView>(canvas.ControlObject)).Bind(view => host.Cover(None, HashMap((s_region, view))));
 
     public IO<Unit> Apply(Seq<PaneChange> changes)
-        => docked.Hosted.Apply(changes.Map(static change => change switch {
+        => IO.lift(() => OwnsDocument ? changes.Map(static change => change switch {
             PaneChange.Opened opened when opened.Plane == PanePlane.Framed => opened with { Plane = PanePlane.Above },
             PaneChange.Moved moved => moved with { Region = Some(s_region) },
             _ => change,
-        }));
+        }) : changes.Filter(static change => change is PaneChange.Closed)).Bind(docked.Hosted.Apply).OnMainThread;
 
     public IO<Unit> Run(bool frames) => docked.Hosted.Run(frames);
 

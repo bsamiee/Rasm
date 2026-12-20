@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class SameNameEnumMappingTests : CodeFixVerifier<SameNameEnumMappingRule, CSharpCodeFix, CSharpCodeFixTest<SameNameEnumMappingRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SameNameEnumMappingTests : CSharpRuleTest<SameNameEnumMappingRule> {
     [Fact]
     public Task ReportsAMappingBetweenTwoEnumsThroughMemberNames()
         => VerifyAnalyzerAsync(
@@ -16,16 +15,16 @@ public sealed class SameNameEnumMappingTests : CodeFixVerifier<SameNameEnumMappi
             internal enum Destination { Green, Blue }
 
             internal static class Mapping {
-                internal static Destination Parsed(Source shade) => {|TRZ3020:Enum.Parse<Destination>(shade.ToString())|};
+                internal static Destination Parsed(Source shade) => {|TNET0109:Enum.Parse<Destination>(shade.ToString())|};
 
-                internal static Destination Formatted(Source shade) => {|TRZ3020:Enum.Parse<Destination>(string.Format(arg0: shade, format: "{0:G}"))|};
+                internal static Destination Formatted(Source shade) => {|TNET0109:Enum.Parse<Destination>(string.Format(arg0: shade, format: "{0:G}"))|};
 
-                internal static Destination Named() => {|TRZ3020:Enum.Parse<Destination>(nameof(Source.Blue))|};
+                internal static Destination Named() => {|TNET0109:Enum.Parse<Destination>(nameof(Source.Blue))|};
 
-                internal static Destination Search(Source shade) => {|TRZ3020:Enum.GetValues<Destination>().Single(value => value.ToString() == shade.ToString())|};
+                internal static Destination Search(Source shade) => {|TNET0109:Enum.GetValues<Destination>().Single(value => value.ToString() == shade.ToString())|};
 
                 internal static Destination Chosen(Source shade)
-                    => {|TRZ3020:shade switch {
+                    => {|TNET0109:shade switch {
                         Source.Blue => Destination.Blue,
                         Source.Green => Destination.Green,
                         _ => throw new ArgumentOutOfRangeException(nameof(shade)),

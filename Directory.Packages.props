@@ -102,10 +102,10 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageVersion Include="CommunityToolkit.HighPerformance"                        Version="8.4.2" />                             <!-- Pooled buffer owners, 2D spans and memory, and string pooling for image and mesh data -->
-        <PackageVersion Include="DotNext"                                                 Version="6.17.1" />                            <!-- Value delegates, buffer writers, and span helpers the BCL lacks -->
-        <PackageVersion Include="DotNext.IO"                                              Version="6.17.1" />                            <!-- Binary reading and writing over streams and pipes with no intermediate arrays -->
-        <PackageVersion Include="DotNext.Threading"                                       Version="6.17.1" />                            <!-- Async locks, resettable events, and triggers with cancellation -->
-        <PackageVersion Include="DotNext.Unsafe"                                          Version="6.17.1" />                            <!-- Unmanaged memory owners for buffers shared with native code -->
+        <PackageVersion Include="DotNext"                                                 Version="6.18.0" />                            <!-- Value delegates, buffer writers, and span helpers the BCL lacks -->
+        <PackageVersion Include="DotNext.IO"                                              Version="6.18.0" />                            <!-- Binary reading and writing over streams and pipes with no intermediate arrays -->
+        <PackageVersion Include="DotNext.Threading"                                       Version="6.18.0" />                            <!-- Async locks, resettable events, and triggers with cancellation -->
+        <PackageVersion Include="DotNext.Unsafe"                                          Version="6.18.0" />                            <!-- Unmanaged memory owners for buffers shared with native code -->
         <PackageVersion Include="Microsoft.IO.RecyclableMemoryStream"                     Version="4.0.1" />                             <!-- Memory streams over pooled blocks for repeated encoding and export -->
         <PackageVersion Include="Microsoft.VisualStudio.Threading.Only"                   Version="18.13.4" />                           <!-- Joinable tasks, async locks, and main-thread switching for applications with a UI thread -->
     </ItemGroup>
@@ -141,6 +141,7 @@
 
     <ItemGroup Label="Collections">
         <PackageVersion Include="System.Collections.Immutable"                            Version="$(DotNetRuntimeVersion)" />           <!-- Immutable and frozen collections for targets whose runtime holds an older build -->
+        <PackageVersion Include="System.Reflection.Metadata"                             Version="$(DotNetRuntimeVersion)" />
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
@@ -165,6 +166,7 @@
         <PackageVersion Include="RBush.Signed"                                            Version="4.0.0" />                             <!-- Strong-named 2D R-tree ClosedXML depends on -->
         <PackageVersion Include="Roaring.Net"                                             Version="2.1.1" />                             <!-- Compressed bitmap integer sets with set algebra and portable serialization -->
         <PackageVersion Include="Singulink.Collections.Weak"                              Version="3.0.3" />                             <!-- Collections retaining values through weak references -->
+        <PackageVersion Include="Sugiyama"                                                Version="0.20.2" />
         <PackageVersion Include="Supercluster.KDTree.Net"                                 Version="1.0.22" />                            <!-- Immutable k-d tree for nearest-neighbor searches -->
         <PackageVersion Include="SuperLinq"                                               Version="6.5.0" />                             <!-- Window, batch, scan, rank, and tree traversal sequence operators -->
         <PackageVersion Include="SuperLinq.Async"                                         Version="6.5.0" />                             <!-- Asynchronous sequence operators over async enumerables -->
@@ -413,10 +415,11 @@
     </ItemGroup>
 
     <ItemGroup Label="Documents">
-        <PackageVersion Include="AngleSharp"                                              Version="1.11.2-beta.1040" />                  <!-- HTML5 parsing with DOM and CSS selector querying -->
+        <PackageVersion Include="AngleSharp"                                              Version="1.11.3-beta.1081" />                  <!-- HTML5 parsing with DOM and CSS selector querying -->
         <PackageVersion Include="AngleSharp.Css"                                          Version="1.6.1-beta.474" />                    <!-- CSS parsing and computed styles over AngleSharp documents -->
         <PackageVersion Include="Clippit"                                                 Version="3.10.5" />                            <!-- OpenXML document assembly, splitting, and merging -->
         <PackageVersion Include="ClosedXML"                                               Version="0.105.1" />                           <!-- Excel workbook reading, writing, and formula calculation -->
+        <PackageVersion Include="DiffPlex"                                                Version="1.9.0" />
         <PackageVersion Include="DocumentFormat.OpenXml"                                  Version="3.5.1" />                             <!-- Open XML SDK under every Word, Excel, and PowerPoint library -->
         <PackageVersion Include="DocxTemplater"                                           Version="3.0.0-beta.7" />                      <!-- Fills Word templates with values, loops, and conditions -->
         <PackageVersion Include="DocxTemplater.Images"                                    Version="3.0.0-beta.7" />                      <!-- Places images in DocxTemplater templates -->
@@ -429,7 +432,7 @@
         <PackageVersion Include="itext.bouncy-castle-adapter"                             Version="9.8.1.1" />                           <!-- Bouncy Castle cryptography iText signing and encryption need -->
         <PackageVersion Include="itext.commons"                                           Version="9.8.1.1" />                           <!-- Types every iText package shares -->
         <PackageVersion Include="itext.pdfhtml"                                           Version="6.3.4" />                             <!-- Converts HTML and CSS to PDF through iText -->
-        <PackageVersion Include="Markdig"                                                 Version="1.6.0" />                             <!-- CommonMark Markdown parser with extension pipeline -->
+        <PackageVersion Include="Markdig"                                                 Version="1.8.0" />                             <!-- CommonMark Markdown parser with extension pipeline -->
         <PackageVersion Include="MiniExcel"                                               Version="2.0.1" />                             <!-- Streams large Excel and CSV files in constant memory -->
         <PackageVersion Include="OfficeIMO.Core"                                          Version="3.6.2" />                             <!-- Open XML types OfficeIMO packages share -->
         <PackageVersion Include="OfficeIMO.Word"                                          Version="3.6.2" />                             <!-- Creates and edits Word documents through a fluent API -->
@@ -555,10 +558,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
-        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.100.1" />                         <!-- Credentials, signing, retries, and checksum settings of AWS clients -->
+        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.100.2" />                         <!-- Credentials, signing, retries, and checksum settings of AWS clients -->
         <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup"                         Version="4.1.0.8" />                           <!-- Registers AWS clients from configuration -->
         <PackageVersion Include="AWSSDK.KeyManagementService"                             Version="4.1.1.6" />                           <!-- AWS KMS keys for envelope encryption and signing -->
-        <PackageVersion Include="AWSSDK.S3"                                               Version="4.1.100.1" />                         <!-- S3 client for AWS, Cloudflare R2, SeaweedFS, and RustFS, with multipart and presigned uploads -->
+        <PackageVersion Include="AWSSDK.S3"                                               Version="4.1.100.2" />                         <!-- S3 client for AWS, Cloudflare R2, SeaweedFS, and RustFS, with multipart and presigned uploads -->
         <PackageVersion Include="Azure.Identity"                                          Version="1.21.0" />                            <!-- Entra ID credentials for every Azure client -->
         <PackageVersion Include="Azure.Security.KeyVault.Keys"                            Version="4.11.0" />                            <!-- Azure Key Vault keys for envelope encryption and signing -->
         <PackageVersion Include="Azure.Storage.Blobs"                                     Version="12.31.0-beta.2" />                    <!-- Azure Blob Storage uploads, downloads, and leases -->
@@ -596,7 +599,7 @@
         <PackageVersion Include="SQLite"                                                  Version="3.55.0" />                            <!-- SQLite native library for every platform, with FTS5, JSONB, and extension loading -->
         <PackageVersion Include="SQLitePCLRaw.core"                                       Version="3.0.5" />                             <!-- SQLite C API for extension loading, backup, and database images in memory -->
         <PackageVersion Include="SQLitePCLRaw.provider.dynamic_cdecl"                     Version="3.0.5" />                             <!-- SQLite C API over a native library loaded by path, so no OS or host copy decides the version -->
-        <PackageVersion Include="StackExchange.Redis"                                     Version="4.0.237-alpha" />                     <!-- Valkey client for caching, pub/sub, locks, and rate limits -->
+        <PackageVersion Include="StackExchange.Redis"                                     Version="4.0.0-rc1" />                         <!-- Valkey client for caching, pub/sub, locks, and rate limits -->
         <PackageVersion Include="VaultSharp"                                              Version="2.0.4.1-beta2" />                     <!-- HashiCorp Vault and OpenBao secrets, transit encryption, and PKI -->
         <PackageVersion Include="Weasel.Core"                                             Version="10.2.0" />                            <!-- Schema objects, deltas, and migrations every Weasel database shares -->
         <PackageVersion Include="Weasel.EntityFrameworkCore"                              Version="10.1.0" />                            <!-- Reconciles a live database to an EF Core model with no migration files -->
@@ -815,6 +818,7 @@
         <PackageVersion Include="SkiaSharp.Resources"                                     Version="4.159.0" />                           <!-- Resource providers resolving Skottie image and font assets -->
         <PackageVersion Include="SkiaSharp.Skottie"                                       Version="4.159.0" />                           <!-- Lottie animation loading, seeking, and rendering over Skia -->
         <PackageVersion Include="Svg.Controls.Skia.Avalonia"                              Version="12.2.0.1" />                          <!-- SVG image display controls and markup extensions -->
+        <PackageVersion Include="Svg.Animation"                                           Version="5.2.5" />                             <!-- SVG timelines and animation bindings -->
         <PackageVersion Include="Svg.Custom"                                              Version="5.2.5" />                             <!-- SVG document model under Svg.Skia -->
         <PackageVersion Include="Svg.Model"                                               Version="5.2.5" />                             <!-- Converts an SVG document into drawing commands -->
         <PackageVersion Include="Svg.Skia"                                                Version="5.2.5" />                             <!-- Renders SVG files on a Skia canvas -->
@@ -825,6 +829,7 @@
     <ItemGroup Label="Testing">
         <PackageVersion Include="BenchmarkDotNet"                                         Version="[0.16.0-nightly.20261217.711]" />     <!-- Time and allocation benchmarks from the nightly feed, an exact range since SemVer sorts nightly below preview -->
         <PackageVersion Include="BenchmarkDotNet.Annotations"                             Version="[0.16.0-nightly.20261217.711]" />     <!-- Benchmark attributes for projects that run no benchmarks -->
+        <PackageVersion Include="Perfolizer"                                             Version="0.7.5" />
         <PackageVersion Include="CsCheck"                                                 Version="5.0.2" />                             <!-- Property-based testing with shrinking, concurrency, and performance checks -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzer.Testing"                 Version="5.15.0-1.26614.118" />                <!-- Runs an analyzer over marked-up source and checks its diagnostics -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CodeFix.Testing"                  Version="5.15.0-1.26614.118" />                <!-- Applies a code fix and checks the resulting source -->
@@ -925,6 +930,7 @@
         <PackageVersion Update="System.Collections.Immutable"                             Version="$(DotNetRuntimeLineMinimum)" />       <!-- Assembly version the editor's analyzer host loads -->
         <PackageVersion Update="System.Diagnostics.DiagnosticSource"                      Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="System.Drawing.Common"                                    Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="System.Reflection.Metadata"                              Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="System.Security.Permissions"                              Version="$(DotNetRuntimeLineMinimum)" />
     </ItemGroup>
 </Project>

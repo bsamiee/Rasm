@@ -1,11 +1,11 @@
 using System.Drawing.Imaging;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Hosting;
+using Rasm.Skia.Input;
+using Rasm.Skia.Rendering;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
-using Rasm.UI.Hosting;
-using Rasm.UI.Input;
-using Rasm.UI.Rendering;
 using Rhino;
 using Rhino.Display;
 using Rhino.UI;
@@ -16,91 +16,47 @@ namespace Rasm.RhinoCommon.UI.Panes;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent,
-    Func<Key, Option<(Point3d World, SKPoint Screen)>> target) : IDisposable {
+    Func<Key, Option<(Point3d World, SKPoint Screen)>> target, EnvIO scope) {
 
     // --- [STATE]
 
-    private sealed record Held(Tag Item) {
-        internal Option<Point3d> Target { get; init; }
-        internal SKRect Frame { get; init; }
-        internal SKRect Clip { get; init; }
-        internal float Opacity { get; init; }
-        internal Seq<TouchShape> Touches { get; init; }
-        internal Option<Painting> Painting { get; init; }
-        internal Option<DisplayBitmap> Bitmap { get; init; }
-        internal float Scale { get; init; }
-    }
-
     private readonly Guid _group = Guid.NewGuid();
-    private readonly Ref<HashMap<Key, Held>> _held = Ref(HashMap<Key, Held>());
+    private readonly Ref<HashMap<Key, Owned<Tag>>> _tags = Ref(HashMap<Key, Owned<Tag>>());
 
     // --- [CHANGES]
 
     internal IO<Unit> Apply(Seq<PaneChange> changes)
-        => changes.IsEmpty ? unitIO :
-            from applied in changes.MapM(Apply)
-            from redrawn in when(changes.Exists(static change => change is PaneChange.Moved or PaneChange.Painted or PaneChange.Closed),
-                IO.lift(() => toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Filter(viewports).Iter(static view => view.RedrawOverlays()))).As()
-            select unit;
+        => changes.IsEmpty ? unitIO : (changes.IterM(Apply)
+            >> when(changes.Exists(static change => change is PaneChange.Moved or PaneChange.Painted or PaneChange.Closed),
+                IO.lift(() => toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Filter(viewports).Iter(static view => view.RedrawOverlays()))).As()).OnMainThread.Scoped(scope);
 
     private IO<Unit> Apply(PaneChange change)
         => change switch {
-            PaneChange.Opened { Pane: var pane } =>
-                from item in IO.lift(() => new Tag(this, pane))
-                from added in IO.lift(() => Fault.Unless(doc.ViewUserInterface.Add(item, _group), RhinoReason.Declined, pane))
-                from kept in _held.Exchange(held => held.AddOrUpdate(pane, new Held(item)))
-                select unit,
+            PaneChange.Opened { Pane: var pane } => Scopes.Replace(_tags, pane,
+                IO.env.Bind(owner => Scopes.Acquired(IO.lift(() => {
+                    Tag tag = new(pane, viewports, sent, owner);
+                    return Fault.Unless(doc.ViewUserInterface.Add(tag, _group), RhinoReason.Declined, pane).Map(_ => tag);
+                }), tag => IO.lift(() => doc.ViewUserInterface.Remove(tag)).Map(unit).OnMainThread))).Map(unit),
             PaneChange.Moved moved => Kept(moved.Pane, held => {
                 Option<(Point3d World, SKPoint Screen)> placed = moved.Region.Bind(target);
-                SKRect local = SKRect.Create(moved.Clip.Location - moved.Frame.Location, moved.Clip.Size);
                 return held with {
                     Frame = SKRect.Create(moved.Frame.Location - placed.Map(static point => point.Screen).IfNone(SKPoint.Empty), moved.Frame.Size),
                     Target = placed.Map(static point => point.World),
-                    Clip = local,
+                    Clip = SKRect.Create(moved.Clip.Location - moved.Frame.Location, moved.Clip.Size),
                     Opacity = moved.Opacity,
-                    Scale = held.Frame.Size == moved.Frame.Size && held.Clip == local && held.Opacity.Equals(moved.Opacity) ? held.Scale : 0f,
                 };
             }),
-            PaneChange.Painted { Pane: var pane, Painting: var painting } => Kept(pane, held => held with { Painting = painting, Scale = 0f }),
-            PaneChange.Touchable { Pane: var pane, Shapes: var shapes } => Kept(pane, held => held with { Touches = shapes }),
-            PaneChange.Closed { Pane: var pane } =>
-                from held in _held.Exchange(map => map.Remove(pane))
-                from removed in held.Find(pane).Traverse(item => IO.lift(() => doc.ViewUserInterface.Remove(item.Item))
-                    .Ensuring(IO.lift(() => item.Bitmap.Iter(static bitmap => bitmap.Dispose())))).As()
-                select unit,
+            PaneChange.Painted paint => Kept(paint.Pane, held => held with { Painting = paint.Painting }),
+            PaneChange.Touchable hit => Kept(hit.Pane, held => held with { Touches = hit.Shapes }),
+            PaneChange.Closed closed => Scopes.Clear(_tags, closed.Pane),
             PaneChange.Backed or PaneChange.Placed or PaneChange.Spoken or PaneChange.Pointing or PaneChange.Entering or PaneChange.Focused or PaneChange.Lifted
                 or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => unitIO,
         };
 
-    private IO<Unit> Kept(Key pane, Func<Held, Held> change) => _held.Exchange(held => held.TrySetItem(pane, change)).Map(static _ => unit);
+    private IO<Unit> Kept(Key key, Func<Held, Held> update)
+        => IO.lift(() => _tags.Value.Find(key)).Bind(tag => tag.Traverse(held => held.Value.Change(update)).As()).Map(unit);
 
     // --- [DRAWING]
-
-    private Unit Drawn(Key pane, DrawEventArgs args)
-        => ignore(Session.Run((
-            from held in _held.Value.Find(pane)
-            from target in held.Target
-            from painting in held.Painting
-            where held.Opacity > 0f && !held.Frame.IsEmpty && Optional(args.Viewport.ParentView).Exists(viewports)
-            select Shown(pane, held, target, painting, args)).IfNone(unitIO)));
-
-    private IO<Unit> Shown(Key pane, Held held, Point3d target, Painting painting, DrawEventArgs args) {
-        float scale = args.Display.DpiScale;
-        float per = Client(scale);
-        Point2d origin = args.Viewport.WorldToClient(target);
-        return from bitmap in held.Bitmap.Filter(_ => held.Scale.Equals(scale)).Map(static kept => IO.pure(kept)).IfNone(() =>
-                   from made in Rastered(painting, held.Frame.Size, held.Clip, held.Opacity, scale)
-                   from kept in Kept(pane, prior => prior with { Bitmap = made, Scale = scale })
-                   from released in IO.lift(() => held.Bitmap.Iter(static image => image.Dispose()))
-                   select made)
-               from drawn in IO.lift(() => args.Display.DrawBitmap(
-                   bitmap,
-                   (int)double.Round(origin.X + held.Frame.Left * per, MidpointRounding.ToEven),
-                   (int)double.Round(origin.Y + held.Frame.Top * per, MidpointRounding.ToEven),
-                   (int)MathF.Ceiling(held.Frame.Width * per),
-                   (int)MathF.Ceiling(held.Frame.Height * per)))
-               select unit;
-    }
 
     internal static IO<DisplayBitmap> Rastered(Painting painting, SKSize size, SKRect clip, float opacity, float scale)
         => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size switch {
@@ -129,68 +85,87 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
             from drawn in painter.Draw(surface.Canvas, painting, [])
             select drawn).Bracket();
 
-    private static float Client(float scale)
-        => OperatingSystem.IsWindows() switch {
-            true => scale,
-            false => 1f,
-        };
-
-    // --- [POINTER]
-
-    private Option<(Held Item, SKPoint At)> Placed(Key pane, MouseState mouse)
-        => from held in _held.Value.Find(pane)
-           from view in Optional(mouse.View)
-           where held.Opacity > 0f && viewports(view)
-           from target in held.Target
-           let per = Client(mouse.DpiScale)
-           let origin = view.ActiveViewport.WorldToClient(target)
-           select (held, new SKPoint((float)((mouse.Location.X - origin.X) / per) - held.Frame.Left, (float)((mouse.Location.Y - origin.Y) / per) - held.Frame.Top));
-
-    private bool Over(Key pane, MouseState mouse) => Placed(pane, mouse).Exists(hit => hit.Item.Clip.Contains(hit.At.X, hit.At.Y) && hit.Item.Touches.Exists(shape => shape.Holds(hit.At)));
-
-    private Unit Pointed(Key pane, MouseState mouse, EditPhase phase, int clicks)
-        => Received(pane, Placed(pane, mouse).Map(hit => mouse.Button switch {
-            MouseButton.None => (InputEvent)new InputEvent.Hover(Some(hit.At)),
-            var button => new InputEvent.Pointer(phase, hit.At, button switch {
-                MouseButton.Right => PointerButton.Secondary,
-                MouseButton.Middle => PointerButton.Auxiliary,
-                _ => PointerButton.Primary,
-            }, clicks),
-        }));
-
-    private Unit Received(Key pane, Option<InputEvent> input) => ignore(Session.Run(input.Traverse(held => sent(new HostSignal.Received(pane, held))).As()));
-
-    // --- [RELEASE]
-
-    public void Dispose()
-        => ignore((
-            from held in _held.Exchange(static _ => [])
-            from removed in IO.lift(() => doc.ViewUserInterface.RemoveByGroupId(_group))
-                .Ensuring(IO.lift(() => toSeq(held.Values).Iter(static item => item.Bitmap.Iter(static bitmap => bitmap.Dispose()))))
-            select unit).RunSafe());
+    private static float Client(float scale) => OperatingSystem.IsWindows() ? scale : 1f;
 
     // --- [HOST_OBJECTS]
 
-    private sealed class Tag : UserInterfaceControl {
-        private readonly FramedPanes _owner;
-        private readonly Key _pane;
+    private sealed record Held {
+        internal Option<Point3d> Target { get; init; }
+        internal SKRect Frame { get; init; }
+        internal SKRect Clip { get; init; }
+        internal float Opacity { get; init; }
+        internal Seq<TouchShape> Touches { get; init; }
+        internal Option<Painting> Painting { get; init; }
+    }
 
-        internal Tag(FramedPanes owner, Key pane) : base(System.Drawing.Point.Empty, System.Drawing.Size.Empty) => (_owner, _pane, DisplayOrder) = (owner, pane, 1);
+    private sealed class Tag(Key key, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent, EnvIO scope)
+        : UserInterfaceControl(System.Drawing.Point.Empty, System.Drawing.Size.Empty) {
+        private readonly Ref<Option<Owned<(float Scale, DisplayBitmap Image)>>> _bitmap = Ref(Option<Owned<(float, DisplayBitmap)>>.None);
+        private Held _current = new();
 
-        protected override void OnDraw(DrawEventArgs args) => _owner.Drawn(_pane, args);
+        internal IO<Unit> Change(Func<Held, Held> update) {
+            Held prior = _current;
+            Held next = update(prior);
+            _current = next;
+            return prior.Frame.Size == next.Frame.Size && prior.Clip == next.Clip && prior.Opacity.Equals(next.Opacity) && ReferenceEquals(prior.Painting.ValueUnsafe(), next.Painting.ValueUnsafe())
+                ? unitIO : Scopes.Clear(_bitmap);
+        }
 
-        protected override bool IsMouseOver(MouseState mouse) => _owner.Over(_pane, mouse);
+        protected override void OnDraw(DrawEventArgs args)
+            => ignore(Session.Run((
+                from target in _current.Target
+                from painting in _current.Painting
+                from viewport in Optional(args.Viewport)
+                where _current.Opacity > 0f && !_current.Frame.IsEmpty && Optional(viewport.ParentView).Exists(viewports)
+                select Shown(_current, target, painting, viewport, args.Display)).IfNone(unitIO).Scoped(scope)));
 
-        protected override void OnMouseEnter(MouseState mouse) => _owner.Pointed(_pane, mouse, EditPhase.Step, 0);
+        private IO<Unit> Shown(Held held, Point3d target, Painting painting, RhinoViewport viewport, DisplayPipeline display) {
+            float scale = display.DpiScale;
+            float per = Client(scale);
+            Point2d origin = viewport.WorldToClient(target);
+            return _bitmap.Value.Map(static cached => cached.Value).Filter(cached => cached.Scale.Equals(scale)).Match(
+                Some: IO.pure,
+                None: () => Scopes.Replace(_bitmap, use(Rastered(painting, held.Frame.Size, held.Clip, held.Opacity, scale)).Map(bitmap => (Scale: scale, Image: bitmap))))
+                .Bind(cached => IO.lift(() => display.DrawBitmap(cached.Image,
+                    (int)double.Round(origin.X + held.Frame.Left * per, MidpointRounding.ToEven),
+                    (int)double.Round(origin.Y + held.Frame.Top * per, MidpointRounding.ToEven),
+                    (int)MathF.Ceiling(held.Frame.Width * per),
+                    (int)MathF.Ceiling(held.Frame.Height * per))));
+        }
 
-        protected override void OnMouseMove(MouseState mouse) => _owner.Pointed(_pane, mouse, EditPhase.Step, 0);
+        private Option<(Held Item, SKPoint At)> Placed(MouseState mouse)
+            => from view in Optional(mouse.View)
+               let held = _current
+               where held.Opacity > 0f && viewports(view)
+               from target in held.Target
+               let per = Client(mouse.DpiScale)
+               let origin = view.ActiveViewport.WorldToClient(target)
+               select (held, new SKPoint((float)((mouse.Location.X - origin.X) / per) - held.Frame.Left, (float)((mouse.Location.Y - origin.Y) / per) - held.Frame.Top));
 
-        protected override void OnMouseDown(MouseState mouse) => _owner.Pointed(_pane, mouse, EditPhase.Begin, 1);
+        protected override bool IsMouseOver(MouseState mouse) => Placed(mouse).Exists(hit => hit.Item.Clip.Contains(hit.At.X, hit.At.Y) && hit.Item.Touches.Exists(shape => shape.Holds(hit.At)));
 
-        protected override void OnMouseUp(MouseState mouse) => _owner.Pointed(_pane, mouse, EditPhase.Commit, 1);
+        private Unit Pointed(MouseState mouse, EditPhase phase, int clicks)
+            => Received(Placed(mouse).Map<InputEvent>(hit => mouse.Button switch {
+                MouseButton.None => new InputEvent.Hover(Some(hit.At)),
+                var button => new InputEvent.Pointer(phase, hit.At, button switch {
+                    MouseButton.Right => PointerButton.Secondary,
+                    MouseButton.Middle => PointerButton.Auxiliary,
+                    _ => PointerButton.Primary,
+                }, clicks),
+            }));
 
-        protected override void OnMouseDoubleClick(MouseState mouse) => _owner.Pointed(_pane, mouse, EditPhase.Begin, 2);
+        private Unit Received(Option<InputEvent> input) => ignore(Session.Run(input.Traverse(held => sent(new HostSignal.Received(key, held))).As().Scoped(scope)));
 
-        protected override void OnMouseLeave(MouseState mouse) => _owner.Received(_pane, Some<InputEvent>(new InputEvent.Hover(None)));
+        protected override void OnMouseEnter(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
+
+        protected override void OnMouseMove(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
+
+        protected override void OnMouseDown(MouseState mouse) => Pointed(mouse, EditPhase.Begin, 1);
+
+        protected override void OnMouseUp(MouseState mouse) => Pointed(mouse, EditPhase.Commit, 1);
+
+        protected override void OnMouseDoubleClick(MouseState mouse) => Pointed(mouse, EditPhase.Begin, 2);
+
+        protected override void OnMouseLeave(MouseState mouse) => Received(Some<InputEvent>(new InputEvent.Hover(None)));
     }
 }

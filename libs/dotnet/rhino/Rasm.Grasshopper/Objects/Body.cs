@@ -10,11 +10,12 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
-using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Canvases;
+using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Skia.Layout;
 
 namespace Rasm.Grasshopper.Objects;
 
@@ -51,7 +52,6 @@ internal sealed class BodyLayout {
     private readonly Func<RectangleF> _capsule;
     private readonly Func<Response>? _cancelResize;
     private readonly Ref<Option<Owned<Unit>>> _watch = Ref(Option<Owned<Unit>>.None);
-    private readonly Option<EnvIO> _scope;
     private Lazy<Seq<BodyFace>> _faces;
     private Lazy<Layout> _layout;
     private Option<Responses> _focused;
@@ -59,6 +59,7 @@ internal sealed class BodyLayout {
     private Option<Responses> _hovered;
     private Option<SizeF> _preview;
     private Canvas? _canvas;
+    private bool _layingOut;
 
     public BodyLayout(IAttributes attributes, Body body, Responses responder, Func<RectangleF> capsule) {
         (_attributes, _body, _capsule) = (attributes, body, capsule);
@@ -66,16 +67,10 @@ internal sealed class BodyLayout {
         _layout = new(Measure);
         _cancelResize = body.Resizable ? CanvasDrag.Capture(responder, () => _canvas, args => Resizing(args.ContentLocation)).Cancel : null;
         _ = Respond(responder);
-        IDocumentObject owner = attributes.Owner;
-        _scope = Session.Run((
-            from scope in IO.env
-            from released in Scopes.Released(Release)
-            from changed in HostEvent.Of<ObjectDocumentEventArgs>(handler => owner.DocumentChanged += handler, handler => owner.DocumentChanged -= handler)
-                .Within(_ => Release)
-            select scope).Scoped()).ToOption();
+        _ = ObjectDefinition.InDocument(attributes.Owner, () => when(_faces.IsValueCreated, Release).As() >> Scopes.Released(Release));
     }
 
-    private Seq<BodyFace> Faces() => _body.Parts.Map(face => face(_attributes.Owner)).Strict().Map(Redrawn).Strict();
+    private Seq<BodyFace> Faces() => _body.Parts.Map(face => face(_attributes.Owner)).Map(Redrawn).Strict();
 
     private BodyFace Redrawn(BodyFace face) => face.Responder.Match(Some: held => Redrawing(face, held.Responder), None: () => face);
 
@@ -86,11 +81,8 @@ internal sealed class BodyLayout {
     }
 
     private IO<Unit> Release
-        => from unwatched in Scopes.Clear(_watch)
-           from blurred in IO.lift(LoseFocus)
-           from prior in IO.lift(Refaced)
-           from released in Calls.Each(prior.Map(static face => face.Released))
-           select unit;
+        => Calls.Each(Seq(Scopes.Clear(_watch),
+            IO.lift(Refaced).Bind(prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit)))).Map(unit);
 
     private Seq<BodyFace> Refaced() {
         Seq<BodyFace> prior = _faces.IsValueCreated ? _faces.Value : [];
@@ -120,6 +112,18 @@ internal sealed class BodyLayout {
         return unit;
     }
 
+    internal void Bare(Action draw) {
+        bool nested = _layingOut;
+        _layingOut = true;
+        try {
+            draw();
+        } finally {
+            _layingOut = nested;
+        }
+    }
+
+    internal RectangleF Including(RectangleF capsule) => _layingOut ? capsule : RectangleF.Union(capsule, Bounds);
+
     internal RectangleF Bounds {
         get {
             RectangleF capsule = _capsule();
@@ -148,16 +152,10 @@ internal sealed class BodyLayout {
         SizeF requested = _preview.IfNone(() => _attributes.Owner.CustomValues.Get(SizeKey,
             _body.InitialSize.IfNone(new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight))));
         SizeF size = Fit(new SizeF(Extent(requested.Width), Extent(requested.Height)), min, max);
-        Seq<(int Index, float Floor, float Ceiling, double Weight)> rows = measured.Map(static (row, index) => (
-            Index: index, Floor: row.Min.Height, Ceiling: row.Max.Height, Weight: row.Min.Height > 0f ? (double)row.Min.Height : 1d)).Strict();
-        Seq<(int Index, float Floor, float Ceiling, double Weight)> ordered = toSeq(rows.OrderBy(static row => (row.Ceiling - row.Floor) / row.Weight)).Strict();
-        Seq<(double Space, double Weight)> available = ordered.Scan((Space: (double)size.Height - min.Height, Weight: rows.Sum(static row => row.Weight)),
-            static (left, row) => (double.Max(0d, left.Space - double.Min(row.Ceiling - row.Floor, left.Space * row.Weight / left.Weight)), left.Weight - row.Weight));
-        Seq<float> heights = toSeq(ordered.Zip(available)
-            .OrderBy(static pair => pair.First.Index)
-            .Select(static pair => (float)double.Min(pair.First.Ceiling, pair.First.Floor + pair.Second.Space * pair.First.Weight / pair.Second.Weight))).Strict();
-        Seq<(BodyFace Face, RectangleF Box)> slots = measured.Zip(heights.Zip(heights.Scan(0f, static (top, height) => top + height)))
-            .Map(row => (row.First.Face, Slot(row.First.Max.Width, size.Width, row.Second.Second, row.Second.First))).Strict();
+        Seq<float> heights = Sizing.Shared(measured.Map(static row =>
+            (row.Min.Height, row.Max.Height, row.Min.Height > 0f ? row.Min.Height : 1f)), size.Height);
+        Seq<(BodyFace Face, RectangleF Box)> slots = measured.Zip(heights.Zip(heights.Scan(0f, static (top, height) => top + height)),
+            (row, extent) => (row.Face, Slot(row.Max.Width, size.Width, extent.Second, extent.First))).Strict();
         return new Layout(min, max, size, slots);
     }
 
@@ -167,14 +165,14 @@ internal sealed class BodyLayout {
     internal Unit Draw(Context context, Skin skin) {
         IDocumentObject owner = _attributes.Owner;
         _ = context.Control switch {
-            Canvas canvas when !ReferenceEquals(canvas, _canvas) && canvas.Document == owner.Document => ignore(Session.Run(Watched(canvas).Scoped(_scope))),
+            Canvas canvas when !ReferenceEquals(canvas, _canvas) && canvas.Document == owner.Document => ignore(Session.Run(Watched(canvas).Scoped())),
             _ => unit,
         };
         Shade shade = skin.Shades[owner];
         RectangleF box = Bounds;
-        return _layout.Value.Slots.Map(row => (row.Face, Region: row.Box.Move(box.Left, box.Top)))
+        return ignore(Session.Run(Calls.Each(_layout.Value.Slots.Map(row => (row.Face, Region: row.Box.Move(box.Left, box.Top)))
             .Filter(row => row.Region.Width > 0f && row.Region.Height > 0f && context.Graphics.IsVisible(row.Region))
-            .Iter(row => ignore(Session.Run(IO.lift(() => row.Face.Paint(owner, context, skin, shade, row.Region)))));
+            .Map(row => IO.lift(() => row.Face.Paint(owner, context, skin, shade, row.Region))))));
     }
 
     // --- [RESPONSES]
@@ -193,10 +191,7 @@ internal sealed class BodyLayout {
     private Unit LoseFocus() {
         _ = _cancelResize?.Invoke();
         _ = Blurred();
-        return (_attributes, _canvas) switch {
-            (IResponsive target, { } canvas) => fun(() => { canvas.PopFocus(target); })(),
-            _ => unit,
-        };
+        return Optional(_attributes as IResponsive).Iter(target => _canvas?.PopFocus(target));
     }
 
     private Unit Blurred() {
@@ -239,7 +234,7 @@ internal sealed class BodyLayout {
         responder.MouseDownHook += args => Pressed(args, static (target, held) => target.MouseDown(held));
         responder.MouseDoubleClickHook += args => Pressed(args, static (target, held) => target.MouseDoubleClick(held));
         responder.MouseUpHook += args => _captured.Match(
-            Some: held => args.Buttons != MouseButtons.None && (args.Buttons & held.Buttons) == MouseButtons.None ? Response.Handled : Ended(held.Target, args),
+            Some: held => args.Buttons is not MouseButtons.None && (args.Buttons & held.Buttons) is MouseButtons.None ? Response.Handled : Ended(held.Target, args),
             None: () => Inside(args.ContentLocation).Map(target => target.MouseUp(args)).IfNone(Response.Ignored));
         responder.MouseSingleClickHook += Pointed(static (target, args) => target.MouseSingleClick(args));
         responder.MouseWheelHook += Pointed(static (target, args) => target.MouseWheel(args));
@@ -296,11 +291,15 @@ internal sealed class BodyLayout {
 
     private CanvasDrag Dragged(IDocumentObject owner, Document document, Layout layout, ResizingFrame frame, Option<CanvasSnap> snapping, PointF point) {
         _ = Focus(None);
-        ResizeAction undo = new(owner);
+        IO<Unit> restore = IO.lift(() => Previewed(None));
         return new CanvasDrag(
             sample => IO.lift(() => Previewed(Widened(CanvasDrag.Resized(snapping, frame, point, sample.ContentLocation, sample.Modifiers).Size, layout))),
-            IO.lift(() => Previewed(None))) {
-            Commit = IO.lift(() => _preview.Match(Some: _ => Committed(owner, document, undo, Size), None: static () => unit)),
+            restore) {
+            Commit = IO.lift(() => _preview).Bind(next => restore >> next.Traverse(size =>
+                DocumentEdit.Apply(document, (nameof(Resize), owner.Nomen.Name), () =>
+                    from attached in DocumentEdit.Member(document, owner)
+                    from current in Fault.Unless(Size == layout.Size, RhinoReason.Declined, owner.InstanceId)
+                    select Seq<DocumentEdit>(new Documents.ObjectChange.Resized(size).At(owner)))).As().Map(unit)),
         };
     }
 
@@ -317,23 +316,11 @@ internal sealed class BodyLayout {
         _preview = next;
         return InvalidateOwner();
     }
-
-    private Unit Committed(IDocumentObject owner, Document document, ResizeAction undo, SizeF size) {
-        _ = Previewed(None);
-        return size != undo.Size && ReferenceEquals(owner.Document, document) && Size == undo.Size ? Recorded(owner, undo, size) : unit;
-    }
-
-    private Unit Recorded(IDocumentObject owner, ResizeAction undo, SizeF size) {
-        _ = Resize(size);
-        owner.AddUndoRecord(new VerbNoun(nameof(Resize), owner.Nomen.Name), undo);
-        return unit;
-    }
 }
 
 internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttributes, ICursorAwareAttributes {
     private readonly IAttributes _inner;
     private readonly BodyLayout _body;
-    private bool _layingOut;
 
     public BodyAttributes(IAttributes inner, Body body) {
         _inner = inner;
@@ -345,13 +332,11 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
 
     public IDocumentObject Owner => _inner.Owner;
 
-    PointF IAttributes.Pivot { get => _inner.Pivot; set => _inner.Pivot = value; }
+    public PointF Pivot { get => _inner.Pivot; set => _inner.Pivot = value; }
 
-    PointF IResizableAttributes.Pivot { get => _inner.Pivot; set => _inner.Pivot = value; }
+    public RectangleF Bounds => _body.Including(_inner.Bounds);
 
-    public RectangleF Bounds => _layingOut ? _inner.Bounds : RectangleF.Union(_inner.Bounds, _body.Bounds);
-
-    public RectangleF AggregateBounds => _layingOut ? _inner.AggregateBounds : RectangleF.Union(_inner.AggregateBounds, _body.Bounds);
+    public RectangleF AggregateBounds => _body.Including(_inner.AggregateBounds);
 
     public bool Snappable => _inner.Snappable;
 
@@ -369,7 +354,7 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
 
     public bool HandleDoubleClick(PointF point) => !_body.Bounds.Contains(point) && _inner.HandleDoubleClick(point);
 
-    public void Layout(Shape shape) => _ = Bare(() => _inner.Layout(shape));
+    public void Layout(Shape shape) => _body.Bare(() => _inner.Layout(shape));
 
     public void InvalidateLayout() {
         _ = _body.Invalidate();
@@ -379,46 +364,23 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
     public void InvalidateDisplay() => _inner.InvalidateDisplay();
 
     public void Draw(Context context, Skin skin) {
-        _ = Bare(() => _inner.Draw(context, skin));
+        _body.Bare(() => _inner.Draw(context, skin));
         _ = _body.Draw(context, skin);
     }
 
     public Cursor? CursorAt(PointF point) => _body.CursorAt(point).Match(Some: static cursor => cursor, None: () => (_inner as ICursorAwareAttributes)?.CursorAt(point));
-
-    private Unit Bare(Action run) {
-        _layingOut = true;
-        try {
-            run();
-        } finally {
-            _layingOut = false;
-        }
-
-        return unit;
-    }
 }
 
 internal sealed class VariableBodyAttributes : ComponentAttributes, IAttributes, IResizableAttributes, ICursorAwareAttributes {
     private readonly BodyLayout _body;
-    private bool _layingOut;
 
     public VariableBodyAttributes(Component owner, Body body) : base(owner) => _body = new(this, body, Responder, () => Bounds);
 
     SizeF IResizableAttributes.Size { get => _body.Size; set => _ = _body.Resize(value); }
 
-    RectangleF IAttributes.Bounds => _layingOut ? Bounds : RectangleF.Union(Bounds, _body.Bounds);
+    RectangleF IAttributes.Bounds => _body.Including(Bounds);
 
-    public override void Layout(Shape shape) => _ = Bare(() => base.Layout(shape));
-
-    private Unit Bare(Action run) {
-        _layingOut = true;
-        try {
-            run();
-        } finally {
-            _layingOut = false;
-        }
-
-        return unit;
-    }
+    public override void Layout(Shape shape) => _body.Bare(() => base.Layout(shape));
 
     public override void InvalidateLayout() {
         _ = _body?.Invalidate();

@@ -3,16 +3,24 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "graphics/shading/primitives.h"
+#include "primitives.h"
 #else
 #include <stdint.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 typedef enum metal_wrap_mode_code : uint32_t { metal_wrap_mode_code_black, metal_wrap_mode_code_clamp, metal_wrap_mode_code_periodic, metal_wrap_mode_code_mirror } metal_wrap_mode_code;
 
 typedef enum metal_sampling_code : uint32_t { metal_sampling_code_nearest, metal_sampling_code_linear, metal_sampling_code_cubic, metal_sampling_code_lanczos } metal_sampling_code;
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
 
 #ifdef __METAL_VERSION__
 
@@ -30,24 +38,27 @@ static inline auto cubic_bspline_axis(const float grid) -> float4 {
     const float2 outer = t * t * t;
     const float2 inner = 4.0F + t * t * (3.0F * t - 6.0F);
     const float2 sums = inner + outer.yx;
-    return float4(whole + float2(-0.5F, 1.5F) + float2(inner.x, outer.x) / sums, sums);
+    const float trailing = sums.y * (1.0F / 6.0F);
+    return float4(whole + float2(-0.5F, 1.5F) + float2(inner.x, outer.x) / sums, 1.0F - trailing, trailing);
+}
+
+template <typename Tap>
+[[gnu::always_inline]] static inline auto cubic_bspline_taps(const Tap tap, const float2 grid, const bool2 filter) {
+    const float4 across = filter.x ? cubic_bspline_axis(grid.x) : float4(grid.xx + 0.5F, 1.0F, 0.0F);
+    const float4 down = filter.y ? cubic_bspline_axis(grid.y) : float4(grid.yy + 0.5F, 1.0F, 0.0F);
+    const auto row = [&](const float y, const float weight) {
+        const auto first = tap(float2(across.x, y), across.z * weight);
+        return filter.x ? first + tap(float2(across.y, y), across.w * weight) : first;
+    };
+    const auto first = row(down.x, down.z);
+    return filter.y ? first + row(down.y, down.w) : first;
 }
 
 static inline auto cubic_bspline_pixel(const metal::texture2d<float, metal::access::sample> image, const float2 pixel, const bool2 smooth = bool2(true)) -> float4 {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 size = texture_extent(image);
-    const bool2 filter = smooth && size > 1U;
-    const float2 at = metal::select(pixel, float2(0.5F), size == 1U);
-    const float4 across = filter.x ? cubic_bspline_axis(at.x - 0.5F) : float4(at.xx, 6.0F, 0.0F);
-    const auto row = [&](const float y) {
-        const float4 first = image.sample(linear, float2(across.x, y));
-        return filter.x ? metal::mix(first, image.sample(linear, float2(across.y, y)), across.w * (1.0F / 6.0F)) : first;
-    };
-    const auto rows = [&] {
-        const float4 down = cubic_bspline_axis(at.y - 0.5F);
-        return metal::mix(row(down.x), row(down.y), down.w * (1.0F / 6.0F));
-    };
-    return filter.y ? rows() : row(at.y);
+    const float2 grid = metal::select(pixel - 0.5F, float2(0.0F), size == 1U);
+    return cubic_bspline_taps([&](const float2 at, const float weight) { return image.sample(linear, at) * weight; }, grid, smooth && size > 1U);
 }
 
 static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 uv) -> float4 { return cubic_bspline_pixel(image, uv * float2(texture_extent(image))); }
@@ -75,7 +86,7 @@ static inline auto folded(const metal_wrap_mode_code wrap, const float point, co
     };
     const float at = point + offset;
     const float opacity = wrap == metal_wrap_mode_code_black ? metal::saturate(0.5F + metal::min(at, size - at)) : 1.0F;
-    return period > 0.0F ? cycled() : float2(metal::clamp(at, 0.5F, size - 0.5F), opacity);
+    return !metal::isfinite(point) || !metal::isfinite(offset) || size <= 0.0F ? float2(0.0F) : period > 0.0F ? cycled() : float2(metal::clamp(at, 0.5F, size - 0.5F), opacity);
 }
 
 static inline auto bounded(const metal_wrap_mode_code wrap, const metal_sampling_code sampling, const float point, const float size) -> float2 {
@@ -96,14 +107,18 @@ static inline auto wrapped_index(const metal_wrap_mode_code wrap, const Index in
     return metal::all(inside) ? index : period > 0 ? cycled() : wrap == metal_wrap_mode_code_black ? metal::select(Index(-1), index, inside) : metal::clamp(index, Index(0), Index(extent - 1));
 }
 
-template <typename Texture>
-static inline auto fetched(const Texture texture, const int2 index) -> float4 {
-    return metal::all(index >= 0) ? texture.read(uint2(index)) : float4(0.0F);
+struct Sample_identity {
+    auto operator()(const float4 stored) const -> float4 { return stored; }
+};
+
+template <typename Texture, typename Map = Sample_identity>
+static inline auto fetched(const Texture texture, const int2 index, const Map map = {}) -> float4 {
+    return metal::all(index >= 0) ? map(float4(texture.read(uint2(index)))) : float4(0.0F);
 }
 
-template <typename Texture>
-static inline auto texel(const Texture texture, const int2 index, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> float4 {
-    return fetched(texture, int2(wrapped_index(across, index.x, int(texture.get_width())), wrapped_index(down, index.y, int(texture.get_height()))));
+template <typename Texture, typename Map = Sample_identity>
+static inline auto texel(const Texture texture, const int2 index, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const Map map = {}) -> float4 {
+    return fetched(texture, int2(wrapped_index(across, index.x, int(texture.get_width())), wrapped_index(down, index.y, int(texture.get_height()))), map);
 }
 
 template <typename T>
@@ -117,37 +132,33 @@ static inline auto sampled_normal(const metal::texture2d<float, metal::access::r
     return present(normal) ? safe_normalize(normal, 1e-6F) : float3(0.0F);
 }
 
-template <typename Texture, typename Map>
-static inline auto bilinear(const Texture texture, const float2 point, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const float2 offset, const Map map) -> float4 {
+template <typename Texture, typename Map = Sample_identity>
+static inline auto bilinear(const Texture texture, const float2 point, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const float2 offset = float2(0.0F), const Map map = {})
+    -> float4 {
     const int2 size = int2(texture_extent(texture));
     const float2 column = folded(across, point.x, float(size.x), offset.x);
     const float2 row = folded(down, point.y, float(size.y), offset.y);
     const float2 at = float2(column.x, row.x) - 0.5F;
     const int2 base = int2(metal::floor(at));
     const float2 share = at - float2(base);
-    const int left = wrapped_index(across, base.x, size.x);
-    const int right = wrapped_index(across, base.x + 1, size.x);
+    const int2 columns = wrapped_index(across, base.x + int2(0, 1), size.x);
+    const int2 rows = wrapped_index(down, base.y + int2(0, 1), size.y);
     const auto horizontal = [&](const int y) __attribute__((always_inline)) {
-        const int line = wrapped_index(down, y, size.y);
-        const float4 first = map(fetched(texture, int2(left, line)));
-        return share.x > 0.0F && left != right ? metal::mix(first, map(fetched(texture, int2(right, line))), share.x) : first;
+        const float4 first = fetched(texture, int2(columns.x, y), map);
+        return share.x > 0.0F && columns.x != columns.y ? metal::mix(first, fetched(texture, int2(columns.y, y), map), share.x) : first;
     };
     const auto interpolated = [&] {
-        const float4 upper = horizontal(base.y);
-        return share.y > 0.0F ? metal::mix(upper, horizontal(base.y + 1), share.y) : upper;
+        const float4 upper = horizontal(rows.x);
+        return share.y > 0.0F && rows.x != rows.y ? metal::mix(upper, horizontal(rows.y), share.y) : upper;
     };
     const float opacity = column.y * row.y;
     return opacity > 0.0F ? interpolated() * opacity : float4(0.0F);
 }
 
-template <typename Texture>
-static inline auto bilinear(const Texture texture, const float2 point, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const float2 offset = float2(0.0F)) -> float4 {
-    return bilinear(texture, point, across, down, offset, [](const float4 stored) { return stored; });
-}
-
-template <typename Texture>
-static inline auto sampled(const Texture texture, const float2 point, const metal_sampling_code sampling, const int reach, const metal_wrap_mode_code across, const metal_wrap_mode_code down)
-    -> float4 {
+template <typename Texture, typename Map = Sample_identity>
+static inline auto sampled(
+    const Texture texture, const float2 point, const metal_sampling_code sampling, const int reach, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const Map map = {}) -> float4 {
+#pragma METAL fp math_mode(safe)
     const int2 size = int2(texture_extent(texture));
     const int radius = metal::max(0, sampling == metal_sampling_code_cubic ? metal::min(reach, 2) : reach);
     const float support = float(radius);
@@ -156,67 +167,77 @@ static inline auto sampled(const Texture texture, const float2 point, const meta
         return period > 0.0F ? coordinate_remainder(at, period) : metal::clamp(at, -pad, extent + pad);
     };
     const float2 at = float2(confined(across, point.x, float(size.x)), confined(down, point.y, float(size.y)));
-    const float2 origin = metal::floor(at - 0.5F);
-    const float2 share = at - 0.5F - origin;
-    const auto weight = [&](const auto distance) {
-        constexpr float cubic_a = -0.75F;
-        const auto span = metal::abs(distance);
-        const auto zero = decltype(span)(0.0F);
-        const auto lanczos = [&] {
-            const auto scaled = span / support;
-            const auto product = metal::precise::sinpi(span) * metal::precise::sinpi(scaled);
-            return metal::select(zero, safe_div(product, (M_PI_F * span) * (M_PI_F * scaled), decltype(span)(1.0F)), span < support);
-        };
-        const auto near = (1.0F - span) * (1.0F + span - (cubic_a + 2.0F) * span * span);
-        const auto far = cubic_a * (span - 1.0F) * (span - 2.0F) * (span - 2.0F);
-        return sampling == metal_sampling_code_lanczos ? lanczos() : metal::select(metal::select(zero, far, span < 2.0F), near, span < 1.0F);
-    };
-
-    struct Integral {
-        float4 color;
-        float2 total;
-    };
-
-    const int2 first = metal::select(int2(1 - radius), int2(0), share == 0.0F);
-    const uint2 taps = metal::select(uint2(uint(radius) * 2U), uint2(1U), share == 0.0F);
-    const auto strip = [&](const uint start, const Integral sum) __attribute__((always_inline)) {
-        const int4 lane = first.x + int(start) + int4(0, 1, 2, 3);
-        const float4 weights = share.x == 0.0F ? float4(1.0F, 0.0F, 0.0F, 0.0F) : metal::select(float4(0.0F), weight(share.x - float4(lane)), lane <= radius);
-        const float across_sum = sum.total.x + weights.x + weights.y + weights.z + weights.w;
-        const int4 columns = wrapped_index(across, int(origin.x) + lane, size.x);
-        const auto added = [&](const uint index, const Integral held) __attribute__((always_inline)) {
-            const int row = first.y + int(index);
-            const float vertical = share.y == 0.0F ? 1.0F : weight(share.y - float(row));
-            const float4 gains = vertical * weights;
-            const int line = wrapped_index(down, int(origin.y) + row, size.y);
-            const auto tap = [&](const int column, const float gain) { return gain != 0.0F ? fetched(texture, int2(column, line)) * gain : float4(0.0F); };
-            const float4 color = held.color + tap(columns.x, gains.x) + tap(columns.y, gains.y) + tap(columns.z, gains.z) + tap(columns.w, gains.w);
-            return Integral{color, float2(across_sum, held.total.y + vertical)};
-        };
-        return fold(0U, taps.y, 1U, Integral{sum.color, float2(0.0F)}, added);
-    };
     const auto filtered = [&]() __attribute__((always_inline)) {
-        const auto [color, total] = fold(0U, taps.x, 4U, Integral{}, strip);
-        return color / (total.x * total.y);
+        const bool2 collapsed = size == 1 && bool2(across != metal_wrap_mode_code_black, down != metal_wrap_mode_code_black);
+        const float2 grid = metal::select(at - 0.5F, float2(0.0F), collapsed);
+        const float2 center = metal::round(grid);
+        const float2 share = grid - center;
+        const int2 first = metal::select(metal::select(int2(1 - radius), int2(-radius), share < 0.0F), int2(0), share == 0.0F);
+        const int2 end = metal::select(first + 2 * radius, int2(1), share == 0.0F);
+        const auto cardinal = [&](const float fraction, const int4 offset, const int limit) {
+            const float4 distance = fraction - float4(offset);
+            const auto lanczos = [&] {
+                const float4 window = distance / support;
+                const float4 alternating = metal::select(float4(1.0F), float4(-1.0F), (offset & 1) != 0);
+                return (fraction / distance) * alternating * safe_div(metal::precise::sinpi(window), M_PI_F * window, float4(1.0F));
+            };
+            const auto cubic = [&] {
+                const float4 span = metal::abs(distance);
+                const float4 beyond = span - 2.0F;
+                return metal::select(-0.75F * (span - 1.0F) * beyond * beyond, (1.0F - span) * (1.0F + span - 1.25F * span * span), span < 1.0F);
+            };
+            return fraction == 0.0F ? float4(offset == 0) : metal::select(float4(0.0F), sampling == metal_sampling_code_lanczos ? lanczos() : cubic(), offset < limit);
+        };
+
+        struct Taps {
+            int4 texels;
+            float4 weights;
+        };
+        const auto block = [&](const int start, const int limit, const float origin, const float fraction, const metal_wrap_mode_code wrap, const int extent) {
+            const int4 offsets = start + int4(0, 1, 2, 3);
+            return Taps{wrapped_index(wrap, int(origin) + offsets, extent), cardinal(fraction, offsets, limit)};
+        };
+        const Taps first_rows = block(first.y, end.y, center.y, share.y, down, size.y);
+        struct Footprint_sum {
+            float4 color;
+            float2 mass;
+        };
+        const auto columns = [&](const uint column, const Footprint_sum held) {
+            const Taps across_taps = block(first.x + int(column), end.x, center.x, share.x, across, size.x);
+            const auto row = [&](const int y, const float weight) {
+                const auto texel = [&](const int x, const float gain) { return gain != 0.0F ? fetched(texture, int2(x, y), map) * gain : float4(0.0F); };
+                const auto [x, w] = across_taps;
+                return weight != 0.0F && y >= 0 ? weight * (texel(x.x, w.x) + texel(x.y, w.y) + texel(x.z, w.z) + texel(x.w, w.w)) : float4(0.0F);
+            };
+            const auto accumulate = [&](const Taps down_taps, const Footprint_sum sum) {
+                const auto [y, w] = down_taps;
+                return Footprint_sum{sum.color + row(y.x, w.x) + row(y.y, w.y) + row(y.z, w.z) + row(y.w, w.w), float2(sum.mass.x, sum.mass.y + metal::dot(w, float4(1.0F)))};
+            };
+            const auto initial = accumulate(first_rows, {held.color, float2(held.mass.x + metal::dot(across_taps.weights, float4(1.0F)), 0.0F)});
+            return fold(
+                4U, uint(end.y - first.y), 4U, initial, [&](const uint line, const Footprint_sum sum) { return accumulate(block(first.y + int(line), end.y, center.y, share.y, down, size.y), sum); });
+        };
+        const auto [color, mass] = fold(0U, uint(end.x - first.x), 4U, Footprint_sum{}, columns);
+        return safe_div(color, float4(mass.x * mass.y));
     };
     const auto read = [&]() __attribute__((always_inline)) -> float4 {
         switch (sampling) {
         case metal_sampling_code_nearest:
-            return texel(texture, int2(metal::floor(at)), across, down);
+            return texel(texture, int2(metal::floor(at)), across, down, map);
         case metal_sampling_code_linear:
-            return bilinear(texture, at, across, down);
+            return bilinear(texture, at, across, down, float2(0.0F), map);
         case metal_sampling_code_cubic:
         case metal_sampling_code_lanczos:
-            return radius == 0 || metal::all(share == 0.0F) ? texel(texture, int2(metal::floor(at)), across, down) : filtered();
+            return radius == 0 || metal::all(metal::fract(at) == 0.5F) ? texel(texture, int2(metal::floor(at)), across, down, map) : filtered();
         }
     };
     return present(point) && metal::all(size > 0) ? read() : float4(0.0F);
 }
 
-template <typename Texture>
+template <typename Texture, typename Map = Sample_identity>
 static inline auto sampled_associated(
-    const Texture texture, const float2 point, const metal_sampling_code sampling, const int reach, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> float4 {
-    const float4 stored = sampled(texture, point, sampling, reach, across, down);
+    const Texture texture, const float2 point, const metal_sampling_code sampling, const int reach, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const Map map = {}) -> float4 {
+    const float4 stored = sampled(texture, point, sampling, reach, across, down, map);
     const bool overshot = sampling == metal_sampling_code_cubic || sampling == metal_sampling_code_lanczos;
     return overshot && stored.a > 1.0F ? float4(stored.rgb / stored.a, 1.0F) : overshot && stored.a < 0.0F ? float4(0.0F) : stored;
 }

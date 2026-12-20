@@ -1,9 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
@@ -58,23 +59,20 @@ public abstract record ChunkFrame(uint TypeCode) {
             || (options.WorkSessionReferenceModelSerialNumber >= 1000u && ReadPolicy.HasFlag(FrameReadPolicy.Worksession));
 
     internal bool MatchesWrite(FileWriteOptions options)
-        => !options.WriteGeometryOnly
-            && options.WriteUserData
-            && (options.WriteAsTemplate
-                ? WritePolicy.HasFlag(FrameWritePolicy.Template)
-                : options.WriteSelectedObjectsOnly
-                    ? WritePolicy.HasFlag(FrameWritePolicy.SelectedOnly)
-                    : !options.UpdateDocumentPath
-                        ? WritePolicy.HasFlag(FrameWritePolicy.Autosave) || WritePolicy.HasFlag(FrameWritePolicy.Clipboard)
-                        : WritePolicy.HasFlag(FrameWritePolicy.Normal));
+        => !options.WriteGeometryOnly && options.WriteUserData && (WritePolicy & (options switch {
+            { WriteAsTemplate: true } => FrameWritePolicy.Template,
+            { WriteSelectedObjectsOnly: true } => FrameWritePolicy.SelectedOnly,
+            { UpdateDocumentPath: false } => FrameWritePolicy.Autosave | FrameWritePolicy.Clipboard,
+            _ => FrameWritePolicy.Normal,
+        })) is not FrameWritePolicy.None;
 
-    internal abstract IO<bool> Filled(Guid plugInId, RhinoDoc doc, FileWriteOptions options);
+    internal abstract IO<bool> HasData(Guid plugInId, RhinoDoc doc, FileWriteOptions options);
 
-    internal abstract IO<Unit> WritePayload(Guid plugInId, RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options);
+    internal abstract IO<Option<(uint TypeCode, int Major, int Minor, ArchivableDictionary Payload)>> Prepare(Guid plugInId, RhinoDoc doc, FileWriteOptions options);
 
     internal abstract Fin<(bool Skipped, IO<Unit> Apply)> ReadPayload(Guid plugInId, RhinoDoc doc, BinaryArchiveReader reader, int major, int minor);
 
-    internal abstract Fin<object> DecodeOffline(BinaryArchiveReader reader, int major, int minor);
+    internal abstract Fin<object> DecodeOffline(BinaryArchiveReader reader);
 }
 
 public sealed record ChunkFrame<T>(
@@ -87,22 +85,22 @@ public sealed record ChunkFrame<T>(
 
     public Seq<Func<JsonNode, Fin<JsonNode>>> Migrations { get; init; }
 
-    public IO<Unit> Writable(RhinoDoc doc) => Writable(Session.Product.IfFail(Guid.Empty), doc);
+    public IO<Unit> Writable(RhinoDoc doc) => IO.lift(static () => Session.Product).Bind(id => Writable(id, doc));
 
     public IO<Unit> Writable(Guid plugInId, RhinoDoc doc)
-        => DocumentArchive.Preserved(doc, plugInId, TypeCode)
-            .Bind(newer => newer.Traverse(raw => IO.fail<Unit>(Codec.Refusal(raw.Payload))).As().Map(unit));
+        => IO.lift(() => DocumentArchive.Preserved(doc, plugInId).Find(TypeCode)
+            .Match<Fin<Unit>>(Some: raw => Codec.Refusal(raw.Payload), None: static () => unit));
 
-    internal override IO<bool> Filled(Guid plugInId, RhinoDoc doc, FileWriteOptions options)
-        => DocumentArchive.Preserved(doc, plugInId, TypeCode)
-            .Bind(newer => newer.IsSome ? IO.pure(value: true) : Held(doc, options).Map(held => !held.Equals(Default)));
+    internal override IO<bool> HasData(Guid plugInId, RhinoDoc doc, FileWriteOptions options)
+        => IO.lift(() => DocumentArchive.Preserved(doc, plugInId).Find(TypeCode).IsSome)
+            .Bind(preserved => preserved ? IO.pure(value: true) : Held(doc, options).Map(held => !held.Equals(Default)));
 
-    internal override IO<Unit> WritePayload(Guid plugInId, RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options)
-        => DocumentArchive.Preserved(doc, plugInId, TypeCode).Bind(newer => newer.Match(
-            Some: held => DocumentArchive.WriteChunk(writer, TypeCode, held.Major, held.Minor, held.Payload),
-            None: () => Held(doc, options)
-                .Bind(held => IO.lift<ArchivableDictionary>(() => Codec.ToDictionary(held)))
-                .Bind(dictionary => DocumentArchive.WriteChunk(writer, TypeCode, major: 1, minor: 0, dictionary))));
+    internal override IO<Option<(uint TypeCode, int Major, int Minor, ArchivableDictionary Payload)>> Prepare(Guid plugInId, RhinoDoc doc, FileWriteOptions options)
+        => IO.lift(() => DocumentArchive.Preserved(doc, plugInId).Find(TypeCode)).Bind(stored => stored.Match(
+            Some: raw => IO.pure(Some((TypeCode, raw.Major, raw.Minor, raw.Payload))),
+            None: () => Held(doc, options).Bind(held => held.Equals(Default)
+                ? IO.pure(Option<(uint TypeCode, int Major, int Minor, ArchivableDictionary Payload)>.None)
+                : IO.lift(() => Codec.ToDictionary(held).Map(dictionary => Some((TypeCode, Major: 1, Minor: 0, Payload: dictionary)))))));
 
     internal override Fin<(bool Skipped, IO<Unit> Apply)> ReadPayload(Guid plugInId, RhinoDoc doc, BinaryArchiveReader reader, int major, int minor)
         => DocumentArchive.ReadDictionary(reader, TypeCode).Bind(dictionary => Decode(dictionary).Map(envelope => envelope switch {
@@ -114,7 +112,7 @@ public sealed record ChunkFrame<T>(
                 => (Skipped: true, Apply: DocumentArchive.StorePreserved(doc, plugInId, TypeCode, new PreservedChunk(major, minor, raw.Clone()))),
         }));
 
-    internal override Fin<object> DecodeOffline(BinaryArchiveReader reader, int major, int minor)
+    internal override Fin<object> DecodeOffline(BinaryArchiveReader reader)
         => DocumentArchive.ReadDictionary(reader, TypeCode).Bind(Decode).Bind<object>(envelope => envelope switch {
             Envelope<T, ArchivableDictionary>.Decoded { Value: var value } => value,
             Envelope<T, ArchivableDictionary>.Absent => Fault.Of(RhinoReason.Missing, (Codec.Name, TypeCode)),
@@ -194,29 +192,27 @@ public static class DocumentArchive {
 
     public static IO<bool> ShouldWrite(Guid plugInId, RhinoDoc doc, FileWriteOptions options, Seq<ChunkFrame> frames)
         => frames.Filter(frame => frame.MatchesWrite(options))
-            .FoldM(initial: false, (filled, frame) => filled ? IO.pure(value: true) : frame.Filled(plugInId, doc, options))
-            .Bind(filled => filled
-                ? IO.pure(value: true)
-                : IO.lift(() => !options.WriteGeometryOnly && options.WriteUserData && !PreservedUnknown(doc, plugInId, frames).IsEmpty));
+            .ExistsM(frame => frame.HasData(plugInId, doc, options))
+            .Map(filled => filled || (!options.WriteGeometryOnly && options.WriteUserData && !PreservedUnknown(doc, plugInId, frames).IsEmpty));
 
     public static IO<Unit> Write(Guid plugInId, RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options, Seq<ChunkFrame> frames) {
         Seq<ChunkFrame> matching = frames.Filter(frame => frame.MatchesWrite(options)).Strict();
         IO<Unit> work =
-            from valid in IO.lift(() => matching.Traverse(static frame =>
-                Fault.Unless(IsValidUserTypeCode(frame.TypeCode), RhinoReason.Invalid, frame.TypeCode)).As())
-            from writtenFrames in matching.IterM(frame =>
-                frame.Filled(plugInId, doc, options).Bind(filled => when(filled, frame.WritePayload(plugInId, doc, archive, options)).As()))
             from preserved in IO.lift(() => !options.WriteGeometryOnly && options.WriteUserData
                 ? PreservedUnknown(doc, plugInId, frames)
                 : Seq<(uint TypeCode, PreservedChunk Chunk)>())
-            from writtenUnknown in preserved.IterM(row => WriteChunk(archive, row.TypeCode, row.Chunk.Major, row.Chunk.Minor, row.Chunk.Payload))
+            from valid in IO.lift(() => (matching.Map(static frame => frame.TypeCode) + preserved.Map(static row => row.TypeCode))
+                .Traverse(static code => Fault.Unless(IsValidUserTypeCode(code), RhinoReason.Invalid, code)).As())
+            from prepared in matching.MapM(frame => frame.Prepare(plugInId, doc, options))
+            let chunks = prepared.Somes() + preserved.Map(static row => (row.TypeCode, row.Chunk.Major, row.Chunk.Minor, row.Chunk.Payload))
+            from written in chunks.IterM(chunk => WriteChunk(archive, chunk.TypeCode, chunk.Major, chunk.Minor, chunk.Payload))
             select unit;
         return work | @catch(error => IO.lift(() => ignore(archive.WriteErrorOccured = true)) >> IO.fail<Unit>(error));
     }
 
     internal static IO<Unit> WriteChunk(BinaryArchiveWriter archive, uint typeCode, int major, int minor, ArchivableDictionary payload)
         => (from valid in IO.lift(() => Fault.Unless(IsValidUserTypeCode(typeCode), RhinoReason.Invalid, typeCode))
-            from chunk in use(IO.lift(() => Fault.Unless(archive.BeginWrite3dmChunk(typeCode, 0L), RhinoReason.Declined, typeCode).Map(static _ => new object())),
+            from chunk in Scopes.Acquired(IO.lift(() => Fault.Unless(archive.BeginWrite3dmChunk(typeCode, 0L), RhinoReason.Declined, typeCode)),
                 _ => Calls.Accepted(archive.EndWrite3dmChunk))
             from written in IO.lift(() => {
                 archive.Write3dmChunkVersion(major, minor);
@@ -249,8 +245,8 @@ public static class DocumentArchive {
         HashMap<uint, ChunkFrame> byCode = toHashMap(frames.Map(static frame => (frame.TypeCode, frame)));
         return Calls.Captured<HashMap<uint, Fin<object>>>(answer => IO.lift(() => Fault.Unless(
             file.PlugInData.TryRead(entry, (_, archive) => {
-                Seq<ChunkResult<object>> entries = ReadChunks(archive, (typeCode, major, minor) => byCode.Find(typeCode).Match(
-                    Some: frame => frame.DecodeOffline(archive, major, minor).Map(static value => (Skipped: false, Value: Some(value))),
+                Seq<ChunkResult<object>> entries = ReadChunks(archive, (typeCode, _, _) => byCode.Find(typeCode).Match(
+                    Some: frame => frame.DecodeOffline(archive).Map(static value => (Skipped: false, Value: Some(value))),
                     None: static () => (Skipped: true, Value: Option<object>.None)));
                 HashMap<uint, Fin<object>> decoded = entries.Fold(HashMap<uint, Fin<object>>(), static (map, row) => row.Outcome.Match(
                     Succ: found => found.Match(Some: value => map.AddOrUpdate(row.TypeCode, value), None: () => map),
@@ -290,7 +286,9 @@ public static class DocumentArchive {
         }
 
         bool more = !archive.AtEnd();
-        return opened || more ? Some((new ChunkResult<T>(code, major, minor, position, outcome.IsFail ? DumpChunk(archive, start) : "", outcome), opened && more)) : None;
+        return opened || more
+            ? Some((new ChunkResult<T>(code, major, minor, position, outcome.IsFail ? DumpChunk(archive, start) : "", outcome), opened && more && archive.CurrentPosition > start))
+            : None;
     }
 
     private static string DumpChunk(BinaryArchiveReader archive, ulong start) {
@@ -306,30 +304,16 @@ public static class DocumentArchive {
 
     // --- [PRESERVATION]
 
-    internal static IO<Option<PreservedChunk>> Preserved(RhinoDoc doc, Guid plugInId, uint typeCode)
-        => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<PreservedChunk>((plugInId, typeCode))));
+    internal static HashMap<uint, PreservedChunk> Preserved(RhinoDoc doc, Guid plugInId)
+        => doc.RuntimeData.TryGetValue<Atom<HashMap<uint, PreservedChunk>>>((typeof(PreservedChunk), plugInId))?.Value ?? [];
 
     internal static IO<Unit> StorePreserved(RhinoDoc doc, Guid plugInId, uint typeCode, PreservedChunk chunk)
-        => IO.lift(() => {
-            doc.RuntimeData[(plugInId, typeCode)] = chunk;
-            Atom<HashSet<uint>> index = doc.RuntimeData.GetValue((typeof(PreservedChunk), plugInId), static _ => Atom(HashSet<uint>()));
-            _ = index.Swap(held => held.TryAdd(typeCode));
-        });
+        => IO.lift(() => ignore(doc.RuntimeData.GetValue((typeof(PreservedChunk), plugInId), static _ => Atom(HashMap<uint, PreservedChunk>()))
+            .Swap(held => held.AddOrUpdate(typeCode, chunk))));
 
     internal static IO<Unit> ClearPreserved(RhinoDoc doc, Guid plugInId, uint typeCode)
-        => IO.lift(() => {
-            _ = doc.RuntimeData.Remove((plugInId, typeCode));
-            Optional(doc.RuntimeData.TryGetValue<Atom<HashSet<uint>>>((typeof(PreservedChunk), plugInId)))
-                .Iter(index => ignore(index.Swap(held => held.Remove(typeCode))));
-        });
+        => IO.lift(() => ignore(doc.RuntimeData.TryGetValue<Atom<HashMap<uint, PreservedChunk>>>((typeof(PreservedChunk), plugInId))?.Swap(held => held.Remove(typeCode))));
 
-    private static Seq<(uint TypeCode, PreservedChunk Chunk)> PreservedUnknown(RhinoDoc doc, Guid plugInId, Seq<ChunkFrame> frames) {
-        HashSet<uint> known = toHashSet(frames.Map(static frame => frame.TypeCode));
-        return Optional(doc.RuntimeData.TryGetValue<Atom<HashSet<uint>>>((typeof(PreservedChunk), plugInId)))
-            .Map(index => toSeq(index.Value)
-                .Filter(code => !known.Contains(code))
-                .Choose(code => Optional(doc.RuntimeData.TryGetValue<PreservedChunk>((plugInId, code))).Map(chunk => (code, chunk)))
-                .Strict())
-            .IfNone([]);
-    }
+    private static Seq<(uint TypeCode, PreservedChunk Chunk)> PreservedUnknown(RhinoDoc doc, Guid plugInId, Seq<ChunkFrame> frames)
+        => toSeq(Preserved(doc, plugInId).RemoveRange(frames.Map(static frame => frame.TypeCode)).AsIterable()).Strict();
 }

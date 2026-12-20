@@ -48,7 +48,7 @@ public static class MainLoop {
     private static IO<Unit> ScheduleDrain()
         => RhinoApp.IsRunningHeadless switch {
             true when Application.Instance is { } app => IO.lift(() => app.AsyncInvoke(DrainPosted)),
-            true => IO.lift(static () => ignore(Session.StartAsync(Session.PostHeadless(IO.lift(DrainPosted)), nameof(Post)))),
+            true => IO.lift(static () => ignore(Task.Run(DrainPosted, CancellationToken.None))),
             false => IO.lift(static () => RhinoApp.Idle += Drained) >> (OperatingSystem.IsMacOS()
                 ? IO.lift(static () => DispatchQueue.MainQueue.DispatchAsync(DrainPosted))
                 : Application.Instance is { } app ? IO.lift(() => app.AsyncInvoke(DrainPosted)) : IO.lift(static () => RhinoApp.InvokeOnUiThread(DrainPosted))),
@@ -57,9 +57,10 @@ public static class MainLoop {
     private static void Drained(object? sender, EventArgs args) => DrainPosted();
 
     private static void DrainPosted()
-        => ignore(Session.Run(
+        => ignore(Session.Joined(
             (RhinoApp.IsRunningHeadless ? unitIO : IO.lift(static () => RhinoApp.Idle -= Drained))
-                >> s_posted.Exchange(static _ => []).Bind(static batch => Calls.Each(batch).Map(unit)), nameof(Post)));
+                >> s_posted.Exchange(static _ => []).Bind(static batch => Calls.Each(batch).Map(unit)))
+            .IfFail(static error => Session.Failed(error, nameof(Post))));
 
     // --- [MAILBOXES]
 
@@ -77,8 +78,10 @@ public static class MainLoop {
 
     internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain)
         => from pending in IO.lift(static () => Ref((Rows: Option<TBatch>.None, Live: true)))
+           from owner in IO.lift(static () => Session.Current.ToOption())
            from released in Scopes.Released(pending.Exchange(static _ => (None, false)).Map(unit))
-           let flush = pending.Exchange(static held => (None, held.Live)).Bind(taken => taken.Rows.Traverse(drain).As().Map(unit))
+           let flush = owner.Fold(pending.Exchange(static held => (None, held.Live)).Bind(taken => taken.Rows.Traverse(drain).As().Map(unit)),
+               static (work, session) => Session.With(session, work))
            select fun((TValue value) => pending.Exchange(held => held.Live ? (Some(add(held.Rows.IfNone(empty), value)), true) : held)
                .Bind(prior => when(prior.Live && prior.Rows.IsNone, Post(flush)).As()).Uninterrupted);
 

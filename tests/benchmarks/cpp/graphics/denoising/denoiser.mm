@@ -11,6 +11,10 @@
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
 #include <benchmark/types.h>
+#include <simd/conversion.h>
+#include <simd/geometry.h>
+#include <simd/vector_make.h>
+#include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
@@ -23,12 +27,10 @@
 #include <functional>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -50,7 +52,6 @@ using test::metal::Gpu_interval;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::uint32_t denoising_seed = 0x51A0'2026U;
-constexpr std::size_t channels_per_pixel = 4U;
 constexpr std::size_t alternating_frames = 2U;
 
 constexpr auto resolutions = std::to_array<Extent>({{.width = 512U, .height = 512U}, {.width = 1920U, .height = 1080U}, {.width = 3840U, .height = 2160U}});
@@ -62,31 +63,24 @@ struct Fixture_spec {
     metal_denoise_kind kind{metal_denoise_kind_beauty};
     metal_denoise_quality quality{metal_denoise_quality_fast};
     bool guided{kind == metal_denoise_kind_beauty};
-
-    constexpr auto pixel_bytes() const noexcept -> std::size_t { return channels_per_pixel * (format == metal_pixel_format_half4 ? sizeof(_Float16) : sizeof(float)); }
 };
 
 struct Surface {
-    std::array<float, 4> clean;
-    std::array<float, 4> albedo;
-    std::array<float, 4> normal;
+    simd_float4 clean;
+    simd_float4 albedo;
+    simd_float4 normal;
     float noise;
 };
 
 struct Frame {
-    id<MTLBuffer> _Nonnull color;
+    metal_denoise_request request;
     double initial_mse;
 };
 
 struct Scene {
-    std::vector<float> clean;
+    std::vector<simd_float4> clean;
     std::vector<Frame> frames;
-    id<MTLBuffer> _Nonnull albedo;
-    id<MTLBuffer> _Nonnull normal;
-    id<MTLBuffer> _Nonnull output;
-    std::size_t resource_bytes;
-    Extent extent;
-    Fixture_spec spec;
+    std::vector<id<MTLBuffer>> planes;
 };
 
 struct Oracle {
@@ -94,36 +88,11 @@ struct Oracle {
     double denoised_mse;
 };
 
-struct Sample {
-    metal_denoise_request request;
-    Oracle expected;
-};
-
 struct Queue_timing {
     Gpu_interval gpu{.start = std::numeric_limits<double>::infinity(), .end = 0.0};
     Gpu_interval schedule{gpu};
     double stall_seconds{};
     std::size_t passes{};
-};
-
-struct Submission_timing {
-    double gpu_seconds;
-    double encode_ns;
-    double schedule_ns;
-    double wait_ns;
-    double stall_ns;
-    std::size_t passes;
-
-    auto operator+(const Submission_timing& other) const noexcept -> Submission_timing {
-        return {
-            .gpu_seconds = gpu_seconds + other.gpu_seconds,
-            .encode_ns = encode_ns + other.encode_ns,
-            .schedule_ns = schedule_ns + other.schedule_ns,
-            .wait_ns = wait_ns + other.wait_ns,
-            .stall_ns = stall_ns + other.stall_ns,
-            .passes = other.passes
-        };
-    }
 };
 
 struct In_flight {
@@ -157,11 +126,11 @@ struct In_flight {
 }
 
 - (id<MTLCommandBuffer>)captured:(id<MTLCommandBuffer>)command {
-    const auto record = [self](id<MTLCommandBuffer> held) {
-        [self.commands addObject:held];
-        return held;
+    const auto capture = [&] {
+        [self.commands addObject:command];
+        return command;
     };
-    return command == nil ? nil : record(command);
+    return command == nil ? nil : capture();
 }
 
 - (NSArray<id<MTLCommandBuffer>>*)drainCommands {
@@ -213,7 +182,9 @@ struct Session {
 
     auto submit(const metal_denoise_request& request) const {
         @autoreleasepool {
-            return call<metal_denoiser_execute>("metal_denoiser_execute failed", denoiser.get(), &request).transform([this] { return [queue drainCommands]; });
+            auto submitted = call<metal_denoiser_execute>("metal_denoiser_execute failed", denoiser.get(), &request);
+            NSArray<id<MTLCommandBuffer>>* const commands = [queue drainCommands];
+            return std::move(submitted).transform([commands] { return commands; });
         }
     }
 
@@ -223,7 +194,7 @@ struct Session {
 struct Fixture {
     Scene scene;
     Session session;
-    std::vector<Sample> samples;
+    std::vector<Oracle> expected{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -254,7 +225,7 @@ auto surface_of(float across, float down) noexcept -> Surface {
     };
 }
 
-constexpr auto target_texel(const Surface& surface, metal_denoise_kind kind) noexcept -> std::array<float, 4> {
+auto target_texel(const Surface& surface, metal_denoise_kind kind) noexcept -> simd_float4 {
     switch (kind) {
     case metal_denoise_kind_beauty:
     case metal_denoise_kind_lightmap:
@@ -262,27 +233,14 @@ constexpr auto target_texel(const Surface& surface, metal_denoise_kind kind) noe
     case metal_denoise_kind_albedo:
         return surface.albedo;
     case metal_denoise_kind_normal:
-        return {surface.normal[0], surface.normal[1], surface.normal[2], 1.0F};
+        return simd_make_float4(surface.normal.xyz, 1.0F);
     }
     return surface.clean;
 }
 
-auto read_output_floats(const Scene& scene) -> std::expected<std::vector<float>, std::string> {
-    const auto bytes = buffer_span<const std::byte>(scene.output);
-    const auto widened = std::views::indices(scene.clean.size()) | std::views::transform([bytes](std::size_t index) {
-        _Float16 channel{};
-        std::ranges::copy(bytes.subspan(index * sizeof(channel), sizeof(channel)), std::as_writable_bytes(std::span{&channel, 1U}).begin());
-        return static_cast<float>(channel);
-    });
-    const auto copied = [&] {
-        std::vector<float> output(scene.clean.size());
-        std::ranges::copy(bytes, std::as_writable_bytes(std::span{output}).begin());
-        return output;
-    };
-    return bytes.size() == scene.extent.pixels() * scene.spec.pixel_bytes()
-               ? std::expected<std::vector<float>, std::string>{scene.spec.format == metal_pixel_format_half4 ? std::ranges::to<std::vector>(widened) : copied()}
-               : std::unexpected{std::string{"Expected a shared OIDN output buffer with the scene's byte length"}};
-}
+auto squared_error(simd_float4 actual, simd_float4 target) noexcept -> double { return simd_length_squared(simd_double(actual.xyz) - simd_double(target.xyz)); }
+
+constexpr auto pixel_bytes(metal_pixel_format format) noexcept -> std::size_t { return format == metal_pixel_format_half4 ? sizeof(simd_half4) : sizeof(simd_float4); }
 
 auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -> std::expected<Scene, std::string> {
     struct Exposure {
@@ -292,59 +250,75 @@ auto scene_of(id<MTLDevice> _Nonnull device, Extent extent, Fixture_spec spec) -
     };
 
     const std::size_t pixels = extent.pixels();
-    const std::size_t plane_bytes = pixels * spec.pixel_bytes();
-    return test::metal::collected(std::views::indices(3U + alternating_frames) | std::views::transform([device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
+    const std::size_t plane_bytes = pixels * pixel_bytes(spec.format);
+    constexpr std::array guides{&Surface::albedo, &Surface::normal};
+    const auto guide_count = spec.guided ? guides.size() : 0UZ;
+    const auto plane_count = 1UZ + alternating_frames + guide_count;
+    return test::metal::collected(std::views::indices(plane_count), [device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
         const id<MTLBuffer> plane = [device newBufferWithLength:plane_bytes options:MTLResourceStorageModeShared];
         return plane != nil && buffer_span<const std::byte>(plane).size() == plane_bytes ? std::expected<id<MTLBuffer>, std::string>{plane}
                                                                                          : std::unexpected{std::string{"Cannot allocate shared HDR and AOV buffers"}};
-    })).transform([&](const std::vector<id<MTLBuffer>>& planes) {
-        const auto albedo = buffer_span<std::byte>(planes[0]);
-        const auto normal = buffer_span<std::byte>(planes[1]);
+    }).transform([&](std::vector<id<MTLBuffer>> planes) {
+        std::ranges::fill(buffer_span<std::byte>(planes.front()), std::byte{});
+        const auto auxiliary = std::span{planes}.subspan(1UZ, guide_count);
+        const auto destinations = auxiliary | std::views::transform(buffer_span<std::byte>) | std::ranges::to<std::vector>();
         const auto colors = std::span{planes}.last<alternating_frames>();
         auto exposures = std::views::indices(colors.size()) | std::views::transform([&](std::size_t frame) {
             const auto seed = denoising_seed ^ static_cast<std::uint32_t>(frame * 0x9E37U) ^ ((extent.width * 31U) + extent.height);
             return Exposure{.bytes = buffer_span<std::byte>(colors[frame]), .noise = Deterministic_lcg{seed}};
         }) | std::ranges::to<std::vector>();
-        std::vector<float> clean(pixels * channels_per_pixel);
+        std::vector<simd_float4> clean(pixels);
         const auto step = [](std::uint32_t length) static { return length > 1U ? 1.0F / static_cast<float>(length - 1U) : 1.0F; };
         const float across_step = step(extent.width);
         const float down_step = step(extent.height);
         const bool unit_range = spec.kind == metal_denoise_kind_albedo;
+        const auto encode = [format = spec.format](simd_float4 values, auto store) { return format == metal_pixel_format_half4 ? store(simd_half(values)) : store(values); };
         std::ranges::for_each(std::views::indices(pixels), [&](std::size_t at) {
-            const auto write = [&](std::span<std::byte> bytes, const std::array<float, channels_per_pixel>& values) {
-                const auto store = [&](const auto& texel) { std::ranges::copy(std::as_bytes(std::span{texel}), bytes.subspan(at * sizeof(texel), sizeof(texel)).begin()); };
-                spec.format == metal_pixel_format_half4 ? store(std::apply([](auto... channel) static { return std::array{static_cast<_Float16>(channel)...}; }, values)) : store(values);
+            const auto write = [at](std::span<std::byte> bytes, const auto& texel) {
+                const auto encoded = std::as_bytes(std::span{&texel, 1UZ});
+                std::ranges::copy(encoded, bytes.subspan(at * encoded.size(), encoded.size()).begin());
             };
             const auto row = at / extent.width;
             const auto surface = surface_of(static_cast<float>(at % extent.width) * across_step, static_cast<float>(row) * down_step);
             const auto truth = target_texel(surface, spec.kind);
-            std::ranges::copy(truth, std::span{clean}.subspan(at * channels_per_pixel, channels_per_pixel).begin());
-            write(albedo, surface.albedo);
-            write(normal, surface.normal);
+            clean[at] = truth;
+            std::ranges::for_each(std::views::zip(destinations, guides), [&](const auto& guide) {
+                const auto& [bytes, field] = guide;
+                encode(surface.*field, [&](const auto& texel) { write(bytes, texel); });
+            });
             std::ranges::for_each(exposures, [&](Exposure& exposure) {
                 const auto noisy_of = [&](float level) {
                     const float raw = level + (static_cast<float>(exposure.noise.next_signed_unit()) * surface.noise);
                     return unit_range ? std::clamp(raw, 0.0F, 1.0F) : std::ranges::max(0.0F, raw);
                 };
-                const std::array noisy{noisy_of(truth[0]), noisy_of(truth[1]), noisy_of(truth[2]), 1.0F};
-                write(exposure.bytes, noisy);
-                exposure.squared = std::ranges::fold_left(std::views::zip_transform(std::minus{}, noisy, truth) | std::views::take(3U), exposure.squared, [](double sum, float difference) static {
-                    const auto error = static_cast<double>(difference);
-                    return sum + (error * error);
+                const simd_float4 noisy{noisy_of(truth.x), noisy_of(truth.y), noisy_of(truth.z), 1.0F};
+                exposure.squared += encode(noisy, [&](const auto& texel) {
+                    write(exposure.bytes, texel);
+                    return squared_error(simd_float(texel), truth);
                 });
             });
         });
-        const auto frame = [pixels](id<MTLBuffer> color, const Exposure& exposure) { return Frame{.color = color, .initial_mse = exposure.squared / static_cast<double>(pixels * 3U)}; };
-        return Scene{
-            .clean = std::move(clean),
-            .frames = std::views::zip_transform(frame, colors, exposures) | std::ranges::to<std::vector>(),
-            .albedo = planes[0],
-            .normal = planes[1],
-            .output = planes[2],
-            .resource_bytes = std::ranges::fold_left(planes, 0UZ, [](std::size_t sum, id<MTLBuffer> buffer) static { return sum + buffer.allocatedSize; }),
-            .extent = extent,
-            .spec = spec
+        const auto plane = [format = spec.format](
+                               id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format}; };
+        const auto frame = [&](id<MTLBuffer> color, const Exposure& exposure) {
+            const metal_denoise_request request{
+                .image = plane(color),
+                .output = plane(planes.front()),
+                .albedo = plane(spec.guided ? auxiliary.front() : nil),
+                .normal = plane(spec.guided ? auxiliary.back() : nil),
+                .width = extent.width,
+                .height = extent.height,
+                .input_scale = 0.0F,
+                .kind = spec.kind,
+                .quality = spec.quality,
+                .flags = spec.guided ? metal_denoise_flags_clean_aux : metal_denoise_flags_none,
+                .memory_budget_mib = std::numeric_limits<std::uint32_t>::max(),
+                .reserved = 0U
+            };
+            return Frame{.request = request, .initial_mse = exposure.squared / static_cast<double>(pixels * simd::traits<simd_float3>::count)};
         };
+        auto frames = std::views::zip_transform(frame, colors, exposures) | std::ranges::to<std::vector>();
+        return Scene{.clean = std::move(clean), .frames = std::move(frames), .planes = std::move(planes)};
     });
 }
 
@@ -360,47 +334,36 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
     }
 }
 
-auto request_of(const Scene& scene, const Frame& frame) noexcept -> metal_denoise_request {
-    const auto plane = [format = scene.spec.format](
-                           id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format}; };
-    return metal_denoise_request{
-        .image = plane(frame.color),
-        .output = plane(scene.output),
-        .albedo = plane(scene.spec.guided ? scene.albedo : nil),
-        .normal = plane(scene.spec.guided ? scene.normal : nil),
-        .width = scene.extent.width,
-        .height = scene.extent.height,
-        .input_scale = 0.0F,
-        .kind = scene.spec.kind,
-        .quality = scene.spec.quality,
-        .flags = scene.spec.guided ? metal_denoise_flags_clean_aux : metal_denoise_flags_none,
-        .memory_budget_mib = 0U,
-        .reserved = 0U
-    };
-}
-
 auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, std::string> {
-    return read_output_floats(scene).and_then([&](const std::vector<float>& output) -> std::expected<Oracle, std::string> {
-        const auto channels = scene.extent.pixels() * 3U;
-        const double squared = std::ranges::fold_left(std::views::indices(channels), 0.0, [&](double held, std::size_t channel) {
-            const std::size_t at = ((channel / 3U) * channels_per_pixel) + (channel % 3U);
-            const double error = static_cast<double>(output[at]) - static_cast<double>(scene.clean[at]);
-            return held + (error * error);
-        });
-        const Oracle oracle{.digest = digest(output), .denoised_mse = squared / static_cast<double>(channels)};
-        return std::ranges::all_of(output, [](float level) { return std::isfinite(level); }) && oracle.denoised_mse < frame.initial_mse * 0.55
-                   ? std::expected<Oracle, std::string>{oracle}
-                   : std::unexpected{std::string{"OIDN output is not finite or did not reduce input error"}};
-    });
+    const auto bytes = buffer_span<const std::byte>(scene.planes.front());
+    const auto format = frame.request.output.format;
+    const auto read = [&] -> std::expected<Oracle, std::string> {
+        std::vector<simd_float4> output(scene.clean.size());
+        const auto widen = [&] {
+            std::ranges::transform(std::views::indices(output.size()), output.begin(), [&](std::size_t pixel) {
+                simd_half4 half{};
+                std::ranges::copy(bytes.subspan(pixel * sizeof(half), sizeof(half)), std::as_writable_bytes(std::span{&half, 1UZ}).begin());
+                return simd_float(half);
+            });
+        };
+        const auto copy = [&] { std::ranges::copy(bytes, std::as_writable_bytes(std::span{output}).begin()); };
+        format == metal_pixel_format_half4 ? widen() : copy();
+        const double squared = std::ranges::fold_left(std::views::zip_transform(squared_error, output, scene.clean), 0.0, std::plus{});
+        const Oracle oracle{.digest = digest(output), .denoised_mse = squared / static_cast<double>(output.size() * simd::traits<simd_float3>::count)};
+        const bool finite = std::ranges::all_of(output, [](simd_float4 pixel) static { return std::isfinite(pixel.w); }) && std::isfinite(squared);
+        return finite && oracle.denoised_mse < frame.initial_mse * 0.55 ? std::expected<Oracle, std::string>{oracle}
+                                                                        : std::unexpected{std::string{"OIDN output is not finite or did not reduce input error"}};
+    };
+    return bytes.size() == scene.clean.size() * pixel_bytes(format) ? read() : std::unexpected{std::string{"Expected a shared OIDN output buffer with the scene's byte length"}};
 }
 
 auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous_end) -> std::expected<Queue_timing, std::string> {
     const auto widened = [](Gpu_interval held, Gpu_interval next) static { return Gpu_interval{.start = std::min(held.start, next.start), .end = std::max(held.end, next.end)}; };
     const auto valid = [](Gpu_interval interval) static { return interval.start > 0.0 && interval.end > interval.start && std::isfinite(interval.end); };
     const auto submitted = std::views::indices(commands.count);
-    std::ranges::for_each(submitted, [commands](NSUInteger index) { [commands[index] waitUntilCompleted]; });
     const auto folded = std::ranges::fold_left(submitted, Queue_timing{}, [&](Queue_timing held, NSUInteger index) {
         const auto command = commands[index];
+        [command waitUntilCompleted];
         const Gpu_interval gpu{.start = command.GPUStartTime, .end = command.GPUEndTime};
         const Gpu_interval schedule{.start = command.kernelStartTime, .end = command.kernelEndTime};
         const bool complete = command.status == MTLCommandBufferStatusCompleted && valid(gpu) && valid(schedule);
@@ -410,30 +373,26 @@ auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous
             .gpu = widened(held.gpu, gpu), .schedule = widened(held.schedule, schedule), .stall_seconds = held.stall_seconds + gap, .passes = held.passes + static_cast<std::size_t>(complete)
         };
     });
-    return folded.passes != 0U && folded.passes == submitted.size() ? std::expected<Queue_timing, std::string>{folded}
-                                                                    : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
+    return folded.passes == 0U || folded.passes != submitted.size() ? std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}}
+           : folded.gpu.start < previous_end                        ? std::unexpected{std::string{"OIDN command buffers of consecutive frames overlapped, so their GPU intervals stretch each other"}}
+                                                                    : std::expected<Queue_timing, std::string>{folded};
 }
 
 auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std::string> {
     return test::metal::select_device()
         .transform_error(described)
         .and_then([&](id<MTLDevice> _Nonnull device) {
-            return session_of(device).and_then([&](Session session) {
-                return scene_of(device, extent, spec).transform([&](Scene scene) { return Fixture{.scene = std::move(scene), .session = std::move(session), .samples = {}}; });
-            });
+            return session_of(device).and_then(
+                [&](Session session) { return scene_of(device, extent, spec).transform([&](Scene scene) { return Fixture{.scene = std::move(scene), .session = std::move(session)}; }); });
         })
         .and_then([](Fixture fixture) {
             const auto sample = [&](const Frame& frame) {
-                const auto request = request_of(fixture.scene, frame);
-                return fixture.session.submit(request)
-                    .and_then([&](NSArray<id<MTLCommandBuffer>>*) { return fixture.session.sync(); })
-                    .and_then([&] { return oracle_of(fixture.scene, frame); })
-                    .transform([&](Oracle expected) { return Sample{.request = request, .expected = expected}; });
+                return fixture.session.submit(frame.request).and_then([&](NSArray<id<MTLCommandBuffer>>*) { return fixture.session.sync(); }).and_then([&] { return oracle_of(fixture.scene, frame); });
             };
-            return test::metal::collected(fixture.scene.frames | std::views::transform(sample)).and_then([&](std::vector<Sample> samples) -> std::expected<Fixture, std::string> {
-                const auto digests = samples | std::views::transform(&Sample::expected) | std::views::transform(&Oracle::digest);
+            return test::metal::collected(fixture.scene.frames, sample).and_then([&](std::vector<Oracle> samples) -> std::expected<Fixture, std::string> {
+                const auto digests = samples | std::views::transform(&Oracle::digest);
                 const bool distinct = std::ranges::adjacent_find(digests) == digests.end() && digests.front() != digests.back();
-                fixture.samples = std::move(samples);
+                fixture.expected = std::move(samples);
                 return distinct ? std::expected<Fixture, std::string>{std::move(fixture)}
                                 : std::unexpected{std::string{"Alternating frames produced equal OIDN output digests, so a skipped execute would pass the oracle"}};
             });
@@ -442,67 +401,65 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
 
 [[gnu::aligned(128)]] auto denoise_case(benchmark::State& state, Fixture_spec spec, std::function<std::chrono::steady_clock::time_point()> now) -> void {
     const auto outcome = fixture_of(extent_of(state), spec).and_then([&](const Fixture& fixture) {
-        std::optional<In_flight> pending{};
+        struct Totals {
+            double encode_ns{};
+            double schedule_ns{};
+            double wait_ns{};
+            double stall_ns{};
+            std::size_t passes{};
+        } totals;
+        const auto& frames = fixture.scene.frames;
+        const auto& planes = fixture.scene.planes;
+        const auto output = planes.front();
         std::size_t submitted{};
         double previous_end = 0.0;
         const auto encoded = [&] {
             const auto start = now();
-            return fixture.session.submit(fixture.samples[submitted % fixture.samples.size()].request).transform([&](NSArray<id<MTLCommandBuffer>>* _Nonnull commands) {
+            return fixture.session.submit(frames[submitted % frames.size()].request).transform([&](NSArray<id<MTLCommandBuffer>>* _Nonnull commands) {
                 ++submitted;
                 return In_flight{.commands = commands, .encode_ns = nanoseconds(now() - start)};
             });
         };
-        const auto step = [&] {
-            const auto primed = pending ? std::expected<void, std::string>{} : encoded().transform([&pending](const In_flight& made) { pending.emplace(made); });
-            return primed.and_then(encoded).and_then([&](const In_flight& fresh) {
-                const In_flight finished = *std::exchange(pending, fresh);
-                const auto waiting = now();
-                return timing_of(finished.commands, previous_end).and_then([&](const Queue_timing& queue) -> std::expected<Submission_timing, std::string> {
-                    const bool ordered = queue.gpu.start >= previous_end;
-                    previous_end = queue.gpu.end;
-                    return ordered ? std::expected<Submission_timing, std::string>{Submission_timing{
-                                         .gpu_seconds = queue.gpu.seconds(),
-                                         .encode_ns = finished.encode_ns,
-                                         .schedule_ns = queue.schedule.seconds() * 1.0e9,
-                                         .wait_ns = nanoseconds(now() - waiting),
-                                         .stall_ns = queue.stall_seconds * 1.0e9,
-                                         .passes = queue.passes
-                                     }}
-                                   : std::unexpected{std::string{"OIDN command buffers of consecutive frames overlapped, so their GPU intervals stretch each other"}};
-                });
-            });
-        };
-        const auto warm = [&] { return step().transform([](const Submission_timing& one) { return one.gpu_seconds; }); };
-        Submission_timing totals{};
-        const auto timed = [&] {
-            return step().transform([&totals](const Submission_timing& one) {
-                totals = totals + one;
-                return one.gpu_seconds;
-            });
-        };
-        std::size_t alloc_before = 0UZ;
-        return settle(warm)
-            .and_then([&](double) {
-                alloc_before = fixture.scene.output.device.currentAllocatedSize;
-                return measure_gpu(state, 1, timed, now);
-            })
-            .and_then([&] {
-                const std::size_t last_index = (submitted - 1U) % fixture.samples.size();
-                return fixture.session.sync()
-                    .and_then([&] { return oracle_of(fixture.scene, fixture.scene.frames[last_index]); })
-                    .and_then([&](const Oracle& actual) -> std::expected<void, std::string> {
-                        const auto expected = fixture.samples[last_index].expected.digest;
-                        return actual.digest == expected ? std::expected<void, std::string>{}
-                                                         : std::unexpected{std::format("Expected OIDN frame {} digest {:016x}, read {:016x}", last_index, expected, actual.digest)};
+        std::size_t alloc_before{};
+        const auto run = [&](In_flight pending) {
+            const auto step = [&] {
+                return encoded().and_then([&](In_flight fresh) {
+                    const auto finished = std::exchange(pending, std::move(fresh));
+                    const auto waiting = now();
+                    return timing_of(finished.commands, previous_end).transform([&](const Queue_timing& queue) {
+                        previous_end = queue.gpu.end;
+                        totals.wait_ns += nanoseconds(now() - waiting);
+                        totals.encode_ns += finished.encode_ns;
+                        totals.schedule_ns += queue.schedule.seconds() * 1.0e9;
+                        totals.stall_ns += queue.stall_seconds * 1.0e9;
+                        totals.passes = std::max(totals.passes, queue.passes);
+                        return queue.gpu.seconds();
                     });
+                });
+            };
+            return settle(step).and_then([&](double) {
+                totals = {};
+                alloc_before = output.device.currentAllocatedSize;
+                return measure_gpu(state, 1, step, now);
+            });
+        };
+        return encoded()
+            .and_then(run)
+            .and_then([&] {
+                const std::size_t last_index = (submitted - 1U) % frames.size();
+                return fixture.session.sync().and_then([&] { return oracle_of(fixture.scene, frames[last_index]); }).and_then([&](const Oracle& actual) -> std::expected<void, std::string> {
+                    const auto expected = fixture.expected[last_index].digest;
+                    return actual.digest == expected ? std::expected<void, std::string>{}
+                                                     : std::unexpected{std::format("Expected OIDN frame {} digest {:016x}, read {:016x}", last_index, expected, actual.digest)};
+                });
             })
             .transform([&] {
-                const std::size_t alloc_after = fixture.scene.output.device.currentAllocatedSize;
-                const std::size_t pixels = fixture.scene.extent.pixels();
-                const std::size_t bytes_per_frame = fixture.scene.output.length * (spec.guided ? 4UZ : 2UZ);
-                const auto expected = fixture.samples | std::views::transform(&Sample::expected);
-                const auto digests = expected | std::views::transform(&Oracle::digest) | std::ranges::to<std::vector>();
-                const double mse = std::ranges::fold_left(expected | std::views::transform(&Oracle::denoised_mse), 0.0, std::plus{}) / static_cast<double>(expected.size());
+                const std::size_t alloc_after = output.device.currentAllocatedSize;
+                const std::size_t pixels = fixture.scene.clean.size();
+                const std::size_t bytes_per_frame = output.length * (planes.size() - frames.size() + 1UZ);
+                const auto allocated = std::ranges::fold_left(planes, 0UZ, [](std::size_t sum, id<MTLBuffer> plane) static { return sum + plane.allocatedSize; });
+                const auto digests = fixture.expected | std::views::transform(&Oracle::digest) | std::ranges::to<std::vector>();
+                const double mse = std::ranges::fold_left(fixture.expected | std::views::transform(&Oracle::denoised_mse), 0.0, std::plus{}) / static_cast<double>(frames.size());
                 record_digest(state, digest(digests));
                 state.counters["encode_ns"] = benchmark::Counter{totals.encode_ns, benchmark::Counter::kAvgIterations};
                 state.counters["schedule_ns"] = benchmark::Counter{totals.schedule_ns, benchmark::Counter::kAvgIterations};
@@ -510,7 +467,7 @@ auto fixture_of(Extent extent, Fixture_spec spec) -> std::expected<Fixture, std:
                 state.counters["gpu_stall_ns"] = benchmark::Counter{totals.stall_ns, benchmark::Counter::kAvgIterations};
                 state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(totals.passes)};
                 state.counters["denoised_mse"] = benchmark::Counter{mse};
-                state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(fixture.scene.resource_bytes)};
+                state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(allocated)};
                 state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(alloc_after - std::min(alloc_after, alloc_before))};
                 record_throughput(state, pixels, bytes_per_frame, pixels);
             });

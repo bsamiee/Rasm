@@ -1,25 +1,25 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class FuncEquivalentDelegateTests : CodeFixVerifier<FuncEquivalentDelegateRule, CSharpCodeFix, CSharpCodeFixTest<FuncEquivalentDelegateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FuncEquivalentDelegateTests : CSharpRuleTest<FuncEquivalentDelegateRule> {
     [Fact]
     public Task ReportsADelegateAnActionOrFuncRestates()
         => VerifyAnalyzerAsync(
             """
             using System;
 
-            internal delegate void {|TRZ3017:Combine|}(ReadOnlySpan<float> values, Span<float> output);
-            internal delegate int {|TRZ3017:Measure|}(string value);
-            internal delegate int {|TRZ3017:AtLimit|}(
+            internal delegate void {|TNET0108:Combine|}(ReadOnlySpan<float> values, Span<float> output);
+            internal delegate int {|TNET0108:Measure|}(string value);
+            internal delegate int {|TNET0108:AtLimit|}(
                 int a, int b, int c, int d, int e, int f, int g, int h,
                 int i, int j, int k, int l, int m, int n, int o, int p);
             internal delegate int BeyondLimit(
                 int a, int b, int c, int d, int e, int f, int g, int h,
                 int i, int j, int k, int l, int m, int n, int o, int p, int q);
-            internal delegate void {|TRZ3017:Move|}(int x, int y);
+            internal delegate void {|TNET0108:Move|}(int x, int y);
             """);
 
     [Fact]

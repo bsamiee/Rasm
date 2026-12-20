@@ -7,9 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/lists.h"
@@ -25,25 +27,43 @@ namespace {
 
 // --- [TICKS]
 
-auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, double value, double spacing) -> std::optional<double> {
-    return scene::track_of(owner, ruler.rail).and_then([&](const scene::Track& track) {
-        return scene::point_of(track, value).and_then([&](const ON_3dPoint& point) {
-            const ON_Xform placed = owner.evaluation().screen * owner.placement().frame.sized;
-            const ON_2dPoint origin{placed * point};
-            auto ticks = scene::slice(owner.rows().graduations, ruler.graduations)
-                         | std::views::filter([](const rhino_graduation& graduation) static { return graduation.marks.count == 0U; })
-                         | std::views::transform(&rhino_graduation::step);
-            const auto visible = [&](double tick) {
-                const ON_Interval& span = track.scale.range;
-                const auto adjacent = track.closed || span.Includes(value + tick) ? std::optional{value + tick} : span.Includes(value - tick) ? std::optional{value - tick} : std::nullopt;
-                return adjacent.and_then([&track](double at) { return scene::point_of(track, at); })
-                    .transform([&](const ON_3dPoint& next) { return origin.DistanceTo(ON_2dPoint{placed * next}) >= spacing; })
-                    .value_or(false);
-            };
-            const auto found = std::ranges::find_if(ticks, visible);
-            return found == ticks.end() ? std::nullopt : std::optional{*found};
-        });
-    });
+struct Measured_ruler {
+    scene::Reader reader;
+    std::reference_wrapper<const rhino_ruler> ruler;
+    std::reference_wrapper<const scene::Marks> marks;
+    std::optional<const rhino_motion&> motion;
+    std::size_t offset;
+    std::uint32_t owner;
+
+    auto station_of(double value) const -> double {
+        return motion.transform([&](const rhino_motion& placed) { return scene::motion_value_of(reader, placed, offset, value); }).value_or(value);
+    }
+
+    auto value_at(double station) const -> std::optional<double> {
+        return motion ? motion_input_of(reader, *motion, offset, station) : std::optional{station};
+    }
+};
+
+auto measured_rulers(const scene::Reader& reader, std::uint32_t component) {
+    return rulers_of(reader.rows(), reader.part(), component) | std::views::transform([reader, component](const Located_ruler& item) -> std::optional<Measured_ruler> {
+        const rhino_ruler& ruler = item.row;
+        const auto& cache = reader.cache(item.primitive);
+        const auto& marks = cache.marks;
+        if (!marks.key || marks.key->ruler != cache.key || marks.stations.empty()) {
+            return std::nullopt;
+        }
+        const auto motions = scene::drag_motions(reader.rows(), reader.part());
+        const auto related = [&](const rhino_motion& motion) {
+            return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && scene::contains(motion.components, component);
+        };
+        const auto found = std::ranges::find_if(motions, related);
+        const auto motion = found == motions.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
+        return Measured_ruler{
+            .reader = reader, .ruler = ruler, .marks = marks, .motion = motion,
+            .offset = motion.transform([component](const rhino_motion& placed) { return component - placed.components.first; }).value_or(0U),
+            .owner = reader.rows().owners[item.primitive]
+        };
+    }) | std::views::join;
 }
 
 auto logarithmic(const rhino_component& component) noexcept -> bool { return component.curve.kind == rhino_scale_curve_kind_logarithmic; }
@@ -52,15 +72,67 @@ auto logarithmic(const rhino_component& component) noexcept -> bool { return com
 
 // --- [INCREMENTS]
 
-auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major) -> std::optional<double> {
-    const scene::Rows& rows = reader.rows();
-    const rhino_component& row = rows.components[component];
-    auto ticks = rulers_of(rows, reader.part(), component) | std::views::transform([&](const Located_ruler& location) {
-        const rhino_ruler& ruler = location.row;
-        return visible_tick(reader.at(rows.owners[location.primitive]), ruler, reader.list().values[component].current, major ? ruler.spacing : ruler.tick_spacing);
+auto tick_value_of(const scene::Reader& reader, std::uint32_t component, double value, bool major) -> std::optional<double> {
+    struct Tick {
+        double value;
+        double distance;
+    };
+    const ON_Interval allowed = scene::scale_of(reader.rows().components[component]).side_of(value);
+    const auto closer = [](std::optional<Tick> nearest, const Tick& tick) static {
+        return !nearest || tick.distance < nearest->distance ? std::optional{tick} : nearest;
+    };
+    auto candidates = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) -> std::optional<Tick> {
+        const auto ruler = reader.at(measured.owner);
+        return scene::track_of(ruler, measured.ruler.get().rail).and_then([&](const scene::Track& track) {
+            return track.fraction_of(measured.station_of(value)).and_then([&](double sought) {
+                const auto station = [&](const scene::Ruler_station& tick) {
+                    return track.fraction_of(tick.value).and_then([&](double fraction) {
+                        const double winding = track.closed ? std::round(sought - fraction) : 0.0;
+                        const auto authored = winding == 0.0 ? std::optional{tick.value} : track.station_at(fraction + winding);
+                        return authored.and_then([&](double placed) { return measured.value_at(placed); })
+                            .and_then([&](double snapped) -> std::optional<Tick> {
+                                return allowed.Includes(snapped) ? std::optional{Tick{.value = snapped, .distance = std::fabs(sought - fraction - winding)}} : std::nullopt;
+                            });
+                    });
+                };
+                auto eligible = measured.marks.get().stations | std::views::filter([major](const scene::Ruler_station& tick) { return !major || tick.major; })
+                                | std::views::transform(station) | std::views::join;
+                return std::ranges::fold_left(eligible, std::optional<Tick>{}, closer);
+            });
+        });
     }) | std::views::join;
-    const auto shown = ticks.begin();
-    return shown == ticks.end() || (logarithmic(row) && row.range.t0 <= 0.0) ? std::nullopt : std::optional{logarithmic(row) ? 1.0 + (*shown / row.range.t0) : *shown};
+    return std::ranges::fold_left(candidates, std::optional<Tick>{}, closer).transform([](const Tick& nearest) { return nearest.value; });
+}
+
+auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major) -> std::optional<double> {
+    const double current = reader.list().values[component].current;
+    const bool ratio = logarithmic(reader.rows().components[component]);
+    auto increments = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) {
+        const double target = measured.station_of(current);
+        const auto distance = [&](const auto& pair) { return std::fabs(target - std::midpoint(std::get<0>(pair), std::get<1>(pair))); };
+        auto pairs = measured.marks.get().stations | std::views::filter([major](const scene::Ruler_station& tick) { return !major || tick.major; })
+                     | std::views::transform(&scene::Ruler_station::value) | std::views::pairwise;
+        const auto nearest = std::ranges::min_element(pairs, {}, distance);
+        const auto regular = [&] {
+            return measured.marks.get().tick_graduation.and_then([&](std::size_t grade) -> std::optional<std::pair<double, double>> {
+                const rhino_graduation& graduation = scene::slice(reader.rows().graduations, measured.ruler.get().graduations)[grade];
+                const double first = measured.marks.get().stations.front().value;
+                return graduation.marks.count == 0U && !major ? std::optional{std::pair{first, first + graduation.step}} : std::nullopt;
+            });
+        };
+        const auto around = nearest == pairs.end() ? regular() : std::optional{std::pair{std::get<0>(*nearest), std::get<1>(*nearest)}};
+        return around.and_then([&](const auto& interval) {
+            return measured.value_at(interval.first).and_then([&](double first) {
+                return measured.value_at(interval.second).and_then([&](double second) {
+                    const auto [low, high] = std::ranges::minmax({std::fabs(first), std::fabs(second)});
+                    const double step = ratio && low > 0.0 && std::signbit(first) == std::signbit(second) ? high / low : ratio ? 0.0 : std::fabs(second - first);
+                    return ON_IsValid(step) && step > (ratio ? 1.0 : 0.0) ? std::optional{step} : std::nullopt;
+                });
+            });
+        });
+    }) | std::views::join;
+    const auto found = increments.begin();
+    return found == increments.end() ? std::nullopt : std::optional{*found};
 }
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double {
@@ -111,10 +183,13 @@ auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from,
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
     const rhino_component& row = list.rows->components[component];
-    const double stepped = round_to(row, row.increment, value, steps);
-    const double round = row.range.t1 - row.range.t0 + row.increment;
-    const bool turns = list.rows->formats[row.format].kind == rhino_format_kind_item && std::isnormal(round);
-    return turns ? stepped - (round * std::floor((stepped - row.range.t0) / round)) : scene::scale_of(row).wrapped(stepped);
+    scene::Scale scale = scene::scale_of(row);
+    const double period = std::fabs(scale.range.Length()) + row.increment;
+    const bool wraps = list.rows->formats[row.format].kind == rhino_format_kind_item && row.increment > 0.0 && std::isnormal(period);
+    if (wraps) {
+        scale.curve = {.parameter = period, .kind = rhino_scale_curve_kind_periodic, .reserved = 0U};
+    }
+    return scale.wrapped(round_to(row, row.increment, value, steps));
 }
 
 auto increments_across(const scene::List& list, std::uint32_t component) -> double {
@@ -122,7 +197,7 @@ auto increments_across(const scene::List& list, std::uint32_t component) -> doub
     const auto soft = std::bit_cast<ON_Interval>(row.soft);
     const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
     return std::max(steps_of(row, row.increment, shown.Max())
-                        .and_then([&row, &shown](double high) { return steps_of(row, row.increment, shown.Min()).transform([high](double low) { return high - low; }); })
+                        .and_then([&row, &shown](double high) { return steps_of(row, row.increment, shown.Min()).transform([high](double low) { return std::fabs(high - low); }); })
                         .value_or(0.0),
         0.0);
 }

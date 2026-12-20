@@ -35,7 +35,8 @@ typedef enum rhino_loft_simplification : uint32_t { rhino_loft_simplification_no
 typedef enum rhino_multi_blend_center_kind : uint32_t {
     rhino_multi_blend_center_kind_automatic,
     rhino_multi_blend_center_kind_center,
-    rhino_multi_blend_center_kind_center_and_normal
+    rhino_multi_blend_center_kind_center_and_normal,
+    rhino_multi_blend_center_kind_refined
 } rhino_multi_blend_center_kind;
 
 // --- [FITS]
@@ -100,10 +101,19 @@ typedef struct rhino_multi_blend {
     int32_t spans;
     int32_t continuity;
     rhino_multi_blend_center_kind kind;
-    uint32_t reserved;
+    int32_t max_refinements;
     rhino_point center;
     rhino_vector normal;
+    double curvature_relative_tolerance;
+    double curvature_zero_tolerance;
 } rhino_multi_blend;
+
+// --- [UNROLLING]
+
+typedef struct rhino_unroll_result {
+    int32_t face_index;
+    int32_t source_index;
+} rhino_unroll_result;
 
 // --- [CROSSINGS]
 
@@ -146,6 +156,11 @@ typedef struct rhino_surface_crossing {
 // --- [FITS]
 
 [[gnu::nothrow]] rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind kind, double tolerance, void* _Nullable* _Nonnull fit);
+
+// --- [UNROLLING]
+
+[[gnu::nothrow]] rhino_status rhino_unroll_read(
+    const void* source, const void* _Nullable const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_owned_rows results);
 
 // --- [CROSSINGS]
 

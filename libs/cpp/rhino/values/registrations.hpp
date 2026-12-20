@@ -1,12 +1,13 @@
 #pragma once
 
-#include <algorithm>
+#include <atomic>
 #include <concepts>
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <type_traits>
+#include <utility>
+#include <utility>
 
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
@@ -32,12 +33,17 @@ public:
     explicit Registration(Callbacks callbacks)
         : guard_{std::make_shared<Guard>(callbacks)} {}
 
-    auto adopt() noexcept -> void { guard_->adopted = guard_->callbacks.released != nullptr; }
+    auto adopt() noexcept -> void { guard_->adopted.store(true, std::memory_order::relaxed); }
 
-    auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return dispatch(event, outcome_of); }
+    auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return ask(&Callbacks::on, &event); }
 
     auto notify(const auto& event) const noexcept -> void {
-        dispatch(event, [](rhino_status) static noexcept {});
+        dispatch(&Callbacks::on, [](rhino_status) static noexcept {}, &event);
+    }
+
+    template <typename Call, typename... Args>
+    auto ask(Call Callbacks::*member, Args&&... args) const noexcept -> std::expected<void, Rhino_error> {
+        return dispatch(member, outcome_of, std::forward<Args>(args)...);
     }
 
 private:
@@ -49,20 +55,23 @@ private:
         auto operator=(Guard&&) -> Guard& = delete("only the final owner can release a callback");
 
         ~Guard() noexcept {
-            const auto release = adopted ? std::optional{std::bind_front(callbacks.released, callbacks.context)} : std::nullopt;
-            std::ranges::for_each(release, [](const auto& call) static noexcept {
+            if (adopted.load(std::memory_order::relaxed) && callbacks.released != nullptr) {
                 const Protected_region region;
-                contain(call);
-            });
+                contain(std::bind_front(callbacks.released, callbacks.context));
+            }
         }
 
         Callbacks callbacks;
-        bool adopted{};
+        std::atomic<bool> adopted{};
     };
 
-    auto dispatch(const auto& event, auto finish) const noexcept {
+    template <typename Call, typename... Args>
+    auto dispatch(Call Callbacks::*member, auto finish, Args&&... args) const noexcept {
         const Protected_region region;
-        return unpooled_catch(finish, [pin = guard_, &event, finish] { return std::invoke(finish, pin->callbacks.on(pin->callbacks.context, &event)); });
+        const auto pin = guard_;
+        const auto& callbacks = pin->callbacks;
+        const auto call = callbacks.*member;
+        return unpooled_catch(finish, [&] { return std::invoke(finish, call != nullptr ? call(callbacks.context, std::forward<Args>(args)...) : rhino_status_declined); });
     }
 
     std::shared_ptr<Guard> guard_;

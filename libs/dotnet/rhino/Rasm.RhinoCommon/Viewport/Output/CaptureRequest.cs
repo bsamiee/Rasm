@@ -1,5 +1,5 @@
 using System.Drawing;
-using Rasm.Drafting;
+using Rasm.Drafting.Scales;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -81,6 +81,15 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
             Some: held => settings.SetModelScaleToValue(Millimeters(held.ToModel(UnitsNet.Length.FromMillimeters(1)))),
             None: () => settings.SetModelScaleToFit(promptOnChange: false))));
 
+    public static Step<ViewCaptureSettings> Linework(
+        Option<bool> displayWidths = default, Option<bool> pageUnits = default, Option<bool> printWidths = default, Option<bool> matchPattern = default)
+        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
+            displayWidths.Iter(value => settings.ApplyDisplayModeThicknessScales = value);
+            pageUnits.Iter(value => settings.LinetypeWidthUnitsArePageLengths = value);
+            printWidths.Iter(value => settings.UsePrintWidths = value);
+            matchPattern.Iter(value => settings.MatchLinetypePatternDefinition = value);
+        }));
+
     public static Step<ViewCaptureSettings> Shown(params Seq<CaptureContent> content)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => toSeq(CaptureContent.Items).Iter(item => item.Draw(settings, content.Exists(held => held == item)))));
 
@@ -136,7 +145,7 @@ public closed record PageSource {
     public sealed record Named(string Name, ViewportTarget Viewport, CaptureRequest Request) : PageSource;
 
     internal IO<Seq<PrintedPage>> Pages(RhinoDoc doc)
-        => this switch {
+        => (this switch {
             Views { Set: var set, Request: var request, Kind: var kind } => Viewports.Resolve(doc, set)
                 .Bind(rows => rows.Filter(row => kind.ForAll(held => row.Viewport.ViewportType == held)).MapM(row => Page(doc, row, request.Settings(row)))),
             Named { Name: var name, Viewport: var viewport, Request: var request } =>
@@ -144,7 +153,7 @@ public closed record PageSource {
                 from index in NamedViews.Find(doc, name)
                 from page in Page(doc, row, Projected(doc, row, index, request))
                 select Seq(page),
-        };
+        }).OnMainThread;
 
     private static IO<PrintedPage> Page(RhinoDoc doc, ViewportRef row, IO<ViewCaptureSettings> settings)
         => IO.lift(() => row.View is RhinoPageView page
@@ -156,7 +165,7 @@ public closed record PageSource {
 
     private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, CaptureRequest request)
         => (from stored in use(Calls.Of(() => doc.NamedViews[index]))
-            from free in use(() => new ViewportRef(row.View, new RhinoViewport(row.Viewport), None))
+            from free in use(() => new ViewportRef(row.View, new RhinoViewport(row.Viewport)))
             from restored in NamedViews.Applied(doc, index, stored, free.Viewport, new RestorePacing.Immediate())
             from settings in request.Settings(free)
             select settings).Bracket().OnMainThread;

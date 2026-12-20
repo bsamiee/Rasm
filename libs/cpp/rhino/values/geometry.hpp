@@ -55,9 +55,6 @@ public:
         });
     }
 
-    ~Cancellation() = default;
-    Cancellation(const Cancellation&) = delete;
-    auto operator=(const Cancellation&) -> Cancellation& = delete;
     Cancellation(Cancellation&&) = delete("ON_Terminator holds this address as its callback context");
     auto operator=(Cancellation&&) -> Cancellation& = delete("ON_Terminator holds this address as its callback context");
 
@@ -65,9 +62,9 @@ public:
 
     auto requested() noexcept -> bool {
         const bool stopped = ON_Terminator::TerminationRequestedExpert(&terminator_, 0U);
-        const bool cancel = !stopped && asked_.requested != nullptr && poll();
-        ON_Terminator::RequestTermination(cancel ? &terminator_ : nullptr);
-        return stopped || cancel;
+        const bool requested = !stopped && asked_.requested != nullptr && poll();
+        ON_Terminator::RequestTermination(requested ? &terminator_ : nullptr);
+        return stopped || requested;
     }
 
 private:
@@ -86,13 +83,13 @@ private:
 template <typename Element, std::ranges::sized_range Range, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity>
     requires std::convertible_to<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>, Element>
 auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> std::expected<void, Rhino_error> {
-    const auto count = static_cast<std::size_t>(std::ranges::size(range));
-    return require(std::in_range<int>(count) && (count == 0U || array.Reserve(count) != nullptr), Rhino_error::out_of_memory)
-        .and_then([&] {
-            array.SetCount(static_cast<int>(count));
-            return elements_of(array.Array(), count);
-        })
-        .transform([&](std::span<Element> slots) { std::ranges::transform(range, slots.begin(), projection); });
+    return bounded_count<int>(std::ranges::size(range)).and_then([&](int count) {
+        auto* const destination = array.Reserve(static_cast<std::size_t>(count));
+        return require(array.Capacity() >= count, Rhino_error::out_of_memory).transform([&] {
+            std::ranges::transform(range, destination, projection);
+            array.SetCount(count);
+        });
+    });
 }
 
 template <std::ranges::sized_range Range,
@@ -139,7 +136,7 @@ auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error
 template <std::derived_from<ON_Geometry> Geometry, std::predicate<Geometry&> Modify>
     requires(!Outcome<std::invoke_result_t<Modify&, Geometry&>>)
 auto modify(std::unique_ptr<Geometry> geometry, Modify modification, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return geometry != nullptr && std::invoke(modification, *geometry) ? std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)} : std::unexpected{refusal};
+    return require(geometry && std::invoke(modification, *geometry), refusal).transform([&] { return std::unique_ptr<ON_Geometry>{std::move(geometry)}; });
 }
 
 template <std::derived_from<ON_Geometry> Geometry, std::invocable<Geometry&> Modify>
@@ -174,36 +171,37 @@ inline auto plane_record(const ON_Plane& plane) -> rhino_plane {
 
 inline auto line_of(const rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
 
-template <typename Shape, typename Radial>
-    requires requires(Shape& shape, const Radial& radial) {
-        plane_of(radial.plane);
-        shape.plane = ON_Plane{};
-        shape.radius = radial.radius;
-    }
-auto radial_of(const Radial& radial) -> std::expected<Shape, Rhino_error> {
-    return plane_of(radial.plane).and_then([radius = radial.radius](const ON_Plane& plane) {
-        Shape shape;
-        shape.plane = plane;
-        shape.radius = radius;
-        return check(shape);
-    });
+inline auto circle_of(const rhino_plane& plane, double radius) -> std::expected<ON_Circle, Rhino_error> {
+    return plane_of(plane).and_then([radius](const ON_Plane& decoded) { return check(ON_Circle{decoded, radius}); });
 }
 
-inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return radial_of<ON_Circle>(circle); }
+inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return circle_of(circle.plane, circle.radius); }
 
 inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
-    return radial_of<ON_Circle>(arc).and_then(
+    return circle_of(arc.plane, arc.radius).and_then(
         [angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) { return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); }); });
 }
 
-inline auto sphere_of(const rhino_sphere& sphere) -> std::expected<ON_Sphere, Rhino_error> { return radial_of<ON_Sphere>(sphere); }
+inline auto ellipse_of(const rhino_ellipse& ellipse) -> std::expected<ON_Ellipse, Rhino_error> {
+    return plane_of(ellipse.plane).and_then([&ellipse](const ON_Plane& plane) {
+        return filled(ON_Ellipse{}, Rhino_error::invalid, [&](ON_Ellipse& decoded) { return decoded.Create(plane, ellipse.radius1, ellipse.radius2); });
+    });
+}
+
+inline auto sphere_of(const rhino_sphere& sphere) -> std::expected<ON_Sphere, Rhino_error> {
+    return plane_of(sphere.plane).and_then([radius = sphere.radius](const ON_Plane& plane) {
+        ON_Sphere decoded;
+        decoded.plane = plane;
+        decoded.radius = radius;
+        return check(decoded);
+    });
+}
 
 inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cylinder, Rhino_error> {
     return circle_of(cylinder.circle).and_then([&cylinder](const ON_Circle& circle) {
         const ON_Interval heights{cylinder.height1, cylinder.height2};
         return require(heights.IsValid() && !heights.IsDecreasing(), Rhino_error::invalid).and_then([&] {
-            ON_Cylinder decoded;
-            decoded.circle = circle;
+            ON_Cylinder decoded{circle};
             decoded.height[0] = cylinder.height1;
             decoded.height[1] = cylinder.height2;
             return check(decoded);
@@ -213,6 +211,43 @@ inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cyli
 
 inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
     return traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
+}
+
+struct Geometry_batch {
+    const void* _Nonnull span;
+    std::unique_ptr<ON_Geometry> (*_Nonnull extract)(const void* _Nonnull, std::size_t) noexcept;
+};
+
+extern "C" {
+
+#pragma clang assume_nonnull begin
+
+static inline void* _Nullable take_geometry_row(const void* _Nonnull const batch, std::size_t index) noexcept {
+    const auto& rows = *static_cast<const Geometry_batch* _Nonnull>(batch);
+    return rows.extract(rows.span, index).release();
+}
+
+#pragma clang assume_nonnull end
+
+}
+
+template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
+    const std::span metadata{rows};
+    return require(metadata.size() == copies.size(), Rhino_error::mismatched).and_then([&] {
+        if constexpr (std::same_as<Receiver, rhino_rows>) {
+            deliver(receiver, metadata);
+            std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });
+            return std::expected<void, Rhino_error>{};
+        } else {
+            const auto extract = [](const void* _Nonnull const span, std::size_t index) static noexcept -> std::unique_ptr<ON_Geometry> {
+                const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(span);
+                return index < slots.size() ? std::move(slots[index]) : nullptr;
+            };
+            const Geometry_batch batch{&copies, extract};
+            return outcome_of(receiver.receive(receiver.context, static_cast<const void*>(metadata.data()), metadata.size(), &batch, take_geometry_row));
+        }
+    });
 }
 
 // --- [MESHING]
@@ -253,19 +288,23 @@ inline auto mesh_parameters_of(std::optional<const rhino_mesh_parameters&> param
 
 template <std::derived_from<ON_Object> Object>
 auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Object>, Rhino_error> {
-    return require(archive.version >= 0, Rhino_error::invalid).and_then([&archive] { return elements_of(archive.data, archive.count); }).and_then([&archive](std::span<const std::uint8_t> bytes) {
+    return require(archive.version >= 0 && archive.count != 0UZ, Rhino_error::invalid).and_then([&archive] { return elements_of(archive.data, archive.count); }).and_then([&archive](auto bytes) {
         ON_Read3dmBufferArchive reader{bytes.size(), bytes.data(), false, archive.version, archive.opennurbs};
         std::unique_ptr<ON_Object> owned;
         const int outcome = reader.ReadObject(std::out_ptr(owned));
-        return require(outcome == 1, Rhino_error::invalid).and_then([&owned] { return present(Object::Cast(owned.get()), Rhino_error::mismatched); }).transform([&owned](Object&) {
-            return std::unique_ptr<Object>{static_cast<Object*>(owned.release())};
-        });
+        return require(outcome == 1, outcome == 3 ? Rhino_error::unsupported : Rhino_error::invalid)
+            .and_then([&owned] { return present(Object::Cast(owned.get()), Rhino_error::mismatched); })
+            .transform([&owned](Object& typed) {
+                static_cast<void>(owned.release());
+                return std::unique_ptr<Object>{&typed};
+            });
     });
 }
 
 auto written(const ON_Object& object, const rhino_archive& like, std::invocable<const rhino_archive&> auto deliver) -> std::expected<void, Rhino_error> {
     return require(like.version >= 0, Rhino_error::invalid).and_then([&] {
-        ON_Write3dmBufferArchive writer{0U, 0U, like.version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(like.version), ON::Version())};
+        const auto version = like.version == 0 ? ON_BinaryArchive::CurrentArchiveVersion() : like.version;
+        ON_Write3dmBufferArchive writer{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
         return require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
             std::invoke(deliver,
                 rhino_archive{

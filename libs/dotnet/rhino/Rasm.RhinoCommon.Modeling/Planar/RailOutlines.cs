@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Planar;
@@ -44,9 +45,7 @@ public sealed record RailOutlines(Seq<Line> Cuts) : IOperation<(Curve Inner, Cur
                              from outer in Scopes.Acquired(Between(rails.Outer, row.Last.At.Outer, row.First.At.Outer, backward: aligned))
                              from end in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.Last.Cut)))
                              from start in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.First.Cut.To, row.First.Cut.From)))
-                             from joined in Calls.Many(() => Curve.JoinCurves([inner, end, outer, start],
-                                 conditions.Tolerances.Absolute, preserveDirection: true), minimum: 0)
-                             from closed in Scopes.Transfer(new Shapes<Curve>(joined).Only,
+                             from closed in Scopes.Transfer(new CurveCombination.Joined { PreserveDirection = true }.Single(conditions, [inner, end, outer, start]),
                                  curve => IO.lift(Fault.Unless(curve.IsClosed, RhinoReason.Declined, row.Span, row.Index).Map(_ => curve)))
                              select closed).Bracket()))
            select new Shapes<Curve>(outlines) { Sources = selected.Map(static span => Seq(span.From, span.To)).Strict() };
@@ -58,5 +57,6 @@ public sealed record RailOutlines(Seq<Line> Cuts) : IOperation<(Curve Inner, Cur
 
     internal static IO<(double Parameter, Point3d Point)> Crossing(Conditions conditions, Curve rail, Line cut, Point3d end, int index)
         => new CurveCrossing.WithLine(cut).Run(conditions, rail)
-            .Bind(crossed => IO.lift(() => crossed.Nearest(rail, end).MapFail(missing => Fault.Of(RhinoReason.Missing, cut, index, missing))));
+            .Bind(crossed => IO.lift(() => crossed.Nearest(rail, end).Map(static hit => (hit.Parameter, hit.Point))
+                .MapFail(missing => Fault.Of(RhinoReason.Missing, cut, index, missing))));
 }

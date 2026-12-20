@@ -1,26 +1,50 @@
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <utility>
 #include <vector>
 
-#include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 
 namespace rhino::events {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+class Close_registration {
+public:
+    struct Observer {
+        std::function<void(CRhinoDoc&)> callback;
+        std::optional<std::uint32_t> document;
+        std::atomic<bool> active{true};
+
+        auto notify(CRhinoDoc& doc, std::uint32_t serial) const noexcept -> void {
+            if (document.value_or(serial) == serial && active.load(std::memory_order_acquire)) {
+                values::contain(std::bind_front(std::cref(callback), std::ref(doc)));
+            }
+        }
+    };
+
+    Close_registration(std::shared_ptr<Observer> observer, std::shared_ptr<Watcher> source) noexcept
+        : observer_{std::move(observer)}, source_{std::move(source)} {}
+
+    Close_registration(Close_registration&&) = delete("the registration owns one watcher attachment");
+    auto operator=(Close_registration&&) -> Close_registration& = delete("the registration owns one watcher attachment");
+
+    ~Close_registration() noexcept {
+        observer_->active.store(false, std::memory_order_release);
+        values::Protected_region::end(std::move(source_));
+    }
+
+private:
+    std::shared_ptr<Observer> observer_;
+    std::shared_ptr<Watcher> source_;
+};
 
 namespace {
 
@@ -42,96 +66,88 @@ public:
     Application_watcher()
         : Sdk_watcher{true, true} {}
 
-    // --- [EVENTS]
-
     auto OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) -> void override {
         deliver(rhino_event_kind_update_object_mesh, [&] {
-            return events::Event{
-                .id = std::bit_cast<rhino_uuid>(object.ModelObjectId()),
-                .document = doc.RuntimeSerialNumber(),
-                .serial = object.RuntimeSerialNumber(),
-                .value = static_cast<std::uint32_t>(mesh_type),
-                .headless_document = doc.IsHeadless()
-            };
+            return rhino::events::Event{.id = values::identity_of(object).id, .document = Document_origin::from(doc), .serial = object.RuntimeSerialNumber(), .value = static_cast<std::uint32_t>(mesh_type)};
         });
     }
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
         const auto unchanged = [&] { return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet); };
         return values::contain(unchanged, [&] {
-            const auto answer = vote(layer_index_list, {.document = doc.RuntimeSerialNumber(), .flag = quiet, .headless_document = doc.IsHeadless()}).transform([&](const auto& layers) {
-                const auto retained = std::ranges::count_if(layers, [](std::int32_t layer) static { return layer >= 0; });
-                const auto partial = retained > 0 && retained != std::ranges::ssize(layers) ? std::optional{std::span{layers}} : std::nullopt;
-                std::ranges::for_each(partial, [&](std::span<const std::int32_t> kept) { std::ranges::copy(kept, layer_index_list.begin()); });
-                return retained == 0 ? 0 : partial ? 2 : 1;
-            });
+            const auto answer = vote(doc, layer_index_list, quiet);
             return answer ? *answer : unchanged();
         });
     }
 
-    auto AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) -> void override {
+    auto AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int index, const CRhinoCommandAlias* previous) -> void override {
         deliver(rhino_event_kind_alias_table, [&] {
-            return alias_events.encode(event).transform([&](rhino_alias_event encoded) {
+            return alias_events.encode(event).and_then([&](rhino_alias_event encoded) -> std::optional<rhino::events::Event> {
                 const auto value = std::to_underlying(encoded);
-                return old_settings == nullptr
-                           ? events::Event{.value = value, .index = alias_index}
-                           : events::Event{.value = value, .previous = 1U, .index = alias_index, .flag = old_settings->IsInstant()}.with_texts(old_settings->m_alias, old_settings->m_macro);
+                if (previous == nullptr) {
+                    return rhino::events::Event{.value = value, .index = index};
+                }
+                return Event_text::from(previous->m_alias, previous->m_macro).transform([&](Event_text text) {
+                    return rhino::events::Event{.rows = std::move(text), .value = value, .previous = 1U, .index = index, .flag = previous->IsInstant()};
+                });
             });
         });
     }
 
-    auto OnObjectReplaced(unsigned int rhino_doc_serial_number, unsigned int deleted_object_sn, unsigned int added_object_sn) -> void override {
+    auto OnObjectReplaced(unsigned int document, unsigned int deleted, unsigned int added) -> void override {
         deliver(rhino_event_kind_object_replaced, [&] {
-            const auto identity = [rhino_doc_serial_number](unsigned int serial) {
-                return values::borrowed(CRhinoObject::FromRuntimeSerialNumber(rhino_doc_serial_number, serial))
-                    .transform([](const CRhinoObject& object) static { return std::bit_cast<rhino_uuid>(object.ModelObjectId()); })
-                    .value_or(rhino_uuid{});
+            const auto lookup = [document](unsigned int serial) { return values::borrowed(CRhinoObject::FromRuntimeSerialNumber(document, serial)); };
+            const auto previous = lookup(deleted);
+            const auto current = lookup(added);
+            const auto active = current.or_else([&] { return previous; });
+            const auto resolved = active.transform(&CRhinoObject::Document).and_then(values::borrowed<CRhinoDoc>);
+            const auto identity = [](std::optional<const CRhinoObject&> object) static {
+                return object.transform([](const CRhinoObject& held) static { return values::identity_of(held).id; }).value_or(rhino_uuid{});
             };
-            return events::Event{.ids = {identity(deleted_object_sn)}, .id = identity(added_object_sn), .document = rhino_doc_serial_number, .serial = added_object_sn, .previous = deleted_object_sn};
+            return rhino::events::Event{
+                .rows = Event_objects{.ids = {identity(previous)}},
+                .id = identity(current),
+                .document = resolved ? Document_origin::from(*resolved) : Document_origin::from(document),
+                .serial = added,
+                .previous = deleted
+            };
         });
     }
 
     auto OnDeselectAllObjects(CRhinoDoc& doc, int count) -> void override {
-        deliver(rhino_event_kind_clear_object_selection, [&] { return events::Event{.document = doc.RuntimeSerialNumber(), .index = count, .headless_document = doc.IsHeadless()}; });
+        deliver(rhino_event_kind_clear_object_selection, [&] { return rhino::events::Event{.document = Document_origin::from(doc), .index = count}; });
     }
 
     auto OnCloseDocument(CRhinoDoc& doc) -> void override {
-        values::contain([&] {
-            const Callback region;
-            const auto entries = close_gate_.run([this] { return close_entries_; });
-            const auto accepts = [serial = doc.RuntimeSerialNumber()](const auto& entry) { return entry->active.load(std::memory_order_acquire) && entry->document.value_or(serial) == serial; };
-            std::ranges::for_each(entries | std::views::filter(accepts), [&doc](const auto& entry) { values::contain(std::bind_front(std::cref(entry->callback), std::ref(doc))); });
+        protect([&] {
+            if (const auto observers = close_gate_.run([this] noexcept { return close_entries_; })) {
+                const auto serial = doc.RuntimeSerialNumber();
+                std::ranges::for_each(*observers, [&](const auto& weak) {
+                    if (const auto listener = weak.lock()) {
+                        listener->notify(doc, serial);
+                    }
+                });
+            }
+            deliver(rhino_event_kind_document_closing, [&] { return rhino::events::Event{.document = Document_origin::from(doc)}; });
         });
     }
 
     auto add_close(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
         return ensure_attached().transform([&] {
-            const auto entry = std::make_shared<Close_entry>(std::move(callback), document);
-            close_gate_.run([&] { close_entries_.push_back(entry); });
-            auto withdraw = [this, entry, owner = shared_from_this()](this auto&&, void* _Nullable) noexcept {
-                entry->active.store(false, std::memory_order_release);
-                close_gate_.run([&] noexcept { std::erase(close_entries_, entry); });
-                retire(std::move(owner));
-            };
-            Close_listener listener{.registration = std::shared_ptr<void>{nullptr, std::move(withdraw)}};
-            values::contain([this] { Enable(true); });
+            const auto observer = std::make_shared<Close_registration::Observer>(std::move(callback), document);
+            Close_listener listener{.registration = std::make_shared<Close_registration>(observer, shared_from_this())};
+            close_gate_.run([&] {
+                auto next = close_entries_ ? *close_entries_ : std::vector<std::weak_ptr<Close_registration::Observer>>{};
+                std::erase_if(next, [](const auto& row) static { return row.expired(); });
+                next.emplace_back(observer);
+                close_entries_ = std::make_shared<const std::vector<std::weak_ptr<Close_registration::Observer>>>(std::move(next));
+            });
             return listener;
         });
     }
 
-protected:
-    auto needed() const noexcept -> bool override {
-        return close_gate_.run([this] noexcept { return !close_entries_.empty(); });
-    }
-
 private:
-    struct Close_entry {
-        std::function<void(CRhinoDoc&)> callback;
-        std::optional<std::uint32_t> document;
-        std::atomic<bool> active{true};
-    };
-
-    std::vector<std::shared_ptr<Close_entry>> close_entries_{};
+    std::shared_ptr<const std::vector<std::weak_ptr<Close_registration::Observer>>> close_entries_{};
     values::Unfair_lock close_gate_{};
 };
 
@@ -142,7 +158,7 @@ private:
 auto Watchers::application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>> { return Watcher::shared<Application_watcher>(); }
 
 auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
-    return values::all(values::require_main_thread(), values::require(static_cast<bool>(callback), values::Rhino_error::invalid)).and_then([&] {
+    return values::all(values::require_main_thread(), values::require(static_cast<bool>(callback), values::Rhino_error::invalid)).and_then(values::Protected_region::prepare).and_then([&] {
         return Watcher::shared<Application_watcher>()->add_close(std::move(callback), document);
     });
 }

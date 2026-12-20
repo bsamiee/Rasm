@@ -69,7 +69,8 @@ public closed record HistoryScope {
             DocumentScope { Doc: var doc } => Of(doc),
         };
 
-    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc) => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
+    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc)
+        => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>()))).OnMainThread;
 }
 
 public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now) {
@@ -91,10 +92,9 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     // --- [READS]
 
-    public IO<ValueHistory> History
-        => from histories in Scope.Histories
-           from held in histories.ValueIO
-           select held.Find(Id).IfNone(ValueHistory.Initial);
+    public IO<ValueHistory> History => Scope.Histories.Bind(Read);
+
+    private IO<ValueHistory> Read(Atom<HashMap<Guid, ValueHistory>> histories) => histories.ValueIO.Map(held => held.Find(Id).IfNone(ValueHistory.Initial));
 
     // --- [WRITES]
 
@@ -119,7 +119,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
             from moved in Move(prior, prior.Committed(addressed, at, Limits))
             select addressed);
 
-    public IO<Unit> Clear => Scope.Histories.Bind(histories => histories.SwapIO(held => held.Remove(Id))).Map(unit);
+    public IO<Unit> Clear => Serialized(prior => Move(prior, ValueHistory.Initial));
 
     private IO<ValueDiff> Write(ValueHistory prior, ValueSet target, HashSet<EntryKey> locks, Func<ValueDiff, ValueHistory> advance) {
         IO<ValueDiff> edit =
@@ -170,7 +170,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
     private IO<T> Serialized<T>(Func<ValueHistory, IO<T>> step)
         => (from histories in Scope.Histories
             from entered in use(IO.liftAsync(environment => s_gates.GetValue(histories, static _ => new AsyncSemaphore(1)).EnterAsync(environment.Token)))
-            from history in History
+            from history in Read(histories)
             from result in step(history)
             select result).Bracket();
 }

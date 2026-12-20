@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Darkroom.Interface;
-using Rasm.Data;
+using Darkroom.Interface.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -12,11 +11,12 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.UI.Editing;
-using Rhino;
+using Rasm.Skia.Editing;
+using Rasm.Storage.Serialization;
 using Rhino.DocObjects.SnapShots;
-using Rhino.Render;
 using Rhino.Render.PostEffects;
+using Rhino.Render;
+using Rhino;
 
 namespace Darkroom.Looks;
 
@@ -67,14 +67,17 @@ internal static class EffectStack {
                 Effect<SceneExposure> => stack.Base<SceneExposure>(),
                 Effect<WhiteBalance> => stack.Base<WhiteBalance>(),
                 Effect<ContrastGrade> => stack.Base<ContrastGrade>(),
+                Effect<ToneZones> => stack.Base<ToneZones>(),
                 _ => Option<Effect>.None,
             }).Exists(held => held.Id == effect.Id);
 
-        public ImageFormation Formation
-            => (stack.Effects.Choose(static effect => Optional(effect as Effect<ImageFormation>)
-                    .Filter(static formation => formation.Runs).Map(static formation => formation.State)).Last
-                || stack.Effects.Choose(static effect => Optional(effect as Effect<ImageFormation>).Map(static formation => formation.State)).Last)
-                .IfNone(ImageFormation.Default);
+        public ImageFormation Formation {
+            get {
+                (Option<ImageFormation> running, ImageFormation last) = stack.Effects.OfType<Effect<ImageFormation>>().Aggregate((Running: Option<ImageFormation>.None, Last: ImageFormation.Default),
+                    static (prior, effect) => (Conversions.Present(effect.Runs, effect.State) || prior.Running, effect.State));
+                return running.IfNone(last);
+            }
+        }
     }
 
     extension(EffectGraph graph) {

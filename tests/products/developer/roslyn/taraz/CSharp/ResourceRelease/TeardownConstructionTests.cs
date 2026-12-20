@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Resources;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class TeardownConstructionTests : CodeFixVerifier<TeardownConstructionRule, CSharpCodeFix, CSharpCodeFixTest<TeardownConstructionRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TeardownConstructionTests : CSharpRuleTest<TeardownConstructionRule> {
     [Fact]
     public Task ReportsAReleaseThatCreatesItsValue()
         => VerifyAnalyzerAsync(
@@ -21,7 +20,7 @@ public sealed class TeardownConstructionTests : CodeFixVerifier<TeardownConstruc
                 internal MemoryStream Page => _page ??= new MemoryStream();
 
                 public void Dispose() {
-                    {|TRZ3043:_shared.Value|}.Dispose();
+                    {|TNET0403:_shared.Value|}.Dispose();
                     _page?.Dispose();
                 }
             }
@@ -31,13 +30,13 @@ public sealed class TeardownConstructionTests : CodeFixVerifier<TeardownConstruc
 
                 internal MemoryStream Page => _page ??= new MemoryStream();
 
-                public void Dispose() => {|TRZ3043:Page|}.Dispose();
+                public void Dispose() => {|TNET0403:Page|}.Dispose();
             }
 
             internal sealed class Leased {
                 private readonly Lazy<MemoryStream> _shared = new(static () => new MemoryStream());
 
-                internal IO<MemoryStream> Opened => use(static () => new MemoryStream(), stream => {|TRZ3043:_shared.Value|}.Dispose());
+                internal IO<MemoryStream> Opened => use(static () => new MemoryStream(), stream => {|TNET0403:_shared.Value|}.Dispose());
             }
 
             internal abstract class Paged {
@@ -47,7 +46,7 @@ public sealed class TeardownConstructionTests : CodeFixVerifier<TeardownConstruc
             }
 
             internal sealed class Inherited : Paged, IDisposable {
-                public void Dispose() => {|TRZ3043:Page|}.Dispose();
+                public void Dispose() => {|TNET0403:Page|}.Dispose();
             }
             """);
 
@@ -77,7 +76,7 @@ public sealed class TeardownConstructionTests : CodeFixVerifier<TeardownConstruc
                     if (_page is not null) Page.Dispose();
                 }
 
-                public System.Threading.Tasks.ValueTask DisposeAsync() => {|TRZ3043:Page|}.DisposeAsync();
+                public System.Threading.Tasks.ValueTask DisposeAsync() => {|TNET0403:Page|}.DisposeAsync();
             }
             """);
 
@@ -96,7 +95,7 @@ public sealed class TeardownConstructionTests : CodeFixVerifier<TeardownConstruc
                 public async ValueTask DisposeAsync() {
                     if (!_index.IsValueCreated) return;
                     await _index.Value.DisposeAsync();
-                    await {|TRZ3043:_data.Value|}.DisposeAsync();
+                    await {|TNET0403:_data.Value|}.DisposeAsync();
                 }
             }
             """);

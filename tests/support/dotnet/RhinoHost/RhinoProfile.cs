@@ -30,29 +30,18 @@ internal static partial class RhinoProfile {
 
     internal static void Seed(DirectoryInfo data, int major, DirectoryInfo? source = null) {
         DirectoryInfo vendor = new(Path.Join((source ?? ApplicationSupport).FullName, "McNeel"));
-        string[] files = [.. LicenseFiles(vendor.FullName, major)];
-        _ = files.Length > 0 ? Publish(data, vendor, files) : unit;
-    }
-
-    private static Unit Publish(DirectoryInfo data, DirectoryInfo vendor, string[] files) {
-        DirectoryInfo stage = data.CreateSubdirectory(Path.GetRandomFileName());
-        try {
-            LanguageExt.List.iter(files, file => {
-                string target = Path.Join(stage.FullName, Path.GetRelativePath(vendor.FullName, file));
-                _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(file, target);
-            });
-            Directory.Move(stage.FullName, Path.Join(data.FullName, vendor.Name));
-            return unit;
-        } catch (Exception publication) {
-            try {
-                stage.Delete(recursive: true);
-            } catch (Exception cleanup) {
-                throw new AggregateException(publication, cleanup);
-            }
-
-            throw;
-        }
+        Seq<string> files = toSeq(LicenseFiles(vendor.FullName, major)).Strict();
+        _ = when(!files.IsEmpty, IO.lift(() => data.CreateSubdirectory(Path.GetRandomFileName())).Bind(stage =>
+            IO.lift(() => {
+                files.Iter(file => {
+                    string target = Path.Join(stage.FullName, Path.GetRelativePath(vendor.FullName, file));
+                    _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(file, target);
+                });
+                Directory.Move(stage.FullName, Path.Join(data.FullName, vendor.Name));
+            }).IfFail(publication => IO.lift(() => stage.Delete(recursive: true))
+                .MapFail(cleanup => publication + cleanup)
+                .Bind(_ => IO.fail<Unit>(publication))))).As().Run();
     }
 
     private static IEnumerable<string> LicenseFiles(string vendor, int major) {

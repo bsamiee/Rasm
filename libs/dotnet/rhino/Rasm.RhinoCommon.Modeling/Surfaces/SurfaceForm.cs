@@ -1,10 +1,12 @@
 using System.ComponentModel.DataAnnotations;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using SuperLinq;
 
@@ -70,19 +72,19 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
     // --- [RUN]
 
     public IO<Shapes<Surface>> Run(Conditions conditions, Plane frame)
-        => (this switch {
+        => Shapes<Surface>.Framed(frame, () => this switch {
             Flat { U: var u, V: var v, Control: var control } => control.Match(
                 Some: held => IO.lift(SurfaceFit.Degrees(held.UDegree, held.VDegree, held.UPoints, held.VPoints))
                     .Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
                 None: () => Calls.Of<Surface>(() => new PlaneSurface(frame, u, v))),
             Covering { Padding: not (>= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
+            Covering { Extent: null } => IO.fail<Surface>(Fault.Of(RhinoReason.Missing, nameof(Coverage))),
             Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => extent switch {
                 BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
             }),
             Spherical { Radius: var radius } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius)))),
-            Cylindrical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() =>
-                NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 }))),
+            Cylindrical cylinder => CylinderOn(frame, cylinder.Radius, cylinder.Height).Bind(shape => Calls.Of<Surface>(() => NurbsSurface.CreateFromCylinder(shape))),
             Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
             Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
             Hyperboloid { Waist: not (> 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
@@ -104,8 +106,8 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  from shaped in Calls.Accepted(() =>
                      cells.ForAll(cell => points.SetPoint(cell.U, cell.V, new Point4d(cell.Cell[0], cell.Cell[1], cell.Cell[2], cell.Cell[3])))
                      && surface.KnotsU.CreateUniformKnots(1d) && surface.KnotsV.CreateUniformKnots(1d)
-                     && surface.SetDomain(SurfaceDirection.U.Index, new Interval(patch.U.Start, patch.U.End))
-                     && surface.SetDomain(SurfaceDirection.V.Index, new Interval(patch.V.Start, patch.V.End)))
+                     && surface.SetDomain(SurfaceDirection.U.Index, patch.U.ToInterval())
+                     && surface.SetDomain(SurfaceDirection.V.Index, patch.V.ToInterval()))
                  from valid in Calls.Of(() => surface)
                  select valid).BracketFail()),
             Hermite { Grid: var grid } => Placed(frame,
@@ -123,7 +125,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  select surface).Bracket()),
             Ruled { Directrix: var directrix, Ruling: var ruling, U: var u, V: var v } =>
                 Scopes.Acquired(Scopes.Transfer(Seq(v.T0, v.T1)
-                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame).Bind(static made => made.Only))))
+                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Single(conditions, frame))))
                     .Bind(static edges => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1])))
                     .Bracket(),
             Function { Point: var point, U: var u, V: var v } =>
@@ -134,17 +136,21 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                      Point3d.Origin, new Point3d(reachU, 0d, 0d), new Point3d(reachU, reachV, 0d), new Point3d(0d, reachV, 0d), conditions.Tolerances.Absolute)))
                  from morphed in Scopes.Acquired(new Deformed<Surface>
                      (new Morph.Function(at => placement * point(new Point2d(u.ParameterAt(at.X / reachU), v.ParameterAt(at.Y / reachV)))))
-                     .Run(conditions, sheet)
-                     .Bind(static made => made.Only))
+                     .Single(conditions, sheet))
                  from surface in (
                      from traced in Scopes.Acquired(Calls.Of(morphed.ToNurbsSurface))
                      from spanned in Calls.Accepted(() => traced.SetDomain(SurfaceDirection.U.Index, u) && traced.SetDomain(SurfaceDirection.V.Index, v))
                      select (Surface)traced).BracketFail()
                  select surface).Bracket(),
-        }).Map(static surface => new Shapes<Surface>(surface));
+        });
 
     internal static IO<Unit> Radii(params Seq<double> radii)
         => IO.lift(Calls.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
+
+    internal static IO<Cylinder> CylinderOn(Plane frame, double radius, Interval height)
+        => from size in Radii(radius)
+           from finite in IO.lift(Fault.Unless(height.IsValid && !height.IsSingleton, RhinoReason.OutOfRange, height))
+           select new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 };
 
     // --- [PLACEMENT]
 

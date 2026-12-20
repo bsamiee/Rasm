@@ -9,14 +9,14 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
-using Grasshopper2.Undo;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Framework;
 using Rasm.Grasshopper.Styling;
-using Rasm.RhinoCommon.Documents.Events;
+using Rasm.Grasshopper.Persistence;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Objects;
 
@@ -31,7 +31,10 @@ public abstract record ObjectDefinition(Guid Id) {
     public Func<IDocumentObject, InputPanel, IO<Unit>> Panel { get; init; } = static (_, _) => unitIO;
     public Func<IDocumentObject, IO<Unit>> Attached { get; init; } = static _ => unitIO;
 
-    internal abstract Fin<Type> Host<TMarker>() where TMarker : IDefined<ObjectDefinition>;
+    internal abstract Fin<ObjectFactory> Host<TMarker>() where TMarker : IDefined<ObjectDefinition>;
+
+    private protected ObjectFactory Factory<THost>() where THost : class, IDocumentObject, new()
+        => new(this, typeof(THost), static () => new THost());
 
     internal virtual (int Inputs, int Outputs) Sides => (1, 1);
 
@@ -53,16 +56,24 @@ public abstract record ObjectDefinition(Guid Id) {
     internal IIcon Iconed(Type marker, Func<IIcon> fallback)
         => Icon.Match(Some: static create => create(), None: () => ComponentIcons.Conventional(marker.Assembly, marker.Name).IfNone(fallback));
 
-    internal Unit Attach(DocumentObject owner)
-        => ignore(Session.Run((
-            from scope in IO.env
-            from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-            let attach = Scopes.Replace(slot, IO.pure(owner).Bind(held => Attached(held)))
-            from released in Scopes.Released(Scopes.Clear(slot))
-            from watched in HostEvent.Of<ObjectDocumentEventArgs>(handler => owner.DocumentChanged += handler, handler => owner.DocumentChanged -= handler)
-                .Within(args => (Scopes.Clear(slot) >> when(args.NewDocument is not null, attach).As()).Scoped(Some(scope)))
-            from initial in when(owner.Document is not null, attach).As()
-            select unit).Scoped()));
+    internal Unit Attach(DocumentObject owner, Func<IO<Unit>>? setup = null)
+        => InDocument(owner, () => Attached(owner) >> (setup?.Invoke() ?? unitIO));
+
+    internal static Unit InDocument(IDocumentObject owner, Func<IO<Unit>> open) {
+        DocumentSync.Attachment<Document> subscription = new(_ => open());
+        Unit Changed() => ignore(Session.Run(subscription.Set(owner.Document).Scoped()));
+        owner.DocumentChanged += (_, _) => Changed();
+        return owner.Document is null ? unit : Changed();
+    }
+}
+
+public sealed record ObjectFactory(ObjectDefinition Definition, Type Host, Func<IDocumentObject> Create);
+
+internal static class ObjectDeclaration<TMarker> where TMarker : IDefined<ObjectDefinition> {
+    internal static ObjectDefinition Definition { get; } = TMarker.Definition;
+
+    private static readonly Lazy<Fin<ObjectFactory>> s_factory = new(static () => Try.lift(static () => Definition.Host<TMarker>()).Run());
+    internal static Fin<ObjectFactory> Factory() => s_factory.Value;
 }
 
 public closed record Former {
@@ -80,37 +91,27 @@ public closed record Former {
 public static class ObjectValue {
     private const string Element = "Value";
 
-    public static Preference<T> Of<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen nomen) where T : notnull {
-        string name = key.ToString();
-        KeyedValues values = owner.CustomValues;
-        return Preference.Of(
-            IO.lift(() => values.Get(name, NTuple.Empty) switch {
-                var tuple when tuple.Get(Element, StringComparison.Ordinal, out T stored) => stored,
-                var tuple when typeof(T).IsEnum && tuple.Get(Element, StringComparison.Ordinal, out int number) => (T)Enum.ToObject(typeof(T), number),
-                var tuple when typeof(T).IsEnum && tuple.Get(Element, StringComparison.Ordinal, out string digits)
-                    && Enum.TryParse(typeof(T), digits, out object? parsed) => (T)parsed,
-                _ => fallback,
-            }),
-            value => Written(owner, key, value, ("Set", nomen.Name), Guid.NewGuid()),
-            Some((HostEvent.Of<KeyValueEventArgs>(handler => values.ValueChanged += handler, handler => values.ValueChanged -= handler)
-                + HostEvent.Of<KeyValueEventArgs>(handler => values.ValueDeleted += handler, handler => values.ValueDeleted -= handler))
-                .Choose(args => Conversions.Present(StringComparer.InvariantCultureIgnoreCase.Equals(args.Key, name), unit))));
-    }
+    internal static T Read<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback) where T : notnull
+        => owner.CustomValues.Get(key.ToString(), NTuple.Empty) switch {
+            var tuple when tuple.Get(Element, StringComparison.Ordinal, out T stored) => stored,
+            var tuple when typeof(T).IsEnum && tuple.Get(Element, StringComparison.Ordinal, out int number) => (T)Enum.ToObject(typeof(T), number),
+            var tuple when typeof(T).IsEnum && tuple.Get(Element, StringComparison.Ordinal, out string digits)
+                && Enum.TryParse(typeof(T), digits, out object? parsed) => (T)parsed,
+            _ => fallback,
+        };
 
-    internal static IO<Unit> Written<T>(IDocumentObject owner, GrasshopperIO.Name key, T value, VerbNoun name, Guid gesture) where T : notnull {
-        Documents.ObjectChange.Stored edit = Storing(key, value, gesture);
-        return IO.lift(() => Optional(owner.Document)).Bind(held => held.Match(
-            Some: document => DocumentEdit.Apply(document, name, new DocumentEdit.Change(new ObjectQuery.Ids(owner.InstanceId), edit)).Map(unit),
-            None: () => IO.lift(() => edit.Write(owner.CustomValues))));
-    }
+    public static Preference<T> Of<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen nomen) where T : notnull
+        => Preference.Of(IO.lift(() => Read(owner, key, fallback)),
+            value => Storing(key, value).Commit(owner, ("Set", nomen.Name)),
+            Some(DocumentValues.Changed(owner.CustomValues, key.ToString())));
 
-    internal static Documents.ObjectChange.Stored Storing<T>(GrasshopperIO.Name key, T value, Guid gesture) where T : notnull {
+    public static ObjectChange.Stored Storing<T>(GrasshopperIO.Name key, T value, Option<Guid> gesture = default) where T : notnull {
         string address = key.ToString();
         IPear pear = value switch {
             Enum choice when Convert.ToDecimal(choice, CultureInfo.InvariantCulture) is >= int.MinValue and <= int.MaxValue and var number => Garden.Pear((int)number),
             Enum choice => Garden.Pear(choice.ToString("D")),
             _ => Garden.Pear(value),
         };
-        return new(address, values => values.Set(address, new NTuple((Element, pear)))) { Gesture = gesture };
+        return new(address, values => values.Set(address, new NTuple((Element, pear)))) { Gesture = gesture.IfNone(Guid.NewGuid) };
     }
 }

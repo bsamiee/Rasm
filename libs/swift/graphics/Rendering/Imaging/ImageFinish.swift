@@ -9,12 +9,13 @@ public enum ImageFinish: Sendable {
     case jpeg(quality: Int32, color: JPEGColorSpace, generations: Int32 = 1, codedSize: SIMD2<UInt32>? = nil)
 
     public func pass(from image: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.match([image], target)
         switch self {
         case .glitch(let settings, let density, let size, let gain):
+            try ImageGPU.match([image], target)
             try RenderingError.require(settings.stops.isFinite, .parameters)
             return try Self.glitch(settings, \.blocks, settings.aspect, density, size, gain, into: target, reading: [image], function: "glitch_corruption")
         case .jpeg(let quality, let color, let generations, let codedSize):
+            try ImageGPU.match([], target, sampling: [image])
             let limit = UInt32(target.device.maximumTexture2DExtent)
             let colorCodes = JPEGColorSpace.luminance.rawValue...JPEGColorSpace.ycck.rawValue
             try RenderingError.require(
@@ -54,6 +55,20 @@ public enum ImageFinish: Sendable {
                 return ImageGPU.kernel("video_sync", into: target, reading: [taps.texture], buffers: [.value(settings), ImageGPU.origin])
             }
         }
+    }
+}
+
+extension JPEGColorSpace {
+    public var minimumCodedUnit: SIMD2<Int> {
+        let lumaBlocks: SIMD2<Int> =
+            switch self {
+            case .yCbCr422: SIMD2(2, 1)
+            case .yCbCr420: SIMD2(2, 2)
+            case .yCbCr411: SIMD2(4, 1)
+            case .yCbCr410: SIMD2(4, 2)
+            case .luminance, .yCbCr444, .rgb, .cmyk, .ycck: SIMD2(repeating: 1)
+            }
+        return lumaBlocks &* 8
     }
 }
 

@@ -10,10 +10,10 @@ public sealed class RecognizedCurveTests {
     public async Task RecognizingAnArcPreservesItsOpenSweepWhenRebuilt() {
         using ArcCurve curve = new(new Arc(new Circle(new Point3d(4, 7, -2), 9d), Math.PI / 3d));
 
-        RecognizedCurve.Arcuate shape = Assert.IsType<RecognizedCurve.Arcuate>(Assert.Single(RecognizedCurve.Of(ModelGrid.Model, curve).ToSeq()));
+        RecognizedCurve shape = Assert.Single(RecognizedCurve.Of(ModelGrid.Model, curve).ToSeq());
         using Curve lowered = await RhinoHost.RunAsync(Assert.Single(shape.ToCurve().ToSeq()));
 
-        Assert.Equal(Math.PI / 3d, shape.Value.Angle, ModelGrid.Model.Angle);
+        Assert.Equal(Math.PI / 3d, Assert.IsType<Arc>(shape.Value).Angle, ModelGrid.Model.Angle);
         Assert.Equal(3d * Math.PI, lowered.GetLength(), ModelGrid.Model.Absolute);
         Assert.False(lowered.IsClosed);
         RhinoHost.PointsClose(new Point3d(13, 7, -2), lowered.PointAtStart, ModelGrid.Model.Absolute);

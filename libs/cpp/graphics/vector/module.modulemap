@@ -1,4 +1,5 @@
 module VectorLayout {
+    use ShadingLayout
     header "vector.h"
     export *
 }

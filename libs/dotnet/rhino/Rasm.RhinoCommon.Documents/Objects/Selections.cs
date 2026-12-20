@@ -78,22 +78,22 @@ public sealed record Selection(
             SelectedObjectsFilter = true,
             SubObjectSelected = true,
             UseFastSelection = true,
-        })).Partition(static found => found is GripObject))
-            .Map(static ((Seq<RhinoObject> Grips, Seq<RhinoObject> Objects) held) => {
-                Seq<(Guid Id, ObjectSelection State)> objects = held.Objects
-                    .Map(static found => (found.Id, State: ObjectSelection.Of(found)))
-                    .Filter(static row => row.State.On)
-                    .Strict();
-                Seq<(Guid ObjectId, ComponentIndex Component, ObjectSelection State)> subObjects = held.Objects
-                    .Bind(static found => Conversions.Rows(found.GetSelectedSubObjects()).Map(component => (found.Id, component, ObjectSelection.Selected))).Strict();
-                Seq<(GripReference Grip, ObjectSelection State)> grips = toSeq(held.Grips.OfType<GripObject>())
-                    .Choose(static grip => {
-                        ObjectSelection state = ObjectSelection.Of(grip);
-                        return state.On ? GripReference.Of(grip).Map(reference => (reference, state)) : None;
-                    }).Strict();
-                return Of(objects, subObjects, grips);
-            })
-            .OnMainThread;
+        }))).Map(static rows => Of(rows)).OnMainThread;
+
+    public static Selection Of(Seq<RhinoObject> rows, bool subObjects = true) {
+        (Seq<RhinoObject> grips, Seq<RhinoObject> objects) = rows.Partition(static found => found is GripObject);
+        Seq<(Guid Id, ObjectSelection State)> selected = objects.Map(static found => (found.Id, State: ObjectSelection.Of(found)))
+            .Filter(static row => row.State.On).Strict();
+        Seq<(Guid ObjectId, ComponentIndex Component, ObjectSelection State)> components = subObjects
+            ? objects.Bind(static found => Conversions.Rows(found.GetSelectedSubObjects()).Map(component => (found.Id, component, ObjectSelection.Selected))).Strict()
+            : [];
+        Seq<(GripReference Grip, ObjectSelection State)> points = toSeq(grips.OfType<GripObject>())
+            .Choose(static grip => {
+                ObjectSelection state = ObjectSelection.Of(grip);
+                return state.On ? GripReference.Of(grip).Map(reference => (reference, state)) : None;
+            }).Strict();
+        return Of(selected, components, points);
+    }
 
     public static IO<SelectionSummary> Any(RhinoDoc doc)
         => IO.lift(() => doc.Objects.AnySelectedObjects(out bool referenceObject, out bool referenceBlock)

@@ -47,8 +47,8 @@ struct Film_damage {
         const float4 scratched =
             film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) __attribute__((noinline)) {
                 const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
-                const auto read =
-                    scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, metal::min(canvas.x, canvas.y) * site.pixel);
+                const auto read = scatter_reader(
+                    placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, float2(metal::min(canvas.x, canvas.y) * site.pixel));
                 return spots(spot, placement.elements, offset, canvas, read);
             });
         return site.shown(record.flutter.depth > 0.0F ? flicker(scratched, record.flutter) : scratched);
@@ -118,9 +118,10 @@ struct Block_glitch {
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
-        const float2 point = site.centered() / metal::min(site.extent().x, site.extent().y) / float2(record.aspect, 1.0F);
-        const auto read = scatter_reader(record.blocks, site.place(), [&](const float2 sample) { return at.clamped(sample); });
-        const float4 block = glitch_block(record.blocks.elements, point, read);
+        const float2 extent = site.extent();
+        const float2 scale = float2(record.aspect, 1.0F) * metal::min(extent.x, extent.y);
+        const auto read = scatter_reader(record.blocks, site.place(), [&](const float2 sample) { return at.clamped(sample); }, swiftui_rect_center(site.bounds), scale);
+        const float4 block = glitch_block(record.blocks.elements, site.centered() / scale, read, site.pixel / scale);
         const float shift = (2.0F * block.x - 1.0F) * record.displacement * block.z;
         const auto tap = [&](const float lean) { return at.clamped(site.position + float2(shift * lean, 0.0F)); };
         const auto split = [&] {
@@ -137,37 +138,109 @@ struct Block_glitch {
             const float4 changed = glitch_bent(float4(signal, straight.a), block, settings);
             return half4(premultiply(float4(jpeg_rgb(changed.rgb * 255.0F + float3(0.0F, 128.0F, 128.0F)) / 255.0F, changed.a)));
         };
-        return record.corruption > 0.0F && block.z > 0.0F ? mangled() : color;
+        return record.corruption > 0.0F && record.stops != 0.0F && block.z > 0.0F ? mangled() : color;
     }
 };
 
 struct Jpeg {
     Jpeg_parameters record;
 
-    auto operator()(const Layer_site at) const -> half4 {
-        const Site site = at;
+    auto degraded(const Layer_site at, const uint2 extent, const uint2 pixel) const -> float3 {
+        constexpr uint4 widest = jpeg_layout(jpeg_color_code_ratio410);
+        constexpr uint capacity = jpeg_block_samples << (widest.x + widest.y);
+        constexpr metal::make_integer_sequence<uint, jpeg_side> axis{};
         const uint4 layout = jpeg_layout(record.color);
-        const uint2 pixel = media_pixel(site.uv(), media_extent(site));
-        const auto coded = [&](const uint2 point, const uint2 stride) __attribute__((noinline)) {
-            const float2 offset = (float2(point * stride) + 0.5F * float2(stride)) * site.pixel;
-            const float3 straight = unpremultiply(site.linear(at.clamped(site.bounds.xy + offset))).rgb;
-            return jpeg_encoded(layout, srgb_encoded(metal::saturate(straight)));
+        const uint2 order = jpeg_order + layout.xy;
+        const uint2 corner = (pixel >> order) << order;
+        const uint2 inside = metal::min(uint2(1U) << order, extent - corner);
+        const uint count = inside.x * inside.y;
+        const uint luma_blocks = 1U << (layout.x + layout.y);
+        const int quality = jpeg_quality_scale(record.quality);
+        const float2 texel = at.site.extent() / float2(extent);
+        const bool encoded = transferred(at.site.encoding);
+        float4 pixels[capacity];
+        const auto index = [&](const uint2 point) { return point.y * inside.x + point.x; };
+        const auto local = [&](const uint item) { return uint2(item % inside.x, item / inside.x); };
+        constexpr float units = float(~0U / capacity);
+        const uint4 mass = fold(0U, count, 1U, uint4(0U), [&](const uint item, const uint4 total) {
+            const float2 point = at.site.bounds.xy + (float2(corner + local(item)) + 0.5F) * texel;
+            const float4 sample = unpremultiply_translucent(float4(at.clamped(point)));
+            const float3 code = encoded ? sample.rgb : srgb_encoded(sample.rgb);
+            pixels[item] = float4(code, sample.a);
+            return total + uint4(metal::rint(float4(metal::saturate(code), 1.0F) * (metal::saturate(sample.a) * units)));
+        });
+        const float3 matte = unpremultiply(float4(mass)).rgb;
+        each(0U, count, 1U, [&](const uint item) {
+            const float4 sample = pixels[item];
+            pixels[item] = jpeg_encoded(layout, sample.a > 0.0F ? sample.rgb : matte);
+        });
+
+        const auto reconstruct = [&](const uint channel, const uint2 block, const auto consume) {
+            const uint2 shift = jpeg_shift(layout, channel);
+            const uint2 stride = uint2(1U) << shift;
+            const uint table = layout.w & uint(channel == 1U || channel == 2U);
+            float samples[jpeg_block_samples];
+            float rows[jpeg_block_samples];
+            each(0U, jpeg_block_samples, 1U, [&](const uint item) {
+                const uint2 source = ((block << jpeg_order) + uint2(item % jpeg_side, item / jpeg_side)) << shift;
+                const float sum = fold(0U, stride.x * stride.y, 1U, 0.0F, [&](const uint tap, const float held) {
+                    const uint2 point = metal::min(source + uint2(tap % stride.x, tap / stride.x), inside - 1U);
+                    return held + pixels[index(point)][channel];
+                });
+                samples[item] = metal::ldexp(sum, -int(shift.x + shift.y)) - jpeg_level;
+            });
+            const auto sample = [&](const uint item) { return samples[item]; };
+            const auto row = [&](const uint item) { return rows[item]; };
+            each(0U, jpeg_block_samples, 1U, [&](const uint item) { rows[item] = jpeg_transform<1U, true>(item, sample, axis); });
+            each(0U, jpeg_block_samples, 1U, [&](const uint item) {
+                const float quantization = jpeg_step(quality, table, item);
+                samples[item] = metal::rint(jpeg_transform<jpeg_side, true>(item, row, axis) / quantization) * quantization;
+            });
+            each(0U, jpeg_block_samples, 1U, [&](const uint item) { rows[item] = jpeg_transform<jpeg_side, false>(item, sample, axis); });
+            return consume([&](const uint2 point) {
+                const float signal = jpeg_transform<1U, false>(point.y * jpeg_side + point.x, row, axis) + jpeg_level;
+                return metal::clamp(signal, 0.0F, jpeg_code);
+            });
         };
-        const auto plane = [&](const uint channel) __attribute__((noinline)) {
-            const uint2 step = uint2(1U) << jpeg_shift(layout, channel);
-            const uint2 coordinate = pixel / step;
-            const uint2 block = coordinate & ~(jpeg_side - 1U);
-            const uint table = uint(layout.w != 0U && (channel == 1U || channel == 2U));
-            const float signal = jpeg_block_value<float>([&](const uint2 tap) { return coded(block + tap, step)[channel] - 128.0F; }, record.quality, table, coordinate % jpeg_side) + 128.0F;
-            return metal::clamp(signal, 0.0F, 255.0F);
-        };
-        const auto decoded = [&] {
+        const auto decoded = [&](const auto plane) {
             const float first = plane(0U);
             const float3 channels = layout.z == 1U ? float3(first) : float3(first, plane(1U), plane(2U));
-            return jpeg_decoded(layout, float4(channels, layout.z == 4U ? plane(3U) : 0.0F)) / 255.0F;
+            return jpeg_decoded(layout, float4(channels, layout.z == 4U ? plane(3U) : 0.0F)) / jpeg_code;
         };
+        each(1U, uint(record.generations), 1U, [&](const uint) {
+            float planes[capacity + 2U * jpeg_block_samples];
+            each(0U, luma_blocks + layout.z - 1U, 1U, [&](const uint item) {
+                const uint channel = metal::max(item + 1U, luma_blocks) - luma_blocks;
+                const uint2 block = channel == 0U ? uint2(metal::extract_bits(item, 0U, layout.x), item >> layout.x) : uint2(0U);
+                reconstruct(channel, block, [&](const auto value) {
+                    each(0U, jpeg_block_samples, 1U, [&](const uint entry) { planes[item * jpeg_block_samples + entry] = value(uint2(entry % jpeg_side, entry / jpeg_side)); });
+                });
+            });
+            each(0U, count, 1U, [&](const uint item) {
+                const uint2 point = local(item);
+                const float3 color = decoded([&](const uint channel) {
+                    const uint2 coord = point >> jpeg_shift(layout, channel);
+                    const uint block = channel == 0U ? ((coord.y >> jpeg_order) << layout.x) + (coord.x >> jpeg_order) : luma_blocks + channel - 1U;
+                    return planes[block * jpeg_block_samples + (coord.y % jpeg_side) * jpeg_side + coord.x % jpeg_side];
+                });
+                pixels[item] = jpeg_encoded(layout, color);
+            });
+        });
+        return decoded([&](const uint channel) {
+            const uint2 coord = (pixel - corner) >> jpeg_shift(layout, channel);
+            return reconstruct(channel, coord >> jpeg_order, [&](const auto value) { return value(coord % jpeg_side); });
+        });
+    }
+
+    auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
-        return record.generations > 0 && center.a > 0.0H ? site.shown(premultiply(float4(srgb_decoded(decoded()), float(center.a)))) : center;
+        const auto compressed = [&] {
+            const uint2 extent = media_extent(at.site);
+            const float3 code = degraded(at, extent, media_pixel(at.site.uv(), extent));
+            const float3 stored = transferred(at.site.encoding) ? code : srgb_decoded(code);
+            return half4(premultiply_translucent(float4(stored, float(center.a))));
+        };
+        return record.generations > 0 && center.a > 0.0H ? compressed() : center;
     }
 };
 
@@ -241,11 +314,11 @@ struct Mosaic {
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const Mosaic_cell cell = mosaic_cell(site, record.block);
-        const float2 edge = (0.5F - metal::abs(cell.local)) * cell.pitch;
-        const float2 normal = edge.x < edge.y ? float2(metal::sign(cell.local.x), 0.0F) : float2(0.0F, metal::sign(cell.local.y));
+        const float3 edge = cell_seam(cell.local, cell.pitch / site.pixel);
         const Mosaic_finish finish{record.grout / site.pixel, record.bevel / site.pixel, record.light};
-        const float4 grout = unpremultiply(site.linear(site.colors[0]));
-        return site.shown(tiled_color(site.linear(at.center()), cell.mean(at), grout, metal::min(edge.x, edge.y) / site.pixel, normal, finish));
+        const auto grout = [&] { return unpremultiply(site.linear(site.colors[0])); };
+        const half4 center = at.center();
+        return center.a > 0.0H ? site.shown(tiled_color(site.linear(center), cell.mean(at), grout, edge, finish)) : center;
     }
 };
 

@@ -31,13 +31,10 @@ public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifet
     private static Fin<Unit> RegisterBundledProvider() {
         const string Bundle = "RhinoDLR_Python.rhp";
         string path = Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", Bundle, Bundle);
-        return File.Exists(path) switch {
-            false => Fault.Of(RhinoReason.Missing, (IronPython: s_ironPython, path, RhinoApp.Version)),
-            true => PlugIn.LoadPlugIn(path, out Guid id) switch {
-                LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded =>
-                    Fault.Unless(id == s_ironPython, RhinoReason.Mismatched, (path, Expected: s_ironPython, Actual: id)),
-                var outcome => Fault.Of(RhinoReason.Declined, (path, outcome, RhinoApp.Version)),
-            },
+        return !File.Exists(path) ? Fault.Of(RhinoReason.Missing, (IronPython: s_ironPython, path, RhinoApp.Version)) : PlugIn.LoadPlugIn(path, out Guid id) switch {
+            LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded =>
+                Fault.Unless(id == s_ironPython, RhinoReason.Mismatched, (path, Expected: s_ironPython, Actual: id)),
+            var outcome => Fault.Of(RhinoReason.Declined, (path, outcome, RhinoApp.Version)),
         };
     }
 

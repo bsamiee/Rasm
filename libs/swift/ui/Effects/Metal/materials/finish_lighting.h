@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/lighting.h"
-#include "graphics/effects/materials/patterns.h"
+#include "graphics/materials/patterns.h"
 #include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "materials/scattering.h"
@@ -18,7 +18,7 @@ static inline auto analytic_height(const Pattern) -> bool {
 template <typename Pattern, typename Sample>
 static inline auto material_differentials(const Pattern pattern, const Surface_location at, const Surface_material surface, const Sample sampled) -> metal::float2x2 {
     const auto analytic = [&] {
-        const float2 derivative = at.differential(surface.height_gradient.xyz);
+        const float2 derivative = at.differential(surface.height_gradient);
         return metal::float2x2(derivative, metal::is_same_v<Pattern, Metal_flake> ? sampled()[1] : derivative);
     };
     return analytic_height(pattern) ? analytic() : sampled();
@@ -35,14 +35,19 @@ static inline auto sampled_material(const Pattern pattern, const Material_field 
 
 static inline auto sampled_material(const Fabric pattern, const Material_field field, const Surface_location at, const float4) -> Fabric::Yarns { return pattern.evaluate(field, at); }
 
+static inline auto sampled_material(const Ceramic pattern, const Material_field field, const Surface_location at, const float4) -> Ceramic::Layers { return pattern.sampled(field, at); }
+
 static inline auto surface_of(const Surface_material sample) -> Surface_material { return sample; }
 
-static inline auto surface_of(const Fabric::Yarns yarns) -> Surface_material { return yarns.surface; }
+template <typename Sample>
+static inline auto surface_of(const Sample sample) -> Surface_material {
+    return sample.surface;
+}
 
 template <typename Pattern>
 static inline auto pattern_color(const Pattern pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location)
     -> float3 {
-    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, surface_axes(at)));
+    return finish_color(surface, relief, field, material_orientation(pattern, surface.orientation, surface_chart(at)));
 }
 
 template <typename First, typename Second>
@@ -55,7 +60,7 @@ static inline auto pattern_color(
     const Metal_flake pattern, const Surface_material surface, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location) -> float3 {
     const float coverage = surface.features.x;
     const float4 particle = unpremultiply(metal::mix(premultiply(pattern.record.dark), premultiply(pattern.record.light), surface.features.z));
-    const auto axes = surface_axes(at);
+    const auto axes = surface_chart(at);
     const float4 binder_color = pattern.record.binder;
     const auto binder = [&] {
         auto sample = field.material().built(binder_color, 0.0F, field.finish.roughness);
@@ -70,10 +75,23 @@ static inline auto pattern_color(
     return mixture_color(float2((1.0F - coverage) * binder_color.a, coverage * particle.a), binder, flake);
 }
 
+static inline auto pattern_color(const Ceramic, const Ceramic::Layers layers, const Surface_relief relief, const Illuminated_field field, const Surface_location, const Surface_location) -> float3 {
+    const float applied = metal::saturate(field.finish.clear_coat);
+    const float4 glaze = applied * layers.glazed;
+    const float4 exposed = layers.exposed + (1.0F - applied) * layers.glazed;
+    const auto shade = [&](const float4 pigment, const float covered) {
+        auto surface = layers.surface;
+        surface.color = unpremultiply(pigment);
+        surface.coat.weight = covered;
+        return finish_color(surface, relief, field, float2(0.0F));
+    };
+    return mixture_color(float2(exposed.a, glaze.a), [&] { return shade(exposed, 0.0F); }, [&] { return shade(glaze, 1.0F); });
+}
+
 static inline auto pattern_color(
     const Fabric pattern, const Fabric::Yarns yarns, const Surface_relief relief, const Illuminated_field field, const Surface_location at, const Surface_location geometry) -> float3 {
     const metal::float2x4 tints(pattern.record.warp, pattern.record.weft);
-    const auto axes = surface_axes(at);
+    const auto axes = surface_chart(at);
     const auto fiber = [&](const int yarn) {
         return [&, yarn] {
             const float2 rise = field.finish.relief_strength * at.differential(float3(yarns.slope[yarn], 0.0F));

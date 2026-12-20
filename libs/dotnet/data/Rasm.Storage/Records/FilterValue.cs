@@ -1,0 +1,115 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.IO.Hashing;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using NodaTime;
+using NodaTime.Text;
+using Rasm.Storage.Serialization;
+
+namespace Rasm.Storage.Records;
+
+[TypeShape(InferClosedTypePolymorphism = true)]
+public closed record FilterValue {
+    private static readonly MethodInfo s_key = StoreCodec.Family(Key<object>);
+    private static readonly ConditionalWeakTable<Type, Func<object, FilterValue>> s_keys = [];
+
+    public sealed record Flag(bool Value) : FilterValue;
+
+    public sealed record Integer(long Value) : FilterValue;
+
+    public sealed record Real(double Value) : FilterValue;
+
+    public sealed record Exact(decimal Value) : FilterValue;
+
+    public sealed record Text(string Value) : FilterValue;
+
+    public sealed record Uuid(Guid Value) : FilterValue;
+
+    public sealed record Timestamp(Instant Value) : FilterValue;
+
+    public sealed record CalendarDate(LocalDate Value) : FilterValue;
+
+    public sealed record Binary(ImmutableArray<byte> Value) : FilterValue {
+        public bool Equals([NotNullWhen(true)] Binary? other)
+            => other is not null && Value.AsSpan().SequenceEqual(other.Value.AsSpan());
+
+        public override int GetHashCode() => HashCode.Combine(XxHash3.HashToUInt64(Value.AsSpan()));
+    }
+
+    public sealed record Choice(string Name, decimal Ordinal) : FilterValue;
+
+    public sealed record Span(NodaTime.Duration Value) : FilterValue;
+
+    internal object Scalar(Type type)
+        => this switch {
+            Flag flag when type == typeof(bool) => flag.Value,
+            Integer number when !type.IsEnum && Type.GetTypeCode(type) is >= TypeCode.SByte and <= TypeCode.Int64
+                => Convert.ChangeType(number.Value, type, CultureInfo.InvariantCulture),
+            Real number when type == typeof(double) && double.IsFinite(number.Value) => number.Value,
+            Real number when type == typeof(float) && float.IsFinite((float)number.Value) => (float)number.Value,
+            Exact number when type == typeof(decimal) => number.Value,
+            Exact number when type == typeof(ulong) && decimal.Truncate(number.Value) == number.Value => checked((ulong)number.Value),
+            Text text when type == typeof(string) => text.Value,
+            Text { Value: [var letter] } when type == typeof(char) => letter,
+            Uuid id when type == typeof(Guid) => id.Value,
+            Timestamp instant when type == typeof(Instant) => instant.Value,
+            CalendarDate date when type == typeof(LocalDate) => date.Value,
+            Binary binary when type == typeof(ImmutableArray<byte>) => binary.Value.IsDefault ? [] : binary.Value,
+            Binary binary when type == typeof(ReadOnlyMemory<byte>) => binary.Value.AsMemory(),
+            Binary binary when type == typeof(byte[]) => binary.Value.AsSpan().ToArray(),
+            Choice choice when type.IsEnum && Enum.TryParse(type, choice.Name, out object? item)
+                && Convert.ToDecimal(item, CultureInfo.InvariantCulture) == choice.Ordinal => item,
+            Span span when type == typeof(NodaTime.Duration) => span.Value,
+            Flag or Integer or Real or Exact or Text or Uuid or Timestamp or CalendarDate or Binary or Choice or Span
+                => throw new InvalidCastException($"{this} cannot be represented by {type}"),
+        };
+
+    internal static FilterValue Parse(Type type, string text)
+        => type switch {
+            _ when type.IsEnum && Enum.TryParse(type, text, ignoreCase: true, out object? item) && Enum.IsDefined(type, item) => Of(item),
+            _ when type == typeof(Instant) => new Timestamp(InstantPattern.ExtendedIso.Parse(text).Value),
+            _ when type == typeof(LocalDate) => new CalendarDate(LocalDatePattern.Iso.Parse(text).Value),
+            _ when type == typeof(NodaTime.Duration) => new Span(DurationPattern.Roundtrip.Parse(text).Value),
+            _ when type == typeof(Guid) && Guid.TryParse(text, CultureInfo.InvariantCulture, out Guid id) => new Uuid(id),
+            _ when type == typeof(byte[]) || type == typeof(ImmutableArray<byte>) || type == typeof(ReadOnlyMemory<byte>)
+                => new Binary(ImmutableCollectionsMarshal.AsImmutableArray(Convert.FromHexString(text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text.AsSpan(2) : text))),
+            _ when type == typeof(float) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float single) => new Real(single),
+            _ when type == typeof(double) && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double real) => new Real(real),
+            _ when !type.IsEnum && Type.GetTypeCode(type) is TypeCode.String or TypeCode.Decimal or (>= TypeCode.Boolean and <= TypeCode.UInt64)
+                => Of(Convert.ChangeType(text, type, CultureInfo.InvariantCulture)),
+            _ => throw new FormatException($"{text} is not a {type}"),
+        };
+
+    internal static Option<FilterValue> Optioned(object? value)
+        => value switch {
+            null => None,
+            IOptional optional => optional.MatchUntyped(Optioned, static () => Option<FilterValue>.None),
+            _ => Of(value),
+        };
+
+    private static FilterValue Of(object value)
+        => value switch {
+            bool flag => new Flag(flag),
+            sbyte or byte or short or ushort or int or uint or long => new Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture)),
+            float or double => new Real(Convert.ToDouble(value, CultureInfo.InvariantCulture)),
+            decimal or ulong => new Exact(Convert.ToDecimal(value, CultureInfo.InvariantCulture)),
+            string text => new Text(text),
+            char letter => new Text(new string(letter, 1)),
+            Guid id => new Uuid(id),
+            Instant instant => new Timestamp(instant),
+            LocalDate date => new CalendarDate(date),
+            ImmutableArray<byte> bytes => new Binary(bytes),
+            ReadOnlyMemory<byte> bytes => new Binary([.. bytes.Span]),
+            byte[] bytes => new Binary([.. bytes]),
+            Enum choice => new Choice(choice.ToString(), Convert.ToDecimal(choice, CultureInfo.InvariantCulture)),
+            NodaTime.Duration span => new Span(span),
+            _ => s_keys.GetValue(value.GetType(), static type => StoreCodec.KeyedBy(type)
+                    .Map(static arguments => StoreCodec.Closed<Func<object, FilterValue>>(s_key, [arguments[1]]))
+                    .IfNone(() => throw new ArgumentException($"{type} lowers to no filter value", nameof(type))))(value),
+        };
+
+    private static FilterValue Key<TKey>(object value) where TKey : notnull
+        => ((IConvertible<TKey>)value).ToValue() is { } key ? Of(key) : throw new ArgumentException($"{value.GetType()} has no key", nameof(value));
+}

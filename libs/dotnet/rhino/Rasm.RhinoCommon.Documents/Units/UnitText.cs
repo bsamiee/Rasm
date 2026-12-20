@@ -1,5 +1,5 @@
 using System.Buffers;
-using Rasm.Drafting;
+using Rasm.Drafting.Scales;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Input;
@@ -44,16 +44,20 @@ public static class UnitText {
 
     // --- [SCALES]
 
-    public static IO<DrawingScale> ParseScale(string text, LengthUnit unit, Option<StringParserSettings> settings = default)
-        => IO.lift(Fin<DrawingScale> () => SplitScale(text).ToFin(Fault.Of(RhinoReason.Unreadable, text)).Bind(parts =>
-            WithSettings<DrawingScale>(settings, parsing =>
-                from paper in Parsed(parts.Left, unit, parsing)
-                from model in Parsed(parts.Right, unit, parsing)
-                from positive in Fault.Unless(paper > 0d && model > 0d, RhinoReason.Unreadable, text)
-                from paperExact in Quantities.TryExact(paper)
-                from modelExact in Quantities.TryExact(model)
-                from ratio in DrawingScale.Validated(paperExact / modelExact)
-                select ratio)));
+    public static IO<DrawingScale> ParseScale(string text, LengthUnit unit, Option<StringParserSettings> settings = default) {
+        return IO.lift(() => SplitScale(text).ToFin(Fault.Of(RhinoReason.Unreadable, text)).Bind(Parse));
+
+        Fin<DrawingScale> Parse((string Left, string Right) parts) => WithSettings(settings, parsing => Ratio(parts, parsing));
+
+        Fin<DrawingScale> Ratio((string Left, string Right) parts, StringParserSettings parsing)
+            => from paper in Parsed(parts.Left, unit, parsing)
+               from model in Parsed(parts.Right, unit, parsing)
+               from positive in Fault.Unless(paper > 0d && model > 0d, RhinoReason.Unreadable, text)
+               from paperExact in Quantities.TryExact(paper)
+               from modelExact in Quantities.TryExact(model)
+               from ratio in DrawingScale.Validated(paperExact / modelExact)
+               select ratio;
+    }
 
     private static Option<(string Left, string Right)> SplitScale(string text) {
         ReadOnlySpan<char> span = text.AsSpan();

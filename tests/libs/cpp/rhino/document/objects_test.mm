@@ -24,13 +24,11 @@ auto remove_default(const ON_Object& object, rhino_rows receiver, std::optional<
     ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
     REQUIRE(archive.WriteObject(object));
     const auto size = archive.SizeOfArchive();
-    const rhino_archive staged{
-        .data = static_cast<const std::uint8_t*>(archive.Buffer()),
-        .count = std::min(size, limit.value_or(size)),
-        .version = archive.Archive3dmVersion(),
-        .opennurbs = archive.ArchiveOpenNURBSVersion()
-    };
-    return rhino_default_override_remove(staged, receiver);
+    return rhino_default_override_remove({.data = static_cast<const std::uint8_t*>(archive.Buffer()),
+                                             .count = std::min(size, limit.value_or(size)),
+                                             .version = archive.Archive3dmVersion(),
+                                             .opennurbs = archive.ArchiveOpenNURBSVersion()},
+        receiver);
 }
 
 }

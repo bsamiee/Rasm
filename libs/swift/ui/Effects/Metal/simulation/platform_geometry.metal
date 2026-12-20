@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
-#include "graphics/effects/background.h"
+#include "graphics/effects/ground_cover.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"

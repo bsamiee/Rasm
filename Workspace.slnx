@@ -9,20 +9,24 @@
         <Project Path="libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/data/">
-        <Project Path="libs/dotnet/data/Rasm.Data.S3/Rasm.Data.S3.csproj" />
-        <Project Path="libs/dotnet/data/Rasm.Data.Server/Rasm.Data.Server.csproj" />
-        <Project Path="libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
-        <Project Path="libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/drawing/">
         <Project Path="libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
     </Folder>
-    <Folder Name="/libs/dotnet/geometry/">
-        <Project Path="libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-    </Folder>
     <Folder Name="/libs/dotnet/graphics/">
         <Project Path="libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
+    </Folder>
+    <Folder Name="/libs/dotnet/mathematics/">
+        <Project Path="libs/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
+    </Folder>
+    <Folder Name="/libs/dotnet/observability/">
+        <Project Path="libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <Project Path="libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/rhino/">
         <Project Path="libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
@@ -31,14 +35,12 @@
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
     </Folder>
-    <Folder Name="/libs/dotnet/runtime/">
-        <Project Path="libs/dotnet/runtime/Rasm.Hosting/Rasm.Hosting.csproj" />
-        <Project Path="libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <Project Path="libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+    <Folder Name="/libs/dotnet/system/">
+        <Project Path="libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/ui/">
-        <Project Path="libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
-        <Project Path="libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </Folder>
     <Folder Name="/libs/typescript/" />
     <Folder Name="/libs/typescript/developer/" />
@@ -66,12 +68,15 @@
     <Folder Name="/tests/benchmarks/dotnet/drawing/">
         <Project Path="tests/benchmarks/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Benchmarks.csproj" />
     </Folder>
-    <Folder Name="/tests/benchmarks/dotnet/geometry/">
-        <Project Path="tests/benchmarks/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Benchmarks.csproj" />
-    </Folder>
     <Folder Name="/tests/benchmarks/dotnet/graphics/">
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
+    </Folder>
+    <Folder Name="/tests/benchmarks/dotnet/mathematics/">
+        <Project Path="tests/benchmarks/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.Benchmarks.csproj" />
+    </Folder>
+    <Folder Name="/tests/benchmarks/dotnet/observability/">
+        <Project Path="tests/benchmarks/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/rhino/">
         <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Benchmarks.csproj">
@@ -91,11 +96,8 @@
             <BuildType Solution="Release|*" Project="Headless" />
         </Project>
     </Folder>
-    <Folder Name="/tests/benchmarks/dotnet/runtime/">
-        <Project Path="tests/benchmarks/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.Benchmarks.csproj" />
-    </Folder>
     <Folder Name="/tests/benchmarks/dotnet/ui/">
-        <Project Path="tests/benchmarks/dotnet/ui/Rasm.UI/Rasm.UI.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/ui/Rasm.Skia/Rasm.Skia.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/e2e/" />
     <Folder Name="/tests/e2e/rhino/">
@@ -104,20 +106,24 @@
     <Folder Name="/tests/libs/" />
     <Folder Name="/tests/libs/dotnet/" />
     <Folder Name="/tests/libs/dotnet/data/">
-        <Project Path="tests/libs/dotnet/data/Rasm.Data.S3/Rasm.Data.S3.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/data/Rasm.Data.Server/Rasm.Data.Server.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/data/Rasm.Data/Rasm.Data.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/data/Rasm.Databases/Rasm.Databases.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/data/Rasm.S3/Rasm.S3.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/data/Rasm.Storage/Rasm.Storage.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/drawing/">
         <Project Path="tests/libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/libs/dotnet/geometry/">
-        <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
-    </Folder>
     <Folder Name="/tests/libs/dotnet/graphics/">
         <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
+    </Folder>
+    <Folder Name="/tests/libs/dotnet/mathematics/">
+        <Project Path="tests/libs/dotnet/mathematics/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
+    </Folder>
+    <Folder Name="/tests/libs/dotnet/observability/">
+        <Project Path="tests/libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/rhino/">
         <Project Path="tests/libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.Tests.csproj">
@@ -139,14 +145,12 @@
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
     </Folder>
-    <Folder Name="/tests/libs/dotnet/runtime/">
-        <Project Path="tests/libs/dotnet/runtime/Rasm.Hosting/Rasm.Hosting.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.Tests.csproj" />
+    <Folder Name="/tests/libs/dotnet/system/">
+        <Project Path="tests/libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
-        <Project Path="tests/libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/ui/Rasm.UI/Rasm.UI.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/typescript/" />
     <Folder Name="/tests/libs/typescript/developer/" />

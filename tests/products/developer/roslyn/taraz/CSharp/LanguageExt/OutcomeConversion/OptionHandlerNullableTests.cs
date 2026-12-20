@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRule, CSharpCodeFix, CSharpCodeFixTest<OptionHandlerRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class OptionHandlerNullableTests : CSharpRuleTest<OptionHandlerRule> {
     [Fact]
     public Task ValueAndReferenceOptionsNeedDifferentNullConversions()
         => VerifyCodeFixAsync(
@@ -13,15 +12,15 @@ public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRu
         using LanguageExt.UnsafeValueAccess;
 
         internal static class NullableByHand {
-            internal static string? Matched(Option<string> value) => {|TRZ1009:value.Match<string?>(Some: static held => held, None: static () => null)|};
-            internal static string? Cased(Option<string> value) => {|TRZ1009:(string?)value.Case|};
-            internal static string? Tested(Option<string> value) => {|TRZ1009:value.IsSome ? (string)value : null|};
-            internal static string? Negated(Option<string> value) => {|TRZ1009:value.IsNone ? null : (string)value|};
-            internal static int? NegatedValue(Option<int> value) => {|TRZ1009:value.IsNone ? null : (int)value|};
-            internal static string? Fallback(Option<string> value) => {|TRZ1009:value.IfNone((string)null!)|};
-            internal static int? Lifted(Option<int> value) => {|TRZ1009:value.Match(Some: static held => (int?)held, None: static () => null)|};
-            internal static int? Cast(Option<int> value) => {|TRZ1009:(int?)value.Case|};
-            internal static string? Property(HeldOption source) => {|TRZ1009:source.Value.IsSome ? (string)source.Value : null|};
+            internal static string? Matched(Option<string> value) => {|TNET0806:value.Match<string?>(Some: static held => held, None: static () => null)|};
+            internal static string? Cased(Option<string> value) => {|TNET0806:(string?)value.Case|};
+            internal static string? Tested(Option<string> value) => {|TNET0806:value.IsSome ? (string)value : null|};
+            internal static string? Negated(Option<string> value) => {|TNET0806:value.IsNone ? null : (string)value|};
+            internal static int? NegatedValue(Option<int> value) => {|TNET0806:value.IsNone ? null : (int)value|};
+            internal static string? Fallback(Option<string> value) => {|TNET0806:value.IfNone((string)null!)|};
+            internal static int? Lifted(Option<int> value) => {|TNET0806:value.Match(Some: static held => (int?)held, None: static () => null)|};
+            internal static int? Cast(Option<int> value) => {|TNET0806:(int?)value.Case|};
+            internal static string? Property(HeldOption source) => {|TNET0806:source.Value.IsSome ? (string)source.Value : null|};
         }
 
         internal sealed class HeldOption {
@@ -105,7 +104,7 @@ public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRu
         using LanguageExt;
 
         internal static class Names {
-            internal static string? Read(Option<string> name) => {|TRZ1009:name.IsNone ? null : (string)name|};
+            internal static string? Read(Option<string> name) => {|TNET0806:name.IsNone ? null : (string)name|};
         }
         """,
             """

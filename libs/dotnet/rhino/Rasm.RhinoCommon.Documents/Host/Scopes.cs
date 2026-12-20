@@ -60,16 +60,21 @@ public static class Scopes {
     public static IO<Seq<T>> Acquired<T>(IO<Seq<T>> acquire) where T : IDisposable
         => IO.env.Bind(environment =>
             (from rows in acquire.Scoped(Some(environment))
-             from registered in Released(Calls.Each(toSeq(rows.DistinctBy(static row => row, ReferenceEqualityComparer.Instance))
-                 .Map(static row => IO.lift(row.Dispose))).Map(unit))
+             from registered in Released(IO.lift(() => Calls.Disposed(rows)))
              select rows).Uninterrupted);
 
+    public static IO<T> Captured<T>(Func<T> make, Func<T, IEnumerable<IDisposable?>> outputs) => Captured(IO.lift(make), outputs);
+
+    public static IO<T> Captured<T>(IO<T> make, Func<T, IEnumerable<IDisposable?>> outputs)
+        => Acquired(make, result => IO.lift(() => Calls.Disposed(toSeq(outputs(result)))));
+
     public static IO<Owned<T>> Owned<T>(IO<T> body)
-        => IO.env.Bind(parent => Acquired(
+        => IO.env.Bind(parent =>
             (from scope in IO.env
              from value in body
-             select new Owned<T>(value, scope, parent.Resources)).BracketFail(),
-            static held => IO.lift(held.Scope.Dispose)));
+             let held = new Owned<T>(value, scope, parent.Resources)
+             select parent.Resources.Acquire(held, static owned => IO.lift(owned.Scope.DisposeResources)
+                 .Ensuring(IO.lift(owned.Scope.DisposeNonResources))).Return(held)).BracketFail());
 
     internal static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
 
@@ -82,6 +87,16 @@ public static class Scopes {
                             run.Worker.Join.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
                         .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterrupted)).Uninterrupted);
+
+    public static IO<T> Started<T>(Func<Func<T, IO<Unit>>, IO<Unit>> run)
+        => IO.lift(static () => new TaskCompletionSource<Fin<T>>(TaskCreationOptions.RunContinuationsAsynchronously)).Bind(ready =>
+            (from worker in Forked(run(value => IO.lift(() => ignore(ready.TrySetResult(value))))
+                 .Ensuring(outcome => IO.lift(() => ignore(ready.TrySetResult(outcome.Match<Fin<T>>(
+                     Succ: static _ => Errors.Closed,
+                     Fail: static error => error))))))
+             from opened in IO.liftAsync(env => ready.Task.WaitAsync(env.Token))
+             from value in IO.lift(opened)
+             select value).BracketFail());
 
     public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open) {
         return Acquired(Transfer(static () => new AsyncSemaphore(1), gate =>
@@ -126,10 +141,20 @@ public static class Scopes {
 
     public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> values) where T : IDisposable => Transferred(values, static rows => rows);
 
-    private static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable
-        => values.MapM(static value => value.Try().runFin.As())
-            .Bind(outcomes => IO.lift(outcomes.Traverse(identity).As()
-                .MapFail(error => Calls.Disposed(outcomes.Choose(static outcome => outcome.ToOption()).Bind(owned)).Return(error))));
+    private static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable {
+        return atomIO(Seq<T>()).Bind(TransferAll);
+
+        IO<Seq<TItem>> TransferAll(Atom<Seq<T>> acquired) {
+            return values.MapM(TransferOne)
+                .Bind(static outcomes => IO.lift(outcomes.Traverse(identity).As()))
+                .Ensuring(result => when(result.IsFail, IO.lift(() => Calls.Disposed(acquired.Value))).As());
+
+            IO<Fin<TItem>> TransferOne(IO<TItem> acquire)
+                => IO.env.Bind(scope => IO.liftVAsync(() => acquire.RunAsync(scope))
+                    .Bind(item => acquired.SwapIO(held => held + owned(item)).Map(_ => item))
+                    .Try().runFin.As().Uninterrupted);
+        }
+    }
 
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 

@@ -1,7 +1,10 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using CommunityToolkit.HighPerformance;
+using MathNet.Numerics.Statistics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -18,7 +21,22 @@ public closed record ThresholdMap {
     // --- [CASES]
 
     public sealed record Rounding : ThresholdMap;
-    public sealed record Ordered(ReadOnlyMemory2D<float> Thresholds) : ThresholdMap;
+    public sealed record Ordered : ThresholdMap {
+        public ReadOnlyMemory2D<float> Thresholds { get; }
+
+        public Ordered(ReadOnlyMemory2D<float> thresholds) => Thresholds = thresholds.ToArray();
+
+        internal Ordered(int side) {
+            int depth = int.Log2(side - 1) + 1;
+            int[] digits = [.. Enumerable.Range(0, side).Select(value =>
+                Enumerable.Range(0, depth).Aggregate(0, (bits, level) => (bits << 2) | ((value >> level) & 1)))];
+            IEnumerable<double> order = from row in digits from column in digits select 1d + (row | ((row ^ column) << 1));
+            IEnumerable<double> ranks = int.IsPow2(side) ? order : order.Ranks();
+            double count = (double)side * side;
+            float[] thresholds = [.. ranks.Select(rank => (float)((rank - 0.5d) / count - 0.5d))];
+            Thresholds = new(thresholds, side, side);
+        }
+    }
     public sealed record WhiteNoise : ThresholdMap;
 
     public sealed record BlueNoise : ThresholdMap {
@@ -40,25 +58,7 @@ public closed record ThresholdMap {
     public static ThresholdMap Bayer8 { get; } = Bayer(8).ThrowIfFail();
 
     public static Fin<Ordered> Bayer(int side)
-        => Fault.Unless(side >= 2, ImagingReason.Range, side)
-            .Bind(_ => PixelExtent.Validated(side, side))
-            .Map(_ => {
-                int depth = BitOperations.Log2((uint)(side - 1)) + 1;
-                int count = side * side;
-                uint[] raw = [.. Enumerable.Range(0, count).Select(cell => {
-                    (int row, int column) = int.DivRem(cell, side);
-                    return Enumerable.Range(0, depth).Aggregate(0u, (bits, level) => {
-                        uint xorBit = ((uint)(row ^ column) >> level) & 1u;
-                        uint rowBit = ((uint)row >> level) & 1u;
-                        return (bits << 2) | (xorBit << 1) | rowBit;
-                    });
-                })];
-                uint[] ranks = int.IsPow2(side)
-                    ? raw
-                    : [.. raw.Index().OrderBy(static cell => cell.Item).Index().OrderBy(static ranked => ranked.Item.Index).Select(static ranked => (uint)ranked.Index)];
-                float[] thresholds = [.. ranks.Select(rank => (rank + 0.5f) / count - 0.5f)];
-                return new Ordered(new(thresholds, side, side));
-            });
+        => Fault.Unless(side >= 2, ImagingReason.Range, side).Bind(_ => PixelExtent.Validated(side, side)).Map(static extent => new Ordered(extent.Width));
 }
 
 public sealed record DiffusionKernel {
@@ -72,43 +72,44 @@ public sealed record DiffusionKernel {
         => (PixelExtent.Validated(weights.Width, weights.Height), Fault.Unless(offset >= 0 && offset < weights.Width, ImagingReason.Range, offset))
             .Apply(static (extent, _) => extent).As()
             .Bind(Fin<DiffusionKernel> (extent) => {
-                float[] copied = GC.AllocateUninitializedArray<float>(extent.Width * extent.Height);
-                weights.Span.CopyTo(copied);
-                ReadOnlySpan<float> values = copied;
-                return TensorPrimitives.IsFiniteAll(values) && TensorPrimitives.Min(values) >= 0f && TensorPrimitives.Sum(values) is > 0f and < float.PositiveInfinity
-                    && values[..(offset + 1)].IndexOfAnyExcept(0f) < 0
-                        ? new DiffusionKernel(new(copied, extent.Height, extent.Width), offset)
-                        : Fault.Of(ImagingReason.Range, (extent, offset));
+                float[,] copied = weights.ToArray();
+                ReadOnlySpan<float> values = copied.AsSpan();
+                return TensorPrimitives.Min(values) >= 0f && TensorPrimitives.Sum(values) is > 0f and < float.PositiveInfinity && !values[..(offset + 1)].ContainsAnyExcept(0f)
+                    ? new DiffusionKernel(copied, offset)
+                    : Fault.Of(ImagingReason.Range, (extent, offset));
             });
 
-    internal static DiffusionKernel Normalized(int offset, float divisor, int rows, ReadOnlySpan<byte> weights) {
+    internal static DiffusionKernel Normalized(int rows, ReadOnlySpan<byte> weights, Option<float> divisor = default) {
+        int width = weights.Length / rows;
         float[] scaled = GC.AllocateUninitializedArray<float>(weights.Length);
         TensorPrimitives.ConvertSaturating(weights, scaled.AsSpan());
-        TensorPrimitives.Divide(scaled.AsSpan(), divisor, scaled.AsSpan());
-        return Validated(new(scaled, rows, weights.Length / rows), offset).ThrowIfFail();
+        TensorPrimitives.Divide(scaled.AsSpan(), divisor.IfNone(TensorPrimitives.Sum(scaled)), scaled.AsSpan());
+        return new DiffusionKernel(new(scaled, rows, width), (width - 1) / 2);
     }
 }
 
 [SmartEnum<string>]
 public sealed partial class Dither {
-    public static readonly Dither Off = new("off", new ThresholdMap.Rounding());
-    public static readonly Dither WhiteNoise = new("white-noise", new ThresholdMap.WhiteNoise());
-    public static readonly Dither BlueNoise = new("blue-noise", new ThresholdMap.BlueNoise());
+    public static readonly Dither Off = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Off)), new ThresholdMap.Rounding());
+    public static readonly Dither WhiteNoise = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(WhiteNoise)), new ThresholdMap.WhiteNoise());
+    public static readonly Dither BlueNoise = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(BlueNoise)), new ThresholdMap.BlueNoise());
     public static readonly Dither Bayer2 = new("bayer-2", ThresholdMap.Bayer(2).ThrowIfFail());
     public static readonly Dither Ordered3 = new("ordered-3", ThresholdMap.Bayer(3).ThrowIfFail());
     public static readonly Dither Bayer4 = new("bayer-4", ThresholdMap.Bayer(4).ThrowIfFail());
     public static readonly Dither Bayer8 = new("bayer-8", ThresholdMap.Bayer8);
     public static readonly Dither Bayer16 = new("bayer-16", ThresholdMap.Bayer(16).ThrowIfFail());
-    public static readonly Dither FloydSteinberg = new("floyd-steinberg", DiffusionKernel.Normalized(1, 16, 2, [0, 0, 7, 3, 5, 1]));
-    public static readonly Dither Atkinson = new("atkinson", DiffusionKernel.Normalized(1, 8, 3, [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0]));
-    public static readonly Dither Burkes = new("burkes", DiffusionKernel.Normalized(2, 32, 2, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2]));
-    public static readonly Dither JarvisJudiceNinke = new("jarvis-judice-ninke", DiffusionKernel.Normalized(2, 48, 3, [0, 0, 0, 7, 5, 3, 5, 7, 5, 3, 1, 3, 5, 3, 1]));
-    public static readonly Dither Sierra2 = new("sierra-2", DiffusionKernel.Normalized(2, 16, 2, [0, 0, 0, 4, 3, 1, 2, 3, 2, 1]));
-    public static readonly Dither Sierra3 = new("sierra-3", DiffusionKernel.Normalized(2, 32, 3, [0, 0, 0, 5, 3, 2, 4, 5, 4, 2, 0, 2, 3, 2, 0]));
-    public static readonly Dither SierraLite = new("sierra-lite", DiffusionKernel.Normalized(1, 4, 2, [0, 0, 2, 1, 1, 0]));
+    public static readonly Dither FloydSteinberg = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(FloydSteinberg)), DiffusionKernel.Normalized(2, [0, 0, 7, 3, 5, 1]));
+    public static readonly Dither Atkinson = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Atkinson)), DiffusionKernel.Normalized(3, [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0], divisor: 8f));
+    public static readonly Dither Burkes = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Burkes)), DiffusionKernel.Normalized(2, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2]));
+    public static readonly Dither JarvisJudiceNinke = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(JarvisJudiceNinke)),
+        DiffusionKernel.Normalized(3, [0, 0, 0, 7, 5, 3, 5, 7, 5, 3, 1, 3, 5, 3, 1]));
+    public static readonly Dither Sierra2 = new("sierra-2", DiffusionKernel.Normalized(2, [0, 0, 0, 4, 3, 1, 2, 3, 2, 1]));
+    public static readonly Dither Sierra3 = new("sierra-3", DiffusionKernel.Normalized(3, [0, 0, 0, 5, 3, 2, 4, 5, 4, 2, 0, 2, 3, 2, 0]));
+    public static readonly Dither SierraLite = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(SierraLite)), DiffusionKernel.Normalized(2, [0, 0, 2, 1, 1, 0]));
     public static readonly Dither StevensonArce = new(
-        "stevenson-arce", DiffusionKernel.Normalized(3, 200, 4, [0, 0, 0, 0, 0, 32, 0, 12, 0, 26, 0, 30, 0, 16, 0, 12, 0, 26, 0, 12, 0, 5, 0, 12, 0, 12, 0, 5]));
-    public static readonly Dither Stucki = new("stucki", DiffusionKernel.Normalized(2, 42, 3, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2, 1, 2, 4, 2, 1]));
+        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(StevensonArce)),
+        DiffusionKernel.Normalized(4, [0, 0, 0, 0, 0, 32, 0, 12, 0, 26, 0, 30, 0, 16, 0, 12, 0, 26, 0, 12, 0, 5, 0, 12, 0, 12, 0, 5]));
+    public static readonly Dither Stucki = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Stucki)), DiffusionKernel.Normalized(3, [0, 0, 0, 8, 4, 2, 4, 8, 4, 2, 1, 2, 4, 2, 1]));
 
     public Either<ThresholdMap, DiffusionKernel> Pattern { get; }
 }
@@ -134,7 +135,7 @@ public closed record QuantizationScheme {
 
         [MethodShape]
         public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell)
-            => Fault.Unless(cell is > 0f and < float.PositiveInfinity && float.IsFinite(amount) && float.IsFinite(preserveHue), ImagingReason.Range,
+            => Fault.Unless(cell > 0f && TensorPrimitives.IsFiniteAll([cell, amount, preserveHue]), ImagingReason.Range,
                 (amount, preserveHue, cell)).Map(_ => new Posterized(levels, amount, preserveHue, cell));
     }
 

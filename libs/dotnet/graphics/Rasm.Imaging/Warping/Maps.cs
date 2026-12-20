@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Numerics.Tensors;
+using System.Text.Json;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -10,10 +12,10 @@ namespace Rasm.Imaging.Warping;
 
 [SmartEnum<string>]
 public sealed partial class Sampling {
-    public static readonly Sampling Nearest = new("nearest", 0);
-    public static readonly Sampling Linear = new("linear", 1);
-    public static readonly Sampling Cubic = new("cubic", 2);
-    public static readonly Sampling Lanczos = new("lanczos", 4);
+    public static readonly Sampling Nearest = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Nearest)), 0);
+    public static readonly Sampling Linear = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Linear)), 1);
+    public static readonly Sampling Cubic = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cubic)), 2);
+    public static readonly Sampling Lanczos = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Lanczos)), 4);
 
     public int Reach { get; }
 }
@@ -58,8 +60,7 @@ public sealed partial class PoseShake {
     public static Fin<PoseShake> Validated(
         float rate, Vector2 amplitude, float rotation, float zoom, Octaves octaves, HashSeed seed, float sway = 0f, float tremor = 1f, float coupling = 0f)
         => Fault.Unless(
-                float.IsFinite(rate) && float.IsFinite(sway) && tremor is >= 0f and <= 1f && coupling is >= 0f and <= 1f
-                && float.IsFinite(rotation) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(amplitude))
+                TensorPrimitives.IsFiniteAll([rate, sway, rotation, amplitude.X, amplitude.Y]) && tremor is >= 0f and <= 1f && coupling is >= 0f and <= 1f
                 && zoom > 0f && float.IsNormal(zoom),
                 ImagingReason.Range, (rate, sway, tremor, coupling, amplitude, rotation, zoom))
             .Map(_ => new PoseShake(rate, sway, tremor, coupling, amplitude, rotation, zoom, octaves, seed));
@@ -95,9 +96,9 @@ public closed record Displacement {
             Vector2 amount, float direction, float spread, float shift, Option<(Angle Turn, ShortSideLength Radius)> rings, HashSeed seed, float decay)
             => from _ in Fault.Unless(count >= 1, ImagingReason.Range, count)
                from valid in Fault.Unless(
-                   wavelength.Low > 0f && wavelength.High > 0f && float.IsFinite(amplitude.Low) && float.IsFinite(amplitude.High)
-                   && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(amount)) && float.IsFinite(direction) && float.IsFinite(spread) && float.IsFinite(shift)
-                   && decay is >= 0f and < float.PositiveInfinity && rings.ForAll(static ring => ring.Radius > 0f && double.IsFinite(ring.Turn.Radians.ToDouble())),
+                   float.IsNormal(wavelength.Low) && float.IsNormal(wavelength.High) && decay is >= 0f and < float.PositiveInfinity
+                   && TensorPrimitives.IsFiniteAll([amplitude.Low, amplitude.High, amount.X, amount.Y, direction, spread, shift])
+                   && rings.ForAll(static ring => float.IsNormal(ring.Radius) && float.IsFinite((float)ring.Turn.Radians)),
                    ImagingReason.Range, (wavelength, amplitude, amount, direction, spread, shift, rings, decay))
                select new Wave(profile, count, wavelength, amplitude, amount, direction, spread, shift, rings, seed, decay);
     }
@@ -113,8 +114,20 @@ public closed record Displacement {
 
         [MethodShape]
         public static Fin<Kaleidoscope> Validated(int count, float rotation, float zoom)
-            => Fault.Unless(count >= 1 && float.IsFinite(rotation) && zoom > 0f && float.IsFinite(zoom), ImagingReason.Range, (count, rotation, zoom))
+            => Fault.Unless(count >= 1 && float.IsFinite(rotation) && zoom is > 0f and < float.PositiveInfinity, ImagingReason.Range, (count, rotation, zoom))
                 .Map(_ => new Kaleidoscope(count, rotation, zoom));
+    }
+}
+
+internal static class Quadrature {
+    extension(GaussLegendreRule rule) {
+        internal GaussLegendreRule On(double begin, double end)
+            => rule.IntervalBegin == begin && rule.IntervalEnd == end ? rule : new GaussLegendreRule(begin, end, rule.Order);
+
+        internal Seq<T> Project<T>(Func<double, float, T> sample)
+            => toSeq(Range(0, rule.Order)).Map(index => sample(rule.GetAbscissa(index), (float)rule.GetWeight(index)));
+
+        internal Seq<Vector2> Samples => rule.Project(static (position, weight) => new Vector2((float)position, weight));
     }
 }
 
@@ -130,24 +143,23 @@ public closed record CoordinateMap {
     // --- [INTEGRATION]
 
     public static Seq<WarpSample> Integrated(GaussLegendreRule rule, Func<double, WarpSample> path)
-        => toSeq(Range(0, rule.Order)).Map(step => {
-            WarpSample sample = path(rule.GetAbscissa(step));
-            return sample with { Gains = sample.Gains * (float)rule.GetWeight(step) };
+        => rule.Project((position, weight) => {
+            WarpSample sample = path(position);
+            return sample with { Gains = sample.Gains * weight };
         });
 
-    public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, int order, Func<LensDistortion, CoordinateMap> map) {
-        if (order is not (2 or 4 or 6)) return Fault.Of(ImagingReason.Range, order);
-        GaussLegendreRule panel = rule is { IntervalBegin: 0d, IntervalEnd: 1d } ? rule : new(0d, 1d, rule.Order);
-        Seq<(double Position, float Weight)> nodes = toSeq(Range(0, panel.Order)).Map(step => (panel.GetAbscissa(step), (float)panel.GetWeight(step))).Strict();
-        return Seq(-1d, 0d)
-            .Bind(start => nodes.Map(node => (Shift: start + node.Position, node.Weight)))
-            .Traverse(node => LensDistortion.Validated(
-                lens.K1 + (order is 2 ? node.Shift * dispersion / 4d : 0d), lens.K2 + (order is 4 ? node.Shift * dispersion / 4d : 0d),
-                lens.P1, lens.P2, lens.K3 + (order is 6 ? node.Shift * dispersion / 4d : 0d))
-                .Map(shifted => new WarpSample(map(shifted),
-                    Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * node.Weight)))
-            .As();
-    }
+    public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, int order, Func<LensDistortion, CoordinateMap> map)
+        => from valid in Fault.Unless(order is 2 or 4 or 6, ImagingReason.Range, order)
+           let panel = rule.On(0d, 1d)
+           let nodes = Seq(-1d, 0d).Bind(start => panel.Project((position, weight) => (Shift: position + start, Weight: weight)))
+           from samples in nodes.Traverse(node => {
+               double delta = node.Shift * dispersion / 4d;
+               Vector4 gains = new((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f);
+               return LensDistortion.Validated(
+                       order is 2 ? lens.K1 + delta : lens.K1, order is 4 ? lens.K2 + delta : lens.K2, lens.P1, lens.P2, order is 6 ? lens.K3 + delta : lens.K3)
+                   .Map(shifted => new WarpSample(map(shifted), Vector4.Max(Vector4.Zero, gains) * node.Weight));
+           }).As()
+           select samples;
 
     // --- [CASES]
 
@@ -157,12 +169,9 @@ public closed record CoordinateMap {
     public sealed record Offsets(PixelPass Plane, Matrix4x4 Gain, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap)
         : CoordinateMap(Sampling, Wrap);
 
-    public sealed record Gradient(PixelPass Height, Matrix3x2 Gain, Option<PixelPass> Plane, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap)
-        : CoordinateMap(Sampling, Wrap) {
-        public Option<PixelPass> Light { get; init; }
-        public float Refraction { get; init; } = 1f;
-        public float Dispersion { get; init; }
-    }
+    public sealed record Gradient(
+        PixelPass Height, Matrix3x2 Gain, Option<PixelPass> Plane, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap,
+        Option<PixelPass> Light = default, float Refraction = 1f, float Dispersion = 0f) : CoordinateMap(Sampling, Wrap);
 
     public sealed record Composed(CoordinateMap First, CoordinateMap Second) : CoordinateMap(First.Sampling, First.Wrap) {
         public CoordinateMap First { get; } = First;
@@ -195,10 +204,8 @@ public closed record CoordinateMap {
     public sealed record Displacement(Warping.Displacement Field, Vector2 Center, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap)
         : CoordinateMap(Sampling, Wrap);
 
-    public sealed record Polar(bool Inverse, Vector2 Center, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap)
-        : CoordinateMap(Sampling, Wrap) {
-        public Angle Feather { get; init; } = Angle.Zero;
-    }
+    public sealed record Polar(bool Inverse, Vector2 Center, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap, Angle Feather = default)
+        : CoordinateMap(Sampling, Wrap);
 
     public sealed record Shaken(PoseShake Shake, float Time, Matrix3x2 Motion, Matrix3x2 Placed, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap)
         : CoordinateMap(Sampling, Wrap);

@@ -1,11 +1,12 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSharpCodeFix, CSharpCodeFixTest<DuplicateBodyRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
     [Fact]
     public Task MatchesRenamedBindingsAndResolvedCalls()
         => VerifyAnalyzerAsync(
@@ -30,7 +31,7 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             }
         }
         """,
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
 
     [Fact]
     public Task EveryCopyPointsToTheFirstDeclarationAcrossPartialFiles()
@@ -57,8 +58,8 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
                 },
             },
             ExpectedDiagnostics = {
-                new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-                new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(2).WithLocation(0),
+                new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
+                new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(2).WithLocation(0),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -88,7 +89,7 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             };
         }
         """,
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
 
     [Fact]
     public Task MatchesListPatternsAndRecordCopiesWithTheSameSlots()
@@ -124,9 +125,9 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             };
         }
         """,
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2),
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(5).WithLocation(4));
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2),
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(5).WithLocation(4));
 
     [Fact]
     public Task MatchesInterpolatedValuesAndOutVariablesWhilePreservingFormatAndDeclarationIdentity()
@@ -151,8 +152,8 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             private static string Display() => MethodBase.GetCurrentMethod()!.Name.ToUpperInvariant();
         }
         """,
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2));
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2));
 
     [Fact]
     public Task PreservesDifferentCalleeBindingsEffectsAndContracts()
@@ -210,5 +211,5 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             protected virtual int Section(int index, int count) => (index - 1) / count;
         }
         """,
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            new DiagnosticResult("TNET0106", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
 }

@@ -1,11 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance.Buffers;
-using CommunityToolkit.HighPerformance.Helpers;
 using CoreGraphics;
 using CoreImage;
-using CoreVideo;
 using Foundation;
 using ImageIO;
 using Metal;
@@ -35,67 +31,34 @@ public static class ForegroundMask {
 
     private static IO<PixelFrame> Pictured(PixelFrame picture)
         => (from space in use(IO.lift(AppleColorSpaces.Opened(picture.Content.Encoding.IfNone(ColorMetadata.LinearSrgb.Encoding))))
-            from data in use(() => picture.Origin.IsEmpty && picture.Size == picture.Extent
-                && picture.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated
-                    ? Data(MemoryMarshal.AsBytes(picture.Block))
-                    : Associated(picture))
-            from image in use(() => CIImage.FromData(data, picture.Extent.Width * Unsafe.SizeOf<Vector4>(), new CGSize(picture.Extent.Width, picture.Extent.Height),
+            from data in use(IO.lift(() => ColorPixels.Read(picture, ColorPixels.Copied)))
+            from image in use(() => CIImage.FromData(data, ColorPixels.RowBytes(picture.Extent), new CGSize(picture.Extent.Width, picture.Extent.Height),
                 CIFormat.Rgbaf, space))
             from mask in Masked(image)
             select mask).Bracket();
 
-    private static NSData Associated(PixelFrame picture) {
-        using MemoryOwner<Vector4> canvas = MemoryOwner<Vector4>.Allocate(checked(picture.Extent.Width * picture.Extent.Height));
-        picture.CopyTo(canvas.Memory, AlphaConvention.Associated);
-        return Data(MemoryMarshal.AsBytes(canvas.Span));
-    }
-
-    private static NSData Data(ReadOnlySpan<byte> pixels) {
-        fixed (byte* start = pixels)
-            return NSData.FromBytes((nint)start, (nuint)pixels.Length);
-    }
-
     private static IO<PixelFrame> Masked(CIImage image)
-        => from handler in use(() => new VNImageRequestHandler(image, new VNImageOptions()))
+        => from options in use(static () => new NSDictionary())
+           from handler in use(() => new VNImageRequestHandler(image, options))
            from request in use(static () => new VNGenerateForegroundInstanceMaskRequest(completionHandler: null))
            from performed in IO.lift(() => handler.Perform([request], out NSError? error) ? Fin.Succ(unit) : Refused(error))
-           from mask in IO.lift(() => toSeq(request.Results ?? []).Head.Traverse(found => Scaled(found, handler)).As())
-           select mask.IfNone(s_empty);
+           from mask in Optional(request.Results?.FirstOrDefault()).Match(Some: found => Scaled(found, handler), None: static () => IO.pure(s_empty))
+           select mask;
 
-    private static Fin<PixelFrame> Scaled(VNInstanceMaskObservation found, VNImageRequestHandler handler) {
-        using CVPixelBuffer? mask = found.GenerateScaledMask(found.AllInstances, handler, out NSError? error);
-        return from held in Optional(mask).ToFin(Refused(error))
-               from extent in PixelExtent.Validated((int)held.Width, (int)held.Height)
-               from frame in Copied(held, extent)
-               select frame;
-    }
+    private static IO<PixelFrame> Scaled(VNInstanceMaskObservation found, VNImageRequestHandler handler)
+        => from observation in use(() => found)
+           from instances in use(() => observation.AllInstances)
+           from mask in use(IO.lift(() => Optional(observation.GenerateScaledMask(instances, handler, out NSError? error)).ToFin(Refused(error))))
+           from key in IO.lift(ColorPixels.ColorSpace.Value)
+           from options in use(() => new NSMutableDictionary { [key] = NSNull.Null })
+           from image in use(() => CIImage.FromImageBuffer(mask, new CIImageInitializationOptions(options)))
+           from red in use(static () => new CIVector(1, 0, 0, 0))
+           from channels in use(() => new CIColorMatrix { InputImage = image, RVector = red, GVector = red, BVector = red })
+           from output in use(IO.lift(() => Optional(channels.OutputImage).ToFin(Fault.Of(ImagingReason.Unreadable, mask.PixelFormatType))))
+           from frame in ColorPixels.Rendered(output, new PixelContent.Values(), space: null)
+           select frame;
 
     private static Fault<ImagingReason> Refused(NSError? error)
         => Fault.Of(ImagingReason.Unreadable, nameof(VNGenerateForegroundInstanceMaskRequest), inner: Optional(error).Map(static failed =>
             Error.New(new NSErrorException(failed))));
-
-    private static Fin<PixelFrame> Copied(CVPixelBuffer mask, PixelExtent extent) {
-        return mask.Lock(CVPixelBufferLock.ReadOnly) switch {
-            CVReturn.Success => ReadLocked(),
-            var status => Fault.Of(ImagingReason.Unreadable, status),
-        };
-
-        PixelFrame ReadLocked() {
-            try {
-                return new PixelFrame(default, extent, extent, new PixelContent.Values(), pixels => {
-                    unsafe {
-                        fixed (float* start = pixels)
-                            ParallelHelper.For2D(..extent.Height, ..extent.Width, new MaskTexels(
-                                (float*)mask.BaseAddress, (int)mask.BytesPerRow / sizeof(float), (Vector4*)start, extent.Width));
-                    }
-                });
-            } finally {
-                _ = mask.Unlock(CVPixelBufferLock.ReadOnly);
-            }
-        }
-    }
-
-    private readonly unsafe struct MaskTexels(float* source, int stride, Vector4* destination, int width) : IAction2D {
-        public void Invoke(int i, int j) => destination[i * width + j] = new Vector4(new Vector3(source[i * stride + j]), 1f);
-    }
 }

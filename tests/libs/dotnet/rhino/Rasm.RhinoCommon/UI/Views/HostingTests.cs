@@ -4,10 +4,9 @@ using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.UI.Editing;
+using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.UI;
 using Xunit;
@@ -18,27 +17,25 @@ namespace Rasm.RhinoCommon.Tests.UI.Views;
 public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(document), IDefined<HostView.Panel> {
     public static HostView.Panel Definition { get; } = new() {
         Identity = typeof(CountPanel),
-        Presentation = new Presentation(nameof(CountPanel)),
-        Children = [new Counter()],
+        Presentation = new CommandPresentation(nameof(CountPanel)),
+        Children = [Counter],
     };
 
     internal sealed record Counts(Atom<int> Changes, Atom<int> Deliveries, Atom<int> Mounts);
 
     internal static Counts Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(CountPanel), static _ => new Counts(Atom(0), Atom(0), Atom(0)));
 
-    private sealed record Counter : Child {
-        public override IO<Mounted> Mount(RowScope scope)
-            => from doc in scope.DocumentIO
-               let counts = Of(doc)
-               from mounted in counts.Mounts.SwapIO(static count => count + 1)
-               from label in use(static () => new Label())
-               select new Mounted(label) {
-                   Listen = HostEvent.Of(counts.Changes).Within(next =>
-                       from delivered in counts.Deliveries.SwapIO(static count => count + 1)
-                       from updated in IO.lift(() => label.Text = next.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                       select unit),
-               };
-    }
+    private static IO<Mounted> Counter(RowScope scope)
+        => from doc in scope.DocumentIO
+           let counts = Of(doc)
+           from mounted in counts.Mounts.SwapIO(static count => count + 1)
+           from label in use(static () => new Label())
+           select new Mounted(label) {
+               Listen = HostEvent.Of(counts.Changes).Within(next =>
+                   from delivered in counts.Deliveries.SwapIO(static count => count + 1)
+                   from updated in IO.lift(() => label.Text = next.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                   select unit),
+           };
 }
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -80,15 +77,13 @@ public sealed class HostingTests {
             Assert.Equal(2, counts.Deliveries.Value);
         }))));
 
-    private sealed record Defaults(StateSource<int> Source) : Child {
-        public override IO<Mounted> Mount(RowScope scope)
-            => from content in use(static () => new Panel())
-               from draft in scope.Mode.Over(Source)
-               select new Mounted(content) {
-                   Listen = HostEvent.Of(draft.Changed).Within(static _ => unitIO),
-                   Reset = draft.Write(new Commit<int>(nameof(Mounted.Reset), static _ => 7)),
-               };
-    }
+    private static Func<RowScope, IO<Mounted>> Defaults(StateSource<int> source)
+        => scope => from content in use(static () => new Panel())
+                    from draft in scope.Mode.Over(source)
+                    select new Mounted(content) {
+                        Listen = HostEvent.Of(draft.Changed).Within(static _ => unitIO),
+                        Reset = draft.Write(new Commit<int>(nameof(Mounted.Reset), static _ => 7)),
+                    };
 
     [Fact]
     public Task ApplyingADocumentPageAfterCancelCannotResurrectItsDiscardedDefaults() {
@@ -96,16 +91,16 @@ public sealed class HostingTests {
         Preference<int> preference = Preference.Of(value.ValueIO, next => value.SwapIO(_ => next).Map(unit));
         HostView.Page definition = new() {
             Identity = typeof(CountPanel),
-            Presentation = new Presentation(nameof(Defaults)),
+            Presentation = new CommandPresentation(nameof(Defaults)),
             Kind = PageDialog.DocumentProperties,
             Commit = static held => new CommitMode.Deferred(held),
-            Children = [new Defaults(preference.State)],
+            Children = [Defaults(preference.State)],
         };
         return RhinoHost.RunAsync(RhinoHost.Headless(doc => RhinoHost.Native(
             from loaded in ViewCatalog.Load(new ViewCatalog([definition])) >> Scopes.Released(ViewCatalog.Load(new ViewCatalog([])))
+            let pages = new List<OptionsDialogPage>()
+            from listed in ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)
             from applied in IO.lift(() => {
-                List<OptionsDialogPage> pages = [];
-                PlugInBody.DocumentPropertiesDialogPages(doc, pages);
                 OptionsDialogPage page = Assert.Single(pages);
                 using IDisposable lifetime = Assert.IsType<IDisposable>(page, exactMatch: false);
                 Assert.True(page.OnActivate(active: true));

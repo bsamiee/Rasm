@@ -119,7 +119,7 @@ public sealed record GripRequest : Request<Seq<GripObject>> {
     public bool Several { get; init; }
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Seq<GripObject>, IO<T>> answered)
-        => asked.Closed(
+        => asked.Closed(doc,
             Several
                 ? IO.lift(() => (RhinoGet.GetGrips(out GripObject[] grips, asked.Shown), Conversions.Rows(grips)))
                 : IO.lift(() => (RhinoGet.GetGrip(out GripObject grip, asked.Shown), Optional(grip).ToSeq())),

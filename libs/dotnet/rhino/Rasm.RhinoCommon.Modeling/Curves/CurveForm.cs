@@ -1,10 +1,11 @@
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
@@ -96,9 +97,8 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
             Spiral { Around.IsNone: true, Within.IsSome: true } => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, this)),
             Spiral spiral => spiral.Around.Match(
                 Some: rail => Calls.OnGeometry([rail.Rail],
-                    from domain in IO.lift(() => rail.Rail.Domain)
-                    let span = spiral.Within.IfNone(domain)
-                    from valid in IO.lift(Fault.Unless(rail.PointsPerTurn > 4 && span.IsIncreasing && domain.IncludesInterval(span), RhinoReason.OutOfRange, (span, rail.PointsPerTurn)))
+                    from span in IO.lift(() => rail.Rail.Subdomain(spiral.Within))
+                    from valid in IO.lift(Fault.Unless(rail.PointsPerTurn > 4, RhinoReason.OutOfRange, rail.PointsPerTurn))
                     from curve in Calls.Of<Curve>(() => NurbsCurve.CreateSpiral(rail.Rail, span.T0, span.T1, spiral.RadiusPoint.IfNone(frame.Origin + frame.XAxis),
                         spiral.Pitch, spiral.Turns, spiral.StartRadius, spiral.EndRadius, rail.PointsPerTurn))
                     select Seq(curve)),
@@ -132,13 +132,12 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
 
     // --- [TRACING]
 
-    internal static IO<NurbsCurve> Traced(Conditions conditions, Func<double, Point3d> point, Seq<double> joins) {
-        Step<NurbsCurve> trace = new Deformed<NurbsCurve>(new Morph.Function(at => point(at.X))).Stepped(conditions);
-        return Appended(joins.Zip(joins.Tail, (start, end) => Scopes.Transfer(Calls.Of(() => {
-            using LineCurve span = new(new Line(new Point3d(start, 0d, 0d), new Point3d(end, 0d, 0d)), start, end);
-            return span.ToNurbsCurve();
-        }), trace.Run)));
-    }
+    internal static IO<NurbsCurve> Traced(Conditions conditions, Func<double, Point3d> point, Seq<double> joins)
+        => new Morph.Function(at => point(at.X)).Prepare(conditions).Bind(trace =>
+            Appended(joins.Zip(joins.Tail, (start, end) => Scopes.Transfer(Calls.Of(() => {
+                using LineCurve span = new(new Line(new Point3d(start, 0d, 0d), new Point3d(end, 0d, 0d)), start, end);
+                return span.ToNurbsCurve();
+            }), trace.Edited<NurbsCurve>)))).Bracket();
 
     private static IO<NurbsCurve> Lowered(Func<BezierCurve> make) => use(make).Bind(static bezier => Calls.Of(bezier.ToNurbsCurve)).Bracket();
 
@@ -146,11 +145,9 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
         => pieces switch {
             [] => IO.fail<NurbsCurve>(Fault.Of(RhinoReason.Missing, nameof(pieces))),
             [var only] => only,
-            _ => Scopes.Transfer(pieces[0], first =>
-                (from rest in Scopes.Acquired(Scopes.Transfer(pieces.Tail))
-                 from appended in Calls.Accepted(() => rest.ForAll(first.Append))
-                 from valid in IO.lift(first.IsValidWithLog(out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Invalid, first.ObjectType, inner: Error.New(log)))
-                 select first).Bracket()),
+            _ => Scopes.Transfer(pieces[0], first => pieces.Tail
+                .IterM(next => Scopes.Acquired(next).Bind(piece => Calls.Accepted(() => first.Append(piece))).Bracket())
+                .Bind(_ => IO.lift(Calls.Validated<NurbsCurve>(first, first.ObjectType)))),
         };
 
     private static Arc Placed(Plane frame, CircularArc arc, double scale) {

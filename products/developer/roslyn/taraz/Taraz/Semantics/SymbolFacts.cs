@@ -33,7 +33,7 @@ internal static class SymbolFacts {
 
     private sealed record Frontier<TNode>(ImmutableHashSet<TNode> Seen, ImmutableArray<TNode> Nodes) {
         internal static Frontier<TNode>? After(ImmutableHashSet<TNode> seen, IEnumerable<TNode> candidates)
-            => candidates.Distinct(seen.KeyComparer).Where(node => !seen.Contains(node)).ToImmutableArray() is { IsEmpty: false } nodes ? new(seen.Union(nodes), nodes) : null;
+            => candidates.Where(node => !seen.Contains(node)).Distinct(seen.KeyComparer).ToImmutableArray() is { IsEmpty: false } nodes ? new(seen.Union(nodes), nodes) : null;
     }
 
     internal static IEnumerable<ISymbol> ContainingSymbols(ISymbol? symbol) => Iterate(symbol, static inner => inner.ContainingSymbol);
@@ -54,8 +54,7 @@ internal static class SymbolFacts {
     internal static bool IsInSource(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
 
     internal static bool HasFriendAssembly(CompilationStart host)
-        => host.Type(typeof(InternalsVisibleToAttribute)) is { } friend
-        && host.Compilation.Assembly.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, friend));
+        => FindAttribute(host.Compilation.Assembly, host.Type(typeof(InternalsVisibleToAttribute))) is not null;
 
     internal static bool IsNonVirtual(IMethodSymbol method) => method.IsSealed || method.ContainingType?.IsSealed is true || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
 
@@ -78,19 +77,14 @@ internal static class SymbolFacts {
     internal static bool IsOrImplements(IMethodSymbol method, ISymbol member)
         => IsSame(method, member) || (member.ContainingType?.TypeKind is TypeKind.Interface && ImplementedInterfaceMembers(method).Any(contract => IsSame(contract, member)));
 
-    internal static IEnumerable<ISymbol> ImplementedInterfaceMembers(ISymbol member) {
-        if (member.ContainingType is not { AllInterfaces.IsEmpty: false } owner || member.Kind is not (SymbolKind.Method or SymbolKind.Property or SymbolKind.Event)) return [];
-
-        ImmutableArray<ISymbol> explicitMembers = ExplicitImplementations(member);
-        if (member.DeclaredAccessibility is not Accessibility.Public) return explicitMembers;
-
-        IEnumerable<ISymbol> implicitMembers =
-            from face in owner.AllInterfaces
-            from contract in face.GetMembers(member.Name)
-            where contract.Kind == member.Kind && IsSame(owner.FindImplementationForInterfaceMember(contract), member)
-            select contract;
-        return explicitMembers.IsEmpty ? implicitMembers : explicitMembers.Concat(implicitMembers).Distinct(SymbolEqualityComparer.Default);
-    }
+    internal static IEnumerable<ISymbol> ImplementedInterfaceMembers(ISymbol member)
+        => member.ContainingType is { AllInterfaces.IsEmpty: false } owner && member.Kind is SymbolKind.Method or SymbolKind.Property or SymbolKind.Event
+            ? ExplicitImplementations(member).Concat(
+                from contract in member.DeclaredAccessibility is Accessibility.Public ? owner.AllInterfaces : []
+                from candidate in contract.GetMembers(member.Name)
+                where candidate.Kind == member.Kind && IsSame(owner.FindImplementationForInterfaceMember(candidate), member)
+                select candidate).Distinct(SymbolEqualityComparer.Default)
+            : [];
 
     private static ImmutableArray<ISymbol> ExplicitImplementations(ISymbol member)
         => member switch {

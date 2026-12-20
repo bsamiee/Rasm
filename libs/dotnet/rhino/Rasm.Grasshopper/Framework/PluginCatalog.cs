@@ -1,7 +1,7 @@
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using Grasshopper2.Framework;
 using Grasshopper2.UI;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -11,25 +11,7 @@ namespace Rasm.Grasshopper.Framework;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record LoadedPlugin(string Location, Plugin Plugin, Assembly Assembly);
-
-public sealed record PluginFailure(string Location, FailureKind Kind, string Reason, Option<Exception> Cause);
-
-public sealed record PluginSnapshot(
-    Seq<LoadedPlugin> Loaded,
-    Seq<Assembly> LoadedAssemblies,
-    Seq<PluginFailure> Failures,
-    Seq<string> ScopedLocations,
-    double LoadingProgress,
-    LoadState LoadState);
-
-public sealed record PluginChange(string Location, PluginSnapshot State);
-
-public sealed record UninstallOutcome(string Location, string Report);
-
-public sealed record FleetingPackage(Guid Id, string PackageName, string VersionFolder, Option<Plugin> Plugin);
-
-public sealed record LedgerReconciliation(int Removed, int Retained);
+public sealed record PluginChange(string Location, Plugins State, LoadState Stage);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,39 +21,31 @@ public static class PluginCatalog {
 
     public static HostEvent<PluginChange> PluginScoped { get; } = Change(
         static handler => PluginServer.PluginScoped += handler,
-        static handler => PluginServer.PluginScoped -= handler,
-        nameof(PluginServer.PluginScoped));
+        static handler => PluginServer.PluginScoped -= handler);
 
     public static HostEvent<PluginChange> PluginForgotten { get; } = Change(
         static handler => PluginServer.PluginForgotten += handler,
-        static handler => PluginServer.PluginForgotten -= handler,
-        nameof(PluginServer.PluginForgotten));
+        static handler => PluginServer.PluginForgotten -= handler);
 
     public static HostEvent<PluginChange> PluginLoading { get; } = Change(
         static handler => PluginServer.PluginLoading += handler,
-        static handler => PluginServer.PluginLoading -= handler,
-        nameof(PluginServer.PluginLoading));
+        static handler => PluginServer.PluginLoading -= handler);
 
     public static HostEvent<PluginChange> PluginLoaded { get; } = Change(
         static handler => PluginServer.PluginLoaded += handler,
-        static handler => PluginServer.PluginLoaded -= handler,
-        nameof(PluginServer.PluginLoaded));
+        static handler => PluginServer.PluginLoaded -= handler);
 
     public static HostEvent<PluginChange> PluginFailed { get; } = Change(
         static handler => PluginServer.PluginFailed += handler,
-        static handler => PluginServer.PluginFailed -= handler,
-        nameof(PluginServer.PluginFailed));
+        static handler => PluginServer.PluginFailed -= handler);
 
     public static HostEvent<PluginChange> PluginRemoved { get; } = Change(
         static handler => PluginServer.PluginRemoved += handler,
-        static handler => PluginServer.PluginRemoved -= handler,
-        nameof(PluginServer.PluginRemoved));
-
-    public static HostEvent<LoadState> LoadStateChanged { get; } = Readiness.Changed;
+        static handler => PluginServer.PluginRemoved -= handler);
 
     // --- [STATE]
 
-    public static IO<PluginSnapshot> Snapshot => IO.lift(static () => Of(PluginServer.State, PluginServer.LoadState)).OnMainThread;
+    public static IO<(Plugins State, LoadState Stage)> Snapshot => IO.lift(static () => (PluginServer.State, PluginServer.LoadState)).OnMainThread;
 
     public static IO<bool> IsLoading => IO.lift(static () => PluginServer.IsLoading).OnMainThread;
 
@@ -80,14 +54,7 @@ public static class PluginCatalog {
     public static IO<Option<Plugin>> FindPlugin(Guid id)
         => IO.lift(() => toSeq(PluginServer.State.LoadedPlugins).Find(plugin => plugin.Id == id)).OnMainThread;
 
-    public static IO<Option<PluginFailure>> FindFailure(string location)
-        => IO.lift(() => Optional(PluginServer.State.FindFailureInfo(location))
-                .Filter(static info => info.Kind is not FailureKind.None)
-                .Map(static info => new PluginFailure(info.Location, info.Kind, info.Reason, Optional(info.Exception)))
-            || toSeq(PluginServer.State.Failures)
-                .Find(entry => string.Equals(entry.location, location, StringComparison.OrdinalIgnoreCase))
-                .Map(static entry => new PluginFailure(entry.location, entry.info.Kind, entry.info.Reason, Optional(entry.info.Exception))))
-            .OnMainThread;
+    public static IO<Option<FailureInfo>> FindFailure(string location) => IO.lift(() => Optional(PluginServer.State.FindFailureInfo(location))).OnMainThread;
 
     // --- [MUTATIONS]
 
@@ -107,19 +74,14 @@ public static class PluginCatalog {
         }).OnMainThread;
 
     public static IO<Option<string>> DescribeUninstall(Guid id)
-        => IO.lift(() => toSeq(PluginServer.State.LoadedPlugins)
-                .Find(plugin => plugin.Id == id)
-                .Bind(static plugin => Optional(PluginServer.DescribeUninstall(plugin.Location))))
-            .OnMainThread;
+        => FindPlugin(id).Map(static plugin => plugin.Bind(static found => Optional(PluginServer.DescribeUninstall(found.Location)))).OnMainThread;
 
-    public static IO<UninstallOutcome> Uninstall(Guid id)
-        => IO.lift(() => toSeq(PluginServer.State.LoadedPlugins)
-                .Find(plugin => plugin.Id == id)
-                .ToFin(Fault.Of(RhinoReason.Missing, id))
-                .Bind<UninstallOutcome>(plugin => PluginServer.UninstallPlugin(plugin.Location, out string report)
-                    ? new UninstallOutcome(plugin.Location, report)
-                    : Fault.Of(RhinoReason.Declined, (id, plugin.Location, report))))
-            .OnMainThread;
+    public static IO<(string Location, string Report)> Uninstall(Guid id)
+        => (from known in FindPlugin(id)
+            from plugin in IO.lift(known.ToFin(Fault.Of(RhinoReason.Missing, id)))
+            from result in IO.lift(() => Fault.Unless(PluginServer.UninstallPlugin(plugin.Location, out string report),
+                RhinoReason.Declined, (id, plugin.Location, report)).Map(_ => report))
+            select (plugin.Location, result)).OnMainThread;
 
     public static IO<bool> Remove(FilePath path)
         => IO.lift(() => PluginServer.RemovePlugin(path.To())).OnMainThread;
@@ -138,38 +100,17 @@ public static class PluginCatalog {
 
     // --- [CONVERSIONS]
 
-    private static HostEvent<PluginChange> Change(Action<EventHandler<PluginEventArgs>> add, Action<EventHandler<PluginEventArgs>> remove, string label)
+    private static HostEvent<PluginChange> Change(Action<EventHandler<PluginEventArgs>> add, Action<EventHandler<PluginEventArgs>> remove, [CallerMemberName] string label = "")
         => HostEvent.Of<PluginEventArgs>(add, remove, label)
-            .Choose(static args => Some(new PluginChange(args.Location, Of(args.State, PluginServer.LoadState))));
-
-    private static PluginSnapshot Of(Plugins state, LoadState loadState)
-        => new(
-            toSeq(state.LoadedPlugins).Map(static plugin => new LoadedPlugin(plugin.Location, plugin, plugin.Assembly)).Strict(),
-            toSeq(state.LoadedAssemblies).Strict(),
-            toSeq(state.Failures).Map(static entry => new PluginFailure(entry.location, entry.info.Kind, entry.info.Reason, Optional(entry.info.Exception))).Strict(),
-            toSeq(state.ScopedLocations).Strict(),
-            state.LoadingProgress,
-            loadState);
+            .Choose(static args => Some(new PluginChange(args.Location, args.State, PluginServer.LoadState)));
 }
 
 public static class FleetingPackages {
+    public static HostEvent<Seq<FleetingPlugin>> Changed { get; } = HostEvent.Of<EventHandler, Seq<FleetingPlugin>>(
+        static handler => FleetingPlugins.Changed += handler, static handler => FleetingPlugins.Changed -= handler,
+        static deliver => (_, _) => deliver(toSeq(FleetingPlugins.All).Strict()));
 
-    // --- [EVENTS]
-
-    public static HostEvent<Unit> Changed { get; } = HostEvent
-        .Of<EventHandler, EventArgs>(
-            static handler => FleetingPlugins.Changed += handler,
-            static handler => FleetingPlugins.Changed -= handler,
-            static deliver => (_, args) => deliver(args))
-        .Signal();
-
-    // --- [QUERIES]
-
-    public static IO<Seq<FleetingPackage>> All
-        => IO.lift(static () => toSeq(FleetingPlugins.All)
-                .Map(static item => new FleetingPackage(item.Id, item.PackageName, item.VersionFolder, Optional(item.Plugin)))
-                .Strict())
-            .OnMainThread;
+    public static IO<Seq<FleetingPlugin>> All => IO.lift(static () => toSeq(FleetingPlugins.All).Strict()).OnMainThread;
 
     public static IO<bool> Any => IO.lift(static () => FleetingPlugins.Any).OnMainThread;
 
@@ -179,16 +120,13 @@ public static class FleetingPackages {
 
     // --- [MUTATIONS]
 
-    public static IO<Unit> Promote(Guid plugin) => PluginRestore.Keep(plugin);
+    public static IO<Unit> Promote(Guid plugin)
+        => IO.lift(() => Fault.Unless(FleetingPlugins.Promote(plugin), RhinoReason.Missing, plugin)).OnMainThread;
 
     public static IO<bool> ScheduleRemoval(FolderPath versionFolder)
         => IO.lift(() => FleetingPlugins.ScheduleRemoval(versionFolder.To())).OnMainThread;
 
-    public static IO<LedgerReconciliation> ReconcileLedger
-        => IO.lift(static () => {
-            (int removed, int retained) = FleetingPlugins.ReconcileLedger();
-            return new LedgerReconciliation(removed, retained);
-        }).OnMainThread;
+    public static IO<(int Removed, int Retained)> ReconcileLedger => IO.lift(FleetingPlugins.ReconcileLedger).OnMainThread;
 
     public static IO<Unit> FlushOnShutdown => IO.lift(static () => { FleetingPlugins.FlushOnShutdown(); }).OnMainThread;
 }

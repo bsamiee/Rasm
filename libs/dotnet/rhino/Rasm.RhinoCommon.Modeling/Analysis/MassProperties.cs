@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Solids;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
@@ -48,11 +49,11 @@ public sealed record MassProperties<T> where T : class, IDisposable {
         => (from accepted in IO.lift(Calls.Each(subjects, static (subject, index) =>
                 Fault.Unless(subject.Density is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, subject.Density, index)
                     .Bind(_ => Fault.Unless(subject.Placements.ForAll(static placement => placement.IsValid), RhinoReason.Invalid, subject.Placements, index))))
-            from parts in Scopes.Transfer(subjects.Map((subject, index) => Calls.OnGeometry([subject.Source], Placed(conditions.Tolerances, subject, index))))
-            from measured in Scopes.Acquired(IO.pure(parts.Flatten().Strict()))
+            from parts in Scopes.Captured(Scopes.Transfer(subjects.Map((subject, index) => Calls.OnGeometry([subject.Source], Placed(conditions.Tolerances, subject, index)))),
+                static groups => groups.Flatten().AsEnumerable())
             let weights = subjects.Zip(parts).Bind(static row => row.Second.Map(_ => row.First.Density)).Strict()
             from total in weights.Exists(static weight => weight > 0d)
-                ? Calls.Of(() => _weighted(measured, weights)).Map(static summed => Some(summed))
+                ? Scopes.Acquired(Calls.Of(() => _weighted(parts.Flatten(), weights))).Map(static summed => Some(summed))
                 : IO.pure(Option<T>.None)
             select new MassReport<T>(parts, total)).BracketFail();
 
@@ -66,15 +67,15 @@ public sealed record MassProperties<T> where T : class, IDisposable {
                 : Scopes.Transfer(instances.Map(row => original.Filter(_ => row.ReusesMass).Match(
                     Some: held => Scopes.Transfer(Calls.Of(() => _weighted([held.Part], [1d])), copy =>
                         IO.lift(() => Fault.Unless(row.Placement.IsIdentity || held.Move(copy, row.Placement), RhinoReason.Declined, row.Placement).Map(_ => copy))),
-                    None: () => Scopes.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(row.Placement)]))
-                        .Bind(placed => _compute(this, tolerances, placed, index)).Bracket())))
+                    None: () => row.Placement.IsIdentity
+                        ? _compute(this, tolerances, source, index)
+                        : Scopes.Acquired(Recipe<GeometryBase>.Apply(source, Step.Transformed<GeometryBase>(row.Placement)))
+                            .Bind(placed => _compute(this, tolerances, placed, index)).Bracket())))
             select parts).Bracket();
 
     private static IO<GeometryBase> Prepared(GeometryBase source, Option<SubDToBrepOptions> limit)
         => source switch {
-            BrepFace face => Scopes.Acquired(Calls.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
-            Extrusion extrusion => Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
-            Surface surface => Scopes.Acquired(Calls.Of<GeometryBase>(surface.ToBrep)),
+            Surface => BrepConversion.Scoped(source).Map(static GeometryBase (brep) => brep),
             SubD subd => limit.Match(Some: options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
             var geometry => IO.pure(geometry),
         };

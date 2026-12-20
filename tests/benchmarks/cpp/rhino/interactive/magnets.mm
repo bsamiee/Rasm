@@ -6,11 +6,9 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
-#include <optional>
+#include <cstdlib>
 #include <ranges>
-#include <utility>
-#include <vector>
+#include <span>
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
@@ -27,48 +25,41 @@ namespace bench::interactive {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::size_t attract_probes = 64UZ;
-constexpr double landmark_step = 10.0;
-constexpr double snap_offset = 1.0;
-constexpr double miss_offset = 5.0;
-constexpr double range_low = -1000.0;
-constexpr double range_high = 10'000.0;
-constexpr std::uint32_t no_landmark = std::numeric_limits<std::uint32_t>::max();
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Attract_probe {
-    double other;
-    double asked;
-    std::uint32_t expected_landmark;
+    std::array<double, 2> trial;
+    ON_3dPoint pointer;
+    std::uint32_t landmark;
 };
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto snapped_component_of(Drag_coupling coupling) noexcept -> std::uint32_t {
-    switch (coupling) {
-    case Drag_coupling::steady:
-        return 0U;
-    case Drag_coupling::coupled:
-        return 1U;
-    }
-    std::unreachable();
-}
+[[gnu::aligned(128)]] auto attract(benchmark::State& state, Drag_coupling coupling) -> void {
+    constexpr std::size_t samples = 64UZ;
+    constexpr std::uint32_t part = 0U;
+    constexpr std::uint32_t component = 0U;
+    constexpr double pixels_per_unit = 2.0;
+    const auto count = static_cast<std::uint32_t>(state.range(0));
+    const bool coupled = coupling == Drag_coupling::coupled;
+    const std::uint32_t component_count = coupled ? 2U : 1U;
+    Deterministic_lcg lcg{interactive_seed ^ count};
+    auto fixture = display_list_of(1U, component_count, lcg, [](std::uint32_t) static { return marker_of(); });
 
-auto magnet_fixture_of(std::uint32_t count, Drag_coupling coupling, Deterministic_lcg& lcg) -> Display_list {
-    const std::uint32_t snapped = snapped_component_of(coupling);
-    const std::uint32_t component_count = snapped + 1U;
-    auto fixture = display_list_of(1U, 2U, lcg, [](std::uint32_t) static { return std::vector<rhino_operation>{}; }, [](std::uint32_t) static { return marker_of(); });
-    fixture.parts.front().origin = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)};
-    fixture.landmarks = std::views::indices(count)
-                        | std::views::transform([](std::uint32_t index) static { return rhino_landmark{.at = landmark_step * static_cast<double>(index), .name = {}}; })
-                        | std::ranges::to<std::vector>();
-    std::ranges::for_each(fixture.components, [](rhino_component& component) static { component.range = std::bit_cast<rhino_interval>(ON_Interval{range_low, range_high}); });
-    fixture.components[snapped].landmarks = {.first = 0U, .count = count};
+    const double radius = fixture.styles[fixture.parts[part].style].pickbox_radius / pixels_per_unit;
+    const double pitch = 4.0 * radius;
+    const double gap = pitch - radius;
+    fixture.landmarks = generate_rows(count, [pitch, radius](std::uint32_t index) {
+        const auto [pair, side] = std::div(static_cast<long long>(index), 2LL);
+        return rhino_landmark{.at = pitch * static_cast<double>(pair) + radius * static_cast<double>(side), .name = {}};
+    });
+    const ON_Interval limit{fixture.landmarks.front().at - gap, fixture.landmarks.back().at + gap};
+    std::ranges::for_each(fixture.components, [range = std::bit_cast<rhino_interval>(limit)](rhino_component& row) { row.range = range; });
+    fixture.components[component].landmarks = {.first = 0U, .count = count};
     fixture.motions = {rhino_motion{
-        .plane = world_plane(0.0),
+        .plane = rhino::values::plane_record(ON_Plane::World_xy),
         .origin = {},
         .spans = {},
         .components = {.first = 0U, .count = component_count},
@@ -77,76 +68,50 @@ auto magnet_fixture_of(std::uint32_t count, Drag_coupling coupling, Deterministi
         .kind = rhino_motion_kind_translate,
         .flags = rhino_motion_flags_none
     }};
-    fixture.drags.front().motions = {.first = 0U, .count = 1U};
-    return fixture;
-}
+    fixture.drags.front().motions = fixture.parts[part].motions = {.first = 0U, .count = static_cast<std::uint32_t>(fixture.motions.size())};
 
-auto probes_of(std::uint32_t count, Deterministic_lcg& lcg) -> std::vector<Attract_probe> {
-    return std::views::indices(attract_probes) | std::views::transform([&](std::size_t index) {
-        const auto target = static_cast<std::uint32_t>(lcg.next_index(count));
-        const bool snaps = (index % 2UZ) == 0UZ;
-        return Attract_probe{
-            .other = 0.5 * static_cast<double>(index), .asked = (landmark_step * static_cast<double>(target)) + (snaps ? snap_offset : miss_offset), .expected_landmark = snaps ? target : no_landmark
-        };
-    }) | std::ranges::to<std::vector>();
-}
-
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::aligned(128)]] auto attract(benchmark::State& state, Drag_coupling coupling) -> void {
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    const std::uint32_t snapped_component = snapped_component_of(coupling);
-    Deterministic_lcg lcg{interactive_seed ^ count};
-    const auto fixture = magnet_fixture_of(count, coupling, lcg);
-    const auto probes = probes_of(count, lcg);
     with_scene_list(state, fixture, [&](rhino::interactive::scene::List& held) {
-        rhino::interactive::scene::Evaluation& evaluation = rhino::interactive::scene::viewless(held, rhino::interactive::scene::Clock::time_point{});
-        evaluation.screen = ON_Xform::DiagonalTransformation(2.0, 2.0, 1.0);
-        rhino::interactive::gestures::Drag drag{
-            .settings = {},
-            .base = rhino::interactive::scene::base_of(held, evaluation),
-            .initials = {},
-            .workspace = {},
-            .motions = {},
-            .outer = {},
-            .frames = {},
-            .order = {},
-            .joins = {},
-            .candidates = {},
-            .anchors = std::nullopt,
-            .capture = std::nullopt,
-            .inverse = ON_Xform::IdentityTransformation,
-            .start = ON_3dPoint::Origin,
-            .sampled = ON_3dPoint::Origin,
-            .geared = ON_3dPoint::Origin,
-            .screen = {},
-            .pull = std::nullopt,
-            .grid = std::nullopt,
-            .part = 0U,
-            .primary = snapped_component,
-            .clamped = false
-        };
-        const rhino::interactive::scene::Reader reader{held, evaluation, 0U};
-        const rhino::interactive::scene::Reader base_reader{drag.base.snapshot, drag.base.evaluation, 0U};
-        const ON_Interval limit{range_low, range_high};
-        std::array<double, 2> warm_trial = coupling == Drag_coupling::steady ? std::array{snap_offset, 0.0} : std::array{-1.0, snap_offset};
-        const auto warmed = rhino::interactive::gestures::attract(reader, base_reader, drag, snapped_component, warm_trial, limit);
-        verify_oracle(state, warmed.has_value() && warmed->landmark == 0U, "warmup magnet attract failed to capture landmark 0");
-        std::vector<std::uint32_t> snapped(attract_probes);
-        const auto last = measure_batch(state, static_cast<benchmark::IterationCount>(attract_probes), [&] {
-            std::ranges::transform(probes, snapped.begin(), [&](Attract_probe probe) {
-                std::array<double, 2> trial = coupling == Drag_coupling::steady ? std::array{probe.asked, 0.0} : std::array{probe.other, probe.asked};
-                return rhino::interactive::gestures::attract(reader, base_reader, drag, snapped_component, trial, limit)
-                    .and_then([](const rhino::interactive::gestures::Magnet& magnet) static noexcept { return magnet.landmark; })
-                    .value_or(no_landmark);
-            });
-            return snapped.back();
+        auto& evaluation = rhino::interactive::scene::viewless(held, rhino::interactive::scene::Clock::time_point{});
+        evaluation.screen = ON_Xform::DiagonalTransformation(pixels_per_unit, pixels_per_unit, 1.0);
+        const rhino::interactive::scene::Reader reader{held, evaluation, part};
+        const auto motions = rhino::interactive::gestures::carriers_of(reader.rows(), part);
+        auto drag = rhino::interactive::gestures::Drag{};
+        drag.base = rhino::interactive::scene::base_of(held, evaluation);
+        drag.inverse = rhino::interactive::gestures::placement_of(reader, motions, fixture.values).Inverse();
+        drag.start = reader.placement().frame.origin;
+        drag.part = part;
+        drag.primary = component;
+        const rhino::interactive::scene::Reader base{drag.base.snapshot, drag.base.evaluation, drag.part};
+        const ON_3dPoint anchor = drag.inverse * drag.start;
+
+        std::array<Attract_probe, samples> probes{};
+        std::ranges::for_each(std::views::indices(probes.size()), [&](std::size_t index) {
+            const auto target = static_cast<std::uint32_t>(lcg.next_index(count));
+            const bool snaps = (index / 2U) % 2U != 0U;
+            const double away = target % 2U == 0U ? -1.0 : 1.0;
+            const double offset = away * (snaps ? -radius / 4.0 : gap / 2.0);
+            const double cross = coupled ? radius * (1.0 + static_cast<double>(index) / static_cast<double>(samples)) * (index % 2U == 0U ? -1.0 : 1.0) : 0.0;
+            const std::array trial{fixture.landmarks[target].at + offset, cross};
+            probes[index] = {.trial = trial, .pointer = anchor + ON_3dVector{trial[0], trial[1], 0.0}, .landmark = snaps ? target : count};
         });
-        const auto expected = probes | std::views::transform(&Attract_probe::expected_landmark) | std::ranges::to<std::vector>();
-        verify_oracle(state, last == expected.back(), "magnet attraction disagreed with landmark snap radius");
-        verify_oracle(state, digest(expected), digest(snapped));
+        const auto snap = [&](const Attract_probe& probe) {
+            auto trial = probe.trial;
+            drag.sampled = probe.pointer;
+            return rhino::interactive::gestures::attract(reader, base, drag, component, std::span{trial}.first(component_count), limit)
+                .and_then(&rhino::interactive::gestures::Magnet::landmark)
+                .value_or(count);
+        };
+        const auto& warm = probes.back();
+        verify_oracle(state, warm.landmark, snap(warm));
+
+        std::array<std::uint32_t, samples> captured{};
+        const auto measured = measure_batch(state, static_cast<benchmark::IterationCount>(probes.size()), [&] {
+            std::ranges::for_each(std::views::indices(probes.size()), [&](std::size_t index) { captured[index] = snap(probes[index]); });
+            return std::span<const std::uint32_t>{captured};
+        });
+        std::array<std::uint32_t, samples> expected{};
+        std::ranges::transform(probes, expected.begin(), &Attract_probe::landmark);
+        verify_oracle(state, std::ranges::equal(expected, measured), digest(expected), "magnet attraction disagreed with landmark snap radius");
         processed(state, count, count * sizeof(rhino_landmark));
     });
 }

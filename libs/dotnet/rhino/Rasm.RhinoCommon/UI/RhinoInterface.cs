@@ -7,10 +7,11 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Mounting;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Mounting;
 using Rhino;
 using Rhino.Display;
 
@@ -24,6 +25,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     public WidgetNeeds ModelRequirements { get; init; }
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public bool PointerDepth { get; init; }
+    public DockPlacement Placement { get; init; } = new DockPlacement.Last();
     public required TimeProvider Clock { get; init; }
 
     // --- [VIEWS]
@@ -31,13 +33,13 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     public HostView.Panel Panel
         => new() {
             Identity = Identity,
-            Presentation = new Presentation(Named) {
+            Placement = Placement,
+            Presentation = new CommandPresentation(Named) {
                 Caption = Interface.Messages.Write(LocalText.Culture, Named),
                 Icon = IconResource.PlugIn(Identity.Assembly),
             },
-            Children = [Child.Hosted(scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static Eto.Forms.Control (shown) => shown.Control))],
-            Closing = (doc, close) => Present(doc).Bind(present => present.Traverse(shown =>
-                IO.lift(() => shown.Control.Detach()) >> when(close == PanelClose.Panel, shown.Dock.Closed).As()).As().Map(unit)),
+            Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
+            Closing = (doc, close) => when(close == PanelClose.Panel, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
         };
 
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
@@ -47,14 +49,14 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     private string Named => Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name);
 
     internal IO<Preference<SessionLayout>> Layout
-        => IO.lift(() => SettingsNode.Current.Map(node => Preference.Of(node,
-            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))))));
+        => IO.lift(() => Preference.Current(
+            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name)))));
 
     // --- [SESSIONS]
 
     public IO<ShownInterface<TState>> Show(RhinoDoc doc, bool expand = false)
         => (from present in Present(doc)
-            from shown in present.Match(Some: IO.pure, None: () => ShownInterface<TState>.Opened(this, doc, State(doc), Some(new HostPanel(Identity.GUID))))
+            from shown in present.Match(Some: IO.pure, None: () => ShownInterface<TState>.Opened(this, doc, State(doc), Some(Panel.Host)))
             from placed in when(expand, shown.Dock.Change(static _ => PanelState.Docked)).As()
             select shown).OnMainThread;
 
@@ -122,7 +124,7 @@ internal sealed class DockedPane(
         => Transition(current => Conversions.Present(current != next, next)).Bind(changed => changed.Match(
             Some: prior => Preference.Exchange(
                 panel.Match(Some: host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
-                    (false, true) => host.Show(doc),
+                    (false, true) => host.Restore(doc),
                     (true, false) => host.Close(doc),
                     _ => unitIO,
                 }, None: static () => unitIO),

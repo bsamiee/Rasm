@@ -1,3 +1,4 @@
+using Rasm.Drafting.Designations;
 using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
@@ -51,7 +52,7 @@ public class NamingStandardBenchmarks {
 
     [GlobalCleanup]
     public void Verify() {
-        int mandatory = _standard.Fields.Count(static field => field.Obligation is Obligation.Mandatory);
+        int mandatory = _standard.Fields.Count(static field => field.Required);
         DigestValidator.RequireEqual(nameof(Parse), _expectedCharacters, Parse());
         DigestValidator.Require(nameof(Parse), _names.All(name => StandardName.From(_standard, name).Exists(parsed =>
             string.Equals(parsed.Text, name, StringComparison.Ordinal)

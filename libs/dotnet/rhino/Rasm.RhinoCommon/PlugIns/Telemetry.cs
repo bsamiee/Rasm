@@ -44,20 +44,16 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
     // --- [STATE]
 
     private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity: 256) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
-    private readonly CancellationTokenSource _stopping = new();
-    private readonly Atom<(bool Cancelling, bool Cancelled, bool Ended, bool ClaimCancel, bool Release)> _lifecycle =
-        Atom((Cancelling: false, Cancelled: false, Ended: false, ClaimCancel: false, Release: false));
+    private readonly Atom<bool> _closed = Atom(value: false);
 
     public CommandWindowLoggerProvider() {
-        CancellationToken stopping = _stopping.Token;
-        IO<Unit> pump = (from environment in IO.env
-                         from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, stopping))
-                         from drained in IO.liftVAsync(_ => Source.lift(_lines)
-                             .ReduceIO(unit, static (_, line) => IO.lift(() => RhinoApp.WriteLine(line)).OnMainThread.Map(static _ => Reduced.Continue(unit)))
-                             .RunAsync(linked.Token))
-                         select drained).Bracket()
+        IO<Unit> pump = IO.env.Bind(environment => IO.liftVAsync(_ => Source.lift(_lines)
+                .ReduceIO(unit, (_, line) => _closed.Value
+                    ? Reduced.DoneIO(unit)
+                    : IO.lift(() => RhinoApp.WriteLine(line)).OnMainThread.Map(static _ => Reduced.Continue(unit)))
+                .RunAsync(environment.Token)))
             | @catch(static error => error.IsCancellation, static _ => unitIO);
-        _ = DrainAsync(pump);
+        _ = Session.StartAsync(pump, nameof(CommandWindowLoggerProvider));
     }
 
     // --- [LOGGERS]
@@ -67,26 +63,8 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
     // --- [RELEASE]
 
     public void Dispose() {
+        _ = _closed.Swap(static _ => true);
         _ = _lines.Writer.TryComplete();
-        if (!_lifecycle.Swap(static prior => (Cancelling: true, prior.Cancelled, prior.Ended, ClaimCancel: !prior.Cancelling, Release: false)).ClaimCancel)
-            return;
-
-        _stopping.Cancel();
-        if (_lifecycle.Swap(static prior => (prior.Cancelling, Cancelled: true, prior.Ended, ClaimCancel: false, Release: prior.Ended)).Release)
-            _stopping.Dispose();
-    }
-
-    private void Complete() {
-        if (_lifecycle.Swap(static prior => (prior.Cancelling, prior.Cancelled, Ended: true, ClaimCancel: false, Release: prior.Cancelled && !prior.Ended)).Release)
-            _stopping.Dispose();
-    }
-
-    private async Task DrainAsync(IO<Unit> pump) {
-        try {
-            _ = await Session.StartAsync(pump, nameof(CommandWindowLoggerProvider)).ConfigureAwait(false);
-        } finally {
-            Complete();
-        }
     }
 }
 
@@ -105,12 +83,16 @@ file sealed class CommandWindowLogger(string category, ChannelWriter<string> lin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Telemetry {
+internal static class Telemetry {
 
     // --- [BINDING]
 
-    public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation)
-        => Scopes.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)), logger => Session.Bind(host, assembly, logger));
+    internal static Fin<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation, Func<HostSession, IO<Unit>> configure)
+        => Session.Run(Scopes.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)),
+                logger => Session.Open(host, assembly, logger)), nameof(Session.Open))
+            .Bind(owner => owner.Run(configure(owner).Scoped(), nameof(Session.Open)).Match<Fin<HostSession>>(
+                Succ: _ => owner,
+                Fail: error => owner.Shutdown().Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
 
     internal static IO<Unit> Realized => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(unit);
 
@@ -138,7 +120,7 @@ public static class Telemetry {
            from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
                .ConfigureResource(target => target.AddAttributes(resource.Attributes))
                .WithTracing(tracing => tracing.AddSource(sources))
-               .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? [Exporters.Otlp] : [])
+               .UseExporters(configuration, RhinoApp.IsInternetAccessAllowed ? [Exporters.OtlpExporter] : [])
                .Services
                .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(sources))
                .AddSingleton<IConfiguration>(configuration)

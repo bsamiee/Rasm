@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.AtomTransition;
 
-public sealed class UnsharedGateTests : CodeFixVerifier<UnsharedGateRule, CSharpCodeFix, CSharpCodeFixTest<UnsharedGateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class UnsharedGateTests : CSharpRuleTest<UnsharedGateRule> {
     [Fact]
     public Task ReportsOnlyLocksOnAnUnsharedGate()
         => VerifyAnalyzerAsync(
@@ -17,7 +16,7 @@ public sealed class UnsharedGateTests : CodeFixVerifier<UnsharedGateRule, CSharp
             private int _version;
 
             internal void Fresh() {
-                lock ({|TRZ1015:new object()|}) {
+                lock ({|TNET0901:new object()|}) {
                     state.Swap(static current => current + 1);
                     state.Swap(static current => current + 1);
                 }
@@ -25,13 +24,13 @@ public sealed class UnsharedGateTests : CodeFixVerifier<UnsharedGateRule, CSharp
 
             internal void Scoped() {
                 Lock gate = new();
-                using var scope = {|TRZ1015:gate|}.EnterScope();
+                using var scope = {|TNET0901:gate|}.EnterScope();
                 state.Swap(static current => current + 1);
             }
 
             internal void Paired() {
                 object gate = new();
-                Monitor.Enter({|TRZ1015:gate|});
+                Monitor.Enter({|TNET0901:gate|});
                 try {
                     state.Swap(static current => current + 1);
                 } finally {
@@ -61,7 +60,7 @@ public sealed class UnsharedGateTests : CodeFixVerifier<UnsharedGateRule, CSharp
 
             internal System.Action Isolated() => () => {
                 object gate = new();
-                lock ({|TRZ1015:gate|}) state.Swap(static current => current + 1);
+                lock ({|TNET0901:gate|}) state.Swap(static current => current + 1);
             };
 
             internal void Shared(object gate) {

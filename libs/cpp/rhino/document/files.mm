@@ -65,20 +65,25 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
     ON_wString path;
     const bool located = options.GetDestinationFileName(path) || options.GetFileName(path);
     const auto* const description = options.WriteFailedReasonDescription();
-    return values::present(write_states.encode(options.WriteState()), values::Rhino_error::unsupported).transform([&](rhino_write_state state) {
-        return rhino_document_write{
-            .file_type = std::bit_cast<rhino_uuid>(options.FileTypeId()),
-            .path = located ? texts.view(path) : rhino_text{},
-            .reason = description == nullptr ? rhino_text{} : texts.view(std::wstring_view{description}),
-            .destination = destination,
-            .state = state,
-            .file_type_index = options.FileTypeIndex(),
-            .failure = options.WriteFailedReason(),
-            .autosave = autosave,
-            .selected = selected,
-            .batch = options.UseBatchMode(),
-            .reserved = {}
-        };
+    return values::present(write_states.encode(options.WriteState()), values::Rhino_error::unsupported).and_then([&](rhino_write_state state) {
+        return values::build_from(
+            [&](rhino_text target, rhino_text reason) {
+                return rhino_document_write{
+                    .file_type = std::bit_cast<rhino_uuid>(options.FileTypeId()),
+                    .path = target,
+                    .reason = reason,
+                    .destination = destination,
+                    .state = state,
+                    .file_type_index = options.FileTypeIndex(),
+                    .failure = options.WriteFailedReason(),
+                    .autosave = autosave,
+                    .selected = selected,
+                    .batch = options.UseBatchMode(),
+                    .reserved = {}
+                };
+            },
+            texts.try_view(values::borrowed(located ? &path : nullptr)),
+            texts.try_view(description));
     });
 }
 
@@ -96,8 +101,7 @@ auto set_destination(CRhinoFileWriteOptions& options, const ON_wString& target) 
 
 auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target, rhino_write_flags stated, rhino_write_flags chosen, CRhinoDoc& found, values::Text_rows& texts)
     -> std::expected<rhino_file_write, values::Rhino_error> {
-    CRhinoDocProperties& properties = found.Properties();
-    const ON_3dmIOSettings prior_io = properties.IOSettings();
+    auto& properties = found.Properties();
     CRhinoFileWriteOptions staged{options};
     properties.UpdateFileWriteOptionsFromIOSettings(staged);
     const auto apply = [&](const auto& setting) {
@@ -108,13 +112,26 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
         return values::require(enabled == current || std::invoke(write, staged, enabled), values::Rhino_error::invalid);
     };
     return set_destination(staged, target).and_then([&] { return values::each(write_settings, apply); }).and_then([&] {
-        const auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { properties.SetIOSettings(prior_io); }); },
-            [&] noexcept {
-                return values::contain(false, [&] {
-                    const auto current = properties.IOSettings();
-                    return current.SaveTextures() != prior_io.SaveTextures() || current.UseCompression() != prior_io.UseCompression() || current.m_idef_link_update != prior_io.m_idef_link_update;
+        const auto previous = properties.IOSettings();
+        const bool textures_changed = previous.SaveTextures() != staged.IncludeTextures();
+        const bool compression_changed = previous.UseCompression() != staged.UseCompression();
+        const auto restore = boost::scope::make_scope_exit(
+            [&, serial = found.RuntimeSerialNumber()] noexcept {
+                values::contain([&] {
+                    auto open = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
+                    std::ranges::for_each(open, [&](CRhinoDoc& doc) {
+                        auto current = doc.Properties().IOSettings();
+                        const bool restore_textures = textures_changed && current.SaveTextures() != previous.SaveTextures();
+                        const bool restore_compression = compression_changed && current.UseCompression() != previous.UseCompression();
+                        if (restore_textures || restore_compression) {
+                            current.SetSaveTextures(textures_changed ? previous.SaveTextures() : current.SaveTextures());
+                            current.SetUseCompression(compression_changed ? previous.UseCompression() : current.UseCompression());
+                            doc.Properties().SetIOSettings(current);
+                        }
+                    });
                 });
-            });
+            },
+            [textures_changed, compression_changed] noexcept { return textures_changed || compression_changed; });
         properties.UpdateIOSettingsFromFileWriteOptions(staged);
         CRhinoFileWriteOptions actual;
         const bool accepted = found.WriteFile(std::move(staged), actual);

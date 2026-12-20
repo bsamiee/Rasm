@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -27,12 +28,11 @@ public sealed partial class PointGrid {
 }
 
 public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
-
     // --- [CASES]
 
     public closed record Spline : SurfaceFit {
-        [Range(1, 11)] public int UDegree { get; init; } = 3;
-        [Range(1, 11)] public int VDegree { get; init; } = 3;
+        [Range(1, KnotChange.MaximumDegree)] public int UDegree { get; init; } = 3;
+        [Range(1, KnotChange.MaximumDegree)] public int VDegree { get; init; } = 3;
     }
 
     public sealed record Through : Spline {
@@ -61,6 +61,6 @@ public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
             },
         }).Map(static surface => new Shapes<Surface>(surface));
 
-    internal static Fin<Unit> Degrees(int u, int v, int uPoints, int vPoints)
-        => Fault.Unless(u is >= 1 and <= 11 && v is >= 1 and <= 11 && u < uPoints && v < vPoints, RhinoReason.OutOfRange, (u, v, uPoints, vPoints));
+    internal static Fin<Unit> Degrees(int u, int v, int uPoints, int vPoints, int limit = int.MaxValue)
+        => Fault.Unless(KnotChange.Fits(u, uPoints, limit) && KnotChange.Fits(v, vPoints, limit), RhinoReason.OutOfRange, (u, v, uPoints, vPoints));
 }

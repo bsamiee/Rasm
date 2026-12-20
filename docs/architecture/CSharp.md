@@ -92,7 +92,7 @@ Public surface is the SDK an outside project reads:
 - `public` marks what consumers name: owner types, their cases, the reason type, and entry operations
 - Interfaces stand for a seam each platform or host implements in full, and a lone implementation is a concrete type
 - Root targets grant `InternalsVisibleTo` to `<Assembly>.Tests`, `<Assembly>.Pure.Tests`, and `<Assembly>.Benchmarks` alone
-- `TRZ3015` folds an `internal` member with one reader into it as `TRZ3001` folds a `private` one, and a member a granted assembly reaches stays
+- `TNET0102` folds an `internal` member with one reader into it as `TNET0101` folds a `private` one, and a member a granted assembly reaches stays
 - Field prefixes (`_camelCase`, `s_camelCase`) are naming, and privacy comes from the modifier
 
 | [INDEX] | [SMELL]                                                                   | [REBUILD]                                                   |
@@ -150,11 +150,11 @@ Names take these forms, with identifier casing from `docs/Naming.md` and test pr
 |  [01]   | `IDE0130`    | Namespace departing from its folder                       | `.config/dotnet/.globalconfig` severity               |
 |  [02]   | `IDE0161`    | Block-scoped namespaces                                   | `.editorconfig` `csharp_style_namespace_declarations` |
 |  [03]   | `CA1050`     | Types outside a namespace                                 | `.config/dotnet/.globalconfig` severity               |
-|  [04]   | `CA1034`     | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TRZS1034` |
+|  [04]   | `CA1034`     | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TNETS0004` |
 |  [05]   | `MA0053`     | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                |
-|  [06]   | `TRZ3001`    | Private members with one reader                           | `products/developer/roslyn/`                          |
-|  [07]   | `TRZ3015`    | Ungranted internal members with one reader                | `products/developer/roslyn/`                          |
-|  [08]   | `TRZ3014`    | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                          |
+|  [06]   | `TNET0101`    | Private members with one reader                           | `products/developer/roslyn/`                          |
+|  [07]   | `TNET0102`    | Ungranted internal members with one reader                | `products/developer/roslyn/`                          |
+|  [08]   | `TNET0107`    | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                          |
 |  [09]   | `RS1022`     | Workspaces types reached from analyzer types              | `.config/dotnet/.globalconfig` relaxed validation     |
 |  [10]   | `RS1041`     | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
 |  [11]   | `RS1043`     | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |

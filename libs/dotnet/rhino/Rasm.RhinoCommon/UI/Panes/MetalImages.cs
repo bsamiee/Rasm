@@ -1,11 +1,11 @@
 using System.Runtime.Versioning;
 using Metal;
+using Rasm.Eto.Panes;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
-using Rasm.UI.Eto.Panes;
-using Rasm.UI.Media;
-using Rasm.UI.Rendering;
+using Rasm.Skia.Media;
+using Rasm.Skia.Rendering;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Panes;
@@ -16,13 +16,17 @@ namespace Rasm.RhinoCommon.UI.Panes;
 public static class MetalImages {
 
     public static Fin<ImageSource> Backed(TextureLease lease, SKColorSpace? colorSpace = null)
-        => from owner in lease.Retain().ToFin(Fault.Of(RhinoReason.Missing, lease.Shape))
-           from info in Try.lift(() => Described(owner, colorSpace)).Run().MapFail(error => fun(owner.Dispose)().Return(error))
-           let mapping = new Lazy<Fin<TextureLease>>(() => PassEncoder.Mapped(owner))
-           select (ImageSource)new ImageSource.Backed(info, device => Opened(owner, mapping, info, device), () => Released(owner, mapping));
+        => Retained(lease, owner => Described(owner, colorSpace).Map<ImageSource>(info => {
+            Lazy<Fin<TextureLease>> mapping = new(() => PassEncoder.Mapped(owner));
+            return new ImageSource.Backed(info, device => Opened(owner, mapping, info, device), () => Released(owner, mapping));
+        }));
+
+    private static Fin<T> Retained<T>(TextureLease lease, Func<TextureLease, Fin<T>> open)
+        => lease.Retain().ToFin(Fault.Of(RhinoReason.Missing, lease.Shape))
+            .Bind(held => Try.lift(() => open(held)).Run().MapFail(error => fun(held.Dispose)().Return(error)));
 
     internal static Option<SKImage> Backdrop(TextureLease lease, SKColorSpace colorSpace, GraphiteDevice device)
-        => Try.lift(() => Described(lease, colorSpace)).Run().Bind(info => Wrapped(lease, info, device)).ToOption();
+        => Retained(lease, held => Described(held, colorSpace).Bind(info => Sampled(held, info, device))).ToOption();
 
     // --- [DESCRIPTION]
 
@@ -64,14 +68,10 @@ public static class MetalImages {
         => device switch {
             PaintDevice.Graphite { Recorder: var recorder } => GraphiteDevice.Shared
                 .Bind(shared => Fault.Unless(recorder.Handle == shared.Recorder.Handle, RhinoReason.Mismatched, recorder.Backend).Map(_ => shared))
-                .Bind(shared => Wrapped(owner, info, shared))
+                .Bind(shared => Retained(owner, held => Sampled(held, info, shared)))
                 .BindFail(wrapped => Rastered(mapping.Value, info).MapFail(read => wrapped + read)),
             PaintDevice.Raster or PaintDevice.Ganesh => Rastered(mapping.Value, info),
         };
-
-    private static Fin<SKImage> Wrapped(TextureLease owner, SKImageInfo info, GraphiteDevice device)
-        => owner.Retain().ToFin(Fault.Of(RhinoReason.Missing, owner.Shape))
-            .Bind(reference => Try.lift(() => Sampled(reference, info, device)).Run().MapFail(error => fun(reference.Dispose)().Return(error)));
 
     private static Fin<SKImage> Sampled(TextureLease reference, SKImageInfo info, GraphiteDevice device) {
         IMTLTexture texture = reference.Texture;
@@ -86,8 +86,7 @@ public static class MetalImages {
     }
 
     private static Fin<SKImage> Rastered(Fin<TextureLease> mapping, SKImageInfo info)
-        => mapping.Bind(mapped => mapped.Retain().ToFin(Fault.Of(RhinoReason.Missing, mapped.Shape)))
-            .Bind(reference => Try.lift(() => Pixmapped(reference, info)).Run().MapFail(error => fun(reference.Dispose)().Return(error)));
+        => mapping.Bind(mapped => Retained(mapped, held => Pixmapped(held, info)));
 
     private static Fin<SKImage> Pixmapped(TextureLease reference, SKImageInfo info) {
         using SKPixmap? pixels = reference.Texture is { Buffer.Contents: not 0 and var address, BufferOffset: var offset, BufferBytesPerRow: var stride }

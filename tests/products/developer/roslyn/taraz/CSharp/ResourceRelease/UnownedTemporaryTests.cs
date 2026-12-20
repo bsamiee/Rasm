@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.Resources;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class UnownedTemporaryTests : CodeFixVerifier<UnownedTemporaryRule, CSharpCodeFix, CSharpCodeFixTest<UnownedTemporaryRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class UnownedTemporaryTests : CSharpRuleTest<UnownedTemporaryRule> {
     [Fact]
     public Task AReceiverNeedsAnOwnerUntilTheReadFinishes()
         => VerifyAnalyzerAsync(
@@ -15,8 +14,8 @@ public sealed class UnownedTemporaryTests : CodeFixVerifier<UnownedTemporaryRule
         using System.Threading.Tasks;
 
         internal static class Files {
-            internal static Func<string> Text(string path) => () => {|TRZ3046:new StreamReader(path)|}.ReadToEnd();
-            internal static Func<long> Length(string path) => () => {|TRZ3046:new FileStream(path, FileMode.Open)|}.Length;
+            internal static Func<string> Text(string path) => () => {|TNET0405:new StreamReader(path)|}.ReadToEnd();
+            internal static Func<long> Length(string path) => () => {|TNET0405:new FileStream(path, FileMode.Open)|}.Length;
 
             internal static Func<string> Held(string path) => () => {
                 using StreamReader reader = new(path);
@@ -25,7 +24,7 @@ public sealed class UnownedTemporaryTests : CodeFixVerifier<UnownedTemporaryRule
 
             internal static Func<byte[]> Copied(byte[] bytes) => () => new MemoryStream(bytes).ToArray();
             internal static Func<string> Joined() => () => new StringWriter(new StringBuilder()).ToString();
-            internal static Func<Task<string>> Leaked(string path) => () => {|TRZ3046:new StreamReader(path)|}.ReadToEndAsync();
+            internal static Func<Task<string>> Leaked(string path) => () => {|TNET0405:new StreamReader(path)|}.ReadToEndAsync();
             internal static Func<Task<string>> Complete(string path) => async () => {
                 using StreamReader reader = new(path);
                 return await reader.ReadToEndAsync();

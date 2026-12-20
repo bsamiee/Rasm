@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -18,53 +20,47 @@ namespace Rasm.RhinoCommon.UI.Views;
 public sealed record ViewCatalog(Seq<HostView> Rows) {
     public Option<HelpTopic> Help { get; init; }
 
-    private static readonly Atom<Option<ViewCatalog>> s_loaded = Atom(Option<ViewCatalog>.None);
+    private static readonly ConditionalWeakTable<HostSession, Ref<Option<Owned<ViewCatalog>>>> s_loaded = [];
 
-    internal static Fin<ViewCatalog> Current => s_loaded.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(ViewCatalog)));
+    private static Ref<Option<Owned<ViewCatalog>>> Registration(HostSession session)
+        => s_loaded.GetValue(session, static _ => Ref(Option<Owned<ViewCatalog>>.None));
+
+    internal static Fin<ViewCatalog> Current
+        => Session.Current.Bind(static session => Registration(session).Value.Map(static held => held.Value).ToFin(Fault.Of(RhinoReason.Unavailable, session.Assembly)));
 
     internal static IO<Unit> Load(ViewCatalog catalog)
-        => (from identified in IO.lift(catalog.Rows.Bind(Tree).Traverse(static view => Conversions.Identified(view.Identity)).As())
+        => IO.lift(static () => Session.Current).Bind(session => Scopes.Replace(Registration(session),
+            from identified in IO.lift(catalog.Rows.Bind(Tree).Traverse(static view => Conversions.Identified(view.Identity)).As())
             from registered in unless(RhinoApp.IsRunningHeadless, catalog.Registered).As()
-            from released in Scopes.Released(() => s_loaded.Swap(held => held.Exists(active => ReferenceEquals(active, catalog)) ? None : held))
-            from published in s_loaded.SwapIO(_ => Some(catalog))
-            select unit).Scoped().OnMainThread;
+            select catalog)).Map(unit).Scoped().OnMainThread;
 
     public static IO<Unit> ResetMessageBoxes
-        => Loaded<HostView.Dialog>()
-            .Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).MapM(static shows => shows.Write(value: true)))
-            .Map(static _ => unit);
+        => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).IterM(static shows => shows.Write(value: true)));
 
     private Seq<T> Listed<T>() where T : HostView => toSeq(Rows.OfType<T>()).Filter(static view => view.Presentation.Platforms.IsCurrent).Strict();
 
     private static IO<Seq<T>> Loaded<T>() where T : HostView => IO.lift(static () => Current.Map(static catalog => catalog.Listed<T>()));
 
-    private static Seq<HostView> Tree(HostView view)
-        => view switch {
-            HostView.Page page => Seq(view) + page.SubPages.Bind(Tree),
-            HostView.Panel or HostView.Window or HostView.Dialog or HostView.Popover or HostView.Section
-                or HostView.PropertiesPage or HostView.Tab or HostView.Pane or HostView.ContentSection => [view],
-        };
+    private static Seq<HostView> Tree(HostView view) => view is HostView.Page page ? Seq(view) + page.SubPages.Bind(Tree) : [view];
 
     private IO<Unit> Registered
         => from panels in IO.lift(() => Conversions.Unique(Listed<HostView.Panel>(), static panel => panel.Identity.GUID))
-           from sections in IO.lift(Listed<HostView.ContentSection>)
+           let sections = Listed<HostView.ContentSection>()
            from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
                IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
            from registered in RegisterAll(panels, (panel, plugIn) => (panel.Presentation.Icon | fallback).Match(
                Some: art => art switch {
-                   IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, embedded.Assembly, embedded.Id, panel.PanelKind)),
-                   IconResource.Host => Icons.DrawingIcon(art, IconSlot.PanelTab)
-                       .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, drawn, panel.PanelKind))),
+                   IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, embedded.Assembly, embedded.Id, panel.Kind)),
+                   IconResource.Host or IconResource.Inline => Icons.DrawingIcon(art, IconSlot.PanelTab)
+                       .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, drawn, panel.Kind))),
                },
-               None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, icon: null, panelType: panel.PanelKind))))
+               None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, icon: null, panelType: panel.Kind))))
            from embedded in when(!sections.IsEmpty,
                HostEvent.Of<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
                    .Within(args => IO.lift(() => sections.Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section)))))).As()
            let byId = toHashMap(panels.Map(static panel => (panel.Identity.GUID, panel)))
-           from notifications in Optional(Eto.Forms.Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
-               HostEvent.Of<Eto.Forms.NotificationEventArgs>(
-                       h => app.NotificationActivated += h,
-                       h => app.NotificationActivated -= h)
+           from notifications in Optional(Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
+               HostEvent.Of<NotificationEventArgs>(h => app.NotificationActivated += h, h => app.NotificationActivated -= h)
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
                    .Within(static panel => panel.Show(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
            select unit;
@@ -73,8 +69,8 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
 
     internal static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
         => Loaded<HostView.Page>()
-            .Bind(listed => listed.Filter(page => page.Kind == dialog).MapM(page => Page(page, new RowScope(page.Identity, document, new CommitMode.Immediate()))))
-            .Bind(built => IO.lift(() => built.Somes().Iter(pages.Add)));
+            .Bind(listed => listed.Filter(page => page.Kind == dialog).ChooseM(page => Page(page, new RowScope(page.Identity, document, new CommitMode.Immediate()))))
+            .Bind(built => IO.lift(() => built.Iter(pages.Add)));
 
     internal static IO<Option<OptionsDialogPage>> Page(HostView.Page page, RowScope scope)
         => page.Presentation.Platforms.IsCurrent
@@ -82,10 +78,11 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
             : IO.pure(Option<OptionsDialogPage>.None);
 
     private static IO<Option<OptionsDialogPage>> BuiltPage(HostView.Page page, RowScope scope)
-        => from children in page.SubPages.MapM(sub => Page(sub, scope with { Identity = sub.Identity }))
-           from built in IO.lift(() => new DefinedOptionsPage(page, scope.Document))
-           from added in IO.lift(() => built.Children.AddRange(children.Somes()))
-           select Some<OptionsDialogPage>(built);
+        => page.SubPages.ChooseM(sub => Page(sub, scope with { Identity = sub.Identity })).Map(children => {
+            DefinedOptionsPage built = new(page, scope.Document);
+            built.Children.AddRange(children);
+            return Some<OptionsDialogPage>(built);
+        });
 
     internal static IO<Unit> ObjectPages(ObjectPropertiesPageCollection collection)
         => Loaded<HostView.PropertiesPage>().Bind(listed => IO.lift(() => listed.Iter(page => collection.Add(new DefinedPropertiesPage(page)))));

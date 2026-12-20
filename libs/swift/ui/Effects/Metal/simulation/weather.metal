@@ -1,7 +1,8 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
-#include "graphics/effects/background.h"
+#include "graphics/effects/atmosphere.h"
+#include "graphics/effects/ground_cover.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"

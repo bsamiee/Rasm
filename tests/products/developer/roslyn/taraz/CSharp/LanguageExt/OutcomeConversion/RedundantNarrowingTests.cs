@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class RedundantNarrowingTests : CodeFixVerifier<RedundantNarrowingRule, CSharpCodeFix, CSharpCodeFixTest<RedundantNarrowingRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class RedundantNarrowingTests : CSharpRuleTest<RedundantNarrowingRule> {
     [Fact]
     public Task OnlyAnIdentityNarrowingOnTheConcreteCarrierCanDisappear() {
         const string OtherNarrowing = """
@@ -32,9 +31,9 @@ public sealed class RedundantNarrowingTests : CodeFixVerifier<RedundantNarrowing
             using static LanguageExt.Prelude;
 
             internal static class Sample {
-                internal static Fin<int> NarrowedAs(Fin<int> value) => value.{|TRZ1007:As()|};
-                internal static Option<int> NarrowedPlus(Option<int> value) => {|TRZ1007:+value|};
-                internal static Seq<int> NarrowedLower(Seq<int> value) => {|TRZ1007:value >> lower|};
+                internal static Fin<int> NarrowedAs(Fin<int> value) => value.{|TNET0804:As()|};
+                internal static Option<int> NarrowedPlus(Option<int> value) => {|TNET0804:+value|};
+                internal static Seq<int> NarrowedLower(Seq<int> value) => {|TNET0804:value >> lower|};
             {{OtherNarrowing}}
             """,
             $$"""

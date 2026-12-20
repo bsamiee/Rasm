@@ -5,8 +5,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -41,7 +41,7 @@ public sealed record Deband(
            let radius = (float)double.Min(Radius.Pixels(context.Extent), int.Max(context.Extent.Width, context.Extent.Height))
            select radius is 0f && Dither is 0f
                ? Option<EffectResult>.None
-               : Some(context.Layer(new Finishing.Debanding(input, radius, Threshold, Dither)));
+               : Some(context.Picture(new Finishing.Debanding(input, radius, Threshold, Dither)));
 }
 
 public sealed record EdgeAntialias(
@@ -61,7 +61,7 @@ public sealed record EdgeAntialias(
            from protection in Protection.Traverse(coverage => coverage.Plane(input, context)).As()
            select Protection == Some(Coverage.Whole)
                ? Option<EffectResult>.None
-               : Some(context.Layer(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
+               : Some(context.Picture(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
 }
 
 [SmartEnum]
@@ -117,10 +117,10 @@ public sealed record GainMap : IEffect<GainMap>, IDomains<GainMap> {
         => Map.Traverse(path =>
             from map in context.Image(path)
             let headroom = DisplayHeadroom.IfNone(() => (float)(context.Display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble()))
-            let light = context.Formed ? new PixelPass.Point(input, context.Signal.Decode) : input
+            let light = context.Decoded(input)
             from adjusted in Decode(light, PixelPass.Of(map), headroom, context.Extent)
             select ReferenceEquals(light, adjusted) ? Option<EffectResult>.None
-                : Some<EffectResult>(context.Formed ? new PixelPass.Point(adjusted, context.Signal.Encode) : adjusted))
+                : Some<EffectResult>(context.Encoded(adjusted)))
             .As().Map(static result => result.Flatten());
 }
 
@@ -151,7 +151,7 @@ public sealed record LightLeak([property: Range(0d, double.PositiveInfinity)] fl
            let exposure = Strength * Progress.Map(static at => at is > 0f and < 1f ? float.SinPi(at) : 0f).IfNone(1f)
            select exposure is 0f || Lobes is 0
                ? Option<EffectResult>.None
-               : Some(context.Layer(new Finishing.Leak(this, context.Working.Linear(Color).AsVector3(), (float)Clock.At(context).Held.TotalSeconds, exposure)));
+               : Some(context.Light(new Finishing.Leak(this, context.Working.Linear(Color).AsVector3(), (float)Clock.At(context).Held.TotalSeconds, exposure)));
 }
 
 [SmartEnum]
@@ -182,7 +182,7 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
         => from valid in Fault.Unless((float)Spacing > 0f && float.IsFinite(Bend), ImagingReason.Range, (Spacing, Bend))
            from map in Map.Traverse(context.Image).As()
            from palette in context.Table([Ink, Paper])
-           select Some(context.Layer(new Finishing.Engraving(
+           select Some(context.Picture(new Finishing.Engraving(
                input, palette, map.Map(frame => (Relief, PixelPass.Of(frame))), new Vector2((float)PrimaryAngle.Radians, (float)CrossAngle.Radians),
                (float)Spacing.Pixels(context.Extent), Bend)));
 }

@@ -31,7 +31,7 @@ struct Material_view {
             const auto sample = sampled_material(pattern, field.material(), place, straight);
             const auto surface = surface_of(sample);
             const auto derivative = [](const float height) { return float2(metal::dfdx(height), metal::dfdy(height)); };
-            const auto sampled = [&] { return metal::float2x2(derivative(surface.height), derivative(surface.coat_height)); };
+            const auto sampled = [&] { return metal::float2x2(derivative(surface.height), derivative(surface.coat.height)); };
             const auto axes = surface_axes(place);
             const auto frame = surface_frame(axes, field.studio().view.xyz);
             const auto relief = surface_relief(place, frame, field.finish.relief_strength * material_differentials(pattern, place, surface, sampled));
@@ -61,18 +61,19 @@ template <typename Pattern, Placement Mode>
     const bool shaded = material_channels == shader_material_channels_lit;
     const bool normal = material_channels == shader_material_channels_normal;
     const Illuminated_field field{pattern.record.finish, step_after(pattern)};
-    const Material_field material_field = field.material(shaded);
+    constexpr bool projected = Mode == Placement::projected;
+    const Material_field material_field = field.material(shaded, projected ? 1.0F / field.finish.projected_scale : 1.0F);
     const metal_display_encoding encoding = frame.encoding;
     const bool sourced = !metal::is_null_texture(source);
-    constexpr bool projected = Mode == Placement::projected;
     const auto located = [&](const uint2 at) -> Traced_location {
-        const auto place = projected ? traced(positions, charts, at, field.finish) : material_plane(field.finish.origin.xyz, field.finish.scale * frame.pixel, at, float4(0.0F, 0.0F, 0.0F, 1.0F));
+        const auto place = projected ? traced(positions, charts, at, field.finish) : material_plane(field.finish.origin.xyz, field.finish.scale * frame.pixel, at);
         const auto read = [&] {
             const float4 stored = clamped(source, int2(at));
-            const float4 straight = unpremultiply(stored);
-            return Mode == Placement::layered ? float4(display_decoded(straight.rgb, encoding), straight.a) : stored;
+            return Mode == Placement::layered ? float4(display_decoded(unpremultiply(stored).rgb, encoding), stored.a) : stored;
         };
-        return {place.at, place.geometry, sourced && place.coverage > 0.0F ? read() : place.source, place.coverage, place.neighbor};
+        const bool2 forward = at + 1U < texture_extent(output);
+        const int2 row_step = metal::select(-int2(at > 0U), int2(1), forward);
+        return {place.at, place.geometry, sourced && place.coverage > 0.0F ? read() : place.source, place.coverage, !projected && sourced ? row_step : place.neighbor};
     };
     const auto surfaced = [&](const Traced_location place) {
         const auto sample = [&] { return sampled_material(pattern, material_field, place.at, place.source); };
@@ -84,9 +85,8 @@ template <typename Pattern, Placement Mode>
     const bool bumps = (shaded || normal) && !metal::is_same_v<Pattern, Thin_film> && field.finish.relief_strength > 0.0F;
     const auto axes = projected ? surface_axes(place.geometry) : metal::float3x3(1.0F);
     const bool metric = metal::any(axes[2] != 0.0F);
-    const auto heights_of = [](const Surface_material surface) { return float2(surface.height, surface.coat_height); };
     const auto sampled = [&]() -> metal::float2x2 {
-        const float2 center = heights_of(here);
+        const float2 center = here.heights();
         heights[slot] = center;
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         const auto difference = [&](const uint axis) {
@@ -95,7 +95,7 @@ template <typename Pattern, Placement Mode>
                 const uint cell = uint(int(local[axis]) + direction);
                 const uint2 adjacent = uint2(int2(pixel) + direction * int2(axis == 0U, axis == 1U));
                 const int stride = axis == 0U ? 1 : int(extent.x);
-                const float2 height = cell < extent[axis] ? heights[uint(int(slot) + direction * stride)] : heights_of(surface_of(surfaced(located(adjacent))));
+                const float2 height = cell < extent[axis] ? heights[uint(int(slot) + direction * stride)] : surface_of(surfaced(located(adjacent))).heights();
                 return float(direction) * (height - center);
             };
             return direction != 0 ? joined() : float2(0.0F);
@@ -114,13 +114,13 @@ template <typename Pattern, Placement Mode>
                                               : premultiply(float4(display_encoded(lit, encoding), opacity));
         }
         case shader_material_channels_properties:
-            return float4(here.height / (projected ? field.finish.projected_scale : 1.0F), here.roughness, here.metalness, opacity);
+            return float4(here.height * material_field.meters_per_unit, here.roughness, here.metalness, opacity);
         case shader_material_channels_normal: {
             const auto fallback = [&] {
                 const float4 inverse = safe_normalize(field.finish.projection) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
                 return rotated(metal_packed_quaternion(inverse), frame_axes[2]);
             };
-            const float coat = metal::is_same_v<Pattern, Metal_flake> ? 1.0F : field.finish.clear_coat;
+            const float coat = metal::is_same_v<Pattern, Metal_flake> ? 1.0F : metal::saturate(field.finish.clear_coat);
             const float2 exterior = change * float2(1.0F - coat, coat);
             return float4(projected && !metric ? fallback() : surface_relief(place.geometry, frame_axes, metal::float2x2(exterior, exterior)).substrate, opacity);
         }
@@ -198,7 +198,7 @@ INSTANTIATE_PATTERNS(INSTANTIATE_MATERIAL);
     const float4 color = float4(display_decoded(source.rgb, record.source), source.a);
     const float variance = 0.5F * field.studio().roughness_from_slope * filtered.w;
     auto surface = field.material().built(color, stored.x, variance_roughness(field.finish.roughness, variance));
-    surface.coat_roughness = metal::saturate(variance_roughness(surface.coat_roughness, variance));
+    surface.coat.roughness = metal::saturate(variance_roughness(surface.coat.roughness, variance));
     const float3 lit = metal::mix(color.rgb, finish_color(surface, relief, field, surface.orientation), field.finish.opacity);
     output.write(premultiply(float4(display_encoded(lit, record.destination), color.a)), pixel);
 }

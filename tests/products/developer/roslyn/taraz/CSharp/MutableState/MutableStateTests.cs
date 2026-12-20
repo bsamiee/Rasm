@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
-using Taraz.CSharp;
+using Taraz.CSharp.State;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.MutableState;
 
-public sealed class MutableStateTests : CodeFixVerifier<MutableStateRule, CSharpCodeFix, CSharpCodeFixTest<MutableStateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class MutableStateTests : CSharpRuleTest<MutableStateRule> {
     [Fact]
     public Task ReportsASettableMemberAndWritableStaticState()
         => VerifyAnalyzerAsync(
@@ -12,11 +11,11 @@ public sealed class MutableStateTests : CodeFixVerifier<MutableStateRule, CSharp
             using System.Collections.Generic;
 
             public sealed class Viewport {
-                public List<int> {|TRZ3018:Items|} { get; set; } = [];
-                public System.Collections.Immutable.IImmutableList<int> {|TRZ3018:Frozen|} { get; set; } = System.Collections.Immutable.ImmutableList<int>.Empty;
-                public double {|TRZ3018:Zoom|} { get; set; }
-                private static int {|TRZ3018:s_count|};
-                public static event System.Action? {|TRZ3018:Changed|};
+                public List<int> {|TNET0301:Items|} { get; set; } = [];
+                public System.Collections.Immutable.IImmutableList<int> {|TNET0301:Frozen|} { get; set; } = System.Collections.Immutable.ImmutableList<int>.Empty;
+                public double {|TNET0301:Zoom|} { get; set; }
+                private static int {|TNET0301:s_count|};
+                public static event System.Action? {|TNET0301:Changed|};
 
                 internal static int Counted() => ++s_count;
 
@@ -24,7 +23,7 @@ public sealed class MutableStateTests : CodeFixVerifier<MutableStateRule, CSharp
             }
 
             public record Frame {
-                internal int {|TRZ3018:_width|};
+                internal int {|TNET0301:_width|};
 
                 internal void Resize(int width) => _width = width;
             }

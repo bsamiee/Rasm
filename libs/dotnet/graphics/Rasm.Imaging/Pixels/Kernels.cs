@@ -46,7 +46,7 @@ internal static class Kernels {
     public static IO<Unit> Ordered<TLane>(int count, IO<TLane> opened, Action<int, TLane> produce, Func<int, TLane, CancellationToken, ValueTask<Fin<Unit>>> commit)
         => count switch {
             0 => IO.pure(unit),
-            _ => (from held in toSeq(Range(0, int.Min(count, 2 * Environment.ProcessorCount))).MapM(_ => opened)
+            _ => (from held in Range(0, int.Min(count, 2 * Environment.ProcessorCount)).MapM(_ => opened)
                   let lanes = held.ToArray()
                   from outcome in IO.liftVAsync(environment => Enumerable.Sequence(0, count - 1, lanes.Length).ToAsyncEnumerable()
                       .SelectMany(first => {

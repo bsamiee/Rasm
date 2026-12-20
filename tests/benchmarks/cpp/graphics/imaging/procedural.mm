@@ -47,33 +47,23 @@ using test::metal::Step;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 2> octave_counts{1, 4};
-constexpr std::array<std::int64_t, 2> shutter_samples{1, 4};
 constexpr std::array<std::int64_t, 2> program_shapes{4, 16};
 constexpr Extent ramp_bin_extent{.width = 64U, .height = 64U};
 constexpr Extent ramp_block_extent{.width = 8U, .height = 8U};
 constexpr metal_packed_float3x2 lattice_frame{.rows = {{1.0F / 256.0F, 0.0F}, {0.0F, 1.0F / 256.0F}, {0.0F, 0.0F}}};
+constexpr std::array quadrature{
+    std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
+    std::array{-0.33998104F, 0.65214515F, 0.0F, 0.0F},
+    std::array{0.33998104F, 0.65214515F, 0.0F, 0.0F},
+    std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F}
+};
+constexpr std::array<std::int64_t, 2> shutter_samples{1, quadrature.size()};
 constexpr metal_iris_parameters disc_iris{.blades = 6, .rotation = 0.0F, .roundness = 0.8F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F};
 constexpr metal_noise_source_parameters glint_noise = [] {
     metal_noise_source_parameters source = default_noise();
     source.dimensions = 4;
     return source;
 }();
-constexpr metal_noise_source_parameters voronoi_sites{
-    .scale_x = 1.0F,
-    .scale_y = 1.0F,
-    .drift_x = 0.0F,
-    .drift_y = 0.0F,
-    .evolution = 0.0F,
-    .octaves = {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F},
-    .distortion = 0.0F,
-    .dimensions = 2,
-    .basis = metal_noise_basis_code_voronoi,
-    .perlin = {},
-    .voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 2.0F, .randomness = 1.0F, .smoothness = 0.0F},
-    .gabor = {},
-    .magic = {},
-    .wave = {}
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -100,58 +90,45 @@ struct Lattice {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto quadrature_rule_of(const Compute_harness& harness) -> std::expected<id<MTLTexture>, Compute_error> {
-    constexpr std::array<std::array<float, 4>, 4> nodes{
-        std::array{-0.86113631F, 0.34785485F, 0.0F, 0.0F},
-        std::array{-0.33998104F, 0.65214515F, 0.0F, 0.0F},
-        std::array{0.33998104F, 0.65214515F, 0.0F, 0.0F},
-        std::array{0.86113631F, 0.34785485F, 0.0F, 0.0F}
-    };
-    return texels_of(harness, MTLSizeMake(nodes.size(), 1U, 1U), nodes);
-}
-
 auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::expected<id<MTLTexture>, Compute_error> {
-    const auto entries = std::views::indices(count) | std::views::transform([count](std::uint32_t idx) {
-        return std::array{(static_cast<float>(idx) + 0.5F) / static_cast<float>(count), 1.0F / static_cast<float>(count), 0.0F, 0.0F};
-    }) | std::ranges::to<std::vector>();
-    return texels_of(harness, MTLSizeMake(count, 1U, 1U), entries);
+    constexpr auto normalized = [] static {
+        auto rule = quadrature;
+        std::ranges::transform(quadrature, rule.begin(), [](const auto& node) static { return std::array{(node[0] + 1.0F) / 2, node[1] / 2, 0.0F, 0.0F}; });
+        return rule;
+    }();
+    return count == 1U ? texel_of(harness, {0.5F, 1.0F, 0.0F, 0.0F}) : texels_of(harness, MTLSizeMake(normalized.size(), 1U, 1U), normalized);
 }
 
-[[gnu::aligned(128)]] auto fog_layer_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto fog_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        const Fog_layer settings{
-            .density = uniform_varying(1.0F),
-            .lens = default_projection(extent),
-            .noise = default_noise(),
-            .frame = lattice_frame,
-            .seed = default_seed(0U),
-            .start = 0.5F,
-            .extinction = 0.18F,
-            .cutoff = 40.0F,
-            .variation = 0.45F,
-            .falloff = 0.0F,
-            .up = {.x = 0.0F, .y = 1.0F, .z = 0.0F},
-            .sun = {.x = 0.0F, .y = 0.0F, .z = 1.0F},
-            .glow = 0.0F,
-            .forward = 0.0F
-        };
-        return lift(
-            [&](auto record, auto colors, auto output, auto first, auto second) {
-                const auto frame = [&](id<MTLTexture> depth) { return kernel({.entry = "fog_layer"}, extent, output, {colors, depth}, {record}); };
-                return Gpu_workload{
-                    .frames = {{frame(first)}, {frame(second)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 2U, .complexity = extent.pixels()
-                };
-            },
-            harness.upload(std::views::single(settings)),
-            ramp_of(harness, 32U, 0U),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U, Content::depth),
-            image_of(harness, extent, 1U, Content::depth));
-    });
+    const Fog_layer settings{
+        .density = uniform_varying(1.0F),
+        .lens = default_projection(extent),
+        .noise = default_noise(),
+        .frame = lattice_frame,
+        .seed = default_seed(0U),
+        .start = 0.5F,
+        .extinction = 0.18F,
+        .cutoff = 40.0F,
+        .variation = 0.45F,
+        .falloff = 0.0F,
+        .up = {.x = 0.0F, .y = 1.0F, .z = 0.0F},
+        .sun = {.x = 0.0F, .y = 0.0F, .z = 1.0F},
+        .glow = 0.0F,
+        .forward = 0.0F
+    };
+    return lift(
+        [&](id<MTLBuffer> record, id<MTLTexture> colors, id<MTLTexture> output) {
+            return sampled_workload(harness, extent, output, extent.pixels() * texel_bytes, {.content = Content::depth}, [&](id<MTLTexture> depth) -> std::vector<Step> {
+                return {kernel({.entry = "fog_layer"}, extent, output, {colors, depth}, {record})};
+            });
+        },
+        harness.upload(std::views::single(settings)),
+        ramp_of(harness, 32U, 0U),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-[[gnu::aligned(128)]] auto starfield_layer_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto starfield_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto side = static_cast<float>(std::min(extent.width, extent.height));
     const auto width = static_cast<float>(extent.width);
@@ -206,127 +183,123 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .spike_width = 1.0F
         };
     };
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
-            return generator_of(harness,
-                extent,
-                {.entry = "starfield_layer", .textures = {{.index = 1, .texture = colors}}},
-                harness.upload(std::views::single(layer(0U))),
-                harness.upload(std::views::single(layer(1U))));
-        });
+    return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
+        return generator_of(
+            harness, extent, {.entry = "starfield_layer", .textures = {{.index = 1, .texture = colors}}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
     });
 }
 
-[[gnu::aligned(128)]] auto mosaic_sites_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto mosaic_sites_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    const Mosaic_sites settings{.pitch = 24.0F, .cells = voronoi_sites, .seed = default_seed(0U), .finish = {}};
-    const auto fine_cells = [size = settings.pitch / 4.0F](
-                                std::uint32_t pixels) { return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / size), 1.0F, static_cast<float>(pixels))); };
-    const auto site_cells = [&settings](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::ceil(static_cast<float>(pixels) / settings.pitch)) + 4U; };
+    constexpr Mosaic_sites settings{
+        .pitch = 24.0F,
+        .cells = [] {
+            metal_noise_source_parameters cells{};
+            cells.scale_x = 1.0F;
+            cells.scale_y = 1.0F;
+            cells.octaves = {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F};
+            cells.dimensions = 2;
+            cells.basis = metal_noise_basis_code_voronoi;
+            cells.voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 2.0F, .randomness = 1.0F, .smoothness = 0.0F};
+            return cells;
+        }(),
+        .seed = default_seed(0U),
+        .finish = {}
+    };
+    const auto fine_cells = [pitch = settings.pitch / 4.0F](std::uint32_t pixels) {
+        return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
+    };
+    const float jitter = settings.cells.voronoi.randomness;
+    const float half_cell = 0.5F * (1.0F + jitter);
+    const auto padding = 2U * (1U + static_cast<std::uint32_t>(std::ceil(std::hypot(half_cell, half_cell) + jitter)));
+    const auto site_cells = [pitch = settings.pitch, padding](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::ceil(1.0F / (pitch / static_cast<float>(pixels)))) + padding; };
     const Extent fine{.width = fine_cells(extent.width), .height = fine_cells(extent.height)};
     const Extent sites{.width = site_cells(extent.width), .height = site_cells(extent.height)};
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return lift(
-            [&](auto record, auto grout, auto means, auto site_means, auto output, auto first, auto second) {
-                const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "cell_means"}, fine, means, {source}),
-                        kernel({.entry = "mosaic_site_means"}, sites, site_means, {source, means}, {record}),
-                        kernel({.entry = "mosaic_sites"}, extent, output, {source, site_means, grout}, {record})
-                    };
+    return lift(
+        [&](id<MTLBuffer> record, id<MTLTexture> grout, id<MTLTexture> means, id<MTLTexture> site_means, id<MTLTexture> output) {
+            const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
+                return {
+                    kernel({.entry = "cell_means"}, fine, means, {source}),
+                    kernel({.entry = "mosaic_site_means"}, sites, site_means, {source, means}, {record}),
+                    kernel({.entry = "mosaic_sites"}, extent, output, {source, site_means, grout}, {record})
                 };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = output,
-                    .pixels = extent.pixels(),
-                    .bytes = ((extent.pixels() * 3U) + (fine.pixels() * 2U) + (sites.pixels() * 2U)) * texel_bytes,
-                    .complexity = extent.pixels()
-                };
-            },
-            harness.upload(std::views::single(settings)),
-            texel_of(harness, {0.0F, 0.0F, 0.0F, 1.0F}),
-            plane_of(harness, fine, MTLPixelFormatRGBA32Float),
-            plane_of(harness, sites, MTLPixelFormatRGBA32Float),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U));
-    });
+            };
+            return sampled_workload(
+                harness, extent, output, (extent.pixels() + fine.pixels() * 2U + sites.pixels() * 2U) * texel_bytes, {.reads = 2U, .alpha = metal_pixel_alpha_premultiplied}, frame);
+        },
+        harness.upload(std::views::single(settings)),
+        texel_of(harness, {0.0F, 0.0F, 0.0F, 1.0F}),
+        plane_of(harness, fine, MTLPixelFormatRGBA32Float),
+        plane_of(harness, sites, MTLPixelFormatRGBA32Float),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-[[gnu::aligned(128)]] auto halftone_plates_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto halftone_plates_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        const Halftone_plates settings{
-            .cyan = {.rows = {{0.12F, -0.03F}, {0.03F, 0.12F}, {0.0F, 0.0F}}},
-            .magenta = {.rows = {{0.03F, -0.12F}, {0.12F, 0.03F}, {0.0F, 0.0F}}},
-            .yellow = {.rows = {{0.125F, 0.0F}, {0.0F, 0.125F}, {0.0F, 0.0F}}},
-            .key = {.rows = {{0.09F, -0.09F}, {0.09F, 0.09F}, {0.0F, 0.0F}}},
-            .luminance = rec709_luminance,
-            .cross_onset = 0.5F,
-            .spot = metal_spot_function_code_round,
-            .separation = separation_code_process,
-            .dot_gain = 0.0F,
-            .black_replacement = 0.0F,
-            .ink_limit = 4.0F,
-            .ink_gamma = 1.0F,
-            .center_offset = {}
-        };
-        return lift(
-            [&](auto record, auto inks) { return filter_of(harness, extent, {.entry = "halftone_plates", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = inks}}}); },
-            harness.upload(std::views::single(settings)),
-            ramp_of(harness, 2U, 0U));
-    });
+    const Halftone_plates settings{
+        .cyan = {.rows = {{0.12F, -0.03F}, {0.03F, 0.12F}, {0.0F, 0.0F}}},
+        .magenta = {.rows = {{0.03F, -0.12F}, {0.12F, 0.03F}, {0.0F, 0.0F}}},
+        .yellow = {.rows = {{0.125F, 0.0F}, {0.0F, 0.125F}, {0.0F, 0.0F}}},
+        .key = {.rows = {{0.09F, -0.09F}, {0.09F, 0.09F}, {0.0F, 0.0F}}},
+        .luminance = rec709_luminance,
+        .cross_onset = 0.5F,
+        .spot = metal_spot_function_code_round,
+        .separation = separation_code_process,
+        .dot_gain = 0.0F,
+        .black_replacement = 0.0F,
+        .ink_limit = 4.0F,
+        .ink_gamma = 1.0F,
+        .center_offset = {}
+    };
+    return lift(
+        [&](auto record, auto inks) { return filter_of(harness, extent, {.entry = "halftone_plates", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = inks}}}); },
+        harness.upload(std::views::single(settings)),
+        ramp_of(harness, 2U, 0U));
 }
 
-[[gnu::aligned(128)]] auto glyph_tiles_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto glyph_tiles_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     constexpr std::uint32_t glyph_side = 16U;
     constexpr Extent atlas_cells{.width = 8U, .height = 8U};
     constexpr Extent rank_row{.width = atlas_cells.width * atlas_cells.height, .height = 1U};
     const Extent atlas_extent{.width = atlas_cells.width * glyph_side, .height = atlas_cells.height * glyph_side};
     const Extent cells{.width = std::max(1U, extent.width / glyph_side), .height = std::max(1U, extent.height / glyph_side)};
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        const Glyph_tiles settings{
-            .luminance = rec709_luminance, .coloring = glyph_coloring_code_input, .saturation = 0.85F, .jitter = 0.1F, .side = glyph_side, .seed = default_seed(0U), .alignment = {}
-        };
-        return lift(
-            [&](auto record, auto atlas, auto atlas_means, auto ranks, auto means, auto colors, auto output, auto first, auto second) {
-                const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "cell_means"}, cells, means, {source}),
-                        kernel({.entry = "cell_means"}, atlas_cells, atlas_means, {atlas}),
-                        kernel({.entry = "glyph_ranks"}, rank_row, ranks, {atlas_means}),
-                        kernel({.entry = "glyph_tiles"}, extent, output, {source, atlas, means, ranks, colors}, {record})
-                    };
+    const Glyph_tiles settings{
+        .luminance = rec709_luminance, .coloring = glyph_coloring_code_input, .saturation = 0.85F, .jitter = 0.1F, .side = glyph_side, .seed = default_seed(0U), .alignment = {}
+    };
+    return lift(
+        [&](id<MTLBuffer> record, id<MTLTexture> atlas, id<MTLTexture> atlas_means, id<MTLTexture> ranks, id<MTLTexture> means, id<MTLTexture> colors, id<MTLTexture> output) {
+            const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
+                return {
+                    kernel({.entry = "cell_means"}, cells, means, {source}),
+                    kernel({.entry = "cell_means"}, atlas_cells, atlas_means, {atlas}),
+                    kernel({.entry = "glyph_ranks"}, rank_row, ranks, {atlas_means}),
+                    kernel({.entry = "glyph_tiles"}, extent, output, {source, atlas, means, ranks, colors}, {record})
                 };
-                return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 3U, .complexity = extent.pixels()};
-            },
-            harness.upload(std::views::single(settings)),
-            image_of(harness, atlas_extent, 2U),
-            plane_of(harness, atlas_cells, MTLPixelFormatRGBA32Float),
-            plane_of(harness, rank_row, MTLPixelFormatRGBA32Float),
-            plane_of(harness, cells, MTLPixelFormatRGBA32Float),
-            ramp_of(harness, 2U, 0U),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U));
-    });
+            };
+            return sampled_workload(harness, extent, output, extent.pixels() * texel_bytes, {.reads = 2U, .alpha = metal_pixel_alpha_premultiplied}, frame);
+        },
+        harness.upload(std::views::single(settings)),
+        image_of(harness, atlas_extent, 2U),
+        plane_of(harness, atlas_cells, MTLPixelFormatRGBA32Float),
+        plane_of(harness, rank_row, MTLPixelFormatRGBA32Float),
+        plane_of(harness, cells, MTLPixelFormatRGBA32Float),
+        ramp_of(harness, 2U, 0U),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-[[gnu::aligned(128)]] auto focus_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto focus_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const Field_program program = field_program_of(static_cast<std::uint32_t>(state.range(2)));
     const auto record = [&program](float feather, float cap) { return record_bytes(metal_focus_parameters{.program = program.layout, .feather = feather, .power = 2, .cap = cap}, program.steps); };
     const std::array records{record(64.0F, 32.0F), record(96.0F, 40.0F)};
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        const auto upload = [&harness](std::span<const std::byte> bytes) { return harness.upload(bytes.subspan(sizeof(metal_step_header))); };
-        return harness.upload(std::views::single(metal_grid_origin{})).and_then([&](id<MTLBuffer> origin) {
-            return generator_of(harness, extent, {.entry = "focus", .buffers = {{.index = 1, .buffer = origin}}}, upload(records[0]), upload(records[1]), program.layout.count);
-        });
+    const auto upload = [&harness](std::span<const std::byte> bytes) { return harness.upload(bytes.subspan(sizeof(metal_step_header))); };
+    return harness.upload(std::views::single(metal_grid_origin{})).and_then([&](id<MTLBuffer> origin) {
+        return generator_of(harness, extent, {.entry = "focus", .buffers = {{.index = 1, .buffer = origin}}}, upload(records[0]), upload(records[1]), program.layout.count);
     });
 }
 
-[[gnu::aligned(128)]] auto noise_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, const Noise_row& row) -> void {
+auto noise_workload(const Compute_harness& harness, const benchmark::State& state, const Noise_row& row) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto octaves = row.octaves ? static_cast<std::size_t>(state.range(2)) : 1U;
     const auto source = [&] {
@@ -342,19 +315,17 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .fourth_coordinate = 0.0F
         };
     };
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return harness.upload(std::views::single(metal_grid_origin{})).and_then([&](id<MTLBuffer> origin) {
-            return generator_of(harness,
-                extent,
-                {.entry = "noise", .buffers = {{.index = 1, .buffer = origin}}},
-                harness.upload(std::views::single(settings(0U))),
-                harness.upload(std::views::single(settings(1U))),
-                octaves);
-        });
+    return harness.upload(std::views::single(metal_grid_origin{})).and_then([&](id<MTLBuffer> origin) {
+        return generator_of(harness,
+            extent,
+            {.entry = "noise", .buffers = {{.index = 1, .buffer = origin}}},
+            harness.upload(std::views::single(settings(0U))),
+            harness.upload(std::views::single(settings(1U))),
+            octaves);
     });
 }
 
-[[gnu::aligned(128)]] auto particle_layer_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto particle_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     constexpr std::array lattices{
         Lattice{.travel = {0.0F, 0.0F, 0.0F, 0.0F}, .slice = {0.0F, 0.0F, 0.5F}, .spacing = 0.08F, .first_column = -8.0F, .columns = 16U, .rows = 2U},
         Lattice{.travel = {0.1F, -0.05F, 0.02F, 0.01F}, .slice = {0.0F, 0.5F, 0.5F}, .spacing = 0.12F, .first_column = -6.0F, .columns = 12U, .rows = 2U}
@@ -424,95 +395,80 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .reserved = 0U
         };
     };
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        const auto opening = layer(0U);
-        const auto closing = layer(1U);
-        return lift(
-            [&](auto dust_a,
-                auto dust_b,
-                auto layer_a,
-                auto layer_b,
-                auto origin,
-                auto network,
-                auto lattice,
-                auto colors,
-                auto shutter,
-                auto quadrature,
-                auto field,
-                auto even,
-                auto odd,
-                auto output) {
-                const std::array pair{even, odd};
-                const auto frame = [&](id<MTLBuffer> dust, id<MTLBuffer> record) {
-                    const auto placed = kernel({.entry = "dust_field"}, candidates, field, {lattice}, {dust, origin});
-                    const auto drawn = kernel({.entry = "particle_layer"}, extent, output, {pair[(stages.size() - 1U) % pair.size()], colors, field, shutter, quadrature}, {record, origin});
-                    return std::views::concat(std::views::single(placed), row_sort_passes(sorted, network, stages.size(), field, pair), std::views::single(drawn))
-                           | std::ranges::to<std::vector<Step>>();
-                };
-                return Gpu_workload{
-                    .frames = {frame(dust_a, layer_a), frame(dust_b, layer_b)},
-                    .output = output,
-                    .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * texel_bytes,
-                    .complexity = extent.pixels() * samples
-                };
-            },
-            harness.upload(std::views::single(Dust_field{.particles = opening, .width = extent.width, .height = extent.height})),
-            harness.upload(std::views::single(Dust_field{.particles = closing, .width = extent.width, .height = extent.height})),
-            harness.upload(std::views::single(opening)),
-            harness.upload(std::views::single(closing)),
-            harness.upload(std::views::single(metal_grid_origin{})),
-            harness.upload(stages),
-            texels_of(harness, MTLSizeMake(lattice_entries.size(), 1U, 1U), lattice_entries),
-            ramp_of(harness, 24U, 0U),
-            shutter_of(harness, samples),
-            quadrature_rule_of(harness),
-            plane_of(harness, field_extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
-            plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-    });
+    return lift(
+        [&](id<MTLBuffer> first,
+            id<MTLBuffer> second,
+            id<MTLBuffer> origin,
+            id<MTLBuffer> network,
+            id<MTLTexture> lattice,
+            id<MTLTexture> colors,
+            id<MTLTexture> shutter,
+            id<MTLTexture> aperture_rule,
+            id<MTLTexture> field,
+            id<MTLTexture> even,
+            id<MTLTexture> odd,
+            id<MTLTexture> output) {
+            const std::array pair{even, odd};
+            const auto order = row_sort_passes(sorted, network, stages.size(), field, pair);
+            const auto motes = pair[(order.size() - 1U) % pair.size()];
+            const auto frame = [&](id<MTLBuffer> record) {
+                const auto placed = kernel({.entry = "dust_field"}, candidates, field, {lattice}, {record, origin});
+                const auto drawn = kernel({.entry = "particle_layer"}, extent, output, {motes, colors, field, shutter, aperture_rule}, {record, origin});
+                return std::views::concat(std::views::single(placed), order, std::views::single(drawn)) | std::ranges::to<std::vector<Step>>();
+            };
+            return workload_of(extent, output, extent.pixels() * texel_bytes, samples, std::array{first, second}, frame);
+        },
+        harness.upload(std::views::single(Dust_field{.particles = layer(0U), .width = extent.width, .height = extent.height})),
+        harness.upload(std::views::single(Dust_field{.particles = layer(1U), .width = extent.width, .height = extent.height})),
+        harness.upload(std::views::single(metal_grid_origin{})),
+        harness.upload(stages),
+        texels_of(harness, MTLSizeMake(lattice_entries.size(), 1U, 1U), lattice_entries),
+        ramp_of(harness, 24U, 0U),
+        shutter_of(harness, samples),
+        texels_of(harness, MTLSizeMake(quadrature.size(), 1U, 1U), quadrature),
+        plane_of(harness, field_extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
+        plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-[[gnu::aligned(128)]] auto ramp_gradient_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto ramp_gradient_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const Ramp_gradient gradient{
         .frame = {.rows = {{1.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 1.0F / static_cast<float>(extent.height)}, {-0.5F, -0.5F}}},
         .extent = {1.0F, 1.0F},
         .kind = gradient_kind_code_radial
     };
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return lift(
-            [&](auto opening, auto closing, auto exclusive, auto inclusive, auto record, auto colors, auto bins, auto within, auto totals, auto groups, auto output) {
-                const auto scan = [](id<MTLTexture> source, id<MTLTexture> target, id<MTLBuffer> inclusion, Extent span) {
-                    return kernel({.entry = "image_row_prefix", .threadgroup = MTLSizeMake(span.width, 1U, 1U)}, span, target, {source}, {inclusion});
+    return lift(
+        [&](auto opening, auto closing, auto exclusive, auto inclusive, auto record, auto colors, auto bins, auto within, auto totals, auto groups, auto output) {
+            const auto scan = [](id<MTLTexture> source, id<MTLTexture> target, id<MTLBuffer> inclusion, Extent span) {
+                return kernel({.entry = "image_row_prefix", .threadgroup = MTLSizeMake(span.width, 1U, 1U)}, span, target, {source}, {inclusion});
+            };
+            const auto frame = [&](id<MTLBuffer> binning) -> std::vector<Step> {
+                return {
+                    kernel({.entry = "ramp_bins"}, ramp_bin_extent, bins, {colors}, {binning}),
+                    scan(bins, within, exclusive, ramp_bin_extent),
+                    kernel({.entry = "ramp_totals"}, ramp_block_extent, totals, {bins, within}),
+                    scan(totals, groups, inclusive, ramp_block_extent),
+                    kernel({.entry = "ramp_gradient"}, extent, output, {bins, within, totals, groups}, {record})
                 };
-                const auto frame = [&](id<MTLBuffer> binning) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "ramp_bins"}, ramp_bin_extent, bins, {colors}, {binning}),
-                        scan(bins, within, exclusive, ramp_bin_extent),
-                        kernel({.entry = "ramp_totals"}, ramp_block_extent, totals, {bins, within}),
-                        scan(totals, groups, inclusive, ramp_block_extent),
-                        kernel({.entry = "ramp_gradient"}, extent, output, {bins, within, totals, groups}, {record})
-                    };
-                };
-                return Gpu_workload{.frames = {frame(opening), frame(closing)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
-            },
-            harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.0F, .duty = 0.5F})),
-            harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.25F, .duty = 0.5F})),
-            harness.upload(std::views::single(std::uint32_t{0U})),
-            harness.upload(std::views::single(std::uint32_t{1U})),
-            harness.upload(std::views::single(gradient)),
-            ramp_of(harness, 32U, 0U),
-            plane_of(harness, ramp_bin_extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, ramp_bin_extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, ramp_block_extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, ramp_block_extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-    });
+            };
+            return workload_of(extent, output, extent.pixels() * texel_bytes, 1U, std::array{opening, closing}, frame);
+        },
+        harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.0F, .duty = 0.5F})),
+        harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.25F, .duty = 0.5F})),
+        harness.upload(std::views::single(std::uint32_t{0U})),
+        harness.upload(std::views::single(std::uint32_t{1U})),
+        harness.upload(std::views::single(gradient)),
+        ramp_of(harness, 32U, 0U),
+        plane_of(harness, ramp_bin_extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, ramp_bin_extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, ramp_block_extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, ramp_block_extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-[[gnu::aligned(128)]] auto bolt_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto bolt_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     constexpr Extent paths_extent{.width = (1U << bolt_limit_levels) + 1U, .height = 8U};
     const metal_packed_float3x2 centered_frame{.rows = {{2.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 2.0F / static_cast<float>(extent.height)}, {-1.0F, -1.0F}}};
@@ -532,43 +488,39 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .chance = 1.0F
         };
     };
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        const Shape_layer paint{
-            .frame = centered_frame,
-            .gate = default_noise(),
-            .seed = default_seed(0U),
-            .band = 0.01F,
-            .outline_offset = 0.004F,
-            .outline_width = 0.012F,
-            .roughness = 0.008F,
-            .inverted = 0U,
-            .roughness_frequency = 1.0F
-        };
-        return lift(
-            [&](auto opening, auto closing, auto field, auto shape, auto colors, auto paths, auto distances, auto output) {
-                const auto frame = [&](id<MTLBuffer> walk) -> std::vector<Step> {
-                    return {
-                        kernel({.entry = "bolt_path"}, paths_extent, paths, {}, {walk}),
-                        kernel({.entry = "bolt_field"}, extent, distances, {paths}, {field}),
-                        kernel({.entry = "shape_layer"}, extent, output, {distances, colors}, {shape})
-                    };
+    const Shape_layer paint{
+        .frame = centered_frame,
+        .gate = default_noise(),
+        .seed = default_seed(0U),
+        .band = 0.01F,
+        .outline_offset = 0.004F,
+        .outline_width = 0.012F,
+        .roughness = 0.008F,
+        .inverted = 0U,
+        .roughness_frequency = 1.0F
+    };
+    return lift(
+        [&](auto opening, auto closing, auto field, auto shape, auto colors, auto paths, auto distances, auto output) {
+            const auto frame = [&](id<MTLBuffer> walk) -> std::vector<Step> {
+                return {
+                    kernel({.entry = "bolt_path"}, paths_extent, paths, {}, {walk}),
+                    kernel({.entry = "bolt_field"}, extent, distances, {paths}, {field}),
+                    kernel({.entry = "shape_layer"}, extent, output, {distances, colors}, {shape})
                 };
-                return Gpu_workload{
-                    .frames = {frame(opening), frame(closing)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 3U, .complexity = extent.pixels()
-                };
-            },
-            harness.upload(std::views::single(path(0.5F))),
-            harness.upload(std::views::single(path(1.5F))),
-            harness.upload(std::views::single(Bolt_field{.frame = centered_frame, .reach = reach, .gain = 1.0F})),
-            harness.upload(std::views::single(paint)),
-            ramp_of(harness, 2U, 0U),
-            plane_of(harness, paths_extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-    });
+            };
+            return workload_of(extent, output, extent.pixels() * texel_bytes * 3U, 1U, std::array{opening, closing}, frame);
+        },
+        harness.upload(std::views::single(path(0.5F))),
+        harness.upload(std::views::single(path(1.5F))),
+        harness.upload(std::views::single(Bolt_field{.frame = centered_frame, .reach = reach, .gain = 1.0F})),
+        harness.upload(std::views::single(paint)),
+        ramp_of(harness, 2U, 0U),
+        plane_of(harness, paths_extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-[[gnu::aligned(128)]] auto noise_layer_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+auto noise_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto layer = [&extent](std::uint32_t frame) {
         return Noise_layer{
@@ -599,11 +551,9 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .leaks = {}
         };
     };
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
-            return generator_of(
-                harness, extent, {.entry = "noise_layer", .textures = {{.index = 1, .texture = colors}}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
-        });
+    return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
+        return generator_of(
+            harness, extent, {.entry = "noise_layer", .textures = {{.index = 1, .texture = colors}}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
     });
 }
 
@@ -617,20 +567,21 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
         Noise_row{.name = "voronoi", .basis = metal_noise_basis_code_voronoi, .octaves = true},
         Noise_row{.name = "gabor", .basis = metal_noise_basis_code_gabor, .octaves = false}
     };
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/fog_layer", fog_layer_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/starfield_layer", starfield_layer_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/mosaic_sites", mosaic_sites_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/halftone_plates", halftone_plates_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/glyph_tiles", glyph_tiles_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/focus", focus_case, context), resolutions, Parameter{.name = "shapes", .values = program_shapes});
+    register_workload(context, "imaging/procedural/fog_layer", fog_layer_workload);
+    register_workload(context, "imaging/procedural/starfield_layer", starfield_layer_workload);
+    register_workload(context, "imaging/procedural/mosaic_sites", mosaic_sites_workload);
+    register_workload(context, "imaging/procedural/halftone_plates", halftone_plates_workload);
+    register_workload(context, "imaging/procedural/glyph_tiles", glyph_tiles_workload);
+    register_workload(context, "imaging/procedural/focus", focus_workload, Parameter{.name = "shapes", .values = program_shapes});
     std::ranges::for_each(noise_rows, [&](const Noise_row& row) {
-        auto& registered = *benchmark::RegisterBenchmark(std::format("imaging/procedural/noise/{}", row.name), noise_case, context, row);
-        row.octaves ? sized(registered, resolutions, Parameter{.name = "octaves", .values = octave_counts}) : sized(registered, resolutions);
+        const auto name = std::format("imaging/procedural/noise/{}", row.name);
+        const auto build = std::bind_back(noise_workload, row);
+        row.octaves ? register_workload(context, name, build, Parameter{.name = "octaves", .values = octave_counts}) : register_workload(context, name, build);
     });
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/particle_layer", particle_layer_case, context), resolutions, Parameter{.name = "samples", .values = shutter_samples});
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/ramp_gradient", ramp_gradient_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/bolt", bolt_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/procedural/noise_layer", noise_layer_case, context), resolutions);
+    register_workload(context, "imaging/procedural/particle_layer", particle_layer_workload, Parameter{.name = "samples", .values = shutter_samples});
+    register_workload(context, "imaging/procedural/ramp_gradient", ramp_gradient_workload);
+    register_workload(context, "imaging/procedural/bolt", bolt_workload);
+    register_workload(context, "imaging/procedural/noise_layer", noise_layer_workload);
 }
 
 }

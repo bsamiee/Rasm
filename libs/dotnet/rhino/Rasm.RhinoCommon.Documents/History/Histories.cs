@@ -47,8 +47,8 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             select placed).Bracket().OnMainThread;
 
     private IO<Seq<GeometryPair>> Outputs(T inputs)
-        => Scopes.Acquired(Build(inputs).Map(static pairs => pairs.Strict()), static pairs => IO.lift(() => Calls.Disposed(
-            pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()))));
+        => Scopes.Captured(Build(inputs).Map(static pairs => pairs.Strict()), static pairs =>
+            pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()));
 
     // --- [REPLAY]
 
@@ -113,7 +113,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry, Option<ObjectAttributes> attributes)
         => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rhino_history_result_update(
                 (void*)Native.HistoryObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry),
-                (void*)attributes.Match<nint>(Some: Native.ConstPointer, None: static () => 0)),
+                (void*)attributes.Match(Some: Native.ConstPointer, None: static () => 0)),
                 geometry, attributes.ValueUnsafe(), data)
             .Map(static _ => unit);
 }

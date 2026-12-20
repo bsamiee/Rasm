@@ -38,8 +38,8 @@ public sealed class CurveJointTests {
         using LineCurve first = new(Point3d.Origin, new Point3d(4, 0, 0));
         using LineCurve second = new(new Point3d(6, 2, 0), new Point3d(6, 8, 0));
         CurveJoint.Blend blend = new(BlendContinuity.Position, BlendContinuity.Position) { Bulges = Some((1d, 1d)) };
-        using Curve bridge = await RhinoHost.RunAsync(blend.Run(ModelGrid.Model,
-            (new CurvePick(first, first.Domain.T0) { Reversed = true }, new CurvePick(second, second.Domain.Mid))).Bind(static made => made.Only));
+        using Curve bridge = await RhinoHost.RunAsync(blend.Single(ModelGrid.Model,
+            (new CurvePick(first, first.Domain.T0) { Reversed = true }, new CurvePick(second, second.Domain.Mid))));
         Assert.Equal(Point3d.Origin, bridge.PointAtStart);
         Assert.Equal(new Point3d(6, 5, 0), bridge.PointAtEnd);
     }
