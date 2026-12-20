@@ -19,6 +19,7 @@ public enum SortOrder {
 public enum NullOrder {
     First,
     Last,
+    ProviderDefault,
 }
 
 public enum WriteMode {
@@ -35,6 +36,9 @@ public enum WriteMode {
 public sealed record RowSort<T>(ColumnRef<T> Column, SortOrder Order, NullOrder Nulls = NullOrder.Last) where T : class;
 
 public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> Value)> Values) where T : class;
+
+public sealed record RowQuery<T>(Option<Filter<T>> Where = default, Seq<RowSort<T>> Order = default, Option<RowCursor<T>> After = default,
+    Option<int> Limit = default) where T : class;
 
 public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Value) where T : class {
     private static readonly MethodInfo s_assign = StoreCodec.Family(Assign<object>);
@@ -78,11 +82,8 @@ public static class Tables {
                 .As()
                 .Map(static values => new RowCursor<T>(values.Strict()));
 
-    public static Operation<Seq<T>> Select<T>(Option<Filter<T>> where = default, Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default)
-        where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, order, limit, scope));
-
-    public static Operation<Seq<T>> Select<T>(Seq<RowSort<T>> sortBy, Option<Filter<T>> where = default, Option<RowCursor<T>> after = default, Option<int> limit = default)
-        where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, sortBy, after, limit, scope));
+    public static Operation<Seq<T>> Select<T>(RowQuery<T>? query = null) where T : class
+        => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(query ?? new RowQuery<T>(), scope));
 
     public static Operation<long> Count<T>(Option<Filter<T>> where = default) where T : class
         => new(Replay.Idempotent, (target, scope, _) => target.CountRows(where, scope));

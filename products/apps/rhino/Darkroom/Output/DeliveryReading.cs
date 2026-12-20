@@ -46,22 +46,21 @@ internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Wri
                static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<DeliveryReceipt>.None));
 
     internal IO<Seq<FileReceipt>> Confirmed(Rasm.Storage.Store store, Seq<FileReceipt> recovered = default)
-        => (recovered + Pending.Map(static held => held.Receipts).IfNone([]) + Written).Distinct()
+        => (recovered + Pending.Filter(static held => held.State is StageState.Published).Map(static held => held.Receipts).IfNone([]) + Written).Distinct()
             .MapM(receipt => store.Run(receipt.Confirm()).Map(found => Conversions.Present(found, receipt)))
             .Map(static rows => toSeq(rows.Somes().DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());
 
     internal IO<DeliveryReceipt> Resume(Rasm.Storage.Store store, string stage, Option<Precondition> condition)
-        => from recovered in store.Run(StagedSet.Recover(stage, NodaTime.Duration.Zero, condition))
-           from pending in Pending.Filter(held => !string.Equals(held.StagePrefix, stage, StringComparison.Ordinal))
-               .Traverse(held => store.Run(held.Recover(condition))).As()
-           from confirmed in Confirmed(store, (recovered + pending.Flatten().ToSeq()).Bind(static held => held.Receipts))
+        => from pending in Pending.Traverse(held => store.Run(held.Recover(condition))).As()
+           from recovered in store.Run(StagedSet.Recover(stage, NodaTime.Duration.Zero, condition))
+           from confirmed in Confirmed(store, (pending.Flatten().ToSeq() + recovered).Filter(static held => held.State is StageState.Published).Bind(static held => held.Receipts))
            select this with { Pending = None, Written = confirmed };
 
     [JsonIgnore]
     internal HashMap<string, FileReceipt> Indexed => toHashMap(Written.Map(static receipt => (receipt.Key, receipt)));
 }
 
-internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, HashMap<FilePath, long> Written, Option<FolderPath> Folder, Option<Error> Failure) {
+internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Option<FolderPath> Folder, Option<Error> Failure) {
 
     // --- [STATE]
 
@@ -97,7 +96,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
     private static readonly ConditionalWeakTable<RhinoDoc, DeliverySession> s_sessions = [];
     private static readonly NamePart s_delivery = NamePart.Create(nameof(DeliveryPlan));
 
-    public static DeliveryReading Idle { get; } = new(None, [], None, None);
+    public static DeliveryReading Idle { get; } = new(None, None, None);
     public Option<DeliveryPlan> Plan { get; init; }
     public Option<FilePath> Writing { get; init; }
     public HashMap<FilePath, Error> Refused { get; init; }
@@ -141,11 +140,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
            from folders in session.FolderRequests.Post(unit)
            select unit;
 
-    public bool AllWritten(DeliveryPlan plan) => Plan.ForAll(current => current.Key == plan.Key) && !plan.Files.IsEmpty
-        && plan.Files.ForAll(file => Written.ContainsKey(file.Destination));
-
-    internal long Bytes(DeliveryPlan plan) => Active.IsNone ? plan.TotalBytes
-        : long.CreateSaturating(plan.Files.Map(file => (Int128)Written.Find(file.Destination).IfNone(file.EstimatedBytes)).Sum());
+    public bool AllWritten(DeliveryPlan plan) => Plan.Exists(current => current.Key == plan.Key) && !plan.Files.IsEmpty
+        && plan.Files.ForAll(static file => file.Receipt.IsSome);
 
     internal static IO<DarkroomState> Displayed(DarkroomState room) {
         DeliverySession live = s_sessions.GetOrCreateValue(room.Document);
@@ -175,25 +171,27 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
                select current;
     }
 
-    private static IO<Unit> Quoted(RhinoDoc doc, DeliverySession live)
-        => from state in live.Preview.ValueIO
-           from requested in state.Pending.Filter(static held => held.Result.IsNone).Traverse(quote =>
-               from reading in live.Source.Read.Map(static readings => readings.Head.IfNone(Idle))
-               let request = quote.Request
-               from reported in request.Selection.Prints.IsEmpty && !request.Selection.Capture.ExportLut && !request.Selection.Capture.ExportStMap
-                   ? IO.pure(Idle)
-                   : request.Selection.Build(doc, Some(request.Host), request.Date).Try().runFin.As().Bind(result => result.Match(
-                         Succ: plan => IO.pure((reading.Plan.Exists(prior => prior.Key == plan.Key) ? reading : Idle) with {
-                             Plan = Some(plan),
-                             Folder = Some(plan.Folder),
-                             Written = Measured(plan),
-                         }),
-                         Fail: static error => error.IsCancellation || error.Is(Errors.Cancelled)
-                             ? IO.fail<DeliveryReading>(error) : IO.pure(Idle with { Failure = Some(error) })))
-               from stored in live.Preview.SwapMaybeIO(current => Conversions.Present(current.Pending.Exists(held => ReferenceEquals(held, quote)),
-                   current with { Pending = Some(quote with { Result = Some(reported) }) }))
-               select unit).As()
-           select unit;
+    private static IO<Unit> Quoted(RhinoDoc doc, DeliverySession live) {
+        return live.Preview.ValueIO.Bind(state => state.Pending.Filter(static held => held.Result.IsNone)
+            .Match(Some: Produce, None: () => unitIO));
+
+        IO<Unit> Produce(Quote quote)
+            => live.Source.Read.Bind(readings => Read(quote.Request, readings.Head.IfNone(Idle)))
+                .Bind(reported => live.Preview.SwapMaybeIO(current =>
+                    Conversions.Present(current.Pending.Exists(held => ReferenceEquals(held, quote)),
+                        current with { Pending = Some(quote with { Result = Some(reported) }) }))).Map(unit);
+
+        IO<DeliveryReading> Read(Request request, DeliveryReading reading)
+            => request.Selection.Prints.IsEmpty && !request.Selection.Capture.ExportLut && !request.Selection.Capture.ExportStMap
+                ? IO.pure(Idle)
+                : request.Selection.Build(doc, Some(request.Host), request.Date).Try().runFin.As().Bind(result => result.Match(
+                    Succ: plan => IO.pure((reading.Plan.Exists(prior => prior.Key == plan.Key) ? reading : Idle) with {
+                        Plan = Some(plan),
+                        Folder = Some(plan.Folder),
+                    }),
+                    Fail: static error => error.IsCancellation || error.Is(Errors.Cancelled)
+                        ? IO.fail<DeliveryReading>(error) : IO.pure(Idle with { Failure = Some(error) })));
+    }
 
     private static IO<Unit> Folders(DeliverySession live)
         => from current in live.Preview.ValueIO
@@ -244,7 +242,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
         Option<DeliveryReceipt> previous, Option<Func<FilePath, long, IO<Unit>>> onWritten) {
         string stage = plan.Key.ToString("N");
         Option<Precondition> condition = Conversions.Present<Precondition>(!plan.Capture.Overwrite, new Precondition.Absent());
-        DeliveryReceipt receipt = previous.IfNone(() => new DeliveryReceipt(plan.Files.Map(static file => file.Destination), [], None));
+        DeliveryReceipt receipt = previous.IfNone(() => new DeliveryReceipt(plan.Files.Map(static file => file.Destination),
+            plan.Files.Choose(static file => file.Receipt), None));
         StateSource<DeliveryReading> stateSource = Of(doc);
         return from existing in receipt.Resume(store, stage, condition)
                from resumed in FilePublication.Write(journal, existing, DeliveryReceipt.Codec)
@@ -270,11 +269,11 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Work(DeliveryReceipt held) {
             HashMap<string, FileReceipt> completed = held.Indexed;
             Seq<PlannedFile> missing = plan.Files.Filter(file => !plan.Folder.RelativeKey(file.Destination).ToOption().Exists(completed.ContainsKey));
-            var prints = toSeq(missing.OfType<PlannedFile.Print>().GroupBy(static print => print.Source));
+            Seq<IGrouping<KeptGeneration, PlannedFile.Print>> prints = toSeq(missing.OfType<PlannedFile.Print>().GroupBy(static print => print.Source));
             return prints.FoldM((Progress: held, Failures: Seq<Error>()), (state, frame) =>
                     Printed(state, frame.Key, toSeq(frame)))
                 .Bind(printed => toSeq(missing.OfType<PlannedFile.Auxiliary>()).FoldM(printed, (state, file) =>
-                    Write(state, file.Destination, IO.pure<StagedSource>(new StagedSource.Writer(stream => file.Encoded(doc, plan, stream))))));
+                    Write(state, file.Destination, IO.pure<BlobSource>(new BlobSource.Writer(stream => file.Encoded(doc, plan, stream))))));
         }
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Printed((DeliveryReceipt Progress, Seq<Error> Failures) state,
@@ -282,12 +281,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
             => (from found in Scopes.Acquired(KeptFrames.Find(doc, frame, KeptSize.Print))
                 from graded in IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, frame)))
                 from print in IO.lift(graded.Print)
-                from saved in prints.FoldM(state, (progress, file) => {
-                    OutputTarget target = plan.Capture.Targets[file.Index];
-                    return Write(progress, file.Destination, IO.lift(
-                        (target.UsesGrade ? plan.Grade(frame.Entry) : EffectChain.Empty).Bind(grade =>
-                            target.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.PrintDensity, file.PrintUnit))));
-                })
+                from saved in prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
+                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.PrintDensity, file.PrintUnit)))))
                 select saved).Bracket()
                | @catch(Recoverable, error => Failed(state, prints.Map(static file => file.Destination), error));
 
@@ -307,39 +302,36 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
         static bool Recoverable(Error error) => !error.Is(Errors.Cancelled) && !error.IsCancellation && !StorageReason.Fenced.IsCauseOf(error);
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Write((DeliveryReceipt Progress, Seq<Error> Failures) state,
-            FilePath path, IO<StagedSource> prepare)
+            FilePath path, IO<BlobSource> prepare)
             => (from key in IO.lift(plan.Folder.RelativeKey(path))
                 from source in prepare
                 from writing in stateSource.Write(new Commit<DeliveryReading>(nameof(Writing), current => current with { Writing = Some(path) }))
                 let held = state.Progress
-                from committed in StagedSet.Publish(store, Guid.CreateVersion7(), stage, [new StagedItem(key, key, source)], DigestKind.Xxh128,
+                from committed in StagedSet.Publish(store, Guid.CreateVersion7(), stage, [new StagedItem(key, source)], DigestKind.Xxh128,
                     Some<Func<StageManifest, IO<Unit>>>(manifest => FilePublication.Write(journal, held with { Pending = Some(manifest) }, DeliveryReceipt.Codec)),
                     condition)
                 from written in IO.lift(committed.Receipts.Head.ToFin(Fault.Of(StorageReason.Corrupt, path)))
-                let next = held with { Pending = None, Written = held.Written.Filter(receipt => receipt.Key != written.Key).Add(written) }
+                let next = held with { Pending = None, Written = held.Written.Filter(receipt => !string.Equals(receipt.Key, written.Key, StringComparison.Ordinal)).Add(written) }
                 from saved in FilePublication.Write(journal, next, DeliveryReceipt.Codec)
-                from reported in stateSource.Write(new Commit<DeliveryReading>(nameof(Written), current => current with {
+                from reported in stateSource.Write(new Commit<DeliveryReading>(nameof(Plan), current => current with {
                     Writing = None,
                     Active = Some((next.Written.Count, plan.Files.Count)),
-                    Written = current.Written.AddOrUpdate(path, written.ByteCount),
+                    Plan = Some(plan.Measured(next.Written)),
                 }))
                 from callbacks in onWritten.Traverse(report => report(path, written.ByteCount)).As()
                 select (Progress: next, state.Failures))
                | @catch(Recoverable, error => Failed(state, [path], error));
     }
 
-    private static HashMap<FilePath, long> Measured(DeliveryPlan plan) => toHashMap(plan.Files.Choose(static file => file.WrittenBytes.Map(bytes => (file.Destination, bytes))));
-
     private static IO<Unit> Changed(RhinoDoc doc, DeliveryPlan plan, Option<(int Done, int Total)> active, Option<Error> failure = default) {
         DeliverySession live = s_sessions.GetOrCreateValue(doc);
-        HashMap<FilePath, long> written = Measured(plan);
-        return from recent in when(active.IsNone && !written.IsEmpty,
+        return from recent in when(active.IsNone && plan.Files.Exists(static file => file.Receipt.IsSome),
                    live.Preview.SwapIO(state => state with {
                        Folders = state.Folders.Map(folders =>
                        plan.Folder.Cons(folders.Filter(folder => folder != plan.Folder)).Strict())
                    }).Map(unit)).As()
                from changed in live.Source.Write(new Commit<DeliveryReading>(nameof(DeliveryPlan), current =>
-                   new DeliveryReading(active, written, Some(plan.Folder), failure) {
+                   new DeliveryReading(active, Some(plan.Folder), failure) {
                        Plan = Some(plan), Revision = active.IsNone ? current.Revision + 1 : current.Revision,
                        Refused = failure.IsSome && current.Plan.Exists(prior => prior.Key == plan.Key) ? current.Refused : [],
                    }))

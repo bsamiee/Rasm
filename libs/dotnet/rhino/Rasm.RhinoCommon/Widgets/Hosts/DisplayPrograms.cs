@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -6,6 +7,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using SkiaSharp;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
@@ -21,27 +23,51 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
     private readonly Pool<rhino_scalar> _scalars = rows.Pool<rhino_scalar>(rhino_display_pool.scalars);
 
     private readonly OrderedDictionary<Key, (uint First, BoundComponents Codec)> _bounds = rows.Ordered<Key, (uint, BoundComponents)>();
-    private readonly Dictionary<Scalar, rhino_scalar> _programs = rows.Cache<Scalar, rhino_scalar>(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<object, uint> _indices = rows.Cache<object, uint>(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Located<Scalar>, rhino_range> _programs = rows.Cache<Located<Scalar>, rhino_range>();
+    private readonly Dictionary<object, List<(DisplayIdentity.Site Site, uint Index)>> _indices
+        = rows.Cache<object, List<(DisplayIdentity.Site, uint)>>(ReferenceEqualityComparer.Instance);
     private HashMap<(Key Pane, Key Control), SKRect> _controls;
+    internal Location LocationOf { get; private set; }
 
-    internal static readonly rhino_scalar Whole = new() { constant = 1d };
+    internal readonly record struct Location(DisplayIdentity.Site Site, Option<uint> Self);
 
-    internal Seq<(uint First, BoundComponents Codec)> Bounds => toSeq(_bounds.Values);
+    internal readonly record struct Located<T>(T Value, Location Location) where T : class {
+        public bool Equals(Located<T> other) => ReferenceEquals(Value, other.Value) && Location == other.Location;
+        public override int GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(Value), Location);
+    }
+
+    internal static rhino_scalar Whole { get; } = new() { constant = 1d };
+
+    internal Seq<(uint First, BoundComponents Codec)> Bounds { get; private set; }
 
     internal ReadOnlyMemory<double> Values => _values.Held;
 
     internal bool SameBindings(DisplayPrograms other) => _bounds.Keys.SequenceEqual(other._bounds.Keys);
 
     internal Option<ulong> Component(Key key, int index)
-        => _bounds.TryGetValue(key, out (uint First, BoundComponents Codec) held) && index < held.Codec.Count ? identities.Component(key, index) : None;
+        => _bounds.TryGetValue(key, out (uint First, BoundComponents Codec) held) && index >= 0 && index < held.Codec.Count ? identities.Component(key, index) : None;
 
-    internal void Controls(HashMap<(Key Pane, Key Control), SKRect> controls) => _controls = controls;
+    internal void Controls(HashMap<(Key Pane, Key Control), SKRect> controls) => (_controls, Bounds, LocationOf) = (controls, [], default);
 
-    internal void Register(WidgetPart part, uint index) => _indices.TryAdd(part.Identity, index);
+    internal void Register(WidgetPart part, uint index)
+        => DisplayRows.Intern(_indices, part.Identity, static _ => []).Add((DisplayIdentity.Site.Of(part), index));
 
-    internal void WriteComponents(DisplayStyles styles)
-        => _components.Add(Bounds.Bind(held => held.Codec.Rows.Map((row, index) => (Row: row, Id: identities.Component(held.Codec.Bound.Key, index)))), item => {
+    internal Location Context(WidgetPart part, uint index)
+        => new(DisplayIdentity.Site.Of(part), Conversions.Present(_indices[part.Identity].Count > 1, index));
+
+    internal T In<T>(Location location, Func<T> lower) {
+        Location prior = LocationOf;
+        LocationOf = location;
+        try {
+            return lower();
+        } finally {
+            LocationOf = prior;
+        }
+    }
+
+    internal void WriteComponents(DisplayStyles styles) {
+        Bounds = toSeq(_bounds.Values).Strict();
+        _components.Add(Bounds.Bind(held => held.Codec.Rows.Map((row, index) => (Row: row, Id: identities.Component(held.Codec.Bound.Key, index)))), item => {
             ComponentRow row = item.Row;
             return new rhino_component {
                 id = item.Id,
@@ -50,7 +76,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
                 increment = row.Scale.Step,
                 origin = row.Scale.Origin,
                 whole = row.Scale.Whole.IfNone(0d),
-                rest = DisplayRows.Indexed(row.Resting, rest => _scalars.Add(new rhino_scalar { constant = rest })),
+                rest = Constant(row.Resting),
                 landmarks = _landmarks.Add(row.Scale.Landmarks, mark => new rhino_landmark { at = mark.At, name = styles.Text(mark.Title) }),
                 low_refusal = styles.Text(row.Scale.Low),
                 high_refusal = styles.Text(row.Scale.High),
@@ -59,6 +85,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
                 curve = row.Scale.Curve.Lowered,
             };
         });
+    }
 
     internal rhino_range Samples(Seq<double> values) => _scalars.Add(values, static value => new rhino_scalar { constant = value });
 
@@ -77,10 +104,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
 
     internal rhino_scalar Lowered(Scalar scalar)
         => scalar is Scalar.Constant { Amount: var constant } ? new() { constant = constant }
-        : DisplayRows.Intern(_programs, scalar, program => {
-            uint first = (uint)_operations.Rows.Length;
-            return new rhino_scalar { program = new() { first = first, count = Emit(program) - first } };
-        });
+            : new() { program = DisplayRows.Intern(_programs, new Located<Scalar>(scalar, LocationOf), program => Emit(program.Value, leading: true)) };
 
     internal rhino_place Lowered(ScalarPoint place) => new() { x = Lowered(place.X), y = Lowered(place.Y), z = Lowered(place.Z) };
 
@@ -100,7 +124,15 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             _scalars.Add(Lowered(span.To));
         });
 
-    private uint Emit(Scalar scalar) {
+    private rhino_range Append(Scalar operand, bool leading) {
+        Located<Scalar> key = new(operand, LocationOf);
+        return _programs.TryGetValue(key, out rhino_range held)
+            ? leading && held.first + held.count == _operations.Rows.Length ? held : _operations.Add(_operations.Rows.Slice((int)held.first, (int)held.count))
+            : _programs[key] = Emit(operand, leading);
+    }
+
+    private rhino_range Emit(Scalar scalar, bool leading) {
+        uint start = (uint)_operations.Rows.Length;
         rhino_operation row = scalar switch {
             Scalar.Constant { Amount: var value } => new() { kind = rhino_operation_kind.constant, constant = value },
             Scalar.Read { Of: var bound, Component: var component, Kind: var kind } => new() { kind = kind, component = First(bound) + (uint)component },
@@ -113,7 +145,7 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             Scalar.Placed { Of: var part, Axis: var axis } => new() { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis },
             Scalar.Projected { Of: var part, Axis: var axis } => new() { kind = rhino_operation_kind.projected, component = Index(part), axis = (uint)axis },
             Scalar.Proximity { Of: var part, At: var at } => new() {
-                second = at.Map(point => (uint)Seq(point.X, point.Y, point.Z).Map(Emit).Strict().Count).IfNone(0u),
+                second = at.Map(point => Operands(point.X, point.Y, point.Z)).IfNone(0u),
                 kind = rhino_operation_kind.proximity, component = Index(part),
             },
             Scalar.PointAt { Of: var part } => new() { kind = rhino_operation_kind.point_at, component = Index(part) },
@@ -128,14 +160,23 @@ internal sealed class DisplayPrograms(DisplayRows rows, DisplayIdentity identiti
             Scalar.Applied { Operation: var operation, Left: var left, Right: var right } => Binary(operation, left, right),
             Scalar.Uniform { Kind: var kind, Modifiers: var modifiers } => new() { kind = kind, component = HeldKeys.NativeModifiers(modifiers) },
         };
-        return 1u + _operations.Add(row);
+        return new() { first = start, count = 1u + _operations.Add(row) - start };
 
         rhino_operation Binary(rhino_operation_kind operation, Scalar left, Scalar right) {
-            _ = Emit(left);
-            _ = Emit(right);
+            _ = Operands(left, right);
             return new() { kind = operation };
+        }
+
+        uint Operands(params ReadOnlySpan<Scalar> operands) {
+            start = Append(operands[0], leading).first;
+            foreach (Scalar operand in operands[1..]) _ = Append(operand, leading: false);
+            return (uint)operands.Length;
         }
     }
 
-    internal uint Index(WidgetPart part) => _indices.TryGetValue(part.Identity, out uint at) ? at : rows.Settled(Fin.Fail<uint>(Fault.Of(RhinoReason.Missing, typeof(WidgetPart))));
+    internal uint Index(WidgetPart part)
+        => _indices.TryGetValue(part.Identity, out List<(DisplayIdentity.Site Site, uint Index)>? sites)
+            ? DisplayIdentity.Site.Resolve(sites, DisplayIdentity.Site.Of(part), LocationOf.Site, static row => row.Site, row => LocationOf.Self == Some(row.Index))
+                .Map(static row => row.Index).IfNone(() => rows.Failing(Fault.Of(RhinoReason.Mismatched, part.StableTarget), uint.MaxValue))
+            : rows.Failing(Fault.Of(RhinoReason.Missing, typeof(WidgetPart)), uint.MaxValue);
 }

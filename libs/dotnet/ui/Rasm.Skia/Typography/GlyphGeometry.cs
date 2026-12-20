@@ -1,32 +1,51 @@
 using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance.Buffers;
 using SkiaSharp;
 
 namespace Rasm.Skia.Typography;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class GlyphGeometry {
+    internal static SKRect Bounds(Seq<(Typeset.Run Run, SKPoint Origin)> glyphs) {
+        Span<SKRect> scratch = stackalloc SKRect[64];
+        SKRect ink = SKRect.Empty;
+        foreach ((Typeset.Run run, SKPoint origin) in glyphs) {
+            int count = run.Glyphs.Length;
+            using MemoryOwner<SKRect>? rented = count > scratch.Length ? MemoryOwner<SKRect>.Allocate(count) : null;
+            Span<SKRect> bounds = rented is null ? scratch[..count] : rented.Span;
+            using SKFont font = run.OpenFont();
+            font.GetGlyphWidths(run.Glyphs.Span, [], bounds);
+            for (int index = 0; index < count; index++)
+                if (bounds[index] is { IsEmpty: false } rect) {
+                    rect.Offset(run.Positions.Span[index] + origin);
+                    ink = ink.IsEmpty ? rect : SKRect.Union(ink, rect);
+                }
+        }
 
-    // --- [OUTLINES]
+        return ink;
+    }
 
-    internal static SKRect Bounds(Seq<(Typeset.Run Run, SKPoint Origin)> glyphs)
-        => glyphs.AsEnumerable().SelectMany(static held => {
-            using SKFont font = TextRuns.FontAt(held.Run.Typeface, held.Run.FontSize);
-            SKRect[] bounds = new SKRect[held.Run.Glyphs.Length];
-            font.GetGlyphWidths(held.Run.Glyphs.Span, [], bounds);
-            return bounds.Zip(MemoryMarshal.ToEnumerable(held.Run.Positions))
-                .Where(static glyph => !glyph.First.IsEmpty)
-                .Select(glyph => SKRect.Create(glyph.First.Location + glyph.Second + held.Origin, glyph.First.Size));
-        })
-            .DefaultIfEmpty(SKRect.Empty)
-            .Aggregate(SKRect.Union);
+    internal static Action<SKCanvas, Func<int, SKPaint>> Drawing(Seq<(Typeset.Run Run, SKPoint Origin)> glyphs)
+        => (canvas, paintFor) => {
+            using SKTextBlobBuilder builder = new();
+            foreach ((Typeset.Run run, SKPoint origin) in glyphs) {
+                using SKFont font = run.OpenFont();
+                builder.AddPositionedRun(run.Glyphs.Span, font, run.Positions.Span);
+                using SKTextBlob? blob = builder.Build();
+                if (blob is not null)
+                    canvas.DrawText(blob, origin.X, origin.Y, paintFor(run.Style.Ordinal.IfNone(0)));
+            }
+        };
 
     internal static SKPath Outline(Typeset set) {
         using SKPathBuilder builder = new();
-        set.Glyphs.Iter(held => {
-            (Typeset.Run run, SKPoint origin) = held;
+        foreach ((Typeset.Run run, SKPoint origin) in set.Glyphs) {
             using SKFont font = TextRuns.FontAt(run.Typeface, run.FontSize);
             using SKPath glyphs = font.GetTextPath(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, run.Positions.Span);
             builder.AddPath(glyphs, origin.X, origin.Y);
-        });
+        }
+
         return builder.Detach();
     }
 
@@ -34,38 +53,46 @@ internal static class GlyphGeometry {
         using SKTextBlobBuilder builder = new();
         using SKPathMeasure measure = new(path);
         float length = measure.Length;
-        set.PathRuns.Iter(held => {
-            (ushort Glyph, SKRotationScaleMatrix Transform)[] placed = [.. toSeq(
-                MemoryMarshal.ToEnumerable(held.Run.Glyphs).Zip(held.Offsets, MemoryMarshal.ToEnumerable(held.Run.Advances))
-                    .Select(static glyph => (Glyph: glyph.First, At: glyph.Second, Half: glyph.Third / 2f)))
-                .Choose(at => offset + at.At.X + at.Half is var center && center >= 0f && center < length
-                    && measure.GetPositionAndTangent(center, out SKPoint point, out SKPoint tangent)
-                    ? Some((at.Glyph, new SKRotationScaleMatrix(tangent.X, tangent.Y,
-                        point.X - tangent.X * at.Half - tangent.Y * at.At.Y, point.Y - tangent.Y * at.Half + tangent.X * at.At.Y)))
-                    : None)];
-            _ = when(placed.Length > 0, IO.lift(() => {
-                using SKFont font = TextRuns.FontAt(held.Run.Typeface, held.Run.FontSize);
-                builder.AddRotationScaleRun(System.Array.ConvertAll(placed, static glyph => glyph.Glyph),
-                    font, System.Array.ConvertAll(placed, static glyph => glyph.Transform));
-            })).As().Run();
-        });
+        foreach ((Typeset.Run run, SKPoint origin) in PathOrigins(set)) {
+            using MemoryOwner<ushort> glyphs = MemoryOwner<ushort>.Allocate(run.Glyphs.Length);
+            using MemoryOwner<SKRotationScaleMatrix> transforms = MemoryOwner<SKRotationScaleMatrix>.Allocate(run.Glyphs.Length);
+            int count = 0;
+            for (int index = 0; index < run.Glyphs.Length; index++) {
+                SKPoint at = run.Positions.Span[index] + origin;
+                float half = run.Advances.Span[index] / 2f;
+                float center = offset + at.X + half;
+                if (center >= 0f && center < length && measure.GetPositionAndTangent(center, out SKPoint point, out SKPoint tangent)) {
+                    glyphs.Span[count] = run.Glyphs.Span[index];
+                    transforms.Span[count++] = new SKRotationScaleMatrix(tangent.X, tangent.Y,
+                        point.X - tangent.X * half - tangent.Y * at.Y, point.Y - tangent.Y * half + tangent.X * at.Y);
+                }
+            }
+
+            if (count > 0) {
+                using SKFont font = run.OpenFont();
+                builder.AddRotationScaleRun(glyphs.Span[..count], font, transforms.Span[..count]);
+            }
+        }
+
         return Optional(builder.Build());
     }
 
-    internal static Seq<(Typeset.Run Run, SKPoint[] Offsets, float Outset)> PathRuns(Seq<(Typeset.Run Run, SKPoint Origin)> glyphs, Seq<Typeset.Line> lines) {
-        float baseline = lines.Head.Map(static line => line.Y + line.Metrics.Baseline).IfNone(0f);
-        return glyphs.Map(held => {
-            (Typeset.Run run, SKPoint origin) = held;
-            SKPoint[] offsets = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(at => new SKPoint(at.X + origin.X, at.Y + origin.Y - baseline))];
-            float outset = MemoryMarshal.ToEnumerable(run.Advances).Zip(offsets, (advance, at) => float.Hypot(
-                float.Max(float.Abs(run.Metrics.XMin - advance / 2f), float.Abs(run.Metrics.XMax - advance / 2f)),
-                float.Max(float.Abs(run.Metrics.Top + at.Y), float.Abs(run.Metrics.Bottom + at.Y)))).Max();
-            return (run, offsets, outset);
-        }).Strict();
+    internal static float PathOutset(Typeset set) {
+        float outset = 0f;
+        foreach ((Typeset.Run run, SKPoint origin) in PathOrigins(set))
+            for (int index = 0; index < run.Positions.Length; index++) {
+                float y = run.Positions.Span[index].Y + origin.Y;
+                float half = run.Advances.Span[index] / 2f;
+                outset = float.Max(outset, float.Hypot(
+                    float.Max(float.Abs(run.Metrics.XMin - half), float.Abs(run.Metrics.XMax - half)),
+                    float.Max(float.Abs(run.Metrics.Top + y), float.Abs(run.Metrics.Bottom + y))));
+            }
+
+        return outset;
     }
 
-    internal static Seq<(Typeset.Run Run, SKPoint Origin)> GlyphRuns(Seq<Typeset.Line> lines)
-        => lines.Bind(line => line.Runs
-            .Filter(static held => held.Run.Kind is not RunKind.TrailingWhitespace && held.Run.Glyphs.Length > 0)
-            .Map(held => (held.Run, new SKPoint(held.X - held.Run.Origin, line.Y + line.Metrics.Baseline))));
+    private static Seq<(Typeset.Run Run, SKPoint Origin)> PathOrigins(Typeset set) {
+        float baseline = set.Lines.Head.Map(static line => line.Baseline).IfNone(0f);
+        return set.Glyphs.Map(held => (held.Run, new SKPoint(held.Origin.X, held.Origin.Y - baseline)));
+    }
 }

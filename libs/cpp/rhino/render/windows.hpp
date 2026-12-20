@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
+#include <type_traits>
 #include <utility>
 
 #include "rhino/render/holds.hpp"
@@ -23,8 +25,9 @@ namespace rhino::render {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 template <typename Flags>
-inline constexpr auto flag_mask =
-    std::ranges::fold_left(magic_enum::enum_values<Flags, magic_enum::as_flags<>>(), std::to_underlying(Flags{}), [](auto mask, Flags flag) static { return mask | std::to_underlying(flag); });
+inline constexpr auto flag_mask = std::ranges::fold_left(magic_enum::enum_values<Flags, magic_enum::as_flags<>>(),
+    std::make_unsigned_t<std::underlying_type_t<Flags>>{},
+    [](auto mask, Flags flag) static { return mask | std::bit_cast<std::make_unsigned_t<std::underlying_type_t<Flags>>>(flag); });
 
 template <typename Encoded, typename Native>
 inline constexpr bool matching_flags = std::cmp_equal(flag_mask<Encoded>, flag_mask<Native>);
@@ -55,7 +58,7 @@ auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dm
 
 auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values::Rhino_error>;
 
-auto read_camera(const ON_3dmView& source, void* destination, auto& read) -> std::expected<void, values::Rhino_error> {
+auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destination, auto& read) -> std::expected<void, values::Rhino_error> {
     return values::build_from(
         [&](ON_Viewport& viewport, rhino_focal_blur mode) {
             viewport = source.m_vp;
@@ -65,15 +68,15 @@ auto read_camera(const ON_3dmView& source, void* destination, auto& read) -> std
             read.blur_jitter = source.FocalBlurJitter();
             read.blur_samples = source.FocalBlurSampleCount();
         },
-        values::present(static_cast<ON_Viewport*>(destination), values::Rhino_error::invalid),
+        values::present(destination, values::Rhino_error::invalid),
         encoded<rhino_focal_blur>(source.FocalBlurMode()));
 }
 
 // --- [PIXELS]
 
-inline auto fits(const rhino_region& region, ON_2iSize extent, int minimum = 1) -> bool {
+inline auto fits(const rhino_region& region, ON_2iSize extent) -> bool {
     const auto [left, top, width, height] = region;
-    return left >= 0 && top >= 0 && width >= minimum && height >= minimum && std::int64_t{left} + width <= extent.cx && std::int64_t{top} + height <= extent.cy;
+    return left >= 0 && top >= 0 && width > 0 && height > 0 && std::int64_t{left} + width <= extent.cx && std::int64_t{top} + height <= extent.cy;
 }
 
 }

@@ -72,7 +72,7 @@ public closed record Precondition {
             },
             None: static () => unit);
 
-    internal static Operation<TResult> Change<T, TResult>(Option<Precondition> when, Func<Fin<T>> prepare, Func<StoreInterpreter, T, Fin<IO<IO<TResult>>>> apply,
+    internal static Operation<TResult> Change<T, TResult>(Option<Precondition> when, Func<Fin<T>> prepare, Func<StoreInterpreter, T, Fin<Execution<TResult>>> apply,
         bool document = false)
         => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
@@ -92,7 +92,7 @@ public closed record Precondition {
             StorageReason.Unsupported,
             (Engine: target.GetType(), Scope: scope, When: when));
 
-    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete, bool document = false)
+    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<Execution<bool>>> delete, bool document = false)
         => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
             (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when, document), Deleting(when))

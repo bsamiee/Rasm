@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../../shading/distortion.h"
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
 #include "../../shading/primitives.h"
@@ -187,6 +186,7 @@ static_assert(__builtin_offsetof(Gradient_map_parameters, height) == 24U && __bu
 static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
 
 #ifdef __METAL_VERSION__
+#include "../../shading/distortion.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -248,14 +248,15 @@ static inline auto displaced(const float2 offset, const Wave_parameters wave) ->
 
 static inline auto displaced(const float2 offset, const Turbulence_parameters turbulence) -> float2 { return turbulent(offset, turbulence.source, turbulence.seed, turbulence.amount); }
 
+static inline auto kaleidoscope_ray(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
+    const float period = math_tau / float(kaleidoscope.count);
+    const float axis = coordinate_remainder(kaleidoscope.rotation, math_tau) + period / 2.0F;
+    const float phase = metal::abs(coordinate_remainder(metal::precise::atan2(-offset.y, offset.x) - axis, period));
+    return bearing(metal::min(phase, period - phase) - axis) * metal::fast::length(offset);
+}
+
 static inline auto displaced(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
-    const auto mirrored = [&] {
-        const float period = math_tau / float(kaleidoscope.count);
-        const float axis = kaleidoscope.rotation + period / 2.0F;
-        const float angle = metal::precise::atan2(-offset.y, offset.x) - axis;
-        return bearing(metal::abs(angle - period * metal::rint(angle / period)) - axis) * metal::fast::length(offset) / kaleidoscope.zoom;
-    };
-    return kaleidoscope.count > 0 && kaleidoscope.zoom > 0.0F ? mirrored() : offset;
+    return kaleidoscope.count > 0 && kaleidoscope.zoom > 0.0F ? kaleidoscope_ray(offset, kaleidoscope) / kaleidoscope.zoom : offset;
 }
 
 static inline auto shaken_point(const float2 at, const float2 extent, const Pose_shake_parameters shake, const float time) -> float2 {

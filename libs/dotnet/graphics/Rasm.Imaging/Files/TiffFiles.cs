@@ -38,13 +38,11 @@ file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stri
                 (Photometric.MINISBLACK, >= 1) => 1,
                 _ => Fault.Of(ImagingReason.Unsupported, (path, photometric, samples)),
             }
-            let alpha = (tiff.GetField(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] extras }] ? toSeq(extras) : [])
-                .Map((kind, index) => (Kind: kind, Sample: colors + index))
-                .Find(held => held.Sample < samples && held.Kind is ExtraSample.ASSOCALPHA or ExtraSample.UNASSALPHA)
+            let alpha = TiffFiles.AlphaSample(tiff, samples).Filter(held => held.Sample >= colors)
             select new TiffLayout(
                 extent, cell, bytes, stride, separate ? 1 : samples, separate ? samples : 1,
                 Seq(0, 1, 2).Map(component => (Sample: component % colors, Component: component)) + alpha.Map(static held => (held.Sample, Component: 3)).ToSeq(),
-                alpha.Match(static held => held.Kind is ExtraSample.ASSOCALPHA ? AlphaConvention.Associated : AlphaConvention.Straight, static () => AlphaConvention.Opaque));
+                alpha.Map(static held => held.Convention).IfNone(AlphaConvention.Opaque));
     }
 
     internal IO<Unit> Read(Tiff tiff, Memory2D<Vector4> canvas, Action<ReadOnlySpan<byte>, Span<float>> decode)
@@ -164,12 +162,21 @@ internal static class TiffFiles {
 
     internal static IO<PixelFrame> Decoded(Stream stream, string path)
         => Opened(stream, path, "r").Bind(tiff => {
-            IO<PixelFrame> sampled = Pixels(tiff, path).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path)));
+            int samples = tiff.GetFieldDefaulted(TiffTag.SAMPLESPERPIXEL)[0].ToInt();
+            AlphaConvention alpha = AlphaSample(tiff, samples).IsSome ? AlphaConvention.Straight : AlphaConvention.Opaque;
+            IO<PixelFrame> sampled = Pixels(tiff, path).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path, alpha)));
             return (SampleFormat)tiff.GetFieldDefaulted(TiffTag.SAMPLEFORMAT)[0].ToInt() switch {
                 SampleFormat.IEEEFP => sampled,
-                _ => ImageFile.Decoded(stream, path) | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => sampled),
+                _ => ImageFile.Decoded(stream, path, alpha) | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => sampled),
             };
         }).Bracket();
+
+    internal static Option<(int Sample, AlphaConvention Convention)> AlphaSample(Tiff tiff, int samples)
+        => tiff.GetField(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] extras }] && extras.Length <= samples
+            ? toSeq(extras).Map(static (kind, index) => (Kind: kind, Index: index))
+                .Find(static held => held.Kind is ExtraSample.ASSOCALPHA or ExtraSample.UNASSALPHA)
+                .Map(held => (samples - extras.Length + held.Index, held.Kind is ExtraSample.ASSOCALPHA ? AlphaConvention.Associated : AlphaConvention.Straight))
+            : None;
 
     internal static IO<Option<PixelFrame>> Pixels(Tiff tiff, string path)
         => from layout in IO.lift(TiffLayout.Of(tiff, path))

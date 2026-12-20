@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Grasshopper2.Framework;
 using Grasshopper2.UI;
 using Rasm.Storage.Files;
@@ -20,33 +21,27 @@ public static class PluginCatalog {
 
     public static HostEvent<PluginChange> PluginScoped { get; } = Change(
         static handler => PluginServer.PluginScoped += handler,
-        static handler => PluginServer.PluginScoped -= handler,
-        nameof(PluginServer.PluginScoped));
+        static handler => PluginServer.PluginScoped -= handler);
 
     public static HostEvent<PluginChange> PluginForgotten { get; } = Change(
         static handler => PluginServer.PluginForgotten += handler,
-        static handler => PluginServer.PluginForgotten -= handler,
-        nameof(PluginServer.PluginForgotten));
+        static handler => PluginServer.PluginForgotten -= handler);
 
     public static HostEvent<PluginChange> PluginLoading { get; } = Change(
         static handler => PluginServer.PluginLoading += handler,
-        static handler => PluginServer.PluginLoading -= handler,
-        nameof(PluginServer.PluginLoading));
+        static handler => PluginServer.PluginLoading -= handler);
 
     public static HostEvent<PluginChange> PluginLoaded { get; } = Change(
         static handler => PluginServer.PluginLoaded += handler,
-        static handler => PluginServer.PluginLoaded -= handler,
-        nameof(PluginServer.PluginLoaded));
+        static handler => PluginServer.PluginLoaded -= handler);
 
     public static HostEvent<PluginChange> PluginFailed { get; } = Change(
         static handler => PluginServer.PluginFailed += handler,
-        static handler => PluginServer.PluginFailed -= handler,
-        nameof(PluginServer.PluginFailed));
+        static handler => PluginServer.PluginFailed -= handler);
 
     public static HostEvent<PluginChange> PluginRemoved { get; } = Change(
         static handler => PluginServer.PluginRemoved += handler,
-        static handler => PluginServer.PluginRemoved -= handler,
-        nameof(PluginServer.PluginRemoved));
+        static handler => PluginServer.PluginRemoved -= handler);
 
     // --- [STATE]
 
@@ -105,7 +100,7 @@ public static class PluginCatalog {
 
     // --- [CONVERSIONS]
 
-    private static HostEvent<PluginChange> Change(Action<EventHandler<PluginEventArgs>> add, Action<EventHandler<PluginEventArgs>> remove, string label)
+    private static HostEvent<PluginChange> Change(Action<EventHandler<PluginEventArgs>> add, Action<EventHandler<PluginEventArgs>> remove, [CallerMemberName] string label = "")
         => HostEvent.Of<PluginEventArgs>(add, remove, label)
             .Choose(static args => Some(new PluginChange(args.Location, args.State, PluginServer.LoadState)));
 }

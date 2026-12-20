@@ -15,6 +15,7 @@
 #include <ranges>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "../image.hpp"
@@ -35,25 +36,29 @@ constexpr double fp32_tolerance = 2e-6;
 
 constexpr auto luminance = [](const auto& rgb) static { return 0.3F * rgb[0] + 0.59F * rgb[1] + 0.11F * rgb[2]; };
 
-constexpr auto composite = [](const Image& image,
-                               id<MTLTexture> backdrop,
-                               id<MTLTexture> source,
-                               Blending_mode_code mode,
-                               float opacity = 1,
-                               Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over) static {
-    const Composited_parameters layer{.mode = mode, .opacity = opacity, .alpha = alpha, .masks = 0};
-    return image.pass("composited", {backdrop, source}, {image.uniform(layer), image.uniform(metal_grid_origin{})});
-};
-
-constexpr auto masked = []<std::size_t Count>(const Image& image, id<MTLTexture> backdrop, id<MTLTexture> matte, const std::array<Instruction<Mask_parameters>, Count>& masks) static {
-    struct Layer {
-        Composited_parameters composition;
-        std::array<Instruction<Mask_parameters>, Count> records;
+auto matte_row(const Image& image, std::span<const std::array<float, 4>> samples) -> id<MTLTexture> _Nonnull {
+    const auto half = [&] {
+        const auto pixels = samples
+                            | std::views::transform([](const auto& sample) static { return std::apply([](auto... channel) static { return std::array{static_cast<_Float16>(channel)...}; }, sample); })
+                            | std::ranges::to<std::vector>();
+        return checked(image.gpu.texture(MTLSizeMake(samples.size(), 1U, 1U), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
     };
-    static_assert(offsetof(Layer, records) == sizeof(Composited_parameters));
-    const Layer layer{.composition = {.mode = blending_mode_code_normal, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src, .masks = Count}, .records = masks};
-    return image.pass("composited", {backdrop, image.solid({1, 0, 0, 1}, image.extent.width)}, {image.uniform(layer), image.uniform(metal_grid_origin{})}, {matte});
-};
+    return image.gpu.device().supports32BitFloatFiltering ? image.plane(samples, samples.size()) : half();
+}
+
+auto composite(const Image& image,
+    id<MTLTexture> _Nonnull backdrop,
+    id<MTLTexture> _Nonnull source,
+    Blending_mode_code mode,
+    float opacity = 1,
+    Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over,
+    std::span<const Instruction<Mask_parameters>> masks = {},
+    std::vector<id<MTLAllocation>> reads = {}) -> std::vector<std::array<float, 4>> {
+    const Composited_parameters layer{.mode = mode, .opacity = opacity, .alpha = alpha, .masks = static_cast<std::uint32_t>(masks.size())};
+    const auto payload = std::views::concat(std::as_bytes(std::span{&layer, 1UZ}), std::as_bytes(masks));
+    const auto settings = masks.empty() ? image.uniform(layer) : checked(image.gpu.upload(payload | std::ranges::to<std::vector>()));
+    return image.pass("composited", {backdrop, source}, {settings, image.uniform(metal_grid_origin{})}, std::move(reads));
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -65,7 +70,7 @@ TEST_CASE("Separable blends follow their channel laws on both sides of half inte
         {{blending_mode_code_multiply, [](double under, double over) { return under * over; }},
             {blending_mode_code_screen, [](double under, double over) { return 1 - (1 - under) * (1 - over); }},
             {blending_mode_code_overlay, overlay},
-            {blending_mode_code_hard_light, [](double under, double over) { return overlay(over, under); }},
+            {blending_mode_code_hard_light, [](double backdrop, double source) { return overlay(source, backdrop); }},
             {blending_mode_code_soft_light,
                 [](double under, double over) {
                     const auto x = under - 0.25;
@@ -189,11 +194,13 @@ TEST_CASE("A dispatch origin leaves the preceding pixels untouched even when the
     with_image(width, 1, [&](const Image& image) {
         const std::vector initialized(width, sentinel);
         const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{initialized})));
-        const auto textures = std::to_array<test::metal::Texture_binding>(
-            {{.texture = output}, {.index = 1, .texture = image.solid({0, 0.25F, 0, 0.25F}, width)}, {.index = 2, .texture = image.solid({0.5F, 0, 0, 0.5F}, width)}});
-        const auto buffers = std::to_array<test::metal::Buffer_binding>({{.buffer = image.uniform(clear)}, {.index = 1, .buffer = image.uniform(metal_grid_origin{.x = start, .y = 0})}});
-        checked(image.gpu.dispatch("composited", MTLSizeMake(width - start, 1, 1), buffers, {}, textures));
-        const auto actual = checked(image.gpu.read_texture<std::array<float, 4>>(output));
+        const std::array steps{Step{test::metal::Dispatch{
+            .entry = "composited",
+            .grid = MTLSizeMake(width - start, 1, 1),
+            .buffers = {{.buffer = image.uniform(clear)}, {.index = 1, .buffer = image.uniform(metal_grid_origin{.x = start, .y = 0})}},
+            .textures = {{.texture = output}, {.index = 1, .texture = image.solid({0, 0.25F, 0, 0.25F}, width)}, {.index = 2, .texture = image.solid({0.5F, 0, 0, 0.5F}, width)}}
+        }}};
+        const auto actual = image.read(output, steps);
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::concat(std::views::repeat(sentinel, start), std::views::repeat(std::array<float, 4>{}, width - start))));
     });
 }
@@ -216,13 +223,15 @@ TEST_CASE("The order of subtraction and intersection determines how much an inve
         return Instruction<Mask_parameters>{.parameters = {.matte = matte, .operation = operation, .inverted = inverted, .key = mask_key_code_alpha, .levels = {}, .luminance = {}}};
     };
     with_image(removed.size(), 1, [&](const Image& image) {
-        const auto matte = image.plane(std::to_array<std::array<float, 4>>({{0, 0, 0, 1}, {0, 0, 0, 0.5F}}), 2);
+        const auto matte = matte_row(image, std::to_array<std::array<float, 4>>({{0, 0, 0, 1}, {0, 0, 0, 0.5F}}));
         const auto add = mask(mask_operation_code_add);
         const auto intersect = mask(mask_operation_code_multiply);
         const auto subtract = mask(mask_operation_code_subtract, std::bit_cast<metal_table_texture>(matte.gpuResourceID), 1);
         const auto masks = subtract_first ? std::array{add, subtract, intersect} : std::array{add, intersect, subtract};
         const auto backdrop = image.solid({0, 0, 0.5F, 0.5F}, removed.size());
-        image.each_pixel(masked(image, backdrop, matte, masks), [&](NSUInteger x, NSUInteger, const auto& pixel) {
+        const auto source = image.solid({1, 0, 0, 1}, removed.size());
+        const auto actual = composite(image, backdrop, source, blending_mode_code_normal, 1, pixel_alpha_composition_mode_code_src, masks, {matte});
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
             const float alpha = std::max(0.0F, 0.25F - removed[x] * (subtract_first ? 0.5F : 1.0F));
             CAPTURE(subtract_first, x);
             CHECK(pixel == std::array{alpha, 0.0F, 0.0F, alpha});
@@ -249,7 +258,7 @@ TEST_CASE("Each mask key weighs its matte's light, or the backdrop's without a m
     const auto attached = GENERATE(false, true);
     CAPTURE(key, levels, stored, inverted, attached);
     with_image(1, 1, [&](const Image& image) {
-        const auto matte = image.solid(stored);
+        const auto matte = matte_row(image, std::views::single(stored));
         const Mask_parameters mask{
             .matte = attached ? std::bit_cast<metal_table_texture>(matte.gpuResourceID) : metal_table_texture{},
             .operation = mask_operation_code_add,
@@ -258,7 +267,15 @@ TEST_CASE("Each mask key weighs its matte's light, or the backdrop's without a m
             .levels = {levels[0], levels[1]},
             .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F}
         };
-        const auto actual = masked(image, attached ? image.solid({}) : matte, matte, std::array{Instruction<Mask_parameters>{.parameters = mask}});
+        const auto reads = attached ? std::vector<id<MTLAllocation>>{matte} : std::vector<id<MTLAllocation>>{};
+        const auto actual = composite(image,
+            attached ? image.solid({}) : matte,
+            image.solid({1, 0, 0, 1}),
+            blending_mode_code_normal,
+            1,
+            pixel_alpha_composition_mode_code_src,
+            std::array{Instruction<Mask_parameters>{.parameters = mask}},
+            reads);
         const float kept = inverted != 0U ? 1 - weight : weight;
         CHECK(actual.front() == std::array{kept, 0.0F, 0.0F, kept});
     });

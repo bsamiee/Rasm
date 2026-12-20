@@ -46,21 +46,21 @@ public static class CameraPlayer {
             from current in IO.lift(() => Atom((Index: -1, Counter: row.Viewport.ChangeCounter)))
             from started in IO.lift(playback.Clock.GetTimestamp)
             let elapsed = IO.lift(() => playback.Clock.GetElapsedTime(started).TotalSeconds * playback.FramesPerSecond)
-            let tick = (from previous in current.ValueIO
-                        from now in elapsed
-                        let step = double.Floor(now) + playback.StartFrame
-                        let index = Index(step, track.Count, playback.Loop)
-                        let active = Owns(doc, row, serial, id, previous.Counter)
-                            && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && doc.Views.ActiveView?.ActiveViewportID == id
-                        from shown in active && index != previous.Index
-                            ? IO.lift(() => track.Frame(index).Bind(view => Fitted(doc, row, view))
-                                .Bind(view => Apply(doc, row, view with { Blur = view.Blur || Some(focus) }, record: false))
-                                .Map(_ => {
-                                    uint counter = row.Viewport.ChangeCounter;
-                                    return ignore(current.Swap(_ => (index, counter)));
-                                })).Bind(_ => presented?.Invoke(index) ?? unitIO) >> IO.lift(row.View.Redraw)
-                            : unitIO
-                        select active && (playback.Loop is not CameraLoop.Once || step < track.Count))
+            let tick = from previous in current.ValueIO
+                       from now in elapsed
+                       let step = double.Floor(now) + playback.StartFrame
+                       let index = Index(step, track.Count, playback.Loop)
+                       let active = Owns(doc, row, serial, id, previous.Counter)
+                           && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && doc.Views.ActiveView?.ActiveViewportID == id
+                       from shown in active && index != previous.Index
+                           ? IO.lift(() => track.Frame(index).Bind(view => Fitted(doc, row, view))
+                               .Bind(view => Apply(doc, row, view with { Blur = view.Blur || Some(focus) }, record: false))
+                               .Map(_ => {
+                                   uint counter = row.Viewport.ChangeCounter;
+                                   return ignore(current.Swap(_ => (index, counter)));
+                               })).Bind(_ => presented?.Invoke(index) ?? unitIO) >> IO.lift(row.View.Redraw)
+                           : unitIO
+                       select active && (playback.Loop is not CameraLoop.Once || step < track.Count)
             let wait = elapsed.Bind(now => Session.Waited(token =>
                 Task.Delay(TimeSpan.FromSeconds((double.Floor(now) + 1d - now) / playback.FramesPerSecond), playback.Clock, token).ToUnit()))
             let restore = from previous in current.ValueIO

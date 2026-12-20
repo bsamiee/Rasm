@@ -2,14 +2,134 @@
 
 #include "graphics/vector/vector.h"
 
+namespace {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Tile_strip_overlap {
+    uint preceding;
+    uint2 columns;
+
+    auto present() const -> bool { return columns.x < columns.y; }
+};
+
+struct Tile_strip_tally {
+    uint preceding;
+    uint count;
+    uint2 batches;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto tile_interval(const vector_tile_range range, const uint2 first, const uint width) -> uint3 {
-    const uint2 before = metal::min(metal::subsat(first, range.first), range.extent);
-    const bool in_row = first.y >= range.first.y && before.y < range.extent.y;
-    const uint prefix = before.y * range.extent.x + (in_row ? before.x : 0U);
-    const uint2 interval = metal::min(metal::subsat(range.first.x + uint2(0U, range.extent.x), first.x), width);
-    return uint3(prefix, in_row ? interval : uint2(0U));
+auto partition(const uint size, const uint parts, const uint index) -> uint2 {
+    const uint width = size / parts;
+    const uint extra = size % parts;
+    return uint2(index * width + metal::min(index, extra), width + uint(index < extra));
+}
+
+auto tile_overlap(const vector_tile_range range, const uint2 first, const uint width) -> Tile_strip_overlap {
+    const uint rows = metal::min(metal::subsat(first.y, range.first.y), range.extent.y);
+    const uint preceding = rows * range.extent.x;
+    const auto intersect = [&] {
+        const uint before = metal::min(metal::subsat(first.x, range.first.x), range.extent.x);
+        const uint start = metal::min(metal::subsat(range.first.x, first.x), width);
+        return Tile_strip_overlap{preceding + before, uint2(start, start + metal::min(range.extent.x - before, width - start))};
+    };
+    return first.y >= range.first.y && rows < range.extent.y ? intersect() : Tile_strip_overlap{preceding, uint2(0U)};
+}
+
+template <uint Stride>
+[[gnu::always_inline]] auto transpose_word(const uint row, const uint lane) -> uint {
+    constexpr uint low = ~0U / (1U + (1U << Stride));
+    const uint peer = metal::simd_shuffle_xor(row, ushort(Stride));
+    const uint exchanged = (lane & Stride) == 0U ? (row & low) | ((peer & low) << Stride) : (row & ~low) | ((peer & ~low) >> Stride);
+    return transpose_word<Stride / 2U>(exchanged, lane);
+}
+
+template <>
+[[gnu::always_inline]] auto transpose_word<0U>(const uint row, const uint) -> uint {
+    return row;
+}
+
+[[gnu::always_inline]] auto tile_members(const uint2 columns, const uint lane, const bool complete) -> uint {
+    constexpr uint word_bits = metal::numeric_limits<uint>::digits;
+    const bool present = columns.x < columns.y;
+    const uint2 common = metal::simd_max(present ? columns : uint2(0U));
+    const auto exchange = [&] {
+        const uint bit = present ? 1U << lane : 0U;
+        const auto uniform = [&] { return metal::simd_or(bit) & (lane >= common.x && lane < common.y ? ~0U : 0U); };
+        const auto transpose = [&] {
+            const auto lower = [](const uint column_end) { return column_end != 0U ? ~0U >> (word_bits - column_end) : 0U; };
+            return transpose_word<word_bits / 2U>(lower(columns.y) ^ lower(columns.x), lane);
+        };
+        const auto gather = [&] {
+            struct Votes {
+                metal::simd_vote::vote_t pending;
+                uint members;
+            };
+            const auto active = static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(present));
+            return fold(0U, uint(metal::popcount(active)), 1U, Votes{active, 0U}, [&](const uint, const Votes held) {
+                const uint3 source = metal::simd_broadcast(uint3(columns, bit), ushort(metal::ctz(held.pending)));
+                const uint covers = lane >= source.x && lane < source.y ? source.z : 0U;
+                return Votes{held.pending & (held.pending - 1U), held.members | covers};
+            }).members;
+        };
+        return metal::simd_all(!present || metal::all(columns == common)) ? uniform() : complete ? transpose() : gather();
+    };
+    return common.x < common.y ? exchange() : 0U;
+}
+
+[[gnu::always_inline]] auto bin_strip(const device vector_tile_range* const ranges,
+    device vector_tile_bin* const bins,
+    device uint* const indices,
+    const uint2 first,
+    const uint width,
+    const uint primitive_count,
+    const uint lane,
+    const uint batch_size,
+    const bool complete) -> void {
+    const uint batches = primitive_count / batch_size + uint(primitive_count % batch_size != 0U);
+    const auto overlap = [&](const uint batch) {
+        const uint base = batch * batch_size;
+        return lane < batch_size && lane < primitive_count - base ? tile_overlap(ranges[base + lane], first, width) : Tile_strip_overlap{0U, uint2(0U)};
+    };
+    const auto tally = [&](const bool count_columns) {
+        const auto partial = fold(0U, batches, 1U, Tile_strip_tally{0U, 0U, uint2(batches, 0U)}, [&](const uint batch, const Tile_strip_tally held) {
+            const auto range = overlap(batch);
+            const uint count = count_columns ? metal::popcount(tile_members(range.columns, lane, complete)) : 0U;
+            return Tile_strip_tally{held.preceding + range.preceding, held.count + count, range.present() ? uint2(metal::min(held.batches.x, batch), batch + 1U) : held.batches};
+        });
+        return Tile_strip_tally{metal::simd_sum(partial.preceding), partial.count, uint2(metal::simd_min(partial.batches.x), metal::simd_max(partial.batches.y))};
+    };
+    const auto single_column = [&] {
+        const auto total = metal::all(first == 0U) ? Tile_strip_tally{0U, 0U, uint2(0U, batches)} : tally(false);
+        const uint end = fold(total.batches.x, total.batches.y, 1U, total.preceding, [&](const uint batch, const uint slot) {
+            const uint member = uint(overlap(batch).present());
+            const uint rank = metal::simd_prefix_exclusive_sum(member);
+            const uint count = metal::simd_sum(member);
+            each(rank, rank + member, 1U, [&](const uint index) { indices[slot + index] = batch * batch_size + lane; });
+            return slot + count;
+        });
+        return vector_tile_bin{total.preceding, end - total.preceding};
+    };
+    const auto across_columns = [&] {
+        const auto total = tally(true);
+        const uint offset = total.preceding + metal::simd_prefix_exclusive_sum(total.count);
+        fold(total.batches.x, total.batches.y, 1U, offset, [&](const uint batch, const uint slot) {
+            const uint members = tile_members(overlap(batch).columns, lane, complete);
+            const uint count = metal::popcount(members);
+            fold(0U, count, 1U, members, [&](const uint rank, const uint pending) {
+                indices[slot + rank] = batch * batch_size + metal::ctz(pending);
+                return pending & (pending - 1U);
+            });
+            return slot + count;
+        });
+        return vector_tile_bin{offset, total.count};
+    };
+    const auto bin = width == 1U ? single_column() : across_columns();
+    each(lane, width, width, [&](const uint column) { bins[column] = bin; });
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -20,75 +140,19 @@ static inline auto tile_interval(const vector_tile_range range, const uint2 firs
     device uint* const indices [[buffer(3)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 groups [[threadgroups_per_grid]],
-    const uint lane [[thread_index_in_simdgroup]],
-    const uint lanes [[threads_per_simdgroup]]) {
-    const uint columns = vector_tile_grid(uniforms).x;
-    const uint span = 1U + (columns - 1U) / groups.x;
-    const uint2 first = uint2(group.x * span, group.y);
-    const uint width = metal::min(span, metal::subsat(columns, first.x));
-    const uint primitive_count = uniforms.primitive_count;
-    const uint batches = primitive_count / lanes + uint(primitive_count % lanes != 0U);
-    const uint bin_base = first.y * columns + first.x;
-    const auto interval = [&](const uint index) __attribute__((always_inline)) { return index < primitive_count ? tile_interval(ranges[index], first, width) : uint3(0U); };
-    threadgroup metal::atomic_uint deltas[metal::numeric_limits<metal::simd_vote::vote_t>::digits];
-    const auto clear = [&]() __attribute__((always_inline)) {
-        metal::atomic_store_explicit(deltas + lane, 0U, metal::memory_order_relaxed);
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return uint2(0U);
-    };
-    const bool shared_span = width > 1U;
-    const uint2 tally = fold(0U, batches, 1U, shared_span ? clear() : uint2(0U), [&](const uint batch, const uint2 sum) {
-        const uint3 range = interval(batch * lanes + lane);
-        const bool included = range.y < range.z;
-        const auto add_interval = [&]() __attribute__((always_inline)) {
-            metal::atomic_fetch_add_explicit(deltas + range.y, 1U, metal::memory_order_relaxed);
-            return range.z < width ? metal::atomic_fetch_sub_explicit(deltas + range.z, 1U, metal::memory_order_relaxed) : 0U;
-        };
-        static_cast<void>(shared_span && included ? add_interval() : 0U);
-        return sum + uint2(range.x, uint(included));
+    const uint simdgroup [[simdgroup_index_in_threadgroup]],
+    const uint simdgroups [[simdgroups_per_threadgroup]],
+    const uint simd_width [[threads_per_simdgroup]]) {
+    const uint2 grid = vector_tile_grid(uniforms);
+    const uint2 span = partition(grid.x, groups.x, group.x);
+    const uint2 strip = partition(group.y < grid.y ? span.y : 0U, simdgroups, simdgroup);
+    const uint lane = metal::simd_prefix_exclusive_sum(1U);
+    const uint lanes = metal::simd_sum(1U);
+    constexpr uint word_bits = metal::numeric_limits<uint>::digits;
+    const uint batch_size = metal::min(lanes, word_bits);
+    const bool complete = lanes == word_bits && simd_width == word_bits;
+    each(0U, strip.y, batch_size, [&](const uint offset) {
+        const uint2 tile = uint2(span.x + strip.x + offset, group.y);
+        bin_strip(ranges, bins + size_t(tile.y) * grid.x + tile.x, indices, tile, metal::min(batch_size, strip.y - offset), uniforms.primitive_count, lane, batch_size, complete);
     });
-    const uint2 bin = metal::simd_sum(tally);
-    const auto scan = [&]() __attribute__((always_inline)) {
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const uint area = metal::simd_prefix_inclusive_sum(metal::atomic_load_explicit(deltas + lane, metal::memory_order_relaxed));
-        return vector_tile_bin{bin.x + metal::simd_prefix_exclusive_sum(area), area};
-    };
-    const vector_tile_bin entry = shared_span ? scan() : vector_tile_bin{bin.x, bin.y};
-    static_cast<void>(lane < width ? (bins[bin_base + lane] = entry) : entry);
-    static_cast<void>(fold(
-        0U,
-        batches,
-        1U,
-        entry.offset,
-        [&](const uint batch, const uint first_slot) __attribute__((always_inline)) {
-            const uint index = batch * lanes + lane;
-            const uint2 coverage = interval(index).yz;
-            const bool overlaps = coverage.x < coverage.y;
-            const auto write_tile = [&]() __attribute__((always_inline)) {
-                const uint rank = metal::simd_prefix_exclusive_sum(uint(overlaps));
-                static_cast<void>(overlaps ? (indices[first_slot + rank] = index) : index);
-                return first_slot + metal::simd_sum(uint(overlaps));
-            };
-            const auto write_span = [&]() __attribute__((always_inline)) {
-                const auto pending = static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(overlaps));
-                const auto scattered = fold(
-                    0U,
-                    lanes,
-                    1U,
-                    metal::vec<metal::simd_vote::vote_t, 2>(first_slot, pending),
-                    [&](const uint, const auto held) __attribute__((always_inline)) {
-                        const uint slot = uint(held.x);
-                        const ushort source = ushort(metal::ctz(held.y));
-                        const uint2 covered = metal::simd_shuffle(coverage, source);
-                        const uint primitive = batch * lanes + source;
-                        const bool included = lane >= covered.x && lane < covered.y;
-                        static_cast<void>(included ? (indices[slot] = primitive) : primitive);
-                        return decltype(held)(slot + uint(included), held.y & (held.y - 1U));
-                    },
-                    [](const auto held) { return held.y != 0U; });
-                return uint(scattered.x);
-            };
-            return shared_span ? write_span() : write_tile();
-        },
-        [&](const uint slot) { return shared_span ? bin.y != 0U : slot < bin.x + bin.y; }));
 }

@@ -1,17 +1,17 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Numerics;
-using Arches.Masonry;
-using Arches.Placement;
-using Arches.Profiles;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Wacton.Unicolour;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Drawing;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,8 +23,8 @@ internal static class GuideDrawing {
 
     public static ColorBinding Ground { get; } = new ColorBinding.Inherit(new ThemeKey.Ground(), []);
     public static ColorBinding Ink { get; } = WidgetStyleSheet.Ink;
-    public static ColorBinding Active { get; } = Visible(WidgetStyleSheet.Captured.With(new ColorModifier.Tint(
-        new Unicolour(ColourSpace.Rgb255, 254d, 170d, 232d), new Unicolour(ColourSpace.Rgb255, 200d, 60d, 160d))), 4.5d);
+    public static ColorBinding Active { get; } = Visible(new ColorBinding.Pair(Rgb(0, 104, 102), Rgb(111, 226, 209)), 4.5d);
+    public static ColorBinding Caught { get; } = Visible(new ColorBinding.Pair(Rgb(156, 31, 108), Rgb(255, 161, 211)), 4.5d);
     public static ColorBinding Fault { get; } = WidgetStyleSheet.Refused;
 
     internal static ColorBinding Visible(ColorBinding color, double ratio = 3d) => color.With(new ColorModifier.Legible(new ThemeKey.Ground(), ratio));
@@ -43,12 +43,12 @@ internal static class GuideDrawing {
     private static readonly WidgetStyle s_struck = s_ink with { Width = Some<Scalar>(1.55d) };
     private static readonly WidgetStyle s_enclosing = s_ink with { Width = Some<Scalar>(1d), Dash = Mark.Drawn, Opacity = Some<Scalar>(0.64d) };
     private static readonly Seq<ColorBinding> s_compass = [
-        Visible(new ColorBinding.Pair(Rgb(0, 104, 102), Rgb(96, 203, 192))),
+        Active,
         Visible(new ColorBinding.Pair(Rgb(139, 65, 14), Rgb(240, 168, 108))),
         Visible(new ColorBinding.Pair(Rgb(77, 97, 20), Rgb(186, 206, 116))),
     ];
 
-    private static WidgetPart Trace(Primitive primitive, WidgetStyle style) => Traces(style, primitive);
+    internal static WidgetPart Trace(Primitive primitive, WidgetStyle style) => Traces(style, primitive);
     private static WidgetPart Traces(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Trace, Style = style };
 
     public static Func<Complex, ColorBinding> CompassPaints(Seq<CircularArc> arcs) {
@@ -216,12 +216,12 @@ internal static class GuideDrawing {
         Widget snap = move.Snap.Bind(held => (held.At || held.Resolved).Map(marker => (Held: held, At: marker))).Map(mark =>
             (Widget)new WidgetPart(new Primitive.Path(mark.At)) {
                 Role = WidgetRole.Caught,
-                Style = s_ink with { Stroke = Some<WidgetPaint>(Active), Point = PointStyle.Circle, Extent = Some<Scalar>(7d) },
+                Style = s_ink with { Stroke = Some<WidgetPaint>(Caught), Point = PointStyle.Circle, Extent = Some<Scalar>(7d) },
             } + Label((mark.Held.Mode, mark.Held.ConstructionPoint) switch {
                 (OsnapModes.None, true) => "Construction point",
                 (OsnapModes.None, false) => "SmartTrack",
                 (var mode, _) => mode.ToString(),
-            }, mark.At, LabelPlace.Beside, Some<WidgetPaint>(Active))).IfNone(Widget.Empty);
+            }, mark.At, LabelPlace.Beside, Some<WidgetPaint>(Caught))).IfNone(Widget.Empty);
         return (WidgetPart.Crosshair(at, 7d) with {
             Role = WidgetRole.Line,
             Style = s_ink with { Stroke = Some<WidgetPaint>(Active), Width = Some<Scalar>(1.25d), OccludedOpacity = 1d },

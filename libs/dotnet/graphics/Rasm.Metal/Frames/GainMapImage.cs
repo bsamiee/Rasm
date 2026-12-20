@@ -74,7 +74,7 @@ public static class ImageDestination {
             from provider in use(() => new CGDataProvider(bytes))
             from bitmap in use(() => new CGImage(frame.Extent.Width, frame.Extent.Height, 8 * sizeof(float), 8 * Unsafe.SizeOf<Vector4>(),
                 ColorPixels.RowBytes(frame.Extent), space, ColorPixels.Bitmap, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default))
-            from image in space.UsesExtendedRange || space.IsHdr
+            from image in space.UsesExtendedRange || space.UsesItur2100TF
                 ? use(IO.lift(() => Optional(bitmap.CopyWithCalculatedHdrStats()).ToFin(Fault.Of(ImagingReason.Refused, encoding))))
                 : IO.pure(bitmap)
             from properties in Properties(metadata)
@@ -106,7 +106,7 @@ public static class ImageDestination {
                    exif[ImageIO.CGImageProperties.ExifOffsetTimeOriginal] = zone;
                });
                metadata.Density.Iter(value => {
-                   using NSNumber density = NSNumber.FromDouble(value);
+                   NSNumber density = NSNumber.FromDouble(value);
                    properties[ImageIO.CGImageProperties.DPIWidth] = density;
                    properties[ImageIO.CGImageProperties.DPIHeight] = density;
                });

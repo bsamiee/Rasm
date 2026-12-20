@@ -47,19 +47,19 @@ public sealed record SqliteAddress(Option<FilePath> Path = default, Option<Store
                Fault.Unless(MaxReaders >= 1, StorageReason.Invalid, (Member: nameof(MaxReaders), Value: MaxReaders)))
                .Apply(static (_, _, _, _) => unit).As())
            from native in IO.lift(static () => SqliteNative.Provider.Value)
-           from store in SqliteInterpreter.Open(this, now, SqliteNative.Vector.Value)
+           from store in SqliteInterpreter.Open(this, now)
            select store;
 
-    /// <summary>Run a LINQ to DB query in a read transaction. Consume rows within the callback.</summary>
-    public static Operation<T> Read<T>(Func<DataConnection, IO<T>> query, IsolationLevel isolation = IsolationLevel.Serializable)
-        => Operation.For<SqliteInterpreter, T>(Replay.Once, (sqlite, scope) => sqlite.Session(SqlAccess.Read, (db, _) => query(db), Some(isolation), scope));
+    public static Operation<T> Session<T>(Func<DataConnection, IO<T>> work, SqlAccess access = SqlAccess.Read, Option<IsolationLevel> isolation = default)
+        => Operation.For<SqliteInterpreter, T>(Replay.Once, (sqlite, scope) => access switch {
+            SqlAccess.Read or SqlAccess.Write => sqlite.Session(access, work, isolation || Some(IsolationLevel.Serializable), scope),
+            SqlAccess.Direct when isolation.IsNone => sqlite.Session(access, work, scope: scope),
+            SqlAccess.Direct => Fault.Of(StorageReason.Invalid, (access, isolation)),
+            _ => Fault.Of(StorageReason.Invalid, access),
+        });
 
-    /// <summary>Commit a LINQ to DB unit of work when the callback succeeds.</summary>
-    public static Operation<T> Write<T>(Func<DataConnection, IO<T>> work, IsolationLevel isolation = IsolationLevel.Serializable)
-        => Operation.For<SqliteInterpreter, T>(Replay.Once, (sqlite, scope) => sqlite.Session(SqlAccess.Write, (db, _) => work(db), Some(isolation), scope));
-
-    public static Operation<Unit> Backup(FilePath destination, int pagesPerStep = 64)
-        => Operation.For<SqliteInterpreter, Unit>(Replay.Idempotent, (sqlite, scope) => sqlite.Backup(destination, pagesPerStep, scope));
+    public static Operation<Unit> Backup(FilePath destination, TimeProvider clock, int pagesPerStep = 64)
+        => Operation.For<SqliteInterpreter, Unit>(Replay.Idempotent, (sqlite, scope) => sqlite.Backup(destination, clock, pagesPerStep, scope));
 
     public static Operation<(int LogPages, int CheckpointedPages)> Checkpoint(SqliteCheckpoint mode)
         => Operation.For<SqliteInterpreter, (int LogPages, int CheckpointedPages)>(Replay.Idempotent, (sqlite, scope) => sqlite.Checkpoint(mode, scope));
@@ -70,10 +70,10 @@ public sealed record SqliteAddress(Option<FilePath> Path = default, Option<Store
     /// <summary>Stream an existing fixed-size BLOB cell incrementally inside a read transaction.</summary>
     public static Operation<TResult> ReadBlob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> consume)
         where TRow : class
-        => Operation.For<SqliteInterpreter, TResult>(Replay.Once, (sqlite, scope) => sqlite.ReadBlob(column, rowId, consume, scope));
+        => Operation.For<SqliteInterpreter, TResult>(Replay.Once, (sqlite, scope) => sqlite.Blob(column, rowId, consume, writable: false, None, scope));
 
     /// <summary>Write a fixed-size BLOB cell incrementally inside a write transaction, optionally pre-allocating with zeroblob.</summary>
     public static Operation<TResult> WriteBlob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> write,
         Option<long> allocateBytes = default) where TRow : class
-        => Operation.For<SqliteInterpreter, TResult>(Replay.Once, (sqlite, scope) => sqlite.WriteBlob(column, rowId, write, allocateBytes, scope));
+        => Operation.For<SqliteInterpreter, TResult>(Replay.Once, (sqlite, scope) => sqlite.Blob(column, rowId, write, writable: true, allocateBytes, scope));
 }

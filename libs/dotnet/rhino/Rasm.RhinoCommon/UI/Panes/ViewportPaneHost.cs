@@ -58,7 +58,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
         [(HeldKey.Control, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift)];
 
     private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = [];
-    private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
+    private EnvIO? _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Routed> _routed = Atom(new Routed());
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private Option<uint> _pointedView;
@@ -100,23 +100,25 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
     // --- [SIGNALS]
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer)
-        => from kept in IO.lift(() => ignore(_answer = answer))
+        => from scope in IO.lift(() => Conversions.Required(_scope, subject: this))
+           from kept in IO.lift(() => ignore(_answer = answer))
            from registered in docked.Hosted.Listen(signal => IO.lift(() => Session.Run(Rewritten(signal))))
-           from pointed in Follow.Scoped(Some(_scope))
-           from followed in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(new HostSignal.Appeared(appeared))).Map(unit)).Scoped(Some(_scope))
-           from typed in when(OperatingSystem.IsWindows() && area.IsSome, HeldKeys.Pressed.Within(Pressed).Scoped(Some(_scope))).As()
+           from pointed in Follow.Scoped(Some(scope))
+           from followed in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(new HostSignal.Appeared(appeared))).Map(unit)).Scoped(Some(scope))
+           from typed in when(OperatingSystem.IsWindows() && area.IsSome, HeldKeys.Pressed.Within(Pressed).Scoped(Some(scope))).As()
            select unit;
 
     public IO<Unit> Dispatch(object owner, IO<Unit> actions)
         => IO.lift(() => {
             lock (_pending) {
-                IO<Unit> wait = _pending.TryGetValue(owner, out Task<Fin<Unit>>? previous) && !previous.IsCompleted
-                    ? Session.Waited<Fin<Unit>>(previous.WaitAsync).Map(unit)
-                    : unitIO;
-                CancellationToken token = _scope.Token;
-                IO<Unit> queued = wait >> IO.lift(token.ThrowIfCancellationRequested) >> actions.OnMainThread;
-                _pending.AddOrUpdate(owner, Session.StartAsync(queued, nameof(Dispatch)));
-                return unit;
+                return Optional(_scope).Iter(scope => {
+                    IO<Unit> wait = _pending.TryGetValue(owner, out Task<Fin<Unit>>? previous) && !previous.IsCompleted
+                        ? Session.Waited<Fin<Unit>>(previous.WaitAsync).Map(unit)
+                        : unitIO;
+                    CancellationToken token = scope.Token;
+                    IO<Unit> queued = wait >> IO.lift(token.ThrowIfCancellationRequested) >> actions.OnMainThread;
+                    _pending.AddOrUpdate(owner, Session.StartAsync(queued, nameof(Dispatch)));
+                });
             }
         });
 
@@ -146,7 +148,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
             from pane in toSeq(_routed.Value.Panes.Values)
             from placed in pane.Placed.ToSeq()
             from moved in pane.Moved.ToSeq()
-            from region in (moved.Region.Bind(key => stage.Regions.Find(region => region.Key == key)) | stage.Regions.Head).ToSeq()
+            from region in moved.Region.Match(key => stage.Regions.Find(region => region.Key == key), () => stage.Active).ToSeq()
             let frame = region.Frame
             where frame.Width > 0f && frame.Height > 0f
             from control in toSeq(placed.Controls.AsIterable())
@@ -231,7 +233,11 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     public void Dispose() {
         Refreshed = unitIO;
-        _scope.Source.Cancel();
-        _scope.Dispose();
+        EnvIO? scope;
+        lock (_pending)
+            scope = Interlocked.Exchange(ref _scope, value: null);
+
+        scope?.Source.Cancel();
+        scope?.Dispose();
     }
 }

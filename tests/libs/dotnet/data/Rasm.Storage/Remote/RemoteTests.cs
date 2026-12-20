@@ -99,7 +99,9 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         await using Store client = await endpoint.Open(Now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
         Operation<WriteOutcome<FileReceipt>> create = Blob.Write(new BlobTarget.Named("first"), new BlobSource.Bytes("only"u8.ToArray()), when: new Precondition.Absent());
 
-        _ = await Expect.FailReasonAsync(client.Run(create), StorageReason.Unavailable);
+        Error lost = await client.Run(create).RequireFailureAsync();
+        Assert.Equal(WriteDisposition.Unknown, Assert.IsType<StorageFailure>(lost).Disposition);
+        Assert.True(StorageReason.Unavailable.IsCauseOf(lost));
         Assert.Equal(2, requests.Value);
         Assert.Equal("only", await File.ReadAllTextAsync(Path.Join(root.FullName, "first"), token));
         BlobMeta found = Assert.Single((await client.Run(Blob.Head("first")).RunAsync(token)).ToSeq());
@@ -134,10 +136,11 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
             await stream.WriteAsync(data, env.Token).ConfigureAwait(false);
             return unit;
         }));
-        _ = await client.Run(Blob.Write(new BlobTarget.Named("render"), source)).RunAsync(token);
+        WriteOutcome<FileReceipt> written = await client.Run(Blob.Write(new BlobTarget.Named("render"), source)).RunAsync(token);
         Assert.Equal(data, await File.ReadAllBytesAsync(Path.Join(folder.FullName, "render"), token));
+        Revision revision = Assert.Single(written.Value.Revision.ToSeq());
         Option<byte[]> hash = await client.Run(Blob.Read("render", static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)),
-            new BlobRead.Verified())).RunAsync(token);
+            new BlobRead.Verified(), revision)).RunAsync(token);
         Assert.Equal(SHA256.HashData(data), Assert.Single(hash.ToSeq()));
     }
 

@@ -23,32 +23,44 @@ public closed record View {
 
     // --- [FACTS]
 
+    private static readonly Entrance s_fade = new Entrance.Fade();
+
+    public static View Empty { get; } = new Layers();
+
     public Option<Key> Key { get; init; }
     public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
     public Look Style { get; init; } = Look.None;
     public Behavior Behavior { get; init; } = Behavior.None;
-    public Entrance Entrance { get; init; } = new Entrance.Fade();
+    public Entrance Entrance { get; init; } = s_fade;
     public Accessible Spoken { get; init; } = Accessible.Derived;
 
-    public View WithState(StyleState state) => this with { Style = Style with { States = Style.States.TryAdd(state) } };
+    // --- [COMPOSITION]
+
+    public static View Divider(PhysicalAxis container)
+        => new Layers {
+            Style = new(StyleRole.Divider),
+            Spoken = Accessible.Derived with { Role = AccessRole.Separator, Orientation = container.Cross },
+        }.Stretched(container.Cross);
+
+    public View WithState(StyleState state) => this with { Style = Style.WithState(state) };
+
+    public View Styled(Look style) => this with { Style = Style.Combine(style) };
 
     public View LabelledBy(Key label) => this with { Spoken = Spoken with { LabelledBy = label } };
 
-    public View Grown() => this with { BoxSizing = BoxSizing with { Width = Sizing.Fill, Height = Sizing.Fill } };
+    public View Resized(PhysicalAxis along, Sizing extent)
+        => this with { BoxSizing = along.Map(horizontal: BoxSizing with { Width = extent }, vertical: BoxSizing with { Height = extent }) };
 
-    public View Stretched(PhysicalAxis along)
-        => this with {
-            BoxSizing = BoxSizing with {
-                Width = along.Map(horizontal: Sizing.Fill, vertical: Sizing.Content),
-                Height = along.Map(horizontal: Sizing.Content, vertical: Sizing.Fill),
-            },
-        };
+    public View Stretched(PhysicalAxis along) {
+        Sizing held = along.Map(horizontal: BoxSizing.Width, vertical: BoxSizing.Height);
+        return held.Stretches ? this : Resized(along, Sizing.Fill with { Limits = held.Limits });
+    }
 
-    internal static View Divider(PhysicalAxis container) => new Layers { Style = new(StyleRole.Divider), Spoken = Accessible.Derived with { Role = AccessRole.Separator } }.Stretched(container.Cross);
+    public View Grown() => Stretched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Vertical);
 
     // --- [PROJECTIONS]
 
-    internal Option<TCase> Case<TCase>() where TCase : View => Optional(this as TCase);
+    internal Option<TCase> Case<TCase>() where TCase : View => this is TCase matched ? Some(matched) : None;
 
     internal bool AcceptsBackground => this is not (Mark or Image);
 
@@ -58,7 +70,8 @@ public closed record View {
 
     internal bool InheritsStates => Style.Role.IsNone || this is Text or Glyph;
 
-    internal bool Hovers => Behavior.Help.IsSome || this is Mark { Key.IsSome: true } or Plotted { Hovered.IsSome: true };
+    internal bool Hovers => Behavior.Help.IsSome || this is Mark { Key.IsSome: true }
+        or Plotted { Hovered.IsSome: true } or Plotted { Pointed.IsSome: true } or Plotted { Crosshair.IsSome: true };
 
     internal Option<Text> Written
         => this switch {
@@ -77,8 +90,9 @@ public closed record View {
             Grid or Layers or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
         };
 
-    internal Option<Figure> Traced => Case<Mark>().Map(static mark => mark.Figure);
-    internal Option<Figure> Inspectable => Case<Mark>().Filter(static mark => mark.Inspect).Map(static mark => mark.Figure);
+    internal Option<Figure> Traced => this is Mark { Figure: var figure } ? Some(figure) : None;
+
+    internal Option<Figure> Inspectable => this is Mark { Inspect: true, Figure: var figure } ? Some(figure) : None;
 
     internal bool Clips(View child) => this is Scroll || (this is Plotted && child is Mark);
 
@@ -101,10 +115,11 @@ public closed record View {
         public UnitPoint Align { get; init; }
         public StyleRole Rows { get; init; } = StyleRole.ListRow;
         public Option<Func<Key, float>> Estimate { get; init; }
+        public Option<Func<Key, float>> ExactExtent { get; init; }
         public bool VariableExtent { get; init; }
         public Option<Key> Anchor { get; init; }
 
-        internal bool UsesVariableExtent => VariableExtent || Estimate.IsSome;
+        internal bool UsesVariableExtent => VariableExtent || Estimate.IsSome || ExactExtent.IsSome;
     }
 
     public sealed record Scroll(PhysicalAxis Axis, View Content) : View {
@@ -128,6 +143,8 @@ public closed record View {
     }
 
     public sealed record Opening(View Owner, Lazy<View> Opened) : View {
+        public Opening(View owner, Func<View> opened) : this(owner, new Lazy<View>(opened)) { }
+
         public Trigger Trigger { get; init; } = new Trigger.Press();
         public Tier Tier { get; init; } = Tier.Menu;
         public UnitPoint Side { get; init; } = UnitPoint.Bottom;
@@ -162,7 +179,7 @@ public closed record View {
     public sealed record Glyph(Icon Icon) : View;
 
     public sealed record Image(ImageSource Source) : View {
-        public ImageRules Rules { get; init; } = new();
+        public ImageRules Rules { get; init; } = ImageRules.Default;
     }
 
     public sealed record Native(Key Control) : View;
@@ -182,14 +199,38 @@ public sealed record Pinned(Vector2 At, View View) {
 }
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
-    internal Option<Cascade> Enclosing { get; init; }
-    internal Option<Seq<Key>> Hovered { get; init; }
+    internal sealed class Measurement(LayoutPass pass, Seq<Key> path) {
+        internal LayoutPass Pass { get; private set; } = pass;
+        internal Seq<Key> Path { get; } = path;
 
-    public SKSize Measure(View view, SKSize offered) {
-        LayoutPass pass = new([], [], Theme.Host.Shaping, Format, Tier, float.Min(offered.Width, Width));
+        internal View Drawn(View.Component component, Context context) {
+            try {
+                return component.Drawn(context with { Scope = Some(this) });
+            } finally {
+                Pass = Pass with { Prior = [] };
+            }
+        }
+    }
+
+    internal Option<Cascade> Enclosing { get; init; }
+    internal Option<Measurement> Scope { get; init; }
+    public Option<Seq<Key>> Hovered { get; init; }
+    public float Height { get; init; } = float.PositiveInfinity;
+
+    public bool RightToLeft => Format.Culture.TextInfo.IsRightToLeft;
+
+    public bool IsHovered(Key key)
+        => Hovered.Exists(path => new Key.Path([key]).Segments is { IsEmpty: false } run
+            && new Key.Path(path).Segments.AsSpan().IndexOf(run.AsSpan()) >= 0);
+
+    public SKSize Measure(View view, Option<SKSize> offered = default) {
+        SKSize asked = offered.IfNone(new SKSize(Width, Height));
+        SKSize room = new(float.MaxNumber(0f, asked.Width), float.MaxNumber(0f, asked.Height));
+        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Shaping, Format, Tier, Width) { Hovered = Hovered })
+            with { Width = float.MinNumber(room.Width, Width), Height = room.Height };
+        Seq<Key> path = Scope.Map(static held => held.Path).IfNone([]).Add(view.Key.IfNone(static () => new Key.Position(0)));
         Cascade cascade = Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
-        LayoutNode node = Layouts.Built(pass, cascade, [view.Key.IfNone(Key.Slot.Tools)], view, None);
-        return Layouts.Preferred(pass, node, offered);
+        return Layouts.Preferred(pass, Layouts.Built(pass, cascade, path, view, pass.Prior.Find(path), Some(room)), room);
     }
 }
 
@@ -203,10 +244,27 @@ public sealed record Look(Option<StyleRole> Role) {
     public Option<SKMatrix> Transform { get; init; }
     public Option<MotionLevel> Motion { get; init; }
     public StyleSheet Rules { get; init; } = StyleSheet.Empty;
+
+    public static Look Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new([(role, style)]) };
+
+    public Look WithState(StyleState state) => this with { States = States.TryAdd(state) };
+
+    public Look Combine(Look rhs)
+        => new(rhs.Role | Role) {
+            States = States + rhs.States,
+            Tint = rhs.Tint | Tint,
+            Series = rhs.Series | Series,
+            Opacity = new Fraction((float)Opacity * (float)rhs.Opacity),
+            Transform = Transform.Bind(first => rhs.Transform.Map(first.PostConcat)) || rhs.Transform || Transform,
+            Motion = rhs.Motion | Motion,
+            Rules = Rules.Combine(rhs.Rules),
+        };
 }
 
-public sealed record Behavior {
+public sealed record Behavior : Monoid<Behavior> {
     public static Behavior None { get; } = new();
+
+    static Behavior Monoid<Behavior>.Empty => None;
 
     public Option<Part> Part { get; init; }
     public Seq<Command<Unit>> Menu { get; init; }
@@ -215,9 +273,25 @@ public sealed record Behavior {
     public Option<Lift> Lift { get; init; }
     public Option<Drop> Drop { get; init; }
     public Option<Expiry> Expires { get; init; }
+
+    public Behavior Combine(Behavior rhs)
+        => ReferenceEquals(this, None) ? rhs
+            : ReferenceEquals(rhs, None) ? this
+            : new() {
+                Part = rhs.Part | Part,
+                Menu = Menu + rhs.Menu,
+                Help = rhs.Help | Help,
+                Link = rhs.Link | Link,
+                Lift = rhs.Lift | Lift,
+                Drop = rhs.Drop | Drop,
+                Expires = rhs.Expires | Expires,
+            };
 }
 
-public sealed record Expiry(NodaTime.Duration Lifetime, IO<Unit> Elapsed);
+public sealed record Expiry(NodaTime.Duration Lifetime, IO<Unit> Elapsed) {
+    public static Fin<Expiry> Validated(NodaTime.Duration lifetime, IO<Unit> elapsed)
+        => Fault.Unless(lifetime > NodaTime.Duration.Zero, SkiaReason.Range, lifetime).Map(_ => new Expiry(lifetime, elapsed));
+}
 
 public closed record Trigger {
     internal Seq<Act> Acts
@@ -227,17 +301,9 @@ public closed record Trigger {
             Hover => [],
         };
 
-    internal bool AtPointer
-        => this switch {
-            Secondary => true,
-            Hover or Press or Typed or Held => false,
-        };
+    internal bool AtPointer => this is Secondary;
 
-    internal Option<AccessRole> AnchorRole
-        => this switch {
-            Press => AccessRole.PopUpButton,
-            Hover or Secondary or Typed or Held => None,
-        };
+    internal Option<AccessRole> AnchorRole => this is Press ? Some(AccessRole.PopUpButton) : None;
 
     internal Option<NodaTime.Duration> Hovered
         => this switch {

@@ -162,11 +162,11 @@
       },
       "StackExchange.Redis": {
         "type": "Direct",
-        "requested": "[4.0.237-alpha, )",
-        "resolved": "4.0.237-alpha",
-        "contentHash": "xZUuKw1IXY09r8lE3Px+/Lhykxz/Unlq1xtUIwnUyVGhf9PQ9k9BBn/GseG8GaiM8r7yZOfnoXdn4gWoTrOsgA==",
+        "requested": "[4.0.0-rc1, )",
+        "resolved": "4.0.0-rc1",
+        "contentHash": "ddW8HTmmryq83PQopKJpWV6IhZpaZnQCzMPMkuSqxcLIClr5FQEDPeO7yM0ySB40zjz+ALftJBOEnX7XIMAj2g==",
         "dependencies": {
-          "RESPite": "4.0.237-alpha",
+          "RESPite": "4.0.0-rc1",
           "System.IO.Hashing": "10.0.16"
         }
       },
@@ -345,8 +345,8 @@
       },
       "RESPite": {
         "type": "Transitive",
-        "resolved": "4.0.237-alpha",
-        "contentHash": "YWiWySGienQ8YtCIdVtzwLjAZAWg7b5o2/NG6FDZeTv/jdickOArfv+y5uA8k+XrGLFGJmVV1t+eAqJ/0PoMgQ=="
+        "resolved": "4.0.0-rc1",
+        "contentHash": "lnnaNGZ/gZN1N6U4Cxz0jJhXdyKmmfJK33wWhN8SpV3ygtSMbcqfuU+/dLXygoaTBM6DURuvIpXTJ/JveCCZ3Q=="
       },
       "SharpZipLib": {
         "type": "Transitive",
@@ -463,7 +463,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "StackExchange.Redis": "[4.0.237-alpha, )",
+          "StackExchange.Redis": "[4.0.0-rc1, )",
           "Weasel.Core": "[10.2.0, )",
           "Weasel.Postgresql": "[10.2.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )",

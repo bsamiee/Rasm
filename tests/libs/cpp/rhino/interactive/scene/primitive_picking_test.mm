@@ -101,16 +101,18 @@ TEST_CASE("A burst follows the top-left screen coordinates of a non-square viewp
     burst.at.y.constant = 2.0;
     burst.span = 1.0;
     burst.count = 1U;
-    const ON_3dPoint expected = origin + ON_3dVector{1.0, 2.0, 0.0};
+    const ON_3dPoint expected = origin + ON_3dVector{burst.at.x.constant, burst.at.y.constant, burst.at.z.constant};
     const auto list = test::evaluated_list(viewport,
         pickbox_radius,
         std::array{
             test::Placed_primitive{.origin = origin, .primitive = {.data = {.burst = burst}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_burst, .reserved = 0U}}
         });
     REQUIRE(list.has_value());
-    const ON_2dPoint pointer{wide.port[0] / 2.0 + expected.x * wide.pixels_per_unit, wide.port[1] / 2.0 - expected.y * wide.pixels_per_unit};
-    CHECK_FALSE(pick(**list, viewport, pointer + ON_2dVector{0.0, 2.0 * pickbox_radius}, {}, Clock::time_point{}));
-    const auto hit = pick(**list, viewport, pointer, {}, Clock::time_point{});
+    const auto [width, height] = wide.port;
+    const ON_2dPoint pointer{width / 2.0 + expected.x * wide.pixels_per_unit, height / 2.0 - expected.y * wide.pixels_per_unit};
+    const auto hit_at = [&](ON_2dPoint pixel) { return pick(**list, viewport, pixel, {}, Clock::time_point{}); };
+    CHECK_FALSE(hit_at(pointer + ON_2dVector{0.0, 2.0 * pickbox_radius}));
+    const auto hit = hit_at(pointer);
     REQUIRE(hit.has_value());
     CHECK_THAT(hit->distance, Catch::Matchers::WithinAbs(0.0, 1.0e-8));
     CHECK_THAT(hit->selection_point.DistanceTo(expected), Catch::Matchers::WithinAbs(0.0, 1.0e-8));

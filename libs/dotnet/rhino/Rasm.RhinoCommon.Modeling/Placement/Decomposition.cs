@@ -17,12 +17,12 @@ public closed record Decomposition(Vector3d Translation) {
     // --- [PARTS]
 
     public Transform Composed
-        => Transform.Translation(Translation) * (this switch {
+        => Transform.Translation(Translation) * this switch {
             Rigid rigid => rigid.Rotation,
             Similarity similarity => new Transform(similarity.Dilation) * similarity.Rotation,
             Affine affine => affine.Rotation * affine.Orthogonal * Transform.Diagonal(affine.Diagonal) * affine.Orthogonal.Transpose(),
             Singular singular => singular.Linear,
-        });
+        };
 
     public static Fin<Decomposition> Of(Transform xform, double tolerance)
         => xform switch {
@@ -33,6 +33,11 @@ public closed record Decomposition(Vector3d Translation) {
             _ when xform.DecomposeRigid(out Vector3d offset, out Transform turn, tolerance) is TransformRigidType.Rigid => new Rigid(offset, turn),
             _ when xform.DecomposeSimilarity(out Vector3d translation, out double scale, out Transform rotation, tolerance) is not TransformSimilarityType.NotSimilarity =>
                 double.Abs(scale + 1d) <= tolerance ? new Rigid(translation, new Transform(-1d) * rotation) : new Similarity(translation, scale, rotation),
+            _ => Factored(xform),
+        };
+
+    private static Fin<Decomposition> Factored(Transform xform)
+        => xform switch {
             _ when xform.DecomposeAffine(out Vector3d shift, out Transform spin, out Transform axes, out Vector3d factors) => new Affine(shift, spin, axes, factors),
             _ when xform.DecomposeAffine(out Vector3d origin, out Transform linear) => new Singular(origin, linear),
             _ => Fault.Of(RhinoReason.Declined, xform),
@@ -41,10 +46,13 @@ public closed record Decomposition(Vector3d Translation) {
     // --- [INTERPOLATION]
 
     public static Fin<Func<double, Fin<Transform>>> Between(Transform start, Transform end, double tolerance)
-        => from first in Of(start, tolerance)
-           from last in Of(end, tolerance)
+        => from first in Endpoint(start, tolerance)
+           from last in Endpoint(end, tolerance)
            from sample in first.Toward(last)
            select fun((double at) => at switch { 0d => start, 1d => end, _ => sample(at) });
+
+    private static Fin<Decomposition> Endpoint(Transform value, double tolerance)
+        => Of(value, tolerance).Bind(parts => parts is Affine or Singular || parts.Composed == value ? parts : Factored(value));
 
     public Fin<Func<double, Fin<Transform>>> Toward(Decomposition other)
         => from ends in (Polar, other.Polar).Apply(static (start, end) => (Start: start, End: end)).As()

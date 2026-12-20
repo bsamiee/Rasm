@@ -23,8 +23,6 @@ namespace Darkroom;
 internal static class DarkroomWords {
     public static Messages Catalog { get; } = Messages.Of(typeof(DarkroomWords).Assembly);
 
-    public static string Write(string key, params Seq<(string Name, MessageValue Value)> args) => Catalog.Write(LocalText.Culture, key, args);
-
     public static string Write(CultureInfo culture, string key, params Seq<(string Name, MessageValue Value)> args) => Catalog.Write(culture, key, args);
 
     public static Option<string> OwnerName(RhinoDoc doc, Guid id)

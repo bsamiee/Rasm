@@ -58,25 +58,30 @@ public static class RhinoProcess {
 
     private static IO<Unit> ConfigureEnvironment(RhinoStart start, IDictionary<string, string?> target)
         => IO.lift(() => {
-            start.ProfileDirectory.Iter(folder => {
-                string location = Directory.CreateDirectory(folder.To()).FullName;
-                Seq<(string Name, string Path)> profile = OperatingSystem.IsMacOS()
-                    ? [("HOME", location), ("CFFIXED_USER_HOME", location)]
-                    : [
-                        ("USERPROFILE", location),
-                        ("APPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Roaming")).FullName),
-                        ("LOCALAPPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Local")).FullName),
-                    ];
-                profile.Iter(pair => target[pair.Name] = pair.Path);
-            });
-            start.Environment.Iter((name, value) => target[name] = value);
-            if (!start.PackageDirectories.IsEmpty) {
-                string[] paths = target.TryGetValue(PackageDirectoriesVariable, out string? existing) && existing is not null
-                    ? existing.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    : [];
-                target[PackageDirectoriesVariable] = string.Join(';', paths.Union(start.PackageDirectories.Map(static folder => folder.To()),
-                    OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
-            }
+            Seq<(string Name, string Value)> profile = start.ProfileDirectory.Match(
+                Some: static folder => {
+                    string location = Directory.CreateDirectory(folder.To()).FullName;
+                    return OperatingSystem.IsMacOS()
+                        ? Seq((Name: "HOME", Value: location), (Name: "CFFIXED_USER_HOME", Value: location))
+                        : Seq(
+                            (Name: "USERPROFILE", Value: location),
+                            (Name: "APPDATA", Value: Directory.CreateDirectory(Path.Join(location, "AppData", "Roaming")).FullName),
+                            (Name: "LOCALAPPDATA", Value: Directory.CreateDirectory(Path.Join(location, "AppData", "Local")).FullName));
+                },
+                None: static () => Seq<(string Name, string Value)>());
+            Option<string> inheritedPackages = start.Environment.Find(PackageDirectoriesVariable)
+                || (target.TryGetValue(PackageDirectoriesVariable, out string? existing) ? Conversions.Present(existing) : None)
+                || Conversions.Present(Environment.GetEnvironmentVariable(PackageDirectoriesVariable));
+            Option<(string Name, string Value)> packages = Conversions.Present(!start.PackageDirectories.IsEmpty, start.PackageDirectories).Map(directories => (
+                Name: PackageDirectoriesVariable,
+                Value: string.Join(';', inheritedPackages
+                    .Map(static value => value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    .IfNone([])
+                    .Union(directories.Map(static folder => folder.To()),
+                        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))));
+            foreach ((string name, string value) in profile + toSeq(start.Environment.AsIterable()).Map(static pair => (Name: pair.Key, pair.Value)) + packages.ToSeq())
+                target[name] = value;
+
             return ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
         });
 

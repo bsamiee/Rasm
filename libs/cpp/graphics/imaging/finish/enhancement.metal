@@ -46,8 +46,8 @@ static inline auto dark_measure(const int32_t stride, const uint2 position, cons
     constant Guided_reconstruction& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const float level = enhancement::guide_level(guide.read(position), parameters.luminance);
-    output.write(enhancement::guided_reconstruction(fitted, position, texture_extent(output), parameters.rows, 4U, level), position);
+    const auto level = [&](const float4 color) { return enhancement::guide_level(color, parameters.luminance); };
+    output.write(enhancement::guided_reconstruction(fitted, guide, position, texture_extent(output), parameters.rows, 4U, level), position);
 }
 
 // --- [DEHAZE] --------------------------------------------------------------------------

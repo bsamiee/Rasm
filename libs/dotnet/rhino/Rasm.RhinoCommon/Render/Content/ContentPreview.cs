@@ -15,7 +15,6 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 public closed record PreviewQuality {
     public sealed record Quick(CreatePreviewReason Reason = CreatePreviewReason.Other) : PreviewQuality;
-
     public sealed record Rendered(params Seq<Step<PreviewAppearance>> Look) : PreviewQuality;
 }
 

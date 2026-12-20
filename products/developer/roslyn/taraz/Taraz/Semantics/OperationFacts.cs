@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -52,6 +53,16 @@ internal static class OperationFacts {
                 => rest.DescendantsAndSelf().OfType<IConditionalAccessInstanceOperation>().FirstOrDefault()?.Parent as IPropertyReferenceOperation,
                 _ => null,
             };
+
+    internal static IEnumerable<ICatchClauseOperation> Catching(IOperation value)
+        => Iterate(value.Parent, static parent => parent.Parent).TakeWhile(static parent => parent is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            .OfType<ITryOperation>().Where(attempt => attempt.Body.Syntax.Span.Contains(value.Syntax.Span)).SelectMany(static attempt => attempt.Catches);
+
+    internal static bool HandlesException(IOperation value, INamedTypeSymbol? exception)
+        => Catching(value).Any(clause =>
+            (clause.ExceptionType is null || (clause.ExceptionType is INamedTypeSymbol type && InheritsFrom(exception, type)))
+            && clause.Filter is null or { ConstantValue.Value: true }
+            && !clause.Handler.Descendants(static step => step is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Any(static step => step is IThrowOperation));
 
     internal static bool IsResultDiscarded(IInvocationOperation call)
         => ExplicitParent(
@@ -108,12 +119,12 @@ internal static class OperationFacts {
         || IsCallerArgumentExpression(operation, host.Type(typeof(CallerArgumentExpressionAttribute)));
 
     internal static IOperation SkipConversions(IOperation operation)
-        => operation switch {
-            IConversionOperation { IsImplicit: true, OperatorMethod: null, Operand: var operand } => SkipConversions(operand),
-            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
-                when FirstAncestor<IRecursivePatternOperation>(operation) is { } pattern && MatchedValue(pattern) is { } matched => SkipConversions(matched),
-            _ => operation,
-        };
+        => Iterate(operation, static value => value switch {
+            IConversionOperation { IsImplicit: true, OperatorMethod: null, Conversion.IsUnion: false, Operand: var operand } => operand,
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when FirstAncestor<IRecursivePatternOperation>(value) is { } pattern
+                => MatchedValue(pattern),
+            _ => null,
+        }).Last();
 
     internal static IOperation? MatchedValue(IPatternOperation pattern)
         => Iterate<IOperation>(pattern, static nested => nested.Parent is IBinaryPatternOperation or INegatedPatternOperation ? nested.Parent : null).Last().Parent switch {
@@ -127,6 +138,7 @@ internal static class OperationFacts {
     internal static bool AlwaysExits(IOperation? branch)
         => branch switch {
             IReturnOperation { IsImplicit: false } or IThrowOperation or IBranchOperation or IExpressionStatementOperation { Operation: IThrowOperation } => true,
+            { Syntax: StatementSyntax statement, SemanticModel: { } model } when model.AnalyzeControlFlow(statement) is { Succeeded: true } flow => !flow.EndPointIsReachable,
             IBlockOperation { Operations: [.., var last] } => AlwaysExits(last),
             { Syntax: FixedStatementSyntax pinned } when branch.ChildOperations.LastOrDefault() is { } body && body.Syntax == pinned.Statement => AlwaysExits(body),
             _ => false,
@@ -191,6 +203,8 @@ internal static class OperationFacts {
             IAssignmentOperation { Target: var target } => Assignees(target),
             IIncrementOrDecrementOperation { Target: var target } => Assignees(target),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Value: var target } => Assignees(target),
+            IArgumentOperation { Parameter: null, Syntax: ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.RefKeyword or (int)SyntaxKind.OutKeyword }, Value: var target }
+                => Assignees(target),
             IForEachLoopOperation { LoopControlVariable: not IVariableDeclaratorOperation and var target } => Assignees(target),
             IVariableDeclaratorOperation declarator when declarator.Initializer is not null || declarator.Parent is IForEachLoopOperation or ICatchClauseOperation
                 => [declarator.Symbol],
@@ -223,22 +237,23 @@ internal static class OperationFacts {
         => Writer(reference) is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation or IArgumentOperation { Parameter.RefKind: RefKind.Out };
 
     internal static bool IsSideEffectFree(IOperation operation)
-        => operation switch { { ConstantValue.HasValue: true } or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation
-                                  or IInstanceReferenceOperation or IAnonymousFunctionOperation => true,
-            ILocalReferenceOperation local => local.Local.RefKind is RefKind.None,
-            IParameterReferenceOperation parameter => parameter.Parameter.RefKind is RefKind.None,
-            IFieldReferenceOperation { Field: { IsReadOnly: true, IsVolatile: false }, Instance: IInstanceReferenceOperation } => true,
-            IDelegateCreationOperation creation => IsSideEffectFree(creation.Target),
-            IMethodReferenceOperation reference => reference.Instance is null or IInstanceReferenceOperation,
-            IIsTypeOperation { ValueOperand: var operand } => IsSideEffectFree(operand),
-            IConversionOperation { OperatorMethod: null, IsChecked: false, Conversion: { IsImplicit: true, IsUnion: false } } conversion => IsSideEffectFree(conversion.Operand),
-            IUnaryOperation { OperatorMethod: null, IsChecked: false, Operand: var operand } => IsSideEffectFree(operand),
-            IBinaryOperation { OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder) } binary
-                when binary.Type?.TypeKind is not TypeKind.Dynamic && binary.Type?.SpecialType is not (SpecialType.System_Decimal or SpecialType.System_String)
-                => IsSideEffectFree(binary.LeftOperand) && IsSideEffectFree(binary.RightOperand),
-            ICoalesceOperation { ValueConversion.IsIdentity: true } or ITupleOperation or IConditionalOperation => operation.ChildOperations.All(IsSideEffectFree),
-            _ => false,
-        };
+        => operation.DescendantsAndSelf(HasExecutedChildren).All(static part => part is { ConstantValue.HasValue: true }
+            or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation or IAnonymousFunctionOperation
+            or IInstanceReferenceOperation { ReferenceKind: not InstanceReferenceKind.PatternInput }
+            or ILocalReferenceOperation { Local.RefKind: RefKind.None }
+            or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
+            or IFieldReferenceOperation { Field: { IsReadOnly: true, IsVolatile: false }, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } }
+            or IMethodReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } || HasExecutedChildren(part));
+
+    private static bool HasExecutedChildren(IOperation operation)
+        => operation is not { ConstantValue.HasValue: true } and (IDelegateCreationOperation or IIsTypeOperation or IConditionalOperation or ITupleOperation
+            or ICoalesceOperation { ValueConversion.IsIdentity: true }
+            or IConversionOperation { OperatorMethod: null, IsChecked: false, Conversion: { IsImplicit: true, IsUnion: false }, Operand.Type.TypeKind: not TypeKind.Dynamic }
+            or IUnaryOperation { OperatorMethod: null, IsChecked: false, Operand.Type.TypeKind: not TypeKind.Dynamic }
+            or IBinaryOperation {
+                OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder),
+                Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) },
+            });
 
     internal static ISymbol? TargetSymbol(IOperation operation)
         => operation switch {
@@ -250,6 +265,7 @@ internal static class OperationFacts {
             IUnaryOperation unary => unary.OperatorMethod,
             ICompoundAssignmentOperation assignment => assignment.OperatorMethod,
             IIncrementOrDecrementOperation step => step.OperatorMethod,
+            IImplicitIndexerReferenceOperation indexer => indexer.IndexerSymbol,
             _ => null,
         };
 
@@ -323,8 +339,8 @@ internal static class OperationFacts {
 
     internal static bool IsSameValue(IOperation? left, IOperation? right)
         => (left, right) switch {
-            (ILocalReferenceOperation { Local: { RefKind: RefKind.None } first }, ILocalReferenceOperation second) => IsSame(first, second.Local),
-            (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => IsSame(first, second.Parameter),
+            (ILocalReferenceOperation { Local: { RefKind: RefKind.None } first }, ILocalReferenceOperation second) => SymbolEqualityComparer.Default.Equals(first, second.Local),
+            (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => SymbolEqualityComparer.Default.Equals(first, second.Parameter),
             (IFieldReferenceOperation { Field: { IsReadOnly: true } first, Instance: var receiver }, IFieldReferenceOperation second)
                 => SymbolEqualityComparer.Default.Equals(first, second.Field) && IsSameValue(receiver, second.Instance),
             (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } first,

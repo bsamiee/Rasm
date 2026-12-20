@@ -17,7 +17,8 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
     internal static OperationShape Of(IOperation operation, Func<ISymbol, int?>? ordinals = null, IMethodSymbol? excluded = null) {
         OperationShape Shape(ISymbol? member = null, object? detail = null)
             => new(operation.Kind, operation.ChildOperations.Count, operation is IPatternOperation pattern ? pattern.NarrowedType : operation.Type, member ?? TargetSymbol(operation), detail);
-        OperationShape VariableShape(ISymbol variable, RefKind reference) => ordinals?.Invoke(variable) is { } ordinal ? Shape(MemberType(variable), (ordinal, reference)) : default;
+        OperationShape VariableShape(ISymbol variable, RefKind reference) => ordinals is null ? Shape(variable, reference)
+            : ordinals.Invoke(variable) is { } ordinal ? Shape(MemberType(variable), (ordinal, reference)) : default;
         return operation switch {
             { Type: IErrorTypeSymbol } => default,
             IParameterReferenceOperation { Parameter: var parameter } => VariableShape(parameter, parameter.RefKind),
@@ -62,6 +63,9 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
             IRelationalPatternOperation pattern => Shape(detail: pattern.OperatorKind),
             IBinaryPatternOperation pattern => Shape(detail: pattern.OperatorKind),
             ITypePatternOperation pattern => Shape(pattern.MatchedType),
+            IImplicitIndexerReferenceOperation indexer => Shape(indexer.IndexerSymbol, new NullabilitySymbol(indexer.LengthSymbol)),
+            IRangeOperation range => Shape(range.Method, (range.LeftOperand is not null, range.RightOperand is not null, range.IsLifted)),
+            ISpreadOperation spread => Shape(spread.ElementType, Conversion(spread.ElementConversion)),
             ICollectionExpressionOperation collection => Shape(collection.ConstructMethod),
             IInterpolationOperation interpolation => Shape(detail: (interpolation.Alignment is not null, interpolation.FormatString is not null)),
             ILiteralOperation or INameOfOperation when operation.ConstantValue is { HasValue: true, Value: var constant } => Shape(detail: Literal(constant)),
@@ -71,24 +75,25 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
                 or IArrayCreationOperation or IArrayInitializerOperation or IConditionalAccessOperation or IConditionalAccessInstanceOperation
                 or IDelegateCreationOperation or ITranslatedQueryOperation or ITupleOperation or IIsPatternOperation or ISwitchExpressionOperation or ISwitchExpressionArmOperation
                 or IDiscardPatternOperation or INegatedPatternOperation or IConstantPatternOperation or IPropertySubpatternOperation or IDeclarationExpressionOperation
-                or IThrowOperation or IInterpolatedStringOperation or IInterpolatedStringTextOperation
+                or IThrowOperation or IInterpolatedStringOperation or IInterpolatedStringTextOperation or ICoalesceAssignmentOperation or IDeconstructionAssignmentOperation
                 => Shape(),
             _ => default,
         };
     }
 
     internal static bool Equivalent(IOperation left, IOperation right)
-        => left.DescendantsAndSelf().Zip(right.DescendantsAndSelf(), static (one, other) => (Variable(one) ?? Variable(other)) is not null
-            ? IsSameValue(one, other)
+        => left.DescendantsAndSelf(static part => part is not INameOfOperation).Zip(right.DescendantsAndSelf(static part => part is not INameOfOperation),
+            static (one, other) => (Variable(one) ?? Variable(other)) is not null ? IsSameValue(one, other)
             : Of(one) is { Kind: not OperationKind.None } shape && shape.Equals(Of(other))).All(static equal => equal);
 
-    private static (bool Identity, bool Implicit, bool Numeric, bool Nullable, bool Reference, bool Union) Conversion(CommonConversion conversion)
-        => (conversion.IsIdentity, conversion.IsImplicit, conversion.IsNumeric, conversion.IsNullable, conversion.IsReference, conversion.IsUnion);
+    private static (bool Exists, bool Identity, bool Implicit, bool Numeric, bool Nullable, bool Reference, bool Union, NullabilitySymbol Method, NullabilitySymbol Constraint) Conversion(CommonConversion conversion)
+        => (conversion.Exists, conversion.IsIdentity, conversion.IsImplicit, conversion.IsNumeric, conversion.IsNullable, conversion.IsReference, conversion.IsUnion,
+            new(conversion.MethodSymbol), new(conversion.ConstrainedToType));
 
     internal static object? Literal(object? value)
         => value switch {
             double number => (SpecialType.System_Double, BitConverter.DoubleToInt64Bits(number)),
-            float number => (SpecialType.System_Single, BitConverter.DoubleToInt64Bits(number)),
+            float number => (SpecialType.System_Single, BitConverter.ToInt32(BitConverter.GetBytes(number), 0)),
             decimal number => decimal.GetBits(number) is [var a, var b, var c, var flags] ? (a, b, c, flags) : null,
             _ => value,
         };

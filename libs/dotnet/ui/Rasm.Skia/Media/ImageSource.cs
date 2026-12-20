@@ -10,30 +10,40 @@ namespace Rasm.Skia.Media;
 
 public sealed record ImageFit(Func<SKRect, SKSize, SKRect> Fitted) {
     public static readonly ImageFit Stretch = new(static (content, _) => content);
-    public static readonly ImageFit Contain = new(static (content, natural) => content.AspectFit(natural));
-    public static readonly ImageFit Cover = new(static (content, natural) => content.AspectFill(natural));
+    public static readonly ImageFit Contain = Guarded(static (content, natural) => content.AspectFit(natural));
+    public static readonly ImageFit Cover = Guarded(static (content, natural) => content.AspectFill(natural));
+    public static readonly ImageFit None = Guarded(Centered);
+    public static readonly ImageFit ScaleDown = Guarded(static (content, natural)
+        => natural.Width <= content.Width && natural.Height <= content.Height ? Centered(content, natural) : content.AspectFit(natural));
 
     internal static SKMatrix Mapping(SKRect from, SKRect to) {
-        (float sx, float sy) = (Ratio(to.Width, from.Width), Ratio(to.Height, from.Height));
-        return SKMatrix.CreateScaleTranslation(sx, sy, to.Left - from.Left * sx, to.Top - from.Top * sy);
+        (float x, float left) = Axis(from.Left, from.Right, to.Left, to.Right);
+        (float y, float top) = Axis(from.Top, from.Bottom, to.Top, to.Bottom);
+        return SKMatrix.CreateScaleTranslation(x, y, left, top);
+
+        static (float Scale, float Translation) Axis(double start, double end, double low, double high) {
+            double extent = end - start;
+            float scale = (float)((high - low) / extent);
+            return extent > 0d ? (scale, (float)double.FusedMultiplyAdd(-scale, start, low)) : (1f, (float)(double.Lerp(low, high, 0.5d) - start));
+        }
     }
 
-    private static float Ratio(float to, float from)
-        => from switch {
-            > 0f => to / from,
-            _ => 0f,
-        };
+    private static SKRect Centered(SKRect content, SKSize natural)
+        => SKRect.Create(content.MidX - natural.Width / 2f, content.MidY - natural.Height / 2f, natural.Width, natural.Height);
+
+    private static ImageFit Guarded(Func<SKRect, SKSize, SKRect> shape)
+        => new((content, natural) => ImageRules.FinitePositive(content.Size) && ImageRules.FinitePositive(natural)
+            ? shape(content, natural) : SKRect.Create(content.MidX, content.MidY, 0f, 0f));
 }
 
 public sealed record ImageRendering(SKSamplingOptions Magnification, SKSamplingOptions Minification) {
     private static readonly SKSamplingOptions s_smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
     private static readonly SKSamplingOptions s_linear = new(SKFilterMode.Linear, SKMipmapMode.None);
-    private static readonly SKSamplingOptions s_mitchell = new(SKCubicResampler.Mitchell);
     private static readonly SKSamplingOptions s_nearest = new(SKFilterMode.Nearest, SKMipmapMode.None);
     private static readonly SKSamplingOptions s_anisotropy = new(maxAniso: 16);
 
     public static readonly ImageRendering Auto = new(s_linear, s_smooth);
-    public static readonly ImageRendering HighQuality = new(s_mitchell, s_smooth);
+    public static readonly ImageRendering HighQuality = new(new SKSamplingOptions(SKCubicResampler.Mitchell), s_smooth);
     public static readonly ImageRendering CrispEdges = new(s_nearest, s_nearest);
     public static readonly ImageRendering Pixelated = new(s_nearest, s_smooth);
     public static readonly ImageRendering Sharp = new(s_linear, new SKSamplingOptions(SKCubicResampler.CatmullRom));
@@ -41,15 +51,11 @@ public sealed record ImageRendering(SKSamplingOptions Magnification, SKSamplingO
 
     internal bool PrefersMipmaps(float density) => density < 0.75f && (Minification.Mipmap is not SKMipmapMode.None || Minification.IsAniso);
 
-    internal bool WantsDownsample(float density) => density < 0.5f && Minification.Filter is not SKFilterMode.Nearest;
-
-    internal SKSamplingOptions Sampling(float density, bool hasMipmaps = false)
-        => density switch {
-            > 1f => Magnification.IsAniso && !hasMipmaps ? s_linear : Magnification,
-            _ when hasMipmaps => Minification,
-            _ when Minification.UseCubic || Minification is { Filter: SKFilterMode.Nearest, IsAniso: false } => Minification,
-            < 0.75f => s_mitchell,
-            _ => s_linear,
+    internal static SKSamplingOptions WithoutMipmaps(SKSamplingOptions sampling)
+        => sampling switch {
+            { IsAniso: true } => s_linear,
+            { Mipmap: not SKMipmapMode.None } => new(sampling.Filter),
+            _ => sampling,
         };
 }
 
@@ -119,19 +125,14 @@ public closed class ImageSource : IDisposable, IEquatable<ImageSource> {
     }
 
     public sealed class Encoded : ImageSource {
-        private static readonly float[] s_probeScales = [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f, 0.0625f];
+        private const float ScaleSteps = 8f;
 
-        private readonly Seq<SKSizeI> _supported;
-
-        private Encoded(SKData data, SKCodec codec)
-            : base(codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown), data) {
-            (Data, Origin, FrameCount) = (data, codec.EncodedOrigin, codec.FrameCount);
-            _supported = toSeq(s_probeScales.Select(codec.GetScaledDimensions).Where(static size => size is { Width: > 0, Height: > 0 })
-                .Select(size => Oriented(Origin, size).Shown).Append(Info.Size).Distinct().OrderBy(static size => (long)size.Width * size.Height)).Strict();
-        }
+        private Encoded(SKData data, SKImageInfo info, SKEncodedOrigin origin, int frames)
+            : base(info.WithSize(Oriented(origin, info.Size).Shown), data)
+            => (Data, Origin, FrameCount) = (data, origin, frames);
 
         private Encoded(Encoded source) : base(source)
-            => (Data, Origin, FrameCount, _supported) = (source.Data, source.Origin, source.FrameCount, source._supported);
+            => (Data, Origin, FrameCount) = (source.Data, source.Origin, source.FrameCount);
 
         public SKData Data { get; }
         public int FrameCount { get; }
@@ -142,13 +143,22 @@ public closed class ImageSource : IDisposable, IEquatable<ImageSource> {
 
         public override Option<ImageSource> RetainSource() => Retain().Map<ImageSource>(static held => held);
 
-        public SKSizeI CanonicalSize(SKSizeI requested)
-            => _supported.Find(size => size.Width >= int.Max(1, requested.Width) && size.Height >= int.Max(1, requested.Height)).IfNone(Info.Size);
+        internal SKSizeI CanonicalSize(SKCodec codec, SKSizeI requested) {
+            int width = int.Clamp(requested.Width, 1, Info.Width);
+            int height = int.Clamp(requested.Height, 1, Info.Height);
+            float scale = (float)double.Max((double)width / Info.Width, (double)height / Info.Height);
+            return Seq(scale, float.Ceiling(scale * ScaleSteps) / ScaleSteps)
+                .Map(ratio => Oriented(Origin, codec.GetScaledDimensions(ratio)).Shown)
+                .Find(size => size.Width >= width && size.Height >= height)
+                .IfNone(Info.Size);
+        }
 
         [MethodShape]
         public static Fin<Encoded> Validated(SKData data) {
             using SKCodec? codec = SKCodec.Create(data);
-            return Optional(codec).ToFin(Fault.Of(SkiaReason.Unreadable, data.Size)).Map(read => new Encoded(data, read));
+            return Optional(codec).Map(read => (Codec: read, read.Info))
+                .Filter(static read => read.Info is { Width: > 0, Height: > 0 })
+                .Map(read => new Encoded(data, read.Info, read.Codec.EncodedOrigin, read.Codec.FrameCount)).ToFin(Fault.Of(SkiaReason.Unreadable, data.Size));
         }
 
         internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)

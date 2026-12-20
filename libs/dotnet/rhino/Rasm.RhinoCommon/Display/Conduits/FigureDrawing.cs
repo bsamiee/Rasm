@@ -48,7 +48,17 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
             Figure.Annotation label => label.Parent.Match(
                 Some: parent => Paint(pipeline => pipeline.DrawAnnotation(label.Text, parent, label.Color)),
                 None: () => Paint(pipeline => pipeline.DrawAnnotation(label.Text, label.Color))),
-            Figure.Words words => Text(words),
+            Figure.Words words => words.At switch {
+                TextSpot.Screen screen => Paint(pipeline => pipeline.Draw2dText(
+                    words.Text, words.Color, screen.At, words.Align.Across, words.Align.Down, screen.Height, words.Face,
+                    words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
+                TextSpot.World world => Paint(pipeline => pipeline.Draw2dText(
+                    words.Text, words.Color, world.At, words.Align.Across, words.Align.Down, world.Height, words.Face,
+                    words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
+                TextSpot.Lying when words.Style.Underlined || words.Strikethrough || !words.Kerning => Unsupported(typeof(TextSpot.Lying)),
+                TextSpot.Lying lying => Paint(pipeline => pipeline.Draw3dText(
+                    words.Text, words.Color, lying.Plane, lying.Height, words.Face, words.Style.Bold, words.Style.Italic, words.Align.Across, words.Align.Down)),
+            },
             Figure.Dot dot => Paint(pipeline => pipeline.DrawDot(dot.Value, dot.Fill, dot.Text, dot.Border)),
             Figure.Panel panel => Paint(pipeline => pipeline.DrawRoundedRectangle(
                 new PointF(panel.Area.X + panel.Area.Width / 2f, panel.Area.Y + panel.Area.Height / 2f), panel.Area.Width, panel.Area.Height,
@@ -80,14 +90,30 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Shade(Figure.Shaded shaded)
         => shaded.Finish switch {
             Finish.Material material => Batch(shaded.Geometry, piece => Material(piece, material)),
-            Finish.Pattern pattern => shaded.Geometry.MapM(static piece => Meshes(piece, None)).Bind(parts => {
-                Mesh[] meshes = [.. parts.Flatten()];
-                return Paint(pipeline => pipeline.DrawMeshesShaded(meshes, pattern.Value));
-            }),
+            Finish.Pattern pattern => shaded.Geometry.MapM(static piece => Meshes(piece, None))
+                .Map(parts => Shade(parts.Flatten().Strict(), pattern.Value)),
             Finish.Gradient fill => Batch(shaded.Geometry, piece => Gradient(piece, fill)),
             Finish.VertexColors => Batch(shaded.Geometry, static piece => piece is Mesh mesh
                 ? Paint(pipeline => pipeline.DrawMeshFalseColors(mesh)) : Unsupported(piece.GetType())),
         };
+
+    internal static Func<DisplayPipeline, Fin<Unit>> Shade(Seq<Mesh> meshes, GrasshopperDisplayMaterial material, Option<Color> fill = default) {
+        Color diffuse = fill.IfNone(material.Diffuse);
+        GrasshopperDisplayMaterial shaded = diffuse.ToArgb() == material.Diffuse.ToArgb() ? material : new GrasshopperDisplayMaterial(diffuse) {
+            Striping = material.Striping,
+            StripeWidth = material.StripeWidth,
+            StripeContrast = material.StripeContrast,
+            Stippling = material.Stippling,
+            StipplingAmount = material.StipplingAmount,
+            Desaturation = material.Desaturation,
+            ShadeFalseColor = material.ShadeFalseColor,
+        };
+        return diffuse.A is 0 ? static _ => unit
+            : DrawState.Within(diffuse.A < byte.MaxValue ? [new DrawState.Writing(Enabled: false)] : [], pipeline => {
+                pipeline.DrawMeshesShaded(meshes, shaded);
+                return unit;
+            });
+    }
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Material(GeometryBase piece, Finish.Material material)
         => piece switch {
@@ -125,8 +151,8 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Wire(Figure.Wires wires) {
         DisplayPen pen = wires.Pen;
         return wires.Gradient.Match(
-            Some: gradient => IO.lift(wires.Geometry.Traverse(static Fin<Line> (piece) => piece is LineCurve line
-                    ? line.Line : Fault.Of(RhinoReason.Unsupported, piece.GetType())).As())
+            Some: gradient => IO.lift(wires.Geometry.Traverse(static piece => piece is LineCurve line
+                    ? Fin.Succ(line.Line) : Fault.Of(RhinoReason.Unsupported, piece.GetType())).As())
                 .Bind(lines => {
                     Line[] baked = [.. lines];
                     (ColorStop[] stops, Point3d start, Point3d end, bool linear, float repeat) = Ramp(gradient);
@@ -165,19 +191,6 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
         list.SetPoints(sprites.Places.Map(static place => place.At), sprites.Places.Map(static place => place.Tint));
         return Paint(pipeline => pipeline.DrawSprites(sprites.Image, list, sprites.Size, sprites.Translation, sprites.InWorld));
     }
-
-    private static IO<Func<DisplayPipeline, Fin<Unit>>> Text(Figure.Words words)
-        => words.At switch {
-            TextSpot.Screen screen => Paint(pipeline => pipeline.Draw2dText(
-                words.Text, words.Color, screen.At, words.Align.Across, words.Align.Down, screen.Height, words.Face,
-                words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
-            TextSpot.World world => Paint(pipeline => pipeline.Draw2dText(
-                words.Text, words.Color, world.At, words.Align.Across, words.Align.Down, world.Height, words.Face,
-                words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
-            TextSpot.Lying when words.Style.Underlined || words.Strikethrough || !words.Kerning => Unsupported(typeof(TextSpot.Lying)),
-            TextSpot.Lying lying => Paint(pipeline => pipeline.Draw3dText(
-                words.Text, words.Color, lying.Plane, lying.Height, words.Face, words.Style.Bold, words.Style.Italic, words.Align.Across, words.Align.Down)),
-        };
 
     // --- [ANALYSIS]
 

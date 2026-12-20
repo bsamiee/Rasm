@@ -35,8 +35,8 @@ public sealed class NoticeTests(ValkeyServers servers, Fixtures fixtures) {
         Source<ChangeNotice> feed = await remote.Run(ChangeNotice.Watch("jobs", "pending")).RunAsync(token);
         StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
         Seq<ChangeNotice> notices = await feed.ReduceIO(Seq<ChangeNotice>(), (seen, change) => seen.Count switch {
-            0 => from ignored in publisher.Run(Document.Put("jobs", "done", 1, codec))
-                 from match in publisher.Run(Document.Put("jobs", "pending-a", 2, codec))
+            0 => from ignored in publisher.Run(new DocumentSet<int>("jobs", codec).Put("done", 1))
+                 from match in publisher.Run(new DocumentSet<int>("jobs", codec).Put("pending-a", 2))
                  from message in publisher.Run(ChangeNotice.Publish("jobs", "finish"))
                  select Reduced.Continue(seen.Add(change)),
             1 => IO.pure(Reduced.Continue(seen.Add(change))),
@@ -103,7 +103,7 @@ public sealed class DistributedTieredCacheTests(ValkeyServers servers) : CacheTe
     [Fact]
     public async Task AJsonDistributedTierCannotPromiseToPreserveABinaryCodec() {
         await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("region", "entry", static () => IO.pure(1), new StoreCodec<int>.MsgPack())), StorageReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(Cache.Entry("region", "entry", new StoreCodec<int>.MsgPack()).GetOrAdd(static () => IO.pure(1))), StorageReason.Unsupported);
     }
 }
 
@@ -120,13 +120,13 @@ public sealed class ValkeyCacheTests(ValkeyServers servers, Fixtures fixtures) :
         await using Store remote = await endpoint.Open(now).RunAsync(token);
         await using Store local = await address.Open(now).RunAsync(token);
         StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
-        Operation<int> load = Cache.GetOrAdd("tiles", "one", static () => IO.pure(1), codec);
+        Operation<int> load = Cache.Entry("tiles", "one", codec).GetOrAdd(static () => IO.pure(1));
         _ = await local.Run(load).RunAsync(token);
         _ = Expect.FailedReason(local.Check(load.In(new Scope.Batch())), StorageReason.Unsupported);
         _ = Expect.FailedReason(remote.Check(load), StorageReason.Unsupported);
         _ = Expect.FailedReason(remote.Check(Cache.Evict("tiles", 1)), StorageReason.Unsupported);
         _ = await remote.Run(Cache.Evict("tiles", "one").In(new Scope.Batch())).RunAsync(token);
-        Assert.Equal(2, await local.Run(Cache.GetOrAdd("tiles", "one", static () => IO.pure(2), codec)).RunAsync(token));
+        Assert.Equal(2, await local.Run(Cache.Entry("tiles", "one", codec).GetOrAdd(static () => IO.pure(2))).RunAsync(token));
     }
 
     [Fact]
@@ -135,9 +135,9 @@ public sealed class ValkeyCacheTests(ValkeyServers servers, Fixtures fixtures) :
         StoreAddress address = Address;
         IO<Instant> now = IO.pure(Instant.FromUnixTimeSeconds(1));
         await using (Store producer = await address.Open(now).RunAsync(token))
-            _ = await producer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(49), new StoreCodec<int>.MsgPack())).RunAsync(token);
+            _ = await producer.Run(Cache.Entry("region", "entry", new StoreCodec<int>.MsgPack()).GetOrAdd(static () => IO.pure(49))).RunAsync(token);
 
         await using Store consumer = await address.Open(now).RunAsync(token);
-        _ = await Expect.FailReasonAsync(consumer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(2), Json)), StorageReason.Unreadable);
+        _ = await Expect.FailReasonAsync(consumer.Run(Cache.Entry("region", "entry", Json).GetOrAdd(static () => IO.pure(2))), StorageReason.Unreadable);
     }
 }

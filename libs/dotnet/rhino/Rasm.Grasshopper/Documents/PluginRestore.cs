@@ -1,6 +1,5 @@
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
-using Grasshopper2.Undo;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -66,12 +65,7 @@ public static class PluginRestore {
         Option<IProgress<string>> log = default)
         => from required in Required(document)
            from packages in Restore(required, installation, log)
-           from count in atomIO(0)
-           from applied in DocumentEdit.Apply(document, new VerbNoun("Restore", "Missing Objects"),
-               new DocumentEdit.Effect(actions => IO.lift(() => document.Methods.RestorePlaceholders(actions))
-                   .Bind(replaced => count.SwapIO(_ => replaced)).Map(unit)))
-           let restored = count.Value
-           from scheduled in when(restored > 0 && applied.Node.IsNone, IO.lift(() => Solutions.Schedule(document)).OnMainThread).As()
+           from restored in DocumentEdit.Exclusive(document, IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread.Uninterrupted)
            select (packages, restored);
 
     public static IO<Seq<Fin<RestoreReport>>> Restore(
@@ -80,7 +74,7 @@ public static class PluginRestore {
         Option<IProgress<string>> log = default)
         => from mode in IO.lift(() => Conversions.Known(installation))
            from intact in IO.lift(() => Intact(requirements))
-           from reports in toSeq(requirements.Restorable).MapM(requirement =>
+           from reports in requirements.Restorable.MapM(requirement =>
                Restored(requirement, mode is Installation.Fleeting, log).Map<Fin<RestoreReport>>(static report => report)
                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<RestoreReport>(error))))
            select reports;

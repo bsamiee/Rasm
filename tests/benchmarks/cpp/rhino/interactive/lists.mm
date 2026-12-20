@@ -3,12 +3,13 @@
 #include <benchmark/state.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -33,121 +34,115 @@ namespace {
 constexpr double lift = 12.5;
 constexpr double value_shift = 1.25;
 constexpr std::uint32_t shared_program_count = 16U;
-constexpr std::uint32_t shared_program_length = 7U;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Define_specs {
-    rhino_display_list base;
-    rhino_display_list moved;
-};
 
 struct Bounds_pair {
     ON_BoundingBox updated;
     ON_BoundingBox restored;
 };
 
-struct Extent_x {
-    double min;
-    double max;
-};
+struct Shared_program {
+    std::uint32_t current;
+    std::uint32_t initial;
+    double scale;
 
-struct Shared_slot {
-    std::uint32_t first;
-    std::uint32_t second;
+    auto instructions() const -> std::array<rhino_operation, 7> {
+        return {
+            operation(rhino_operation_kind_component, current),
+            operation(rhino_operation_kind_initial, initial),
+            operation(rhino_operation_kind_add),
+            constant(scale),
+            operation(rhino_operation_kind_multiply),
+            operation(rhino_operation_kind_requested, current),
+            operation(rhino_operation_kind_minimum)
+        };
+    }
+
+    auto coordinate(std::span<const double> values) const -> double { return std::fmin((values[current] + values[initial]) * scale, values[current]); }
 };
 
 struct Values_case {
     Display_list fixture;
     std::vector<double> targets;
-    Extent_x expected_updated;
-    Extent_x expected_restored;
+    std::ranges::minmax_result<double> expected_updated;
+    std::ranges::minmax_result<double> expected_restored;
+};
+
+struct Placement_tree {
+    static constexpr double root = 1.0;
+
+    std::vector<std::uint32_t> components;
+    bool reversed;
+    std::optional<double> factor{};
+
+    auto part_at(std::uint32_t level_order) const -> std::uint32_t { return reversed ? static_cast<std::uint32_t>(components.size()) - 1U - level_order : level_order; }
+
+    auto parent_of(std::uint32_t part) const -> std::uint32_t { return part_at((part_at(part) - 1U) / 2U); }
+
+    auto encode(Display_list& list) const -> void {
+        const auto multiply = factor.transform([](double scale) static { return std::array{constant(scale), operation(rhino_operation_kind_multiply)}; });
+        const auto tail = multiply.transform([](const auto& operations) static -> std::span<const rhino_operation> { return operations; }).value_or(std::span<const rhino_operation>{});
+        const auto child = [&](std::uint32_t part) {
+            const std::array sum{operation(rhino_operation_kind_placed, parent_of(part)), operation(rhino_operation_kind_component, components[part]), operation(rhino_operation_kind_add)};
+            return list.append_program(std::views::concat(sum, tail));
+        };
+        const auto root_part = part_at(0U);
+        std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(components.size())),
+            [&](std::uint32_t part) { list.parts[part].origin.x.program = part == root_part ? list.append_program(std::array{constant(root)}) : child(part); });
+    }
+
+    auto coordinates(std::span<const double> values) const -> std::vector<double> {
+        std::vector<double> xs(components.size());
+        xs[part_at(0U)] = root;
+        const double scale = factor.value_or(1.0);
+        auto children = std::views::indices(static_cast<std::uint32_t>(components.size())) | std::views::drop(1) | std::views::transform([this](std::uint32_t rank) { return part_at(rank); });
+        std::ranges::for_each(children, [&](std::uint32_t part) { xs[part] = (xs[parent_of(part)] + values[components[part]]) * scale; });
+        return xs;
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto reverse_parent_of(std::uint32_t part, std::uint32_t count) noexcept -> std::uint32_t { return count - 1U - (((count - 2U) - part) / 2U); }
-
-auto bounds_of(const std::unique_ptr<rhino_session, std::constant_wrapper<rhino_close>>& session, rhino_handle list) -> ON_BoundingBox {
+auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
     rhino_bounding_box bounds{};
-    return rhino_display_list_bounds_read(session.get(), list, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
+    return rhino_display_list_bounds_read(&session, list, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
 }
 
-auto lifted(Display_list list) -> Display_list {
-    std::ranges::for_each(list.parts, [](rhino_part& part) static { part.origin.y.constant += lift; });
-    return list;
-}
-
-auto shared_scale(std::uint32_t slot) noexcept -> double { return 0.45 + (0.02 * static_cast<double>(slot)); }
-
-auto shifted_values(std::span<const double> values) -> std::vector<double> {
-    return values | std::views::transform([](double value) static { return value + value_shift; }) | std::ranges::to<std::vector>();
-}
-
-auto expected_shared_x(std::span<const double> values, std::span<const Shared_slot> slots, std::uint32_t count) -> Extent_x {
-    auto coords = std::views::indices(count) | std::views::transform([&](std::uint32_t part) {
-        const std::uint32_t slot = part % shared_program_count;
-        const Shared_slot entry = slots[slot];
-        return std::fmin((values[entry.first] + values[entry.second]) * shared_scale(slot), values[entry.first]);
-    });
-    const auto [low, high] = std::ranges::minmax(coords);
-    return {.min = low, .max = high};
-}
-
-auto expected_chained_x(std::span<const double> values, std::span<const std::uint32_t> components) -> Extent_x {
-    const auto position = [&](this const auto& placed, std::uint32_t part) -> double { return part == 0U ? 1.0 : (placed(parent_of(part)) + values[components[part]]) * 0.5; };
-    const auto coords = std::views::indices(std::max(1U, static_cast<std::uint32_t>(components.size()))) | std::views::transform(position);
-    const auto [low, high] = std::ranges::minmax(coords);
-    return {.min = low, .max = high};
+auto value_changes(Display_list fixture, std::invocable<std::span<const double>> auto extents) -> Values_case {
+    auto targets = fixture.values | std::views::transform([](double value) static { return value + value_shift; }) | std::ranges::to<std::vector>();
+    const auto updated = std::invoke(extents, std::span<const double>{targets});
+    const auto restored = std::invoke(extents, std::span<const double>{fixture.values});
+    return {.fixture = std::move(fixture), .targets = std::move(targets), .expected_updated = updated, .expected_restored = restored};
 }
 
 auto shared_case_of(std::uint32_t count, Deterministic_lcg& lcg) -> Values_case {
-    const auto slots = std::views::indices(shared_program_count) | std::views::transform([&](std::uint32_t) {
-        return Shared_slot{.first = static_cast<std::uint32_t>(lcg.next_index(list_components)), .second = static_cast<std::uint32_t>(lcg.next_index(list_components))};
-    }) | std::ranges::to<std::vector>();
-    auto fixture = display_list_of(count, list_components, lcg, [](std::uint32_t) static { return std::vector<rhino_operation>{}; }, [](std::uint32_t) static { return marker_of(); });
-    fixture.operations = std::views::indices(shared_program_count) | std::views::transform([&](std::uint32_t slot) {
-        const Shared_slot entry = slots[slot];
-        return std::vector{
-            operation(rhino_operation_kind_component, entry.first),
-            operation(rhino_operation_kind_initial, entry.second),
-            operation(rhino_operation_kind_add),
-            constant(shared_scale(slot)),
-            operation(rhino_operation_kind_multiply),
-            operation(rhino_operation_kind_requested, entry.first),
-            operation(rhino_operation_kind_minimum)
+    const auto slots = generate_rows(shared_program_count, [&](std::uint32_t index) {
+        return Shared_program{
+            .current = static_cast<std::uint32_t>(lcg.next_index(list_components)), .initial = static_cast<std::uint32_t>(lcg.next_index(list_components)), .scale = 0.45 + 0.02 * index
         };
-    }) | std::views::join | std::ranges::to<std::vector>();
-    std::ranges::for_each(std::views::indices(count),
-        [&](std::uint32_t part) { fixture.parts[part].origin.x = {.constant = 0.0, .program = {.first = (part % shared_program_count) * shared_program_length, .count = shared_program_length}}; });
-    auto targets = shifted_values(fixture.values);
-    const Extent_x expected_updated = expected_shared_x(targets, slots, count);
-    const Extent_x expected_restored = expected_shared_x(fixture.values, slots, count);
-    return {.fixture = std::move(fixture), .targets = std::move(targets), .expected_updated = expected_updated, .expected_restored = expected_restored};
+    });
+    auto fixture = display_list_of(count, list_components, lcg, [](std::uint32_t) static { return marker_of(); });
+    const auto programs = generate_rows(slots.size(), [&](std::size_t slot) { return fixture.append_program(slots[slot].instructions()); });
+    std::ranges::for_each(std::views::enumerate(fixture.parts), [&](auto row) {
+        auto [index, part] = row;
+        part.origin.x.program = programs[static_cast<std::size_t>(index) % programs.size()];
+    });
+    return value_changes(std::move(fixture), [&](std::span<const double> values) {
+        return std::ranges::minmax(
+            std::span{slots}.first(std::min<std::size_t>(count, slots.size())) | std::views::transform([values](const Shared_program& slot) { return slot.coordinate(values); }));
+    });
+}
+
+auto placement_tree(std::uint32_t count, Deterministic_lcg& lcg, bool reversed, std::optional<double> factor = {}) -> Placement_tree {
+    return {.components = generate_rows(count, [&](std::uint32_t) { return static_cast<std::uint32_t>(lcg.next_index(list_components)); }), .reversed = reversed, .factor = factor};
 }
 
 auto chained_case_of(std::uint32_t count, Deterministic_lcg& lcg) -> Values_case {
-    const auto components =
-        std::views::indices(count) | std::views::transform([&](std::uint32_t) { return static_cast<std::uint32_t>(lcg.next_index(list_components)); }) | std::ranges::to<std::vector>();
-    auto fixture = display_list_of(
-        count,
-        list_components,
-        lcg,
-        [&](std::uint32_t part) -> std::vector<rhino_operation> {
-            return part == 0U ? std::vector{constant(1.0)}
-                              : std::vector{
-                                    operation(rhino_operation_kind_placed, parent_of(part)),
-                                    operation(rhino_operation_kind_component, components[part]),
-                                    operation(rhino_operation_kind_add),
-                                    constant(0.5),
-                                    operation(rhino_operation_kind_multiply)
-                                };
-        },
-        [](std::uint32_t) static { return marker_of(); });
-    auto targets = shifted_values(fixture.values);
-    const Extent_x expected_updated = expected_chained_x(targets, components);
-    const Extent_x expected_restored = expected_chained_x(fixture.values, components);
-    return {.fixture = std::move(fixture), .targets = std::move(targets), .expected_updated = expected_updated, .expected_restored = expected_restored};
+    const auto tree = placement_tree(count, lcg, false, 0.5);
+    auto fixture = display_list_of(count, list_components, lcg, [](std::uint32_t) static { return marker_of(); });
+    tree.encode(fixture);
+    return value_changes(std::move(fixture), [&](std::span<const double> values) { return std::ranges::minmax(tree.coordinates(values)); });
 }
 
 auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& lcg) -> Values_case {
@@ -167,40 +162,34 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
 [[gnu::aligned(128)]] auto display_list_define(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
-    const auto components =
-        std::views::indices(count) | std::views::transform([&](std::uint32_t) { return static_cast<std::uint32_t>(lcg.next_index(list_components)); }) | std::ranges::to<std::vector>();
-    const auto fixture = display_list_of(
-        count,
-        list_components,
-        lcg,
-        [&](std::uint32_t part) -> std::vector<rhino_operation> {
-            return part + 1U == count
-                       ? std::vector{constant(1.0)}
-                       : std::vector{
-                             operation(rhino_operation_kind_placed, reverse_parent_of(part, count)), operation(rhino_operation_kind_component, components[part]), operation(rhino_operation_kind_add)
-                         };
-        },
-        [&](std::uint32_t) {
-            const double outer = 2.5 + (lcg.next_unit() * 4.0);
-            return sector_of(0.5 * outer, outer, lcg.next_unit() * ON_2PI, 0.5 + (lcg.next_unit() * (ON_2PI - 0.6)));
-        });
-    const auto moved = lifted(fixture);
-    const Define_specs specs{.base = fixture.spec(), .moved = moved.spec()};
+    const auto tree = placement_tree(count, lcg, true);
+    auto fixture = display_list_of(count, list_components, lcg, [&](std::uint32_t) {
+        const double outer = 2.5 + (lcg.next_unit() * 4.0);
+        const double angle = lcg.next_unit() * ON_2PI;
+        const double sweep = 0.5 + (lcg.next_unit() * (ON_2PI - 0.6));
+        return sector_of(0.5 * outer, outer, angle, sweep);
+    });
+    tree.encode(fixture);
+    auto lifted = fixture.parts;
+    std::ranges::for_each(lifted, [](rhino_part& part) static { part.origin.y.constant += lift; });
+    const auto base = fixture.spec();
+    auto moved = base;
+    std::span{moved.pools}[rhino_display_pool_parts] = {.data = lifted.data(), .count = lifted.size()};
     const double expected_max_z = std::ranges::max(fixture.parts | std::views::transform([](const rhino_part& part) static { return part.origin.z.constant; }));
-    with_registered_list(state, fixture, [&](const auto& session, rhino_handle list) {
-        const auto center_x = [&](this const auto& placed, std::uint32_t part) -> double {
-            return part + 1U == count ? 1.0 : placed(reverse_parent_of(part, count)) + fixture.values[components[part]];
-        };
-        const auto expected_max_x = std::ranges::max(std::views::indices(count) | std::views::transform([&](std::uint32_t part) {
-            const rhino_sector& sector = fixture.primitives[part].data.sector;
-            const ON_Plane plane{ON_3dPoint{center_x(part), 0.0, 0.0}, std::bit_cast<ON_3dVector>(sector.plane.xaxis), std::bit_cast<ON_3dVector>(sector.plane.yaxis)};
-            const auto end_x = [&](double radius) { return ON_Arc{plane, radius, sector.to.constant}.BoundingBox().Max().x; };
-            return std::max(end_x(sector.inner.constant), end_x(sector.outer.constant));
-        }));
+    with_registered_list(state, fixture, [&](rhino_session& session, rhino_handle list) {
+        const auto xs = tree.coordinates(fixture.values);
+        const auto expected_max_x = std::ranges::max(std::views::zip_transform(
+            [](const rhino_primitive& primitive, double x) static {
+                const rhino_sector& sector = primitive.data.sector;
+                const ON_Plane plane{ON_3dPoint{x, 0.0, 0.0}, std::bit_cast<ON_3dVector>(sector.plane.xaxis), std::bit_cast<ON_3dVector>(sector.plane.yaxis)};
+                const auto end_x = [&](double radius) { return ON_Arc{plane, radius, sector.to.constant}.BoundingBox().Max().x; };
+                return std::max(end_x(sector.inner.constant), end_x(sector.outer.constant));
+            },
+            fixture.primitives,
+            xs));
         const auto original = bounds_of(session, list);
         const auto defined = measure_batch(state, 2, [&] {
-            return rhino_display_list_define(session.get(), list, &specs.base, nullptr) == rhino_status_done
-                   && rhino_display_list_define(session.get(), list, &specs.moved, nullptr) == rhino_status_done;
+            return rhino_display_list_define(&session, list, &base, nullptr) == rhino_status_done && rhino_display_list_define(&session, list, &moved, nullptr) == rhino_status_done;
         });
         const auto current = bounds_of(session, list);
         const double tolerance = ON_SQRT_EPSILON * (original.Diagonal().Length() + lift + 1.0);
@@ -218,11 +207,11 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     const Values_case scenario = values_case_of(count, kind, lcg);
-    with_registered_list(state, scenario.fixture, [&](const auto& session, rhino_handle list) {
+    with_registered_list(state, scenario.fixture, [&](rhino_session& session, rhino_handle list) {
         const auto warmed = bounds_of(session, list);
         verify_oracle(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
-        const auto frame = [&](const std::vector<double>& values) {
-            const bool changed = rhino_display_list_values_set(session.get(), list, 0U, values.data(), values.size(), {}, nullptr) == rhino_status_done;
+        const auto frame = [&](std::span<const double> values) {
+            const bool changed = rhino_display_list_values_set(&session, list, 0U, values.data(), values.size(), {}, nullptr) == rhino_status_done;
             return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
         const Bounds_pair last = measure_batch(state, 2, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });

@@ -54,12 +54,7 @@ public closed record OutputVersioning {
 [ComplexValueObject(DefaultStringComparison = StringComparison.Ordinal)]
 [ValidationError<Fault<StorageReason>>]
 public sealed partial class OutputConvention {
-    private static readonly ImmutableArray<string> s_digits = [
-        .. Enumerable.Range(0, int.Max(
-                OutputVersion.MaxValue.To().ToString(CultureInfo.InvariantCulture).Length,
-                SequenceNumber.MaxValue.To().ToString(CultureInfo.InvariantCulture).Length) + 1)
-            .Select(static count => string.Create(CultureInfo.InvariantCulture, $"D{count}")),
-    ];
+    private static readonly int s_precision = int.MaxValue.ToString(CultureInfo.InvariantCulture).Length;
 
     public static OutputConvention Default { get; } = new('_', "v", 3, 4);
 
@@ -80,42 +75,37 @@ public sealed partial class OutputConvention {
                     (Member: nameof(Separator), Value: separator)),
                 Fault.Unless(!versionMark.AsSpan().ContainsAny(NamePart.s_reserved) && versionMark is not [.., >= '0' and <= '9'], StorageReason.Invalid,
                     (Member: nameof(VersionMark), Value: versionMark)),
-                Fault.Unless(versionDigits > 0 && versionDigits < s_digits.Length, StorageReason.Invalid,
+                Fault.Unless(versionDigits > 0 && versionDigits <= s_precision, StorageReason.Invalid,
                     (Member: nameof(VersionDigits), Value: versionDigits)),
-                Fault.Unless(sequenceDigits > 0 && sequenceDigits < s_digits.Length, StorageReason.Invalid,
+                Fault.Unless(sequenceDigits > 0 && sequenceDigits <= s_precision, StorageReason.Invalid,
                     (Member: nameof(SequenceDigits), Value: sequenceDigits)))
                 .Apply(static (_, _, _, _) => unit)
                 .As(),
             StorageReason.Invalid);
 
-    internal string Composed(NamePart stem, OutputName name, Option<OutputVersion> version)
-        => string.Concat([
-            string.Join(Separator, [
-                Lead(stem, name.Scope),
-                .. version.ToSeq().Map(held => VersionMark + held.To().ToString(s_digits[VersionDigits], CultureInfo.InvariantCulture)),
-                .. name.Parts.Map(static part => part.To()),
-            ]),
-            .. name.Number.ToSeq().Map(held => FileExtension.Mark + held.To().ToString(s_digits[SequenceDigits], CultureInfo.InvariantCulture)),
-        ]);
-
     internal Fin<(OutputName Name, FilePath Path)> Placed(FolderPath folder, NamePart stem, OutputName name, Option<OutputVersion> version)
-        => NamePart.From(Composed(stem, name, version))
+        => NamePart.From(string.Concat([
+                string.Join(Separator, [
+                    Lead(stem, name.Scope),
+                    .. version.ToSeq().Map(held => VersionMark + Padded(held.To(), VersionDigits)),
+                    .. name.Parts.Map(static part => part.To()),
+                ]),
+                .. name.Number.ToSeq().Map(held => FileExtension.Mark + Padded(held.To(), SequenceDigits)),
+            ]))
             .Map(part => (
                 Name: name with { Version = version.Map<OutputVersioning>(static held => new OutputVersioning.Pinned(held)).IfNone(name.Version) },
                 Path: folder[part, name.Extension]));
 
-    internal Fin<HashMap<(NamePart Stem, Seq<NamePart> Scope), OutputVersion>> Versions(Seq<(NamePart Stem, Seq<NamePart> Scope)> scopes, Seq<string> entries) {
-        Seq<((NamePart Stem, Seq<NamePart> Scope) Scope, string Lead)> scoped = scopes.Map(scope => (Scope: scope, Lead: Lead(scope.Stem, scope.Scope))).Strict();
-        FrozenSet<string> selected = scoped.Map(static row => row.Lead).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        FrozenDictionary<string, OutputVersion> latest = (selected.Count is 0 ? [] : entries).AsEnumerable()
-            .SelectMany(entry => Versions(entry, selected))
+    internal FrozenDictionary<string, OutputVersion> Versions(FrozenSet<string> leads, Seq<string> entries)
+        => (leads.Count is 0 ? Seq<string>() : entries).AsEnumerable()
+            .SelectMany(entry => Versions(entry, leads))
             .AggregateBy(static row => row.Scope, OutputVersion.MinValue, static (top, row) => row.Version.To() > top.To() ? row.Version : top, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-        return scoped.Traverse(row => (latest.TryGetValue(row.Lead, out OutputVersion? top) ? top.Next() : OutputVersion.MinValue)
-            .Map(version => (row.Scope, version))).As().Map(static versions => toHashMap(versions));
-    }
 
-    private string Lead(NamePart stem, Seq<NamePart> scope) => string.Join(Separator, [stem.To(), .. scope.Map(static part => part.To())]);
+    internal string Lead(NamePart stem, Seq<NamePart> scope) => string.Join(Separator, [stem.To(), .. scope.Map(static part => part.To())]);
+
+    private static string Padded(int number, int minimum)
+        => number.ToString(new string('0', minimum), CultureInfo.InvariantCulture);
 
     private IEnumerable<(string Scope, OutputVersion Version)> Versions(string entry, FrozenSet<string> selected)
         => Enumerable.Range(0, entry.Length)
@@ -138,18 +128,19 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
 
     public static IO<Seq<(OutputName Name, FilePath Path)>> Plan(FolderPath folder, Seq<(NamePart Stem, OutputName Name)> names,
         Option<OutputConvention> convention = default, FileWriteMode mode = FileWriteMode.CreateNew) {
-        Seq<(NamePart Stem, Seq<NamePart> Scope)> scopes = names.Filter(static row => row.Name.Version is OutputVersioning.Next)
-            .Map(static row => (row.Stem, row.Name.Scope)).Distinct().Strict();
         OutputConvention rules = convention.IfNone(OutputConvention.Default);
-        return from entries in !scopes.IsEmpty || mode is FileWriteMode.CreateNew
+        FrozenSet<string> leads = names.Filter(static row => row.Name.Version is OutputVersioning.Next)
+            .Map(row => rules.Lead(row.Stem, row.Name.Scope)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        return from entries in leads.Count > 0 || mode is FileWriteMode.CreateNew
                    ? FilePublication.OffUi(FilePublication.Answered(
                        folder,
                        IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder)).Map(static entry => Path.GetFileName(entry)).Strict())
                            | @catch(FilePublication.Missing, static _ => IO.pure(Seq<string>()))))
                    : IO.pure(Seq<string>())
                from limit in FilePublication.OffUi(FilePublication.MaxNameBytes(folder))
-               from versions in IO.lift(rules.Versions(scopes, entries))
-               from placed in IO.lift(names.Traverse(row => rules.Placed(folder, row.Stem, row.Name, row.Name.Resolved(versions.Find((row.Stem, row.Name.Scope))))).As())
+               let versions = rules.Versions(leads, entries)
+               from placed in IO.lift(names.Traverse(row => row.Name.Resolved(versions, rules.Lead(row.Stem, row.Name.Scope))
+                   .Bind(version => rules.Placed(folder, row.Stem, row.Name, version))).As())
                from valid in IO.lift(Validate(
                    placed,
                    mode switch {
@@ -160,11 +151,11 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
                select placed;
     }
 
-    private Option<OutputVersion> Resolved(Option<OutputVersion> next)
+    private Fin<Option<OutputVersion>> Resolved(FrozenDictionary<string, OutputVersion> versions, string lead)
         => Version switch {
-            OutputVersioning.Unversioned => None,
+            OutputVersioning.Unversioned => Option<OutputVersion>.None,
             OutputVersioning.Pinned { Version: var pinned } => Some(pinned),
-            OutputVersioning.Next => next,
+            OutputVersioning.Next => versions.TryGetValue(lead, out OutputVersion? previous) ? previous.Next().Map(Some) : Some(OutputVersion.MinValue),
         };
 
     private static Fin<Unit> Validate(Seq<(OutputName Name, FilePath Path)> placed, FrozenSet<string> taken, Option<long> limit)

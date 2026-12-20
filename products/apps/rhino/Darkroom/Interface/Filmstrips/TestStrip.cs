@@ -2,7 +2,6 @@ using Darkroom.Interface.Grading;
 using Darkroom.Looks;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia.Editing.Properties;
@@ -22,6 +21,7 @@ internal closed record StripContent {
 
 internal closed record StripSource {
     internal sealed record Looks : StripSource;
+    internal sealed record LookSettings(Guid Look) : StripSource;
     internal sealed record Family(EffectFamily Kind) : StripSource;
     internal sealed record Strengths(Guid Effect, Key Setting) : StripSource;
 }
@@ -36,7 +36,12 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     internal ComparisonPage Comparison => new(Session, Page);
     public int Page { get; init; }
 
-    internal int PageCount(DarkroomState room) => Source is StripSource.Looks ? ComparisonPage.Count(room.Looks.Stacks.Count) : 1;
+    internal int PageCount(DarkroomState room) => Source switch {
+        StripSource.Looks => ComparisonPage.Count(room.Looks.Stacks.Count),
+        StripSource.LookSettings selected => room.Looks.FindStack(selected.Look)
+            .Map(look => ComparisonPage.Count(room.Looks.Variations(look).Count + 5)).IfNone(1),
+        StripSource.Family or StripSource.Strengths => 1,
+    };
 
     internal int PageOf(DarkroomState room) => ComparisonPage.Clamped(Page, PageCount(room));
 
@@ -58,12 +63,13 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         QuantityFormat format = RhinoQuantities.Of(room.Document);
         return Source switch {
             StripSource.Looks => LookBands(room, format.Culture),
+            StripSource.LookSettings selected => room.Looks.FindStack(selected.Look).Map(look => SettingsBands(room, look, format)).IfNone([]),
             StripSource.Family family => new TestBand(new Key.Named(nameof(EffectChain)), DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
                 .Cons(EffectGallery.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map(kind =>
                     EffectGallery.Tried(room.Stack, kind).ToOption().Map(trial =>
                         new TestBand(DarkroomInterface.KeyOf(kind.Id), kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
             StripSource.Strengths strengths => room.Stack.Find(strengths.Effect)
-                .Bind(effect => effect.Read(new Strength(strengths.Setting)).Bind(property => Around(room.Stack, effect, property, format)))
+                .Bind(effect => Strength(effect, strengths.Setting).Bind(property => Around(room.Stack, effect, property, format)))
                 .IfNone([]),
         };
     }
@@ -97,12 +103,21 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         return double.Min(double.Max(double.ScaleB(initial, StepZoom), double.Min(scale.Step, initial)), (scale.High.At - scale.Low.At) / 4d);
     }
 
-    internal sealed record Strength(Key Setting) : EffectReader<Option<Property<Effect>>> {
-        public override Option<Property<Effect>> Read<T>(Effect<T> effect)
-            => effect.Kind.Strength.Filter(main => main.Key == Setting)
-                || Property.Derived<T>().Find(member => member.Key == Setting).Map(member => member.Under<Effect>(
-                    static held => held is Effect<T> typed ? Some(typed.State) : None,
-                    static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id)));
+    internal static Option<Property<Effect>> Strength(Effect effect, Key setting)
+        => effect.Kind.Strength.Filter(main => main.Key == setting) || effect.Settings.Find(member => member.Key == setting);
+
+    private Seq<TestBand> SettingsBands(DarkroomState room, Look.Stack look, QuantityFormat format) {
+        LookControls controls = room.Looks.Controls(look);
+        EffectChain baseline = room.ActiveLook == Some(look.Id) ? room.Stack : look.Effects;
+        Property<EffectChain, float> strength = controls.Settings[0];
+        Seq<TestBand> examples = Seq(0f, 0.25f, 0.5f, 0.75f, 1f).Map(value => At(strength, value,
+            format.Write(Scale.Percent.Notation, value), new Key.Named(value.ToString("R", CultureInfo.InvariantCulture)).Under(strength.Key)));
+        return ComparisonPage.Of(examples + controls.Settings.Tail.Map(variation => At(variation, 1f, variation.Name, variation.Key)), Page);
+
+        TestBand At(Property<EffectChain, float> setting, float value, string label, Key id) => new(id, label,
+            room.ActiveLook == Some(look.Id) && setting.Read(baseline).Exists(current => current == value),
+            setting.Written(baseline, value).Map(Some), state => setting.Written(baseline, value).Map(grade =>
+                DarkroomSnapshot.Of(state.Document).Write(new Commit<DarkroomSnapshot>(label, _ => new DarkroomSnapshot(grade, Some(look.Id))))));
     }
 
     private Option<Seq<TestBand>> Around(EffectChain stack, Effect effect, Property<Effect> property, QuantityFormat format)
@@ -113,19 +128,28 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
            select Sample(stack, effect, property, format, scale, center, step);
 
     private static Seq<TestBand> Sample(EffectChain stack, Effect effect, Property<Effect> property, QuantityFormat format, Scale scale, double center, double step) {
-        const int count = 5;
-        int intervals = count - 1;
-        double low = double.Clamp(center - intervals * step / 2d, scale.Low.At, double.Max(scale.Low.At, scale.High.At - intervals * step));
+        const int Count = 5;
+        const int Intervals = Count - 1;
+        double low = double.Clamp(center - Intervals * step / 2d, scale.Low.At, double.Max(scale.Low.At, scale.High.At - Intervals * step));
         int nearest = int.CreateSaturating(double.Round((center - low) / step, MidpointRounding.ToEven));
-        return toSeq(Range(0, count)).Choose(index => {
-            double sample = index == nearest ? center : low + index * step;
-            Fin<EffectEdit.Replace> Edited(Effect held)
-                => property.Changed(held, _ => sample).ToFin(Fault.Of(DarkroomReason.Missing, property.Key)).Bind(identity)
-                    .Map(changed => new EffectEdit.Replace(changed with { On = true }));
-            return from edit in Edited(effect).ToOption()
-                   from result in stack.Applied(edit).ToOption()
-                   select new TestBand(new Key.Ordinal((uint)index), property.Said(edit.Effect, format), effect.On && index == nearest, Some(result),
-                       state => state.Stack.Find(effect.Id).ToFin(Fault.Of(DarkroomReason.Missing, effect.Id)).Bind(Edited).Map(state.Apply));
-        });
+        Key subject = property.Key.Under(DarkroomInterface.KeyOf(effect.Id)).Under(new Key.Named(nameof(StripContent.Strengths)));
+        Key At(double value) => new Key.Named(value.ToString("R", CultureInfo.InvariantCulture)).Under(subject);
+        TestBand baseline = new(effect.On ? At(center) : new Key.Named(nameof(Effect.On)).Under(subject),
+            effect.On ? property.Said(effect, format) : DarkroomWords.Write(format.Culture, "Strip.AsItIs"),
+            Current: true, Some(stack), static _ => unitIO);
+        Seq<TestBand> candidates = toSeq(Range(0, Count)).Choose(index => index == nearest && effect.On
+            ? Some(baseline)
+            : from clicked in Edited(effect, index == nearest ? center : low + index * step).ToOption()
+              from value in property.Number(clicked.Effect)
+              where !effect.On || !value.Equals(center)
+              from result in stack.Applied(clicked).ToOption()
+              select new TestBand(At(value), property.Said(clicked.Effect, format), Current: false, Some(result),
+                  state => state.Stack.Find(effect.Id).ToFin(Fault.Of(DarkroomReason.Missing, effect.Id)).Bind(held => Edited(held, value)).Map(state.Apply)));
+        Seq<TestBand> realized = toSeq(candidates.DistinctBy(static band => band.Id)).Strict();
+        return effect.On ? realized : baseline.Cons(realized);
+
+        Fin<EffectEdit.Replace> Edited(Effect held, double value)
+            => property.Changed(held, _ => value).ToFin(Fault.Of(DarkroomReason.Missing, property.Key)).Bind(identity)
+                .Map(changed => new EffectEdit.Replace(changed with { On = true }));
     }
 }

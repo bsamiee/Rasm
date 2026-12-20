@@ -165,7 +165,7 @@ public sealed class GraphiteDevice : IDisposable {
         }).Run().MapFail(error => error.IsExpected ? error : Fault.Of(SkiaReason.Refused, color, inner: error));
 
     private Fin<Unit> Snapped<T>(Fin<T> drawn, Func<T, SKGraphiteRecording?, Fin<Unit>> submit, Action<T>? rejected = null)
-        => Try.lift(() => Optional(Recorder.Snap())).Run().Match<Fin<Unit>>(
+        => Try.lift(() => Optional(Recorder.Snap())).Run().Match(
             Succ: snapped => {
                 using SKGraphiteRecording? recording = snapped.ValueUnsafe();
                 return drawn.Bind(held => submit(held, recording));

@@ -26,8 +26,8 @@ public sealed class PlacedControlsTests {
         PaneChange.Placed initial = new(pane, HashMap((kept, (frame, frame)), (gone, (frame, frame))));
         PaneChange.Placed clipped = new(pane, HashMap((kept, (frame, clip))));
         CancellationToken token = TestContext.Current.CancellationToken;
-        PlacedControls<object> both = await controls.Reconciled(initial, None).RunAsync(token);
-        PlacedControls<object> survivor = await both.Reconciled(initial, None).Bind(repeated => repeated.Reconciled(clipped, None)).RunAsync(token);
+        (PlacedControls<object> both, _) = await controls.Settled(initial, None).RunAsync(token);
+        (PlacedControls<object> survivor, _) = await both.Settled(initial, None).Bind(repeated => repeated.Next.Settled(clipped, None)).RunAsync(token);
 
         object original = both.Controls[kept].Control;
         Assert.Equal((original, frame, clip), Assert.Single(moves.Value));
@@ -49,7 +49,7 @@ public sealed class PlacedControlsTests {
         SKRect frame = SKRect.Create(40f, 20f);
         PaneChange.Placed pair = new(new Key.Ordinal(0), [(new Key.Ordinal(1), (frame, frame)), (new Key.Ordinal(2), (frame, frame))]);
 
-        Fault<SkiaReason> failure = await Expect.FailReasonAsync(controls.Reconciled(pair, None), SkiaReason.Refused);
+        Fault<SkiaReason> failure = await Expect.FailReasonAsync(controls.Settled(pair, None), SkiaReason.Refused);
 
         Assert.Equal(requests.Value[1], failure.Subject);
         Assert.Equal(requests.Value[0], Assert.Single(removed.Value));

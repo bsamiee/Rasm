@@ -1,3 +1,4 @@
+using Darkroom.Output;
 using Darkroom.Looks;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
@@ -22,6 +23,17 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     internal HashMap<Guid, KeptGeneration> AvailablePrints => Work.IsSome ? RunPrints : Kept;
     internal long PlannedFrames { get; init; }
     internal long PlannedBytes { get; init; }
+
+    internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published
+        => toHashMap(from work in Work.ToSeq()
+                     from checkpoint in work.Checkpoint.ToSeq()
+                     from take in checkpoint.Batch.Takes
+                     from destination in take.Destination.ToSeq()
+                     from shot in take.Receipts
+                     from frames in checkpoint.Generations.Find(take.Take).ToSeq()
+                     from kept in frames.Find(shot.Number.IfNone(SequenceNumber.MinValue).To()).ToSeq()
+                     from pair in work.Data.Output.Targets.Zip(shot.Files)
+                     select ((FileIdentity)new FileIdentity.Print(kept, pair.First.Recipe), (destination.Folder, pair.First, pair.Second)));
 
     private Option<QueueProgress> Checkpoint => Work.Bind(static item => item.Checkpoint);
     private Option<QueueProgress> ActiveCheckpoint => Checkpoint.Filter(_ => Running);
@@ -84,7 +96,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public bool CanRetry(Guid entry)
         => Work.Exists(item => item.Status switch {
             WorkStatus.Leased => Skipped(entry).IsSome && Retrying.Exists(requested => !requested.Contains(entry)),
-            WorkStatus.Completed => Skipped(entry).IsSome || TakeOf(entry).Exists(static take => !take.Frames.IsEmpty) && !HasKept(entry),
+            WorkStatus.Completed => Skipped(entry).IsSome || (TakeOf(entry).Exists(static take => !take.Frames.IsEmpty) && !HasKept(entry)),
             WorkStatus.Cancelled or WorkStatus.DeadLettered => Takes.Find(entry)
                 .Exists(held => held.Take.Exists(take => take.Pending.IsNone && take.Frames.Count < held.Entry.Frames)),
             WorkStatus.Ready => false,
@@ -110,24 +122,69 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public Option<string> Missing(Guid entry) => Refusals.Find(entry).Bind(static rows => rows.Head).Map(static found => found.Reason.Message);
 
     public Option<NodaTime.Duration> Time(QueuedRender entry) => Takes.Find(entry.Id)
-        .Filter(held => (held.Entry with { Name = entry.Name, Active = entry.Active }) == entry)
+        .Filter(held => (held.Entry.RenderIdentity() with { Name = entry.Name, Active = entry.Active }) == entry.RenderIdentity())
         .Bind(_ => Estimate.Bind(estimate => estimate.Time(entry.Id)));
 
     public Option<NodaTime.Duration> Left(Guid entry) => Estimate.Bind(estimate => estimate.Left(entry));
+
+    internal RunTimeline Timeline(Seq<QueuedRender> entries, Instant now, TimelinePhase phase, Option<Instant> scheduled = default,
+        HashSet<Guid> omitted = default) {
+        bool planning = phase is TimelinePhase.Plan;
+        Option<Instant> started = planning ? None : Checkpoint.Map(static progress => progress.Started);
+        Option<Instant> finished = phase is TimelinePhase.Morning
+            ? Work.Filter(static work => work.Status is WorkStatus.Completed).Map(static work => work.UpdatedAt) : None;
+        Option<(NodaTime.Duration Remaining, Instant Finish)> forecast = phase is TimelinePhase.Run && CanControlRenderer && !Paused && !Delivering
+            ? Estimate.Bind(static estimate => estimate.Prediction) : None;
+        TakeFailure failure = Work.Bind(static work => work.Data.Failure).IfNone(Settings.Failure);
+        Seq<RunTimeline.Row> rows = entries.Map(entry => {
+            Option<TakeProgress> take = TakeOf(entry.Id);
+            int saved = take.Map(static held => held.Receipts.Count).IfNone(0);
+            bool active = !planning && Rendering == Some(entry.Id);
+            bool deferred = !planning && !active && failure is TakeFailure.Last && take.Exists(static held => held.PriorFailure.IsSome);
+            Option<string> reason = (!planning ? take.Bind(static held => held.Skipped) : None) || Missing(entry.Id);
+            int work = !entry.Active || omitted.Contains(entry.Id) ? 0 : reason.IsSome ? planning ? 0 : saved : entry.Frames;
+            Option<NodaTime.Duration> measured = Estimate.Bind(estimate => estimate.Observed(entry.Id));
+            RunTimeline.TakeState state = (entry.Active, omitted.Contains(entry.Id), reason.IsSome, active, deferred) switch {
+                (false, _, _, _, _) => new RunTimeline.TakeState.Off(),
+                (_, true, _, _, _) or (_, _, true, _, _) => new RunTimeline.TakeState.LeftOut(reason, take.Bind(static held => held.SkippedAt)),
+                (_, _, _, true, _) => new RunTimeline.TakeState.Rendering(),
+                (_, _, _, _, true) => new RunTimeline.TakeState.Deferred(),
+                _ when !planning && saved >= entry.Frames => new RunTimeline.TakeState.Saved(take.Bind(static held => held.FinishedAt)),
+                _ => new RunTimeline.TakeState.Waiting(),
+            };
+            return new RunTimeline.Row(entry, work, planning ? entry.Frames : saved, state, measured, Time(entry), planning ? None : Left(entry.Id));
+        }).Strict();
+        Seq<RunTimeline.Row> included = rows.Filter(static row => row.Work > 0).Strict();
+        Option<NodaTime.Duration> duration = included.IsEmpty ? None
+            : included.Traverse(static row => row.Omitted ? row.Measured : row.Duration).As().Map(static times => times.Fold(NodaTime.Duration.Zero, static (total, time) => total + time));
+        Option<Instant> planFinish = from start in scheduled from total in duration select start + total;
+        Option<Instant> finish = finished || forecast.Map(static current => current.Finish) || (planning ? planFinish : None);
+        Option<Instant> waiting = planning ? scheduled : Work.Filter(work => work.Status is WorkStatus.Ready && work.VisibleAt > now)
+            .Map(static work => work.VisibleAt);
+        Seq<RunTimeline.Row> pending = toSeq(included.Where(static row => row.Saved < row.Entry.Frames && !row.Omitted)
+            .OrderBy(static row => row.Active ? 0 : row.Deferred ? 2 : 1)).Strict();
+        HashMap<Guid, (Option<Instant> Start, Option<Instant> Finish)> due = pending.Fold(
+            (End: forecast.Map(_ => now), Rows: HashMap<Guid, (Option<Instant>, Option<Instant>)>()),
+            static (held, row) => {
+                Option<Instant> end = from at in held.End from remaining in row.Remaining select at + remaining;
+                return (end, held.Rows.Add(row.Entry.Id, (held.End, end)));
+            }).Rows;
+        return new(rows, duration, now, started, waiting, finished, finish, forecast.Map(static current => current.Remaining), due);
+    }
 
     public RenderQueue Passing(RenderQueue queue) {
         HashMap<Guid, Seq<RenderFinding>> refused = Refusals;
         return queue with { Entries = queue.Entries.Map(entry => refused.ContainsKey(entry.Id) ? entry with { Active = false } : entry) };
     }
 
-    public Option<string> Summary(DateTimeZone zone)
+    public Option<string> Summary(DateTimeZone zone, Instant now)
         => Work.Bind(item => (item.Status, item.Detail) switch {
             (WorkStatus.Ready, _) when WaitingForParent => Some(DarkroomWords.Write(LocalText.Culture, "Run.WaitForExit")),
-            (WorkStatus.Ready, { IsSome: true } detail) when item.VisibleAt > DarkroomPlugIn.Now => detail.Map(reason => DarkroomWords.Write(LocalText.Culture, "Run.Retries",
+            (WorkStatus.Ready, { IsSome: true } detail) when item.VisibleAt > now => detail.Map(reason => DarkroomWords.Write(LocalText.Culture, "Run.Retries",
                 ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("reason", reason))),
-            (WorkStatus.Ready, _) when item.VisibleAt <= DarkroomPlugIn.Now && OtherDocument.IsSome
+            (WorkStatus.Ready, _) when item.VisibleAt <= now && OtherDocument.IsSome
                 => OtherDocument.Map(other => DarkroomWords.Write(LocalText.Culture, "Run.WaitingFor", ("doc", other.DocumentName))),
-            (WorkStatus.Ready, var detail) when item.VisibleAt <= DarkroomPlugIn.Now => detail.Map(reason =>
+            (WorkStatus.Ready, var detail) when item.VisibleAt <= now => detail.Map(reason =>
                 DarkroomWords.Write(LocalText.Culture, "Run.RetryAfter", ("reason", reason))) || Some(DarkroomWords.Write(LocalText.Culture, "Run.Queued")),
             (WorkStatus.Ready, _) => Some(DarkroomWords.Write(LocalText.Culture, "Run.Starts",
                 ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("priority", item.Priority))),
@@ -146,8 +203,10 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     private HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Takes => _takes.Work == Work ? _takes.Rows : Indexed(Work);
 
     private static HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Indexed(Option<WorkItem<QueueJob, QueueProgress>> work)
-        => work.Map(item => toHashMap(item.Data.Entries.Map((entry, index) =>
-            (entry.Id, (entry, item.Checkpoint.Bind(progress => progress.Batch.Takes.At(index))))))).IfNone([]);
+        => work.Map(item => {
+            HashMap<Guid, TakeProgress> completed = item.Checkpoint.Map(static progress => progress.Batch.ByTake).IfNone([]);
+            return toHashMap(item.Data.Entries.Map(entry => (entry.Id, (entry, completed.Find(entry.Id)))));
+        }).IfNone([]);
 
     private sealed record CheckIndex(HashMap<Guid, Seq<RenderFinding>> Refusals, HashMap<string, Seq<Guid>> Affected, Seq<RenderFinding> MissingAssets);
 
@@ -163,7 +222,52 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
             toSeq(findings.Found.Filter(static finding => finding.Asset.IsSome && finding.Grade is CheckGrade.Refusal)
                 .DistinctBy(static finding => finding.Asset)).Strict());
     }
-
 }
 
 internal sealed record OtherRunSummary(Option<uint> DocumentSerial, string DocumentName, QueuedRender ActiveView, long Completed, long Total, Option<Instant> Finish);
+
+internal enum TimelinePhase { Plan, Run, Morning }
+
+internal sealed record RunTimeline(Seq<RunTimeline.Row> Rows, Option<NodaTime.Duration> Duration, Instant Now,
+    Option<Instant> Started, Option<Instant> Scheduled, Option<Instant> CompletedAt, Option<Instant> Finish,
+    Option<NodaTime.Duration> Remaining, HashMap<Guid, (Option<Instant> Start, Option<Instant> Finish)> Due) {
+    internal closed record TakeState {
+        internal sealed record Off : TakeState;
+        internal sealed record LeftOut(Option<string> Reason, Option<Instant> At) : TakeState;
+        internal sealed record Waiting : TakeState;
+        internal sealed record Deferred : TakeState;
+        internal sealed record Rendering : TakeState;
+        internal sealed record Saved(Option<Instant> At) : TakeState;
+    }
+
+    internal sealed record Row(QueuedRender Entry, int Work, int Saved, TakeState State,
+        Option<NodaTime.Duration> Measured, Option<NodaTime.Duration> Duration, Option<NodaTime.Duration> Remaining) {
+        public float Share => (float)Saved / int.Max(1, Entry.Frames);
+        public bool Active => State is TakeState.Rendering;
+        public bool Deferred => State is TakeState.Deferred;
+        public bool Omitted => State is TakeState.LeftOut or TakeState.Off;
+        public Option<string> Omission => State is TakeState.LeftOut omitted ? omitted.Reason : None;
+    }
+
+    internal float OmissionShare { get; init; } = 0.07f;
+    internal float OmissionLimit { get; init; } = 0.25f;
+
+    internal float Span(Row row) => row.Omitted || row.Work <= 0 ? 0f : Duration.IsSome
+        ? row.Duration.Map(static duration => (float)duration.TotalSeconds).IfNone(0f) : row.Work;
+
+    internal HashMap<Guid, float> Weights {
+        get {
+            Seq<(Guid Id, float Weight)> widths = Rows.Map(row => (row.Entry.Id, Weight: Span(row))).Strict();
+            Seq<float> measured = widths.Map(static row => row.Weight).Filter(static span => span is > 0f and < float.PositiveInfinity).Strict();
+            float total = measured.Fold(0f, static (sum, value) => sum + value);
+            int omitted = int.Max(1, widths.Count - measured.Count);
+            float slot = measured.IsEmpty ? 1f : float.Max(float.Epsilon,
+                float.Min(OmissionShare * total / measured.Count, OmissionLimit * total / omitted));
+            return toHashMap(widths.Map(row => (row.Id, row.Weight is > 0f and < float.PositiveInfinity ? row.Weight : slot)));
+        }
+    }
+
+    public float Weight(Row row) => Weights.Find(row.Entry.Id).IfNone(1f);
+
+    public Option<Instant> Opens => Started || Scheduled;
+}

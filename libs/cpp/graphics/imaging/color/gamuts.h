@@ -33,9 +33,9 @@ inline auto gamut_compression_applied(const float3 color, const Gamut_compressio
         const float3 over = metal::max((distance - threshold) / scale, 0.0F);
         const bool3 active = distance > threshold && (!inverse || over < 1.0F);
         const auto bent = [&] {
-            const float3 unit = metal::min(over, 1.0F);
-            const float3 base = inverse ? metal::select(float3(0.0F), unit, active) : unit / metal::max(over, 1.0F);
-            const float3 denominator = 1.0F + (inverse ? -1.0F : 1.0F) * metal::powr(base, parameters.power);
+            const float3 unit = metal::select(float3(0.0F), metal::min(over, 1.0F), active);
+            const float3 argument = inverse ? unit : unit / metal::max(over, 1.0F);
+            const float3 denominator = metal::fma(float3(inverse ? -1.0F : 1.0F), metal::powr(argument, parameters.power), float3(1.0F));
             const float3 shaped = unit * metal::powr(denominator, -1.0F / parameters.power);
             return metal::select(color, metal::fma(metal::fma(scale, shaped, threshold), float3(-reach), float3(achromatic)), active);
         };

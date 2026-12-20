@@ -1,17 +1,17 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rhino.DocObjects;
-using SkiaSharp;
-using System.Globalization;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
+using Rasm.Skia.Styling;
+using Rhino.Display;
+using Rhino.DocObjects;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
@@ -30,8 +30,11 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
     private readonly Pool<char> _characters = rows.Pool<char>(rhino_display_pool.characters);
     private readonly Pool<double> _dashes = rows.Pool<double>(rhino_display_pool.dashes);
 
-    private readonly OrderedDictionary<(WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series), WidgetStyle> _requests =
-        rows.Ordered<(WidgetStyleSheet, WidgetStyle, WidgetRole, Option<uint>), WidgetStyle>();
+    private readonly OrderedDictionary<
+        (WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series, DisplayPrograms.Location Location, Option<Scalar> Extent),
+        WidgetStyle> _requests = rows.Ordered<
+        (WidgetStyleSheet Sheet, WidgetStyle Own, WidgetRole Role, Option<uint> Series, DisplayPrograms.Location Location, Option<Scalar> Extent),
+        WidgetStyle>();
     private readonly Dictionary<string, rhino_range> _strings = rows.Cache<string, rhino_range>(StringComparer.Ordinal);
     private readonly Dictionary<DashPattern, rhino_range> _patterns = rows.Cache<DashPattern, rhino_range>();
     private readonly Dictionary<ReadoutFormat, uint> _formatted = rows.Cache<ReadoutFormat, uint>();
@@ -45,7 +48,8 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
     internal void FormatWith(DimensionStyle.AngleDisplayFormat angles, CultureInfo culture) => (_angles, _culture) = (angles, culture);
 
     internal uint Rows(StyleEnvironment environment) {
-        (rhino_range shown, rhino_range alternate) = _styles.AddAlternates([.. _requests.Values.Select(request => Style(request, environment))]);
+        (rhino_range shown, rhino_range alternate) = _styles.AddAlternates([.. _requests.Select(request =>
+            programs.In(request.Key.Location, () => Style(request.Value, environment)))]);
         return alternate.first == shown.first ? 0u : alternate.first;
     }
 
@@ -54,8 +58,11 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
     private uint FontRow((string Family, Font.FontWeight Weight, Font.FontStyle Slant, Font.FontStretch Stretch) font)
         => DisplayRows.Intern(_fonted, font, key => _fonts.Add(new rhino_font { family = Text(key.Family), weight = key.Weight, style = key.Slant, stretch = key.Stretch }));
 
-    internal uint Requested(WidgetStyleSheet sheet, WidgetRole role, Option<uint> series, WidgetStyle own)
-        => DisplayRows.Index(_requests, (sheet, own, role, series), static key => key.Sheet[key.Role, key.Series].Combine(key.Own));
+    internal uint Requested(WidgetStyleSheet sheet, WidgetRole role, Option<uint> series, WidgetStyle own, Option<Scalar> extent = default)
+        => DisplayRows.Index(_requests, (Sheet: sheet, Own: own, Role: role, Series: series, Location: programs.LocationOf, Extent: extent), static key => {
+            WidgetStyle style = key.Sheet[key.Role, key.Series].Combine(key.Own);
+            return style with { Extent = style.Extent || key.Extent };
+        });
 
     internal rhino_range Text(Limit limit) => limit.Refusal.Map(static reason => reason.Message).Map(Text).IfNone(default(rhino_range));
 
@@ -121,7 +128,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
         });
 
     private uint Lettered(WidgetStyle style, StyleEnvironment environment)
-         => FontRow((
+        => FontRow((
             style.Face.IfNone(environment.Face),
             style.Weight.Filter(static weight => weight is not Font.FontWeight.Unset).IfNone(Font.FontWeight.Normal),
             style.Slant.Filter(static slant => slant is not Font.FontStyle.Unset).IfNone(Font.FontStyle.Upright),
@@ -133,17 +140,20 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
         [.. Enum.GetValues<rhino_style_state>().Select(static state => (state, toSeq(WidgetStyleState.Items).Find(held => held.Lowered == state)))];
 
     private (rhino_style Shown, rhino_style Alternate) Style(WidgetStyle style, StyleEnvironment environment) {
-        WidgetStyle idle = style with { States = [] };
+        WidgetStyle idle = style.ForState(None);
+        uint baseFont = Lettered(idle, environment);
+        bool lessMotion = environment.Choices.Contains(DisplayChoice.LessMotion);
+        bool withoutColor = environment.Choices.Contains(DisplayChoice.WithoutColor);
         (rhino_paint preview, rhino_paint alternatePreview) = Paint(style.Preview, idle: None, environment, environment.Floor(4.5d), opaque: false);
-        (rhino_state_style Shown, rhino_state_style Alternate) resting = Stated(idle, idle, marked: false, environment);
+        (rhino_state_style Shown, rhino_state_style Alternate) resting = Stated(idle, idle, resting: None, marked: false, baseFont, environment);
         rhino_style lowered = new() {
             preview = preview,
             shadow = (from cast in style.Shadow
                       from box in rows.Settled(environment.Shadowed(style))
                       from image in environment.Shadows.Find(box)
                       select new rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur }).IfNone(default(rhino_shadow)),
-            leave = style.Leave.Map(timing => rows.Settled(Motion.Timed(timing, environment.Choices.Contains(DisplayChoice.LessMotion)))).IfNone(default(rhino_transition)),
-            font = Lettered(style, environment),
+            leave = Transition(style.Leave, lessMotion, fadesOnly: true),
+            font = baseFont,
             inset = style.Inset.IfNone(Vector2d.Zero),
             fade = style.Fade.IfNone(default(Interval)),
             approach = style.Reveal.Map(static reveal => reveal.Approach).IfNone(default(Interval)),
@@ -169,11 +179,11 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
         };
         rhino_style alternate = lowered with { preview = alternatePreview };
         ImmutableArray<(rhino_state_style Shown, rhino_state_style Alternate)> states = ImmutableArray.CreateRange(s_entered, row => (
-            Own: row.Of.Bind(style.States.Find),
-            Marked: environment.Choices.Contains(DisplayChoice.WithoutColor) && row.State is rhino_style_state.hover
-                or rhino_style_state.pressed or rhino_style_state.selected) switch {
-                    ( { IsNone: true }, false) => resting,
-                    var (own, marked) => Stated(idle, own.Map(idle.Combine).IfNone(idle), marked, environment),
+            Styled: row.Of.Exists(style.States.ContainsKey),
+            Marked: withoutColor && row.State is rhino_style_state.hover or rhino_style_state.pressed
+                or rhino_style_state.selected or rhino_style_state.focused or rhino_style_state.faulted) switch {
+                    (false, false) => resting,
+                    var (_, marked) => Stated(idle, style.ForState(row.Of), Some(resting.Shown), marked, baseFont, environment),
                 });
         ImmutableArray.CreateRange(states, static state => state.Shown).AsSpan().CopyTo(lowered.states);
         ImmutableArray.CreateRange(states, static state => state.Alternate).AsSpan().CopyTo(alternate.states);
@@ -185,33 +195,53 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
             from = programs.Lowered(gradient.From),
             to = programs.Lowered(gradient.To),
             repeat = programs.Lowered(gradient.Repeat),
-            stops = StopRows(gradient.Stops, environment, environment.Floor(4.5d), opaque: false).Shown,
+            stops = _stops.Add(gradient.Stops, stop => Stop(stop, environment, environment.Floor(4.5d), opaque: false).Shown),
             type = gradient.Type,
         };
 
-    private (rhino_state_style Shown, rhino_state_style Alternate) Stated(WidgetStyle idle, WidgetStyle state, bool marked, StyleEnvironment environment) {
+    private (rhino_state_style Shown, rhino_state_style Alternate) Stated(WidgetStyle idle, WidgetStyle state,
+        Option<rhino_state_style> resting, bool marked, uint baseFont, StyleEnvironment environment) {
+        double widthFloor = environment.Floor(0.5d);
         (rhino_paint fill, rhino_paint alternateFill) = Paint(state.Fill, idle.Fill, environment, environment.Floor(4.5d), environment.Solid && state.Ink.IsSome);
         (rhino_paint stroke, rhino_paint alternateStroke) = Paint(state.Stroke, idle.Stroke, environment, environment.Floor(4.5d), opaque: false);
         (rhino_paint ink, rhino_paint alternateInk) = Paint(state.Ink, idle.Ink, environment, environment.Floor(7d), opaque: false);
         (rhino_paint halo, rhino_paint alternateHalo) = Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo)
-            : state.Halo, idle.Halo, environment, environment.Floor(4.5d), opaque: false);
+            : state.Halo, idle.Halo, environment, environment.Floor(4.5d), opaque: environment.Choices.Contains(DisplayChoice.MoreContrast));
+        Scalar width = state.Width.IfNone(0d) * double.Max(state.WidthFactor.IfNone(1d), marked ? 1.5d : 0d);
+        double haloBase = double.Max(state.HaloWidth.IfNone(0d), marked ? 1d : 0d);
+        uint stateFont = Lettered(state, environment);
         rhino_state_style shown = Cornered(new rhino_state_style {
             fill = fill,
             stroke = stroke,
             ink = ink,
             halo = halo,
-            width = programs.Lowered(state.Width.IfNone(0d) * double.Max(state.WidthFactor.IfNone(1d), marked ? 1.5d : 0d) + environment.Floor(0.5d)),
-            opacity = programs.Lowered(state.Opacity.Map(stated => environment.Solid && stated is Scalar.Constant { Amount: > 0d and < 1d } ? 1d : stated).IfNone(1d)),
+            width = programs.Lowered(widthFloor > 0d ? (width > 0d).Choose(width + widthFloor, width) : width),
+            opacity = programs.Lowered(state.Opacity.IfNone(1d)),
             extent = programs.Lowered(state.Extent.IfNone(0d)),
             inner = programs.Lowered(state.Inner.IfNone(0d)),
             font_size = programs.Lowered(state.FontSize.IfNone(0d)),
-            font = (state.Face, state.Weight, state.Slant, state.Stretch) == (idle.Face, idle.Weight, idle.Slant, idle.Stretch) ? 0u : Lettered(state, environment) + 1u,
-            transition = state.Transition.Map(timing => rows.Settled(Motion.Timed(timing, environment.Choices.Contains(DisplayChoice.LessMotion)))).IfNone(default(rhino_transition)),
-            halo_width = state.HaloWidth.IfNone(marked ? 1d : 0d) + environment.Floor(0.5d),
+            font = stateFont == baseFont ? 0u : stateFont + 1u,
+            halo_width = haloBase > 0d ? haloBase + widthFloor : 0d,
             dash = Dashes(state.Dash),
         }, state.Corners.IfNone(default(Corners)));
-        return (shown, shown with { fill = alternateFill, stroke = alternateStroke, ink = alternateInk, halo = alternateHalo });
+        bool fadesOnly = resting.ForAll(baseline => Pool.Equal(in baseline.width, in shown.width)
+            && Pool.Equal(in baseline.extent, in shown.extent)
+            && Pool.Equal(in baseline.inner, in shown.inner)
+            && Pool.Equal(in baseline.font_size, in shown.font_size)
+            && baseline.halo_width == shown.halo_width
+            && Pool.Equal(in baseline.dash, in shown.dash)
+            && Pool.Equal(in baseline.corners, in shown.corners));
+        rhino_state_style timed = shown with {
+            transition = Transition(state.Transition, environment.Choices.Contains(DisplayChoice.LessMotion), fadesOnly),
+        };
+        return (timed, timed with { fill = alternateFill, stroke = alternateStroke, ink = alternateInk, halo = alternateHalo });
     }
+
+    private rhino_transition Transition(Option<TimingCurve> timing, bool lessMotion, bool fadesOnly)
+        => timing.Filter(_ => !lessMotion || fadesOnly)
+            .Map(curve => rows.Settled(Motion.Timed(lessMotion && curve is TimingCurve.Eased { Easing: { Y1: < 0d or > 1d } or { Y2: < 0d or > 1d } } eased
+                ? eased with { Easing = Easing.EaseOut } : curve, lessMotion)))
+            .IfNone(default(rhino_transition));
 
     private static rhino_state_style Cornered(rhino_state_style row, Corners corners) {
         ReadOnlySpan<float> radii = [corners.TopLeft, corners.TopRight, corners.BottomRight, corners.BottomLeft];
@@ -230,15 +260,22 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
         }).IfNone(default((rhino_paint Shown, rhino_paint Alternate)));
 
     internal (rhino_color Shown, rhino_color Alternate) Colors(ColorBinding binding, StyleEnvironment environment, double floor, bool opaque) {
-        (Fin<rhino_color> shown, Fin<rhino_color> alternate) = environment.Colors(binding, floor, opaque);
-        return (rows.Settled(shown), rows.Settled(alternate));
+        (Fin<rhino_color> shown, Fin<rhino_color> alternate) = environment.Colors(binding, floor, opaque: false);
+        (Fin<rhino_color> solidShown, Fin<rhino_color> solidAlternate) = opaque && (Visible(shown) || Visible(alternate))
+            ? environment.Colors(binding, floor, opaque: true) : (shown, alternate);
+        return (rows.Settled(Visible(shown) ? solidShown : shown), rows.Settled(Visible(alternate) ? solidAlternate : alternate));
+
+        static bool Visible(Fin<rhino_color> color) => color.Exists(static held => held.argb >> 24 is not 0u);
     }
 
     private (rhino_range Shown, rhino_range Alternate) StopRows(Seq<GradientStop> stops, StyleEnvironment environment, double floor, bool opaque)
-        => _stops.AddAlternates([.. stops.AsEnumerable().Select(stop => stop.Color.Match(
+        => _stops.AddAlternates([.. stops.AsEnumerable().Select(stop => Stop(stop, environment, floor, opaque))]);
+
+    private (rhino_stop Shown, rhino_stop Alternate) Stop(GradientStop stop, StyleEnvironment environment, double floor, bool opaque)
+        => stop.Color.Match(
             Left: binding => Each(Colors(binding, environment, floor, opaque),
                 new rhino_stop { position = programs.Lowered(stop.Position) }, static (row, color) => row with { color = color }),
-            Right: hsv => Shared(new rhino_stop { position = programs.Lowered(stop.Position), color_components = Hued(hsv) })))]);
+            Right: hsv => Shared(new rhino_stop { position = programs.Lowered(stop.Position), color_components = Hued(hsv) }));
 
     private rhino_range Hued(WidgetPaint.Hsv paint) => programs.Lowered(Seq(paint.Hue, paint.Saturation, paint.Value, paint.Alpha));
 

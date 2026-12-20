@@ -22,7 +22,9 @@ internal static class EffectChainJson {
                     static info => toSeq(info.Properties).Filter(static property => property.Set is null
                         && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property)),
                     Cased,
-                    Departed,
+                    static info => (info.Type == typeof(EffectEntry) ? toSeq(info.Properties) : [])
+                        .Filter(static property => property.AssociatedParameter is null)
+                        .Iter(static property => property.ShouldSerialize = (_, value) => !Equals(value, property.Get?.Invoke(EffectEntry.Plain))),
                 },
             },
             IncludeFields = true,
@@ -35,10 +37,6 @@ internal static class EffectChainJson {
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
             },
         }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain));
-
-    private static void Departed(JsonTypeInfo info)
-        => toSeq(info.Properties).Filter(property => info.Type == typeof(EffectEntry) && property.AssociatedParameter is null)
-            .Iter(static property => property.ShouldSerialize = (_, value) => !Equals(value, property.Get?.Invoke(EffectEntry.Plain)));
 
     private static void Cased(JsonTypeInfo info) {
         Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true, PolymorphismOptions: null }

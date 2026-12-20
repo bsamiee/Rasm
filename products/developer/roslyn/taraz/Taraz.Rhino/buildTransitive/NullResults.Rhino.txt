@@ -509,6 +509,8 @@ M:Rhino.PlugIns.PlugIn.Icon(System.Drawing.Size)
 M:Rhino.Render.ChangeQueue.ChangeQueue.EnvironmentForid(System.UInt32)
 M:Rhino.Render.ChangeQueue.ChangeQueue.TextureForId(System.UInt32)
 M:Rhino.Render.Fields.FieldDictionary.GetField(System.String)
+M:Rhino.Render.PostEffects.PostEffectChannel.CPU
+M:Rhino.Render.PostEffects.PostEffectChannel.GPU
 M:Rhino.Render.PostEffects.PostEffectPipeline.GetChannelForRead(System.Guid)
 M:Rhino.Render.PostEffects.PostEffectPipeline.GetChannelForWrite(System.Guid)
 M:Rhino.Render.RenderContent.Edit
@@ -545,8 +547,10 @@ M:Rhino.UI.DrawingUtilities.LoadBitmapWithScaleDown(System.String,System.Int32,S
 M:Rhino.UI.DrawingUtilities.LoadIconWithScaleDown(System.String,System.Int32,System.Reflection.Assembly)
 M:Rhino.UI.Panels.GetPanel(System.Guid,Rhino.RhinoDoc)
 M:Rhino.UI.Panels.GetPanel(System.Guid,System.UInt32)
+M:Rhino.UI.RhinoEtoApp.MainWindowForDocument(Rhino.RhinoDoc)
 M:Rhino.UI.ToolbarFile.GetToolbar(System.Int32)
 M:Rhino.UI.ToolbarFileCollection.FindByName(System.String,System.Boolean)
+M:Rhino.UI.ToolbarFileCollection.FindByPath(System.String)
 M:Rhino.UI.ToolbarFileCollection.Open(System.String)
 O:Eto.Forms.BindableWidget.FindParent
 O:Eto.Forms.Container.FindChild

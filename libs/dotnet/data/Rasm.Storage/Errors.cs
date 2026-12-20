@@ -5,6 +5,39 @@ namespace Rasm.Storage;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
+public enum WriteDisposition {
+    NotStarted,
+    RolledBack,
+    Unknown,
+    Committed,
+    Partial,
+}
+
+public sealed record StorageFailure(WriteDisposition Disposition, object? Evidence, Error Cause) : Expected(Cause.Message, Cause.Code, Cause) {
+    public static bool CanReplay(Error error)
+        => error.CausalChain().OfType<StorageFailure>().All(static failure =>
+            failure.Disposition is WriteDisposition.NotStarted or WriteDisposition.RolledBack);
+
+    internal static bool Aborted(Error error)
+        => error.ForAllM(static leaf =>
+                leaf is StorageFailure { Disposition: WriteDisposition.NotStarted or WriteDisposition.RolledBack } failure && CanReplay(failure.Cause)
+                    ? Fin.Succ(unit) : leaf)
+            .As().IsSucc;
+
+    public static Error After(Seq<object> receipts, Error cause) => WithReceipts(receipts, cause, WriteDisposition.Committed);
+
+    internal static Error Interrupted(Seq<object> receipts, Error cause) => WithReceipts(receipts, cause, WriteDisposition.Partial);
+
+    private static Error WithReceipts(Seq<object> receipts, Error cause, WriteDisposition completed)
+        => receipts.IsEmpty ? cause : new StorageFailure(
+            Contains(WriteDisposition.Unknown, cause) ? WriteDisposition.Unknown
+                : Contains(WriteDisposition.Partial, cause) ? WriteDisposition.Partial : completed,
+            receipts, cause);
+
+    private static bool Contains(WriteDisposition disposition, Error error)
+        => error.CausalChain().OfType<StorageFailure>().Any(failure => failure.Disposition == disposition);
+}
+
 public sealed record RetryAfter(object? Subject, NodaTime.Duration Delay) {
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Subject} (retry after {Delay.TotalMilliseconds:F0}ms)");
 }
@@ -41,60 +74,43 @@ public sealed partial class StorageReason : IFaultReason {
         => Fault.Of(this, delay > NodaTime.Duration.Zero ? new RetryAfter(subject, delay) : subject, inner: inner);
 
     public static Option<NodaTime.Duration> RetryDelay(Error error)
-        => Optional(Delay(error)).Filter(static delay => delay > NodaTime.Duration.Zero);
-
-    private static NodaTime.Duration Delay(Error error)
-        => error switch {
-            ManyErrors group => group.Errors.Fold(NodaTime.Duration.Zero, static (longest, cause) => NodaTime.Duration.Max(longest, Delay(cause))),
-            Fault<StorageReason> { Subject: RetryAfter { Delay: var delay } } => delay,
-            _ => NodaTime.Duration.Zero,
-        };
+        => Optional(Causes(error).Choose(static leaf => leaf.Fault.Bind(static fault => fault.SubjectAs<RetryAfter>()).Map(static retry => retry.Delay))
+                .Fold(NodaTime.Duration.Zero, NodaTime.Duration.Max))
+            .Filter(static delay => delay > NodaTime.Duration.Zero);
 
     internal static bool Any(Error error, Func<StorageReason, bool> predicate)
-        => error switch {
-            ManyErrors group => group.Errors.Exists(cause => Any(cause, predicate)),
-            Fault<StorageReason> fault => fault.Reason.Exists(predicate),
-            _ => false,
-        };
+        => Causes(error).Exists(leaf => leaf.Fault.Bind(static fault => fault.Reason).Exists(predicate));
 
     internal static bool All(Error error, Func<StorageReason, bool> predicate)
-        => error switch {
-            ManyErrors group => !group.Errors.IsEmpty && group.Errors.ForAll(cause => All(cause, predicate)),
-            Fault<StorageReason> fault => fault.Reason.Exists(predicate),
-            _ => false,
-        };
+        => Causes(error) is { IsEmpty: false } leaves && leaves.ForAll(leaf => leaf.Fault.Bind(static fault => fault.Reason).Exists(predicate));
 
     public static bool IsCancelled(Error error)
-        => error switch {
-            ManyErrors group => group.Errors.Exists(IsCancelled),
-            Fault<StorageReason> => false,
-            _ => error.Is(Errors.Cancelled) || error.HasException<OperationCanceledException>(),
-        };
+        => StorageFailure.CanReplay(error) && Causes(error) is { IsEmpty: false } leaves && leaves.ForAll(Cancelled);
 
-    internal static bool IsPermanentError(Error error)
-        => Any(error, static _ => true)
-            ? !Any(error, static reason => reason.IsRetryable)
-            : IsPermanentNonFault(error);
+    internal static bool ContainsCancellation(Error error) => Causes(error).Exists(Cancelled);
 
-    private static bool IsPermanentNonFault(Error error)
-        => error switch {
-            ManyErrors group => !group.Errors.IsEmpty && group.Errors.Exists(IsPermanentNonFault),
-            Fault<StorageReason> => false,
-            _ => error.Is(Errors.Closed)
-                || (error.IsExpected && !error.Is(Errors.TimedOut) && !error.Is(Errors.Cancelled))
-                || error.Exception.Exists(static ex => ex is ArgumentException or NotSupportedException or UnauthorizedAccessException or FormatException
-                    or InvalidDataException or ObjectDisposedException),
-        };
+    private static bool Cancelled((Error Cause, Option<Fault<StorageReason>> Fault) leaf)
+        => leaf.Fault.IsNone && (leaf.Cause.Is(Errors.Cancelled) || leaf.Cause.HasException<OperationCanceledException>());
+
+    internal static bool IsPermanentError(Error error) {
+        Seq<(Error Cause, Option<Fault<StorageReason>> Fault)> leaves = Causes(error);
+        Seq<StorageReason> reasons = leaves.Choose(static leaf => leaf.Fault.Bind(static fault => fault.Reason));
+        return reasons.IsEmpty
+            ? leaves.Exists(static leaf => leaf.Cause.Is(Errors.Closed)
+                || (leaf.Cause.IsExpected && !leaf.Cause.Is(Errors.TimedOut) && !leaf.Cause.Is(Errors.Cancelled))
+                || leaf.Cause.Exception.Exists(static thrown => thrown is ArgumentException or NotSupportedException or UnauthorizedAccessException or FormatException
+                    or InvalidDataException or ObjectDisposedException))
+            : !reasons.Exists(static reason => reason.IsRetryable);
+    }
 
     internal static string TelemetryReason(Error error)
-        => IsCancelled(error)
-            ? "cancelled"
-            : FirstReason(error).Map(static reason => reason.Key).IfNone(error.IsExceptional ? "exceptional" : "expected");
+        => IsCancelled(error) ? "cancelled" : Causes(error).Choose(static leaf => leaf.Fault.Bind(static fault => fault.Reason))
+            .Head.Map(static reason => reason.Key).IfNone(error.IsExceptional ? "exceptional" : "expected");
 
-    private static Option<StorageReason> FirstReason(Error error)
-        => error switch {
-            ManyErrors group => group.Errors.Choose(FirstReason).Head,
-            Fault<StorageReason> fault => fault.Reason,
-            _ => None,
-        };
+    private static Seq<(Error Cause, Option<Fault<StorageReason>> Fault)> Causes(Error error)
+        => error.FoldM(static cause => cause switch {
+            StorageFailure failure => Causes(failure.Cause),
+            Fault<StorageReason> fault => Seq((cause, Some(fault))),
+            _ => Seq((cause, Option<Fault<StorageReason>>.None)),
+        }).As();
 }

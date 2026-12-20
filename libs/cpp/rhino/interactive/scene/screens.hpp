@@ -45,8 +45,6 @@ auto view_in(const View& view, const ON_Xform& model) -> View;
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 
-auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board, std::span<const Cover> covers, const View& view) -> void;
-
 auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;

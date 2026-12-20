@@ -9,6 +9,7 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
@@ -130,7 +131,7 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
                 (DragPhase.Idle, _) => Settle(),
                 (DragPhase.Held, Keys.Escape) when down => Cancel(),
                 (DragPhase.Held held, Keys.S) when held.Host.Exists(static host => host is Canvas) =>
-                    Enter(held with { Snapping = down }, () => (!held.Snapping && down && args.Modifiers == Keys.None) switch {
+                    Enter(held with { Snapping = down }, () => (!held.Snapping && down && args.Modifiers is Keys.None) switch {
                         true => ignore(Settings.CanvasSnapToObjects.Value = !Settings.CanvasSnapToObjects.Value)
                             .Return(Update(held.Last.At(held.Host), force: true)),
                         false => Response.Handled,
@@ -161,7 +162,8 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
             responder.KeyUpHook -= Up;
             responder.TextInputHook -= Text;
             responder.LostFocus -= Lost;
-        });
+        }
+        );
     }
 
     private static Keys Modifier(Keys key)

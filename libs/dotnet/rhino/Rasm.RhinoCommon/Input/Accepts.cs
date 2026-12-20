@@ -78,7 +78,13 @@ public static class AcceptedValue {
                 static (getter, _) => IO.lift(getter.Color), color),
             (Domain<PointPick> rule, Func<PointPick, IO<T>> pick, Option<PointPick> seed) => Accepted(
                 rule, GetResult.Point, seed, static getter => getter.AcceptPoint(enable: true), static (getter, value) => getter.SetDefaultPoint(value.Point),
-                PointPick.Of, pick),
+                static (getter, doc) => getter is GetPoint point
+                    ? IO.env.Bind(scope => PointPick.Of(point, doc, scope, None, None, new Guide()))
+                    : IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport)).Map(viewport =>
+                        new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(ViewFrame.Of)) {
+                            GotDefault = getter.GotDefault(),
+                            WindowPoint = getter.GotDefault() ? None : PointPick.Client(getter.Point2d()),
+                        }), pick),
             (Domain<Point3d> rule, Func<Point3d, IO<T>> point, Option<Point3d> seed) => Accepted(
                 rule, GetResult.Point, seed, static getter => getter.AcceptPoint(enable: true), static (getter, value) => getter.SetDefaultPoint(value),
                 static (getter, _) => IO.lift(getter.Point), point),

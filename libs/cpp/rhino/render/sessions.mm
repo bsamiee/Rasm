@@ -4,20 +4,22 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
-#include <vector>
 
 #include "rhino/render/holds.hpp"
 #include "rhino/render/windows.h"
 #include "rhino/render/windows.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
+#include "rhino/values/buffers.h"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -34,6 +36,30 @@ constexpr auto session_orders = values::Correspondence{
     values::Row{.encoded = rhino_render_session_order_most_recent, .decoded = frs_most_recent}, values::Row{.encoded = rhino_render_session_order_oldest, .decoded = frs_oldest}
 };
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Session_filter {
+    std::optional<ON_UUID> renderer;
+    std::uint32_t document;
+    bool quiescent;
+    bool initializing;
+
+    auto operator()(const IRhRdkRenderSession& session) const -> bool {
+        using enum IRhRdkRenderSession::Status;
+        const auto state = session.GetStatus();
+        return (document == 0U || session.RhinoDocSerialNumber() == document) && (!renderer || session.RenderEngineId() == *renderer) && state != Disposed && state != Deleted
+               && (state != Quiescent || quiescent) && (state != Initializing || initializing);
+    }
+
+    auto ordered(unsigned int order) const -> std::optional<IRhRdkRenderSession&> {
+        const auto flags = order | (quiescent ? frs_quiescent_ok : 0U) | (initializing ? frs_initializing_ok : 0U);
+        return renderer.and_then([&](const ON_UUID& id) {
+            const auto found = values::borrowed(RhRdkFindRenderSession(id, flags));
+            return found && (*this)(*found) ? found : std::nullopt;
+        });
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SESSIONS]
@@ -42,44 +68,40 @@ auto host_session(const rhino_uuid& id) -> std::expected<std::reference_wrapper<
     return values::require_main_thread().and_then([&id] { return session_of(id); });
 }
 
-auto kept(std::optional<IRhRdkRenderSession&> found, auto matches) -> std::optional<IRhRdkRenderSession&> { return found && matches(*found) ? found : std::nullopt; }
-
-auto frame_session(IRhinoSdkRenderFrame* const frame) -> std::optional<IRhRdkRenderSession&> {
-    return values::borrowed(dynamic_cast<IRhinoSdkRenderFrameEx*>(frame)).and_then([](IRhinoSdkRenderFrameEx& held) static { return values::borrowed(held.RenderSession()); });
+auto frame_session(const IRhinoSdkRenderFrame& frame) -> std::optional<const IRhRdkRenderSession&> {
+    return values::borrowed(dynamic_cast<const IRhinoSdkRenderFrameEx*>(&frame)).and_then([](const IRhinoSdkRenderFrameEx& held) static { return values::borrowed(held.RenderSession()); });
 }
 
-auto shown_sessions(const CRhinoDoc& document, auto matches) {
-    return IRhinoSdkRenderFrame::RenderFrames(document) | std::views::transform(frame_session) | std::views::join | std::views::filter(std::move(matches));
+auto document_sessions(const CRhinoDoc& doc, const Session_filter& filter) -> ON_UuidList {
+    ON_UuidList ids;
+    const auto frames = IRhinoSdkRenderFrame::RenderFrames(doc);
+    ids.Reserve(static_cast<std::size_t>(frames.Count()));
+    const auto sessions = frames | std::views::transform([](auto frame) static { return values::borrowed(frame).and_then(frame_session); });
+    auto matching = sessions | std::views::join | std::views::filter(filter);
+    std::ranges::for_each(matching, [&ids](const IRhRdkRenderSession& session) { return ids.AddUuid(session.RenderSessionId()); });
+    return ids;
 }
 
-auto unique_session(const CRhinoDoc& document, auto matches) -> std::optional<IRhRdkRenderSession&> {
-    auto shown = shown_sessions(document, std::move(matches));
-    auto first = shown.begin();
-    return first == shown.end() ? std::nullopt : kept(*first, [&](const IRhRdkRenderSession& candidate) {
-        return std::ranges::all_of(std::move(first), shown.end(), [id = candidate.RenderSessionId()](const ON_UUID& other) { return other == id; }, &IRhRdkRenderSession::RenderSessionId);
-    });
-}
+auto session_ids(const ON_UuidList& ids [[clang::lifetimebound]]) { return values::elements_of(ids.Array(), static_cast<std::size_t>(ids.Count())); }
 
-constexpr auto session_flags(unsigned int order, bool quiescent, bool initializing) noexcept -> unsigned int {
-    return order | (quiescent ? frs_quiescent_ok : 0U) | (initializing ? frs_initializing_ok : 0U);
-}
-
-auto renderer_session(const ON_UUID& renderer, unsigned int document, unsigned int flags) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
-    const auto related = [document](const IRhRdkRenderSession& held) { return document == 0U || held.RhinoDocSerialNumber() == document; };
-    const auto eligible = [&](const IRhRdkRenderSession& held) {
-        using enum IRhRdkRenderSession::Status;
-        const auto phase = held.GetStatus();
-        return held.RenderEngineId() == renderer && related(held) && phase != Disposed && phase != Deleted && (phase != Quiescent || (flags & frs_quiescent_ok) != 0U)
-               && (phase != Initializing || (flags & frs_initializing_ok) != 0U);
-    };
-    const auto shown = [&] {
-        return values::borrowed(document == 0U ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(document)).and_then([&](const CRhinoDoc& doc) {
-            const auto top = (flags & frs_most_recent) != 0U ? frame_session(IRhinoSdkRenderFrame::TopRenderFrame(doc)) : std::nullopt;
-            return kept(top, eligible).or_else([&] { return unique_session(doc, eligible); });
-        });
-    };
+auto renderer_session(const Session_filter& filter, unsigned int order) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
     return require_rdk(values::Rhino_error::missing).and_then([&] {
-        return values::present(kept(values::borrowed(RhRdkFindRenderSession(renderer, flags)), eligible).or_else(shown), values::Rhino_error::missing);
+        const auto ordered = [&] { return values::present(filter.ordered(order), values::Rhino_error::missing); };
+        return filter.document == 0U ? ordered() : values::document_of(filter.document).and_then([&](const CRhinoDoc& doc) {
+            return ordered().or_else([&](values::Rhino_error refusal) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
+                const auto ids = document_sessions(doc, filter);
+                const auto opposite = filter.ordered(order == frs_oldest ? frs_most_recent : frs_oldest);
+                return session_ids(ids).and_then([&](std::span<const ON_UUID> visible) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
+                    auto candidates = visible | std::views::filter([&](const ON_UUID& id) {
+                        return visible.size() != 2UZ || !opposite || id != opposite->RenderSessionId();
+                    });
+                    const auto first = candidates.begin();
+                    return first == candidates.end() ? std::unexpected{refusal}
+                           : std::ranges::next(first) == candidates.end() ? session_of(std::bit_cast<rhino_uuid>(*first))
+                                                                         : std::unexpected{values::Rhino_error::unsupported};
+                });
+            });
+        });
     });
 }
 
@@ -90,17 +112,38 @@ auto playback(const IRhRdkRenderSession& session, IRhRdkRenderSession::Status st
            && values::borrowed(session.AsyncRenderContext()).transform(apply).or_else([&] { return values::borrowed(session.SdkRender()).transform(apply); }).value_or(false);
 }
 
+auto read_session(const IRhRdkRenderSession& session) -> std::expected<rhino_render_session, values::Rhino_error> {
+    const auto state = session.GetStatus();
+    return encoded<rhino_render_session_status>(state).transform([&](rhino_render_session_status status) {
+        return rhino_render_session{
+            .id = std::bit_cast<rhino_uuid>(session.RenderSessionId()),
+            .renderer = std::bit_cast<rhino_uuid>(session.RenderEngineId()),
+            .document = session.RhinoDocSerialNumber(),
+            .status = status,
+            .elapsed_seconds = session.ElapsedSeconds(),
+            .valuable = session.IsLastRenderingValuable(),
+            .canceled = session.WasCanceled(),
+            .can_pause = playback(session, state, [](const auto&) static { return true; }),
+            .reserved = {}
+        };
+    });
+}
+
 // --- [STARTS]
 
 auto renderer_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<CRhinoRenderPlugIn>, values::Rhino_error> {
+    const auto load = [&](values::Rhino_error) {
+        return values::require(CRhinoPlugIn::LoadPlugIn(id, true, false) >= 0, values::Rhino_error::declined).and_then([&] {
+            return values::present(CRhinoPlugIn::GetLoadedPlugIn(id), values::Rhino_error::missing);
+        });
+    };
     return ON_UuidIsNil(id) ? values::present(RhinoApp().CurrentRenderPlugIn(), values::Rhino_error::missing)
-                            : values::require(CRhinoPlugIn::LoadPlugIn(id, true, false) >= 0, values::Rhino_error::declined)
-                                  .and_then([&] { return values::present(CRhinoPlugIn::GetLoadedPlugIn(id), values::Rhino_error::missing); })
-                                  .and_then([](const CRhinoPlugInRecord& record) static { return values::present(CRhinoRenderPlugIn::Cast(record.PlugIn()), values::Rhino_error::unsupported); });
+                            : values::present(CRhinoPlugIn::GetLoadedPlugIn(id), values::Rhino_error::missing).or_else(load).and_then([](const CRhinoPlugInRecord& record) static {
+                                  return values::present(CRhinoRenderPlugIn::Cast(record.PlugIn()), values::Rhino_error::unsupported);
+                              });
 }
 
 auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_output output, const rhino_render_request& asked) -> std::expected<CRhinoCommand::result, values::Rhino_error> {
-    constexpr int minimum{16};
     const auto [left, top, width, height] = asked.area;
     CRhinoCommandContext context{doc};
     context.m_style = asked.scripted ? CRhinoCommandContext::script_ui : CRhinoCommandContext::interactive_ui;
@@ -110,7 +153,7 @@ auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_out
                  })
                : values::view_of(asked.view).and_then([&](CRhinoView& view) {
                      return values::all(values::require(view.DocumentRuntimeSerialNumber() == context.m_rhino_doc_sn, values::Rhino_error::mismatched),
-                         values::require(fits(asked.area, view.ActiveViewport().VP().ScreenPortSize(), minimum), values::Rhino_error::out_of_range))
+                         values::require(fits(asked.area, view.ActiveViewport().VP().ScreenPortSize()), values::Rhino_error::out_of_range))
                          .transform([&] {
                              RECT rectangle{.left = left, .top = top, .right = left + width, .bottom = top + height};
                              return renderer.RenderWindow(context, asked.preview, &view, &rectangle, output == rhino_render_region_output_viewport, output == rhino_render_region_output_enlarged);
@@ -119,25 +162,24 @@ auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_out
 }
 
 auto launched(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_output output, const rhino_render_request& request) -> std::expected<rhino_render_launch, values::Rhino_error> {
-    constexpr auto flags = session_flags(frs_most_recent, true, true);
-    const auto engine = renderer.PlugInID();
     const auto serial = doc.RuntimeSerialNumber();
+    const Session_filter filter{.renderer = renderer.PlugInID(), .document = serial, .quiescent = true, .initializing = true};
     const auto candidates = [&](const CRhinoDoc& document) {
-        const auto matches = [&](const IRhRdkRenderSession& candidate) {
-            using enum IRhRdkRenderSession::Status;
-            const auto status = candidate.GetStatus();
-            return candidate.RhinoDocSerialNumber() == serial && candidate.RenderEngineId() == engine && status != Disposed && status != Deleted;
-        };
-        const auto latest = kept(values::borrowed(RhRdkFindRenderSession(engine, flags)), matches);
-        return std::views::concat(shown_sessions(document, matches), latest) | std::views::transform(&IRhRdkRenderSession::RenderSessionId) | std::ranges::to<std::vector>();
+        auto ids = document_sessions(document, filter);
+        std::ranges::for_each(filter.ordered(frs_most_recent), [&ids](const IRhRdkRenderSession& session) { return ids.AddUuid(session.RenderSessionId()); });
+        return ids;
     };
     const auto before = candidates(doc);
     return start(renderer, doc, output, request).transform([&](CRhinoCommand::result code) {
         const auto identify = [&](const CRhinoDoc& related) {
             const auto after = candidates(related);
-            auto fresh = after | std::views::filter([&](const ON_UUID& id) { return !std::ranges::contains(before, id); });
-            const auto first = fresh.begin();
-            return first != fresh.end() && std::ranges::all_of(fresh, [&](const ON_UUID& other) { return other == *first; }) ? *first : ON_nil_uuid;
+            return session_ids(after)
+                .transform([&](std::span<const ON_UUID> ids) {
+                    auto fresh = ids | std::views::filter([&](const ON_UUID& id) { return !before.FindUuid(id); });
+                    const auto first = fresh.begin();
+                    return first != fresh.end() && std::ranges::next(first) == fresh.end() ? *first : ON_nil_uuid;
+                })
+                .value_or(ON_nil_uuid);
         };
         const auto reference = code == CRhinoCommand::success ? values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) : std::nullopt;
         const auto id = reference.transform(identify).value_or(ON_nil_uuid);
@@ -156,8 +198,10 @@ extern "C" rhino_status rhino_render_start(uint32_t document, const rhino_render
         values::borrowed(result),
         [document](const rhino_render_request& asked) {
             return values::require_main_thread().and_then([] static { return require_rdk(values::Rhino_error::missing); }).and_then([&] {
-                return values::build_from(
-                    std::bind_back(launched, std::cref(asked)), renderer_of(std::bit_cast<ON_UUID>(asked.renderer)), values::document_of(document), values::enumerator_of(asked.output));
+                const auto output = values::enumerator_of(asked.output);
+                return values::all(values::document_of(document), output).and_then([&] { return renderer_of(std::bit_cast<ON_UUID>(asked.renderer)); }).and_then([&](CRhinoRenderPlugIn& renderer) {
+                    return values::document_of(document).and_then([&](CRhinoDoc& doc) { return launched(renderer, doc, *output, asked); });
+                });
             });
         },
         values::borrowed(request));
@@ -169,31 +213,37 @@ extern "C" rhino_status rhino_render_session_read(const rhino_render_session_req
     return values::boundary(
         values::borrowed(session),
         [](const rhino_render_session_request& asked) static {
-            return session_orders.decode(asked.order)
-                .and_then([&](auto order) {
-                    const auto flags = session_flags(order, asked.quiescent, asked.initializing);
-                    return values::require_main_thread().and_then([&] { return asked.by_renderer ? renderer_session(std::bit_cast<ON_UUID>(asked.id), asked.document, flags) : session_of(asked.id); });
+            return values::require_main_thread().and_then([&] {
+                const auto found = asked.by_renderer ? session_orders.decode(asked.order).and_then([&](auto order) {
+                    return renderer_session({.renderer = std::bit_cast<ON_UUID>(asked.id), .document = asked.document, .quiescent = asked.quiescent, .initializing = asked.initializing}, order);
                 })
-                .and_then([&](const IRhRdkRenderSession& held) {
-                    const auto current = held.GetStatus();
-                    return values::require(asked.document == 0U || held.RhinoDocSerialNumber() == asked.document, values::Rhino_error::missing)
-                        .and_then([&] { return encoded<rhino_render_session_status>(current); })
-                        .transform([&](rhino_render_session_status status) {
-                            return rhino_render_session{
-                                .id = std::bit_cast<rhino_uuid>(held.RenderSessionId()),
-                                .renderer = std::bit_cast<rhino_uuid>(held.RenderEngineId()),
-                                .document = held.RhinoDocSerialNumber(),
-                                .status = status,
-                                .elapsed_seconds = held.ElapsedSeconds(),
-                                .valuable = held.IsLastRenderingValuable(),
-                                .canceled = held.WasCanceled(),
-                                .can_pause = playback(held, current, [](const auto&) static { return true; }),
-                                .reserved = {}
-                            };
-                        });
+                                                     : session_of(asked.id);
+                return found.and_then([&](const IRhRdkRenderSession& held) {
+                    return values::require(asked.document == 0U || held.RhinoDocSerialNumber() == asked.document, values::Rhino_error::missing).and_then([&] { return read_session(held); });
                 });
+            });
         },
         values::borrowed(request));
+}
+
+extern "C" rhino_status rhino_render_sessions_read(uint32_t document, rhino_uuid renderer, bool quiescent, bool initializing, rhino_rows sessions) noexcept {
+    return values::boundary(
+        [=](const rhino_rows& receiver) {
+            return values::require_main_thread()
+                .and_then([] static { return require_rdk(values::Rhino_error::missing); })
+                .and_then([&] { return values::document_of(document); })
+                .and_then([&](const CRhinoDoc& doc) {
+                    const auto engine = std::bit_cast<ON_UUID>(renderer);
+                    const auto ids =
+                        document_sessions(doc, {.renderer = ON_UuidIsNil(engine) ? std::nullopt : std::optional{engine}, .document = document, .quiescent = quiescent, .initializing = initializing});
+                    return session_ids(ids)
+                        .and_then([](std::span<const ON_UUID> visible) static {
+                            return values::traverse(visible, [](const ON_UUID& id) static { return session_of(std::bit_cast<rhino_uuid>(id)).and_then(read_session); });
+                        })
+                        .transform([&](const auto& rows) { values::deliver(receiver, rows); });
+                });
+        },
+        values::receiver_of(sessions));
 }
 
 extern "C" rhino_status rhino_render_session_pause(rhino_uuid id, bool paused) noexcept {
@@ -232,9 +282,8 @@ extern "C" rhino_status rhino_render_session_close(rhino_uuid id) noexcept {
             const auto close_frame = [&] {
                 return values::document_of(held.RhinoDocSerialNumber()).and_then([&identified](const CRhinoDoc& doc) {
                     const auto frames = IRhinoSdkRenderFrame::RenderFrames(doc);
-                    const auto shown = std::span{frames};
-                    const auto match = std::ranges::find_if(shown, [&identified](IRhinoSdkRenderFrame* frame) { return kept(frame_session(frame), identified).has_value(); });
-                    return values::require(match != shown.end(), values::Rhino_error::unsupported).and_then([&] { return values::require((*match)->Destroy(), values::Rhino_error::declined); });
+                    const auto match = std::ranges::find_if(frames, [&identified](auto frame) { return values::borrowed(frame).and_then(frame_session).transform(identified).value_or(false); });
+                    return values::require(match != frames.end(), values::Rhino_error::unsupported).and_then([&] { return values::require((*match)->Destroy(), values::Rhino_error::declined); });
                 });
             };
             const auto render = values::borrowed(held.SdkRender());

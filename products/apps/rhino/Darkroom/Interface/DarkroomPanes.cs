@@ -8,22 +8,16 @@ using Darkroom.Interface.Lighting;
 using Darkroom.Interface.Picture;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
-using Rasm.Drafting.Sheets;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
@@ -281,7 +275,7 @@ internal static class DarkroomPanes {
         => session.Tool == DarkroomInterface.Picture && room.ShowingModel && room.View.Tool.IsNone;
 
     private static View.Text GradeRefusal(DarkroomState room, Error error, CultureInfo culture)
-        => new View.Text(DarkroomWords.Refusal(error, RhinoQuantities.Of(room.Document), culture)) {
+        => new(DarkroomWords.Refusal(error, RhinoQuantities.Of(room.Document), culture)) {
             Role = TypeRole.Note,
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
         };
@@ -368,9 +362,9 @@ internal static class DarkroomPanes {
         ];
         float separation = theme.Points(Gap.Group);
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
-        float floatingHeight = session.Stage.Regions.Head.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
+        float floatingHeight = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
         PhysicalAxis axis = floatingHeight < length + 2f * theme.Points(Gap.Float) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-        Operation<DarkroomState> render = RenderRows.Primary(room, culture);
+        Rasm.Skia.Interfaces.Operation<DarkroomState> render = RenderRows.Primary(room, culture);
         Seq<Command<Unit>> renderMenu = room.Picture.Frame.IsSome ? [
             Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Plain"),
                 _ => DarkroomState.Write(room.Document, view => view with { Plain = !view.Plain, ModelReference = None })),
@@ -417,7 +411,7 @@ internal static class DarkroomPanes {
 
     private static Seq<Row<DarkroomState>> Pill(DarkroomState room, Snapshot<DarkroomState> state, SessionView session, SolvedTheme theme) {
         CultureInfo culture = state.Format.Culture;
-        return room.View.ViewportComparison.Map(styles => ComparisonStrip.Rows(room, styles, state))
+        return room.View.ViewportComparison.Map(styles => ComparisonStrip.Rows(room, styles, state, theme.Motion))
             .IfNone(() => (room.Walking, room.StoppedBanner) switch {
                 (true, _) => [
                     Said(DarkroomWords.Write(culture, "Pill.WalkedAway")),
@@ -427,7 +421,7 @@ internal static class DarkroomPanes {
                 (false, true) => [
                     Said(DarkroomWords.Write(culture, "Pill.Stopped"), DarkroomWords.Write(culture, "Pill.StoppedHint")),
                     Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
-                    new Operation<DarkroomState>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
+                    new Rasm.Skia.Interfaces.Operation<DarkroomState>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
                         .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = DarkroomWords.Write(culture, "Pill.Keep") },
                 ],
                 (false, false) => room.View.Tool.Filter(_ => session.Tool == DarkroomInterface.Picture && room.Picture.Active.IsNone).Bind(tool => tool switch {

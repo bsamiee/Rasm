@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Projections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
@@ -14,9 +14,9 @@ public sealed class CoalescedStreamTests : CSharpRuleTest<IntermediateValueRule>
             internal sealed class Payload(RecyclableMemoryStream input) {
                 private readonly RecyclableMemoryStream _stream = input;
 
-                internal static byte[] Copy(RecyclableMemoryStream stream) => {|TRZ3055:stream.GetBuffer()|}[..(int)stream.Length];
+                internal static byte[] Copy(RecyclableMemoryStream stream) => {|TNET0209:stream.GetBuffer()|}[..(int)stream.Length];
 
-                internal byte[] Snapshot() => {|TRZ3055:_stream.GetBuffer()|}[0..(int)_stream.Length];
+                internal byte[] Snapshot() => {|TNET0209:_stream.GetBuffer()|}[0..(int)_stream.Length];
             }
             """,
             """
@@ -41,12 +41,12 @@ public sealed class CoalescedStreamTests : CSharpRuleTest<IntermediateValueRule>
             using Microsoft.IO;
 
             internal static class Payload {
-                internal static byte[] Copy(RecyclableMemoryStream stream) => {|TRZ3055:stream.GetBuffer()|}[..(int)stream.Length];
+                internal static byte[] Copy(RecyclableMemoryStream stream) => {|TNET0209:stream.GetBuffer()|}[..(int)stream.Length];
 
-                internal static ulong Digest(RecyclableMemoryStream stream) => XxHash64.HashToUInt64({|TRZ3055:stream.GetBuffer()|}.AsSpan(0, checked((int)stream.Length)), 13);
+                internal static ulong Digest(RecyclableMemoryStream stream) => XxHash64.HashToUInt64({|TNET0209:stream.GetBuffer()|}.AsSpan(0, checked((int)stream.Length)), 13);
 
                 internal static ulong Named(RecyclableMemoryStream stream)
-                    => XxHash64.HashToUInt64(MemoryExtensions.AsSpan(length: (int)stream.Length, array: {|TRZ3055:stream.GetBuffer()|}, start: 0));
+                    => XxHash64.HashToUInt64(MemoryExtensions.AsSpan(length: (int)stream.Length, array: {|TNET0209:stream.GetBuffer()|}, start: 0));
             }
             """);
 

@@ -15,9 +15,7 @@ public sealed partial class SunWindow {
     // --- [STATE]
 
     public LocalDateTime Start { get; }
-
     public LocalDateTime End { get; }
-
     public Period Step { get; }
 
     public AnimationProperties.CaptureTypes CaptureType

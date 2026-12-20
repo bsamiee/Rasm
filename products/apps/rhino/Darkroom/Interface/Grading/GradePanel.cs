@@ -1,8 +1,8 @@
+using Rasm.RhinoCommon.Documents.Host;
 using Darkroom.Interface.Cameras;
 using Darkroom.Interface.Picture;
 using Darkroom.Looks;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.UI;
@@ -33,7 +33,7 @@ internal static class GradePanel {
         LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade state) => state.Amount));
 
     private static IO<Unit> Saved(DarkroomState room, LookDraft draft)
-        => EffectGallery.Updated(room, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack)), LocalText.Culture)
+        => EffectGallery.Updated(room, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis }), LocalText.Culture)
             >> DarkroomState.Write(room.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 
     internal static View Of(DarkroomState room, Form<DarkroomState> form, PhysicalAxis axis) {
@@ -88,6 +88,10 @@ internal static class GradePanel {
                     Notation = Scale.Percent.Notation, Step = Scale.Percent.Step,
                 }, pictured: true),
                 .. advanced ? Seq<Row<DarkroomState>>(
+                    Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Highlights.Master))
+                        with { Name = DarkroomWords.Write(culture, "Picture.Highlights") }),
+                    Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Shadows.Master))
+                        with { Name = DarkroomWords.Write(culture, "Picture.Shadows") }),
                     Tone(LightPoint.Tint with { Name = DarkroomWords.Write(culture, "Picture.Tint") }),
                     Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
                     Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Vibrance))),
@@ -110,8 +114,9 @@ internal static class GradePanel {
                 Tool("Aim", DarkroomWords.Write(culture, "Rail.Light"), "Picture.EmptyHint", new PictureTool.Light()),
             ]),
             histogram,
-            .. room.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.Clipping(room.Picture, culture, compact: true) : [],
+            .. room.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(room.Picture, culture, compact: true) : [],
             toneFields,
+            .. room.BaseLook.Map(active => LookFields(room, form, active)).ToSeq(),
             .. room.View.Held<PictureTool.Light>().Map<View>(_ => new View.Opening(
                 new View.Text(DarkroomWords.Write(culture, "Light.Actions")) { Role = TypeRole.Label },
                 new Lazy<View>(() => new Menu<DarkroomState>(LightPoint.Actions(culture).Filter(action => action.Shown(room))
@@ -237,6 +242,20 @@ internal static class GradePanel {
                 Arrangement = new Arrangement.List(),
                 Control = new FieldForm<T>.Drawn(bound => GradeTrack.Of(bound, proof: pictured && room.Picture.Frame.IsSome)),
             };
+    }
+
+    private static Form<DarkroomState> LookFields(DarkroomState room, Form<DarkroomState> form, Looks.Look.Stack active) {
+        LookControls controls = room.Looks.Controls(active);
+        Seq<Row<DarkroomState>> settings = controls.Settings.Map<Row<DarkroomState>>(setting => Row.Of(
+            setting.Under<DarkroomState>(static state => Some(state.Stack), static (state, grade) => state with { Stack = grade })));
+        Seq<Row<DarkroomState>> resets = controls.Edits(room.Stack).ToOption().Map(change => change.Steps.Map<Row<DarkroomState>>(step =>
+            Row.Change<DarkroomState>(step.Name, state => step.Reset(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
+        return new Form<DarkroomState>(form.State, [
+            new Group<DarkroomState>(settings) { Name = active.DisplayName(form.State.Format.Culture) },
+            .. resets.IsEmpty ? [] : Seq(new Group<DarkroomState>(resets) {
+                Name = DarkroomWords.Write(form.State.Format.Culture, "Picture.History"), Folded = true,
+            }),
+        ]) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures };
     }
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull

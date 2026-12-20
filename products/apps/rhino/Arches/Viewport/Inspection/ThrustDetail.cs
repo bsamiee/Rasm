@@ -1,14 +1,15 @@
-using Rasm.RhinoCommon.Widgets.Details;
-using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Numerics;
-using Arches.Masonry;
-using Arches.Profiles;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Profiles;
+using Arches.Viewport.Drawing;
 using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Editing.Quantities;
 using Rhino.Geometry.Intersect;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Inspection;
 
 internal static class ThrustDetail {
     internal static Seq<DetailMark> At(Arch arch, Func<Complex, Point2d> face, Joint bed, string label, double radius,
@@ -24,8 +25,12 @@ internal static class ThrustDetail {
             : [];
 
         Seq<DetailMark> Traced(Standing standing) {
-            ColorBinding compression = ThrustDrawing.Ink(BedPressure.Central);
-            (Seq<Complex> inside, Seq<Complex> outside) = standing.Band;
+            Seq<DetailMark> bands = standing.Bands.Map<DetailMark>(band => {
+                ColorBinding ink = ThrustDrawing.Ink(band.Pressure);
+                return new DetailMark.Path((band.Inside + band.Outside.Rev()).Map(face), ink, 0.65d) {
+                    Closed = true, Fill = GuideDrawing.Faded(ink, 0.16d), Hatch = (7d, 0.55d, GuideDrawing.Faded(ink, 0.36d)),
+                };
+            });
             Seq<DetailMark> traces = standing.Traces.Bind(segment => {
                 Seq<Point2d> path = segment.Points.Map(face).Strict();
                 Option<DashPattern> dash = ThrustDrawing.Dash(segment.Pressure);
@@ -35,9 +40,7 @@ internal static class ThrustDetail {
             Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> crossing = selected.Match(
                 Some: held => Some(((1d + held.Bed.Governing.Eccentricity) / 2d, held.Bed.Pressure, Some(held.Bed.Governing))),
                 None: () => Crossing(standing, bed));
-            return Seq<DetailMark>(new DetailMark.Path((inside + outside.Rev()).Map(face), compression, 0.8d) {
-                Closed = true, Fill = GuideDrawing.Faded(compression, 0.16d), Dash = DashPattern.Of(2d, 3d), Hatch = (7d, 0.55d, GuideDrawing.Faded(compression, 0.42d)),
-            }) + traces + crossing.ToSeq().Bind(row => Contact(row.At, row.Pressure, row.Exact, standing.Weight));
+            return bands + traces + crossing.ToSeq().Bind(row => Contact(row.At, row.Pressure, row.Exact, standing.Weight));
         }
 
         Seq<DetailMark> Contact(double at, BedPressure pressure, Option<JointThrust> exact, double weight) {

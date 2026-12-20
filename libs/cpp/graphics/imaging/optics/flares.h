@@ -107,12 +107,14 @@ static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof
 
 static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const float4 target = float4(anchor.target);
-    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY} : target.w == 0.0F ? distant(anchor.camera, target.xyz) : camera_pixel(anchor.camera, float4(target.xyz, 1.0F));
+    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY}
+                             : target.w == 0.0F     ? distant(anchor.camera, target.xyz)
+                                                    : camera_pixel(anchor.camera, float4(target.xyz, 1.0F));
     return present(float3(source.point, source.depth), present(source.point));
 }
 
 static inline auto optical_falloff(const float share, const float power) -> float {
-    return share <= 0.0F ? 0.0F : power == 0.0F ? 1.0F : power == 2.0F ? share * share : metal::fast::powr(share, power);
+    return share <= 0.0F ? 0.0F : power == 0.0F ? 1.0F : power == 1.0F ? share : power == 2.0F ? share * share : metal::fast::powr(share, power);
 }
 
 template <typename Spectrum>
@@ -198,6 +200,8 @@ static inline auto flare_light(const Flare_layer parameters, const float3 pixel,
             const uint field = seeded(parameters.draws);
             const auto outline = iris_outline(parameters.iris);
             const auto weights = iris_weights(parameters.iris, metal::clamp(parameters.fringe, -1.0F, 1.0F));
+            const float pixel_area = metal::abs(wedge(axes[0], axes[1])) * (side * side);
+            const float aperture = iris_area(parameters.iris) * (parameters.ghost_size * parameters.ghost_size);
             const auto reflection = [&](const int ghost) __attribute__((always_inline)) {
                 const float2 draw = unit_draws(int4(ghost, 0, 0, 0), field).xy;
                 const float place = (float(ghost) + 0.5F + parameters.ghost_variation * (draw.y - 0.5F)) / float(parameters.ghost_count);
@@ -215,7 +219,8 @@ static inline auto flare_light(const Flare_layer parameters, const float3 pixel,
                     const float meniscus = 0.55F + 0.85F * metal::smoothstep(0.55F, 0.96F, shape.x / metal::max(radius, FLT_MIN));
                     const float2 radial = 0.35F * center / (1.0F + 0.5F * metal::fast::length(center));
                     const float4 cat = iris_cat_eye(parameters.iris, radial)(turned, float4(radius));
-                    return weights(shape, radius, ramp).rgb * cat.rgb * (meniscus * parameters.ghost_gain / (shrink * shrink));
+                    const float density = parameters.ghost_gain * safe_div(aperture, metal::max(pixel_area, aperture * shrink * shrink));
+                    return weights(shape, radius, ramp).rgb * cat.rgb * (meniscus * density);
                 };
                 return shrink > 0.0F && metal::fast::length(delta) <= (parameters.iris.circumradius * radius + ramp / 2.0F) / metal::min(parameters.iris.squeeze, 1.0F) ? float4(shaded(), place)
                                                                                                                                                                         : float4(0.0F);
@@ -238,13 +243,12 @@ static inline auto ray_light(const Ray_march parameters, const float2 point, con
         const auto marched = [&] {
             const float interval = 1.0F / float(count);
             const float2 step = delta * (interval * span / distance);
-            const float offset = 0.5F + (parameters.jitter == 0.0F ? 0.0F : parameters.jitter * (unit_draws(int4(int2(point), 0, 0), seeded(parameters.seed)).x - 0.5F));
-            const float4 sum = fold(0U, count, 1U, float4(0.0F), [&](const uint index, const float4 held) {
+            const float offset = count == 1U || parameters.jitter == 0.0F ? 0.5F : metal::fma(parameters.jitter, unit_draws(int4(int2(point), 0, 0), seeded(parameters.seed)).x - 0.5F, 0.5F);
+            return fold(0U, count, 1U, float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint index, const float4 held) {
                 const float sample = float(index) + offset;
-                const float weight = optical_falloff(1.0F - sample * interval, parameters.falloff);
-                return held + weight * float4(tap(point + sample * step), 1.0F);
-            });
-            return sum.a > 0.0F ? sum.rgb / sum.a : tap(point);
+                const float remaining = optical_falloff(float(count - 1U - index) * interval, parameters.falloff + 1.0F);
+                return float4(metal::fma(float3(held.a - remaining), tap(point + sample * step), held.rgb), remaining);
+            }).rgb;
         };
         return count > 0U && span > 0.0F ? marched() : tap(point);
     };

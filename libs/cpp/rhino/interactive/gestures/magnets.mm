@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -18,6 +19,7 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/identities.h"
 
 namespace rhino::interactive::gestures {
@@ -26,25 +28,19 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto ruler_label(const scene::Reader& reader, const rhino_ruler& ruler, double value, std::optional<const CRhinoDoc&> document) -> std::optional<ON_wString> {
+auto calibration_of(const scene::Reader& reader, const rhino_ruler& ruler, std::uint32_t component) -> std::optional<const rhino_motion&> {
+    const auto motions = scene::drag_motions(reader.rows(), reader.part());
+    const auto found = std::ranges::find_if(motions, [&](const rhino_motion& motion) {
+        return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && scene::contains(motion.components, component);
+    });
+    return found == motions.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
+}
+
+auto ruler_label(const scene::Reader& reader, const rhino_ruler& ruler, double value, std::optional<const CRhinoDoc&> document, ON::active_space space) -> std::optional<ON_wString> {
     const scene::Rows& rows = reader.rows();
-    const double start = evaluate(reader, rows.rails[ruler.rail].from);
-    const auto index_of = [&](const rhino_graduation& graduation) -> std::optional<double> {
-        const std::span<const rhino_scalar> marks = scene::slice(rows.scalars, graduation.marks);
-        const auto marked = [&] -> std::optional<double> {
-            const auto found = std::ranges::find_if(marks, [&](const rhino_scalar& mark) { return scene::equal(evaluate(reader, mark), value); });
-            return found == marks.end() ? std::nullopt : std::optional{static_cast<double>(found - marks.begin())};
-        };
-        const auto tick = [&] -> std::optional<double> {
-            const double nearest = std::round(value / graduation.step) * graduation.step;
-            return scene::equal(value, nearest) ? std::optional{std::round((nearest - start) / graduation.step)} : std::nullopt;
-        };
-        return marks.empty() ? tick() : marked();
-    };
-    const auto label = [&](const rhino_graduation& graduation) {
-        return index_of(graduation).transform([&](double index) { return scene::tick_writer_of(rows, graduation, document)({.value = value, .index = index}); });
-    };
-    auto labels = scene::slice(rows.graduations, ruler.graduations) | std::views::reverse | std::views::transform(label) | std::views::join;
+    auto labels = scene::slice(rows.graduations, ruler.graduations) | std::views::reverse | std::views::transform([&](const rhino_graduation& graduation) {
+        return scene::rung_of(reader, ruler, graduation)(value).transform([&](double index) { return scene::tick_writer_of(rows, graduation, document, space)({.value = value, .index = index}); });
+    }) | std::views::join;
     const auto match = labels.begin();
     return match == labels.end() ? std::nullopt : std::optional{*match};
 }
@@ -59,11 +55,17 @@ auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> st
 
 auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const scene::Rows& rows = reader.rows();
+    const auto space = scene::format_space(reader.evaluation().viewport);
     const auto labelled = magnet.landmark.transform([&rows](std::uint32_t landmark) { return scene::text_of(rows, rows.landmarks[landmark].name); }).or_else([&] {
-        return magnet.ruler.and_then(
-            [&](std::uint32_t primitive) { return ruler_label(reader.at(rows.owners[primitive]), *scene::as<rhino_ruler>(rows.primitives[primitive]), magnet.value, document); });
+        return magnet.ruler.and_then([&](std::uint32_t primitive) {
+            const rhino_ruler& ruler = *scene::as<rhino_ruler>(rows.primitives[primitive]);
+            const double station = calibration_of(reader, ruler, magnet.component).transform([&](const rhino_motion& motion) {
+                return scene::motion_value_of(reader, motion, magnet.component - motion.components.first, magnet.value);
+            }).value_or(magnet.value);
+            return ruler_label(reader.at(rows.owners[primitive]), ruler, station, document, space);
+        });
     });
-    return labelled ? *labelled : scene::format(rows, rows.formats[rows.components[magnet.component].format], magnet.value, document);
+    return labelled ? *labelled : scene::format(rows, rows.formats[rows.components[magnet.component].format], magnet.value, document, space);
 }
 
 auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet> {
@@ -90,22 +92,21 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
         const ON_3dPoint after = placement_of(base, motions.subspan(first + varied.size()), trial) * (drag.inverse * drag.start);
         const auto projected = [&](const ON_Xform& change) { return ON_2dPoint{before * (change * after)}; };
         const ON_2dPoint origin = projected(placement_of(base, varied, trial));
-        const auto other = [component](std::uint32_t index) { return index != component; };
         const Anchor_key key{
             .rows = reader.list().rows,
             .before = before,
             .after = after,
             .limit = limit,
             .component = component,
-            .held = digest_of(varied
-                                  | std::views::transform([](const rhino_motion& motion) { return scene::indices_of(motion.components); })
-                                  | std::views::join
-                                  | std::views::filter(other)
-                                  | std::views::transform([trial](std::uint32_t index) { return trial[index]; }),
+            .held = digest_of(varied | std::views::transform([](const rhino_motion& motion) {
+                return scene::indices_of(motion.components);
+            }) | std::views::join | std::views::filter([component](std::uint32_t index) {
+                return index != component;
+            }) | std::views::transform([trial](std::uint32_t index) { return trial[index]; }),
                 0U),
             .marks = std::ranges::fold_left(drag.candidates, std::uint64_t{}, [&reader](std::uint64_t digest, std::uint32_t primitive) {
-                const auto& values = reader.cache(primitive).marks.values;
-                return digest_of(values, scene::mixed(scene::mixed(digest, primitive), values.size()));
+                const auto& stations = reader.cache(primitive).marks.stations;
+                return digest_of(stations | std::views::transform(&scene::Ruler_station::value), scene::mixed(scene::mixed(digest, primitive), stations.size()));
             })
         };
         const Anchors& anchors = scene::current(drag.anchors, key, [&](const Anchor_key&) {
@@ -113,8 +114,15 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
                 return scene::indices_of(range) | std::views::transform([&rows, side](std::uint32_t index) { return Candidate{.value = side * rows.landmarks[index].at, .landmark = index}; });
             };
             const auto opposite = scene::scale_of(row).mirrored ? row.landmarks : rhino_range{};
-            const auto marks = [&reader](std::uint32_t primitive) {
-                return reader.cache(primitive).marks.values | std::views::transform([primitive](double value) { return Candidate{.value = value, .ruler = primitive}; });
+            const auto marks = [&](std::uint32_t primitive) {
+                const auto& cache = reader.cache(primitive);
+                const rhino_ruler& ruler = *scene::as<rhino_ruler>(rows.primitives[primitive]);
+                const auto motion = calibration_of(base, ruler, component);
+                const auto available = cache.marks.key && cache.marks.key->ruler == cache.key ? std::span{cache.marks.stations} : std::span<const scene::Ruler_station>{};
+                return available | std::views::transform([&, motion, primitive](const scene::Ruler_station& station) {
+                    const auto value = motion ? motion_input_of(base, *motion, component - motion->components.first, station.value) : std::optional{station.value};
+                    return value.transform([primitive](double target) { return Candidate{.value = target, .ruler = primitive}; });
+                }) | std::views::join;
             };
             const auto locate = [&](Candidate candidate) {
                 const auto changed = [&](const rhino_motion& motion) {
@@ -133,12 +141,13 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
                    | std::views::transform(locate)
                    | std::ranges::to<std::vector>();
         });
-        const auto closest = std::ranges::fold_left(anchors.points, std::optional<std::pair<double, const Candidate*>>{}, [&](const auto& best, const Candidate& candidate) {
-            const double distance = candidate.point.DistanceTo(origin);
-            return distance <= pickbox_radius && (!best || distance < best->first) ? std::optional{std::pair{distance, &candidate}} : best;
+        const double aperture = pickbox_radius * pickbox_radius;
+        const auto closest = std::ranges::fold_left(anchors.points, std::optional<std::pair<double, std::reference_wrapper<const Candidate>>>{}, [&](const auto& best, const Candidate& candidate) {
+            const double distance = candidate.point.DistanceToSquared(origin);
+            return distance <= aperture && (!best || distance < best->first) ? std::optional{std::pair{distance, std::cref(candidate)}} : best;
         });
         return closest.transform([&](const auto& found) {
-            const Candidate& pull = *found.second;
+            const Candidate& pull = found.second;
             return Magnet{.rows = key.rows, .landmark = pull.landmark, .ruler = pull.ruler, .component = component, .value = pull.value};
         });
     };

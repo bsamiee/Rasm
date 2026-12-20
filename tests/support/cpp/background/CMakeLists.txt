@@ -1,19 +1,17 @@
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode" OR NOT boost-scope IN_LIST VCPKG_MANIFEST_FEATURES)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode")
     return()
 endif()
 
-project(rasm-background LANGUAGES C OBJCXX)
-
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_package(boost_scope CONFIG REQUIRED)
+project(rasm-background LANGUAGES C OBJC OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-background SHARED background.mm)
+set(background_source "${CMAKE_SOURCE_DIR}/plugins/shared/rhino/skills/testing/templates/background.m")
+add_library(rasm-background SHARED "${background_source}")
+target_compile_definitions(rasm-background PRIVATE BACKGROUND_EMBEDDED)
+target_compile_options(rasm-background PRIVATE "$<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc-exceptions>")
 target_sources(rasm-background PUBLIC FILE_SET HEADERS FILES background.h PRIVATE FILE_SET private_headers TYPE HEADERS FILES background_spi.h)
 set_source_files_properties(background_spi.h PROPERTIES LANGUAGE OBJCXX)
-target_link_libraries(rasm-background PRIVATE Boost::scope)
 target_frameworks(rasm-background PRIVATE AppKit ApplicationServices CoreFoundation Foundation)
 
 if(address IN_LIST TOOLCHAIN_SANITIZERS)

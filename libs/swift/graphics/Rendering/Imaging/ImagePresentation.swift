@@ -107,10 +107,11 @@ public struct ImagePresentation: Sendable {
     }
 
     public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> Pass {
-        try ImageGPU.match([source], target)
+        let array = target.textureType == .type2DArray
+        try ImageGPU.match([source], target, type: array ? .type2DArray : .type2D)
         return switch color {
-        case let mapping?: ImageGPU.kernel("present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])
-        case nil: ImageGPU.kernel("present_copy", into: target, reading: [source])
+        case let mapping?: ImageGPU.kernel(array ? "present_convert_array" : "present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])
+        case nil: ImageGPU.kernel(array ? "present_copy_array" : "present_copy", into: target, reading: [source])
         }
     }
 }

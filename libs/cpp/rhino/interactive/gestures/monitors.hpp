@@ -24,12 +24,14 @@ struct Gesture;
 class Gestures {
 public:
     Gestures(std::weak_ptr<scene::List> list,
-        std::uint32_t document,
-        std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered,
+        std::function<bool(const CRhinoViewport&)> shows,
+        std::function<bool(std::uint32_t part, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)> entered,
         std::function<void(Hold held, scene::Clock::time_point now)> ended);
     Gestures(Gestures&&) = delete("one event monitor serves one owner");
     auto operator=(Gestures&&) -> Gestures& = delete("one event monitor serves one owner");
     ~Gestures();
+
+    auto interrupt(std::uint64_t hold) -> void;
 
 private:
     std::shared_ptr<Gesture> gesture_;

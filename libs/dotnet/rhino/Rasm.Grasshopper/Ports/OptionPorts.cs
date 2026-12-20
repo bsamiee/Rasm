@@ -15,7 +15,7 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
             ? inlet
             : Inlet.Failed(slot.Missing(typeof(T)));
 
-    private delegate TBuffer Apply<TBuffer>(TBuffer buffer);
+    private delegate void Apply<TBuffer>(ref TBuffer buffer);
 
     private sealed record OptionPort<TBuffer>(Inlet Inlet, Func<object, Fin<Apply<TBuffer>>> Assign);
 
@@ -33,7 +33,7 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
             T Make(Seq<Apply<TBuffer>> initialize) {
                 TBuffer buffer = start();
                 try {
-                    buffer = initialize.Fold(buffer, static (held, apply) => apply(held));
+                    _ = initialize.Iter(apply => apply(ref buffer));
                     return finish(ref buffer);
                 } finally {
                     release?.Invoke(buffer);
@@ -41,15 +41,14 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
             }
 
             OptionProperty<T, TBuffer> read = new(slot, Make([]), arguments);
-            Seq<OptionPort<TBuffer>> writable = toSeq(shape.Properties).Choose(property => Optional(property.Accept(read) as OptionPort<TBuffer>)).Strict();
-            Seq<OptionPort<TBuffer>> offered = writable.Filter(static option => option.Inlet.Errors.IsEmpty).Strict();
+            Seq<OptionPort<TBuffer>> offered = toSeq(shape.Properties).Choose(property => Optional(property.Accept(read) as OptionPort<TBuffer>)).Strict();
             return new Inlet(Slot.Placed(offered.Bind(static option => option.Inlet.Ports), new Placement.Optional(slot.Category(typeof(T)))),
                 at => offered.Traverse(option => option.Inlet.Read(at).Bind(value => Optional(value).Traverse(option.Assign).As())).As()
                     .Map(object? (options) => {
                         Seq<Apply<TBuffer>> initialize = options.Somes().Strict();
                         return new Func<T>(() => Make(initialize));
                     })) {
-                Errors = offered.IsEmpty ? writable.Bind(static option => option.Inlet.Errors).Strict() : [],
+                Errors = offered.Bind(static option => option.Inlet.Errors).Strict(),
             };
         }
     }
@@ -72,10 +71,7 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
                         };
                         return (object)new OptionPort<TBuffer>(Inlet.Plain(propertyShape.PropertyType.Type, field),
                             value => value is TPropertyType typed
-                                ? Fin.Succ<Apply<TBuffer>>(buffer => {
-                                    assign(ref buffer, typed);
-                                    return buffer;
-                                })
+                                ? Fin.Succ<Apply<TBuffer>>((ref buffer) => assign(ref buffer, typed))
                                 : Fault.Of(RhinoReason.Mismatched, (field, value.GetType())));
                     })
                     .ValueUnsafe()

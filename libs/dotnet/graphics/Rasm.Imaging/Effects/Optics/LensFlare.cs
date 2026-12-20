@@ -108,6 +108,8 @@ public sealed record LensFlare(
         (0.5f, new Unicolour(ColourSpace.RgbLinear, 0.74d, 0.32d, 0.92d)),
         (1f, new Unicolour(ColourSpace.RgbLinear, 1d, 0.58d, 0.22d)));
     public ShortSideLength HotspotSize { get; init; } = FlareSource.Radius;
+    [Description("Radius sampled for occlusion. Uses the hotspot radius when empty.")]
+    public Option<ShortSideLength> OcclusionRadius { get; init; }
     public ShortSideLength HotspotSoftness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.01f));
     public ShortSideLength StarburstLength { get; init; } = ShortSideLength.Create(0.5f);
     public ShortSideLength BarLength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.972f / 2f));
@@ -158,7 +160,7 @@ public sealed record LensFlare(
                     ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Extent), RingMagnification,
                     ghosts, (float)GhostSize.Pixels(context.Extent), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness, GhostSpacing,
                     Aperture, Fringe, FieldPlacement.Default.Frame(context.Extent), HashSeed.Of(NoiseSequence.LensFlare, Seed), HashSeed.Of(NoiseSequence.LensFlare, Seed, 1u),
-                    context.Encoding)))).As()
+                    context.Encoding) { OcclusionRadius = OcclusionRadius }))).As()
             select drawn;
 
     private static Fin<Option<(RampTable Colors, float Stops)>> Spectrum(Option<float> exposure, ColorRamp colors, EffectContext context)

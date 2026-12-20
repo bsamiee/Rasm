@@ -14,126 +14,47 @@ internal closed record Keyspace {
         new StoreCodec<(EncodedBytes Value, Revision Revision)>.MsgPack(Shapes: Some<ITypeShapeProvider>(ValkeyValueShapes.GeneratedTypeShapeProvider));
 
     internal const string MutationSource = """
-        if #KEYS ~= 2 or #ARGV < 9 then
-            return redis.error_reply('ERR invalid mutation script arguments')
-        end
         local stored, index = KEYS[1], KEYS[2]
         local member, channel, notice, pubCmd, condition, expectedRev, form, expectedType, expiry = unpack(ARGV, 1, 9)
-
-        if pubCmd ~= 'PUBLISH' and pubCmd ~= 'SPUBLISH' then
-            return redis.error_reply('ERR invalid mutation publish command')
-        end
-        if condition ~= '' and condition ~= 'NX' and condition ~= 'XX' and condition ~= 'REV' then
-            return redis.error_reply('ERR invalid mutation condition')
-        end
-        if form ~= 'SET' and form ~= 'HSET' and form ~= 'DEL' then
-            return redis.error_reply('ERR invalid mutation form')
-        end
-        if expectedType ~= 'string' and expectedType ~= 'hash' then
-            return redis.error_reply('ERR invalid mutation expected type')
-        end
-        if condition == 'REV' and (expectedType ~= 'hash' or expectedRev == '') then
-            return redis.error_reply('ERR invalid mutation revision condition')
-        end
-        if form == 'SET' and #ARGV ~= 10 then
-            return redis.error_reply('ERR invalid mutation value arguments')
-        end
-        if form == 'HSET' and (#ARGV < 11 or (#ARGV - 9) % 2 ~= 0) then
-            return redis.error_reply('ERR invalid mutation hash arguments')
-        end
-        if expiry ~= '' then
-            local ttl = tonumber(expiry)
-            if ttl == nil or ttl < 1 then
-                return redis.error_reply('ERR invalid mutation expiry')
-            end
-        end
-
         local storedType = redis.call('TYPE', stored).ok
-        if storedType ~= 'none' and storedType ~= expectedType then
+        local indexType = redis.call('TYPE', index).ok
+        local present = storedType ~= 'none'
+        if present and storedType ~= expectedType then
             return redis.error_reply('WRONGTYPE storage entry has unexpected type ' .. storedType)
         end
-        local indexType = redis.call('TYPE', index).ok
         if indexType ~= 'none' and indexType ~= 'zset' then
             return redis.error_reply('WRONGTYPE storage index must be a sorted set')
         end
-
-        local present = storedType ~= 'none'
-        if condition == 'NX' then
-            if present then return -1 end
-        elseif condition == 'XX' then
-            if not present then return -2 end
-        elseif condition == 'REV' then
+        if condition == 'NX' and present then return -1 end
+        if condition == 'XX' and not present then return -2 end
+        if condition == 'REV' then
             if not present then return -2 end
             local currentRev = redis.call('HGET', stored, 'revision')
             if not currentRev or currentRev == '' then return -4 end
             if currentRev ~= expectedRev then return -3 end
-        elseif form == 'DEL' and not present then
-            return 0
         end
 
-        if not redis.acl_check_cmd(pubCmd, channel, notice) then
-            return redis.error_reply('NOPERM storage notification channel')
+        local removing = form == 'DEL'
+        if removing and not present then return 0 end
+        local indexCommand = removing and 'ZREM' or 'ZADD'
+        local indexArgs = removing and {member} or {0, member}
+        local args = form == 'HSET' and {unpack(ARGV, 10)} or removing and {}
+            or expiry == '' and {ARGV[10]} or {ARGV[10], 'PX', expiry}
+        if not redis.acl_check_cmd(form, stored, unpack(args))
+            or not redis.acl_check_cmd(indexCommand, index, unpack(indexArgs))
+            or not redis.acl_check_cmd(pubCmd, channel, notice) then
+            return redis.error_reply('NOPERM coupled storage mutation')
         end
 
-        if form == 'DEL' then
-            if not redis.acl_check_cmd('DEL', stored) then
-                return redis.error_reply('NOPERM storage entry deletion')
-            end
-            if not redis.acl_check_cmd('ZREM', index, member) then
-                return redis.error_reply('NOPERM storage index removal')
-            end
-            if redis.call('DEL', stored) == 0 then return 0 end
-            local removed = redis.pcall('ZREM', index, member)
-            if type(removed) == 'table' and removed.err then
-                return -5
-            end
-        else
-            if form == 'HSET' then
-                if not redis.acl_check_cmd('HSET', stored, unpack(ARGV, 10)) then
-                    return redis.error_reply('NOPERM storage document write')
-                end
-            elseif expiry == '' then
-                if not redis.acl_check_cmd('SET', stored, ARGV[10]) then
-                    return redis.error_reply('NOPERM storage value write')
-                end
-            else
-                if not redis.acl_check_cmd('SET', stored, ARGV[10], 'PX', expiry) then
-                    return redis.error_reply('NOPERM storage value write')
-                end
-            end
-            if not redis.acl_check_cmd('ZADD', index, 0, member) then
-                return redis.error_reply('NOPERM storage index insertion')
-            end
-            if form == 'HSET' then
-                redis.call('HSET', stored, unpack(ARGV, 10))
-            elseif expiry == '' then
-                redis.call('SET', stored, ARGV[10])
-            else
-                redis.call('SET', stored, ARGV[10], 'PX', expiry)
-            end
-            local indexed = redis.pcall('ZADD', index, 0, member)
-            if type(indexed) == 'table' and indexed.err then
-                return -6
-            end
-        end
-
+        redis.call(form, stored, unpack(args))
+        local indexed = redis.pcall(indexCommand, index, unpack(indexArgs))
+        if type(indexed) == 'table' and indexed.err then return -5 end
         local published = redis.pcall(pubCmd, channel, notice)
-        if type(published) == 'table' and published.err then
-            return -7
-        end
+        if type(published) == 'table' and published.err then return -7 end
         return 1
         """;
 
     internal const string PruneSource = """
-        if #KEYS ~= #ARGV + 1 or #ARGV == 0 then
-            return redis.error_reply('ERR invalid prune script arguments')
-        end
-        local index = KEYS[1]
-        local indexType = redis.call('TYPE', index).ok
-        if indexType == 'none' then return 0 end
-        if indexType ~= 'zset' then
-            return redis.error_reply('WRONGTYPE storage index must be a sorted set')
-        end
         local stale = {}
         for i = 1, #ARGV do
             if redis.call('EXISTS', KEYS[i + 1]) == 0 then
@@ -141,10 +62,7 @@ internal closed record Keyspace {
             end
         end
         if #stale == 0 then return 0 end
-        if not redis.acl_check_cmd('ZREM', index, unpack(stale)) then
-            return redis.error_reply('NOPERM storage index removal')
-        end
-        return redis.call('ZREM', index, unpack(stale))
+        return redis.call('ZREM', KEYS[1], unpack(stale))
         """;
 
     private Keyspace(string name, string family) {
@@ -170,16 +88,6 @@ internal closed record Keyspace {
     internal sealed record Documents : Keyspace {
         internal Documents(string name) : base(name, "doc") { }
     }
-
-    internal Task WriteAsync(ITransaction target, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content)
-        => content.Match(
-            Some: put => this switch {
-                Values => target.Strings.SetAsync(Stored(key), put.Fields[0], put.Lifetime is { } expiry ? new Expiration(expiry) : Expiration.Default,
-                    cancellationToken: CancellationToken.None).AsTask(),
-                Documents => target.Hashes.SetAsync(Stored(key), [.. s_document.Zip(put.Fields, static (name, value) => new HashEntry(name, value))],
-                    cancellationToken: CancellationToken.None).AsTask(),
-            },
-            None: Task () => target.Keys.DeleteAsync(Stored(key), cancellationToken: CancellationToken.None).AsTask());
 
     internal RedisValue[] MutationArgs(
         string channel,
@@ -224,8 +132,10 @@ internal closed record Keyspace {
             -1L => Fault.Of(StorageReason.Taken, (Space: Name, Key: key)),
             -2L => Fault.Of(StorageReason.NotFound, (Space: Name, Key: key)),
             -3L => Fault.Of(StorageReason.Conflict, (Space: Name, Key: key)),
-            -4L or -5L or -6L or -7L => Fault.Of(StorageReason.Corrupt, (Space: Name, Key: key, Code: code)),
-            _ => Fault.Of(StorageReason.Corrupt, (Space: Name, Key: key, Code: code)),
+            -4L => Fault.Of(StorageReason.Corrupt, (Space: Name, Key: key, Code: code)),
+            -5L or -7L => new StorageFailure(WriteDisposition.Partial, (Space: Name, Key: key, Code: code),
+                Fault.Of(StorageReason.Corrupt, (Space: Name, Key: key, Code: code))),
+            _ => new StorageFailure(WriteDisposition.Unknown, (Space: Name, Key: key, Code: code), Fault.Of(StorageReason.Corrupt, Name)),
         };
 
     internal Condition Unchanged(string key, RedisValue[] held)

@@ -189,6 +189,7 @@ typedef struct rhino_render_session {
 
 [[gnu::nothrow]] rhino_status rhino_render_window_channel_shown(rhino_uuid session, rhino_uuid* channel);
 
+[[gnu::nothrow]] rhino_status rhino_render_window_publish(rhino_uuid session, const rhino_region* _Nullable region);
 [[gnu::nothrow]] rhino_status rhino_render_window_finish(rhino_uuid session, rhino_render_outcome outcome);
 
 [[gnu::nothrow]] rhino_status rhino_render_window_save(rhino_uuid session, rhino_text filename, rhino_uuid renderer, bool saves_alpha, rhino_render_file_result* result);
@@ -207,11 +208,14 @@ typedef struct rhino_render_session {
 
 [[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown);
 
+[[gnu::nothrow]] rhino_status rhino_post_effect_parameters_restore(void* current, const void* prior, const void* applied, rhino_uuid id);
+
 [[gnu::nothrow]] rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed);
 
 // --- [OVERLAYS]
 
 [[gnu::nothrow]] rhino_status rhino_render_overlay_read(const rhino_render_overlay* overlay, const rhino_pixels* pixels);
+[[gnu::nothrow]] rhino_status rhino_render_overlay_crop_read(const rhino_render_overlay* overlay, int32_t width, int32_t height, const rhino_pixels* pixels);
 
 // --- [STARTS]
 
@@ -220,6 +224,8 @@ typedef struct rhino_render_session {
 // --- [SESSIONS]
 
 [[gnu::nothrow]] rhino_status rhino_render_session_read(const rhino_render_session_request* request, rhino_render_session* session);
+
+[[gnu::nothrow]] rhino_status rhino_render_sessions_read(uint32_t document, rhino_uuid renderer, bool quiescent, bool initializing, rhino_rows sessions);
 
 [[gnu::nothrow]] rhino_status rhino_render_session_pause(rhino_uuid id, bool paused);
 

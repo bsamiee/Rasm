@@ -92,8 +92,11 @@ public closed record PixelContent {
         => this is Colors colors && colors.Alpha != alpha ? colors with { Alpha = alpha } : this;
 
     internal Action<ReadOnlySpan<Vector4>, Span<Vector4>> To(AlphaConvention alpha)
-        => this is Colors colors && colors.Alpha != alpha && colors.Alpha != AlphaConvention.Opaque
-            ? alpha.Convert : static (source, destination) => source.CopyTo(destination);
+        => this switch {
+            Colors colors when colors.Alpha == AlphaConvention.Opaque || alpha == AlphaConvention.Opaque => AlphaConvention.Opaque.Convert,
+            Colors colors when colors.Alpha != alpha => alpha.Convert,
+            Colors or Values => static (source, destination) => source.CopyTo(destination),
+        };
 }
 
 public sealed class PixelFrame {
@@ -168,9 +171,14 @@ public sealed class PixelFrame {
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
 
     public Fin<Unit> CopyStraightTo(Memory<Vector4> canvas, ColorEncoding encoding)
-        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Bind(Fin<Unit> (stated) => stated == encoding
+        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == encoding
             ? CopyCanvas(canvas, AlphaConvention.Straight)
-            : stated.Transform(encoding).Map(convert => CopyCanvas(canvas, AlphaConvention.Straight, colors => colors.Into(colors, new Transforming(convert)))));
+            : Converted(stated, encoding, canvas));
+
+    private Unit Converted(ColorEncoding source, ColorEncoding encoding, Memory<Vector4> canvas) {
+        Transforming convert = new(source.Transform(encoding));
+        return CopyCanvas(canvas, AlphaConvention.Straight, colors => colors.Into(colors, convert));
+    }
 
     private Unit CopyCanvas(Memory<Vector4> canvas, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
         => ignore(Parallel.For(0, Extent.Height, y => {
@@ -179,9 +187,9 @@ public sealed class PixelFrame {
         }));
 
     internal PixelFrame Straight
-        => Content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Associated
+        => Content is PixelContent.Colors colors && colors.Alpha != AlphaConvention.Straight
             ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
-                block => AlphaConvention.Straight.Convert(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
+                block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
             : this;
 
     internal void Samples(int y, Span<float> samples) {
@@ -194,7 +202,7 @@ public sealed class PixelFrame {
         using SpanOwner<Vector4> storage = SpanOwner<Vector4>.Allocate(Extent.Width);
         Scanline(y, storage.Span, AlphaConvention.Straight);
         Span<Vector4> colors = Content is PixelContent.Values ? [] : storage.Span;
-        colors.Into(colors, new Flattening(Content.Encoding.Map(static encoding => encoding.Transfer.Response)
+        colors.Into(colors, new Flattening(Content.Encoding.Map(static encoding => encoding.Transfer.Response(encoding.Gamut))
             .IfNone((static signal => signal, static light => light))));
         MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
     }
@@ -214,11 +222,11 @@ public sealed class PixelFrame {
         public Vector4 Invoke(Vector4 color) => convert(color);
     }
 
-    private readonly struct Flattening((Func<float, float> Light, Func<float, float> Signal) curve) : IKernel<Vector4, Vector4> {
+    private readonly struct Flattening((Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) curve) : IKernel<Vector4, Vector4> {
         public Vector4 Invoke(Vector4 source)
             => source.W is 0f or 1f
                 ? new(source.AsVector3() * source.W, 1f)
-                : new(curve.Signal(curve.Light(source.X) * source.W), curve.Signal(curve.Light(source.Y) * source.W), curve.Signal(curve.Light(source.Z) * source.W), 1f);
+                : new(curve.Signal(curve.Light(source.AsVector3()) * source.W), 1f);
     }
 }
 

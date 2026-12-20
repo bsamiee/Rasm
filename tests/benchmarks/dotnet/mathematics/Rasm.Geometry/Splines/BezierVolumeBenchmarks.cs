@@ -29,12 +29,11 @@ public class BezierVolumeBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         (int u, int v, int w) = Degree;
-        BezierVolume volume = BezierVolume.Validated(u, v, w, toSeq(
+        _volume = BezierVolume.Validated(u, v, w, toSeq(
             from layer in Enumerable.Range(0, w + 1)
             from row in Enumerable.Range(0, v + 1)
             from column in Enumerable.Range(0, u + 1)
             select Displaced(new(column / (double)u, row / (double)v, layer / (double)w)))).ThrowIfFail();
-        _volume = volume;
         _parameters = new DeterministicLcg(31u).Generate(Samples,
             static (rng, _) => rng.NextTriple(0d, 1d, static (x, y, z) => new Vector3D<double>(x, y, z))).Items;
     }

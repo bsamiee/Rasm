@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <limits>
 #include <numbers>
@@ -49,7 +48,8 @@ TEST_CASE("Writing logical pixel rows respects the image origin without changing
     const auto width = GENERATE(1, 3, 17);
     const auto height = GENERATE(2, 5);
     const auto bottom = GENERATE(false, true);
-    const auto bytes = static_cast<std::size_t>(width) * 3UZ;
+    constexpr unsigned pixel_size = 3U;
+    const auto bytes = static_cast<std::size_t>(width) * pixel_size;
     const auto stride = bytes + 2UZ;
     std::vector<std::byte> storage(stride * static_cast<std::size_t>(height), std::byte{0xFF});
     const rhino_pixels pixels{
@@ -58,7 +58,7 @@ TEST_CASE("Writing logical pixel rows respects the image origin without changing
         .stride = stride,
         .region = {.x = 0, .y = 0, .width = width, .height = height},
         .format = {},
-        .pixel_size = 3U,
+        .pixel_size = pixel_size,
         .bottom_up = bottom,
         .reserved = {}
     };
@@ -69,10 +69,11 @@ TEST_CASE("Writing logical pixel rows respects the image origin without changing
         std::ranges::fill(row, static_cast<std::byte>(index));
     });
     std::ranges::for_each(std::views::indices(height), [&](int index) {
+        CAPTURE(width, height, bottom, index);
         const auto pixels_and_padding = std::span{storage}.subspan(static_cast<std::size_t>(index) * stride, stride);
         const auto ink = static_cast<std::byte>(bottom ? height - 1 - index : index);
-        CHECK(std::ranges::count(pixels_and_padding.first(bytes), ink) == static_cast<std::ptrdiff_t>(bytes));
-        CHECK(std::ranges::count(pixels_and_padding.last(2), std::byte{0xFF}) == 2);
+        CHECK_THAT(pixels_and_padding.first(bytes), Catch::Matchers::RangeEquals(std::views::repeat(ink, bytes)));
+        CHECK_THAT(pixels_and_padding.subspan(bytes), Catch::Matchers::RangeEquals(std::views::repeat(std::byte{0xFF}, stride - bytes)));
     });
 }
 
@@ -99,17 +100,19 @@ TEST_CASE("A malformed code point loses only itself while earlier UTF-16 rows re
     rhino::values::Text_rows rows;
     ON_wString input{L"水?🦏"};
     input.SetAt(1, static_cast<wchar_t>(0x110000));
-    const auto first = rows.view(input);
+    const auto first = rows.try_view(input);
+    REQUIRE(first.has_value());
     const std::wstring long_row(8192U, L'Ω');
-    const auto later = rows.view(std::wstring_view{long_row});
-    REQUIRE(later.count == long_row.size());
+    const auto later = rows.try_view(std::wstring_view{long_row});
+    REQUIRE(later.has_value());
+    REQUIRE(later->count == long_row.size());
     constexpr std::u16string_view repaired = u"水�🦏";
-    const auto units = rhino::values::elements_of(first.units, first.count);
+    const auto units = rhino::values::elements_of(first->units, first->count);
     REQUIRE(units.has_value());
     CHECK_THAT(*units, Catch::Matchers::RangeEquals(repaired));
-    const auto decoded = rhino::values::wide_text(first);
+    const auto decoded = rhino::values::wide_text(*first);
     REQUIRE(decoded.has_value());
-    CHECK(std::wstring_view{decoded->Array(), static_cast<std::size_t>(decoded->Length())} == L"水�🦏");
+    CHECK(rhino::values::view_of(*decoded) == L"水�🦏");
 }
 
 TEST_CASE("Counted text preserves zeros and terminated arguments reject them within the stated length", "[rhino][values]") {
@@ -117,7 +120,7 @@ TEST_CASE("Counted text preserves zeros and terminated arguments reject them wit
     const rhino_text text{.units = units.data(), .count = units.size()};
     const auto decoded = rhino::values::wide_text(text);
     REQUIRE(decoded.has_value());
-    CHECK(std::wstring_view{decoded->Array(), decoded->UnsignedLength()} == std::wstring_view{L"a\0b", 3UZ});
+    CHECK(rhino::values::view_of(*decoded) == std::wstring_view{L"a\0b", units.size()});
     CHECK(rhino::values::terminated_text({.units = units.data(), .count = 1UZ}) == ON_wString{L"a"});
     CHECK(rhino::values::terminated_text({.units = units.data(), .count = 2UZ}) == std::unexpected{rhino::values::Rhino_error::invalid});
     CHECK(rhino::values::terminated_text(text) == std::unexpected{rhino::values::Rhino_error::invalid});
@@ -126,15 +129,17 @@ TEST_CASE("Counted text preserves zeros and terminated arguments reject them wit
 TEST_CASE("UTF-16 rows round-trip Rhino wide text with astral code points and keep empty rows addressable", "[rhino][values]") {
     rhino::values::Text_rows rows;
     const ON_wString source{L"a🦏水"};
-    const auto encoded = rows.view(source);
-    const auto units = rhino::values::elements_of(encoded.units, encoded.count);
+    const auto encoded = rows.try_view(source);
+    REQUIRE(encoded.has_value());
+    const auto units = rhino::values::elements_of(encoded->units, encoded->count);
     REQUIRE(units.has_value());
     CHECK_THAT(*units, Catch::Matchers::RangeEquals(std::u16string_view{u"a🦏水"}));
-    CHECK(rhino::values::wide_text(encoded) == source);
-    const auto empty = rows.view(std::wstring_view{});
-    CHECK(empty.units != nullptr);
-    CHECK(empty.count == 0UZ);
-    CHECK(rhino::values::wide_text(empty) == ON_wString{});
+    CHECK(rhino::values::wide_text(*encoded) == source);
+    const auto empty = rows.try_view(std::wstring_view{});
+    REQUIRE(empty.has_value());
+    CHECK(empty->units != nullptr);
+    CHECK(empty->count == 0UZ);
+    CHECK(rhino::values::wide_text(*empty) == ON_wString{});
 }
 
 TEST_CASE("A lone surrogate from managed text decodes to one replacement character", "[rhino][values]") {
@@ -147,8 +152,7 @@ TEST_CASE("A lone surrogate from managed text decodes to one replacement charact
 TEST_CASE("A refusal thrown inside a boundary reaches the caller as its own status", "[rhino][values]") {
     const auto refusal = GENERATE(rhino::values::Rhino_error::declined, rhino::values::Rhino_error::out_of_range, rhino::values::Rhino_error::out_of_memory);
     CAPTURE(refusal);
-    const auto status = rhino::values::boundary(
-        [refusal] -> std::expected<void, rhino::values::Rhino_error> { std::rethrow_exception(std::make_exception_ptr(std::bad_expected_access<rhino::values::Rhino_error>{refusal})); });
+    const auto status = rhino::values::boundary([refusal] [[noreturn]] -> std::expected<void, rhino::values::Rhino_error> { throw std::bad_expected_access<rhino::values::Rhino_error>{refusal}; });
     CHECK(status == rhino::values::status_of(refusal));
 }
 

@@ -49,7 +49,7 @@ internal sealed partial class ViewportArea : IDisposable {
     private readonly PaneHost _host;
     private readonly Func<RhinoView, bool> _viewports;
     private readonly IO<HashMap<Key, Point3d>> _targets;
-    private readonly Atom<HashMap<uint, CameraSample>> _pictures;
+    private readonly Ref<HashMap<uint, CameraSample>> _pictures;
     private readonly Func<HostSignal, IO<bool>> _sent;
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Seq<Window>>>> _windows = Ref(Option<Owned<Seq<Window>>>.None);
@@ -58,7 +58,7 @@ internal sealed partial class ViewportArea : IDisposable {
         Atom((HashMap<Key, StageRegion>(), HashMap<Key, (Point3d World, SKPoint Screen)>()));
 
     private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
-        Atom<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent) {
+        Ref<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent) {
         (_doc, _host, _viewports, _targets, _pictures, _sent) = (doc, host, viewports, targets, pictures, sent);
         Frames = new FramedPanes(doc, viewports, sent, Target, _watched);
     }
@@ -68,7 +68,7 @@ internal sealed partial class ViewportArea : IDisposable {
     // --- [LIFETIME]
 
     internal static IO<ViewportArea> Open(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
-        Atom<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent)
+        Ref<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent)
         => Scopes.Transfer(() => new ViewportArea(doc, host, viewports, targets, pictures, sent),
             area => (area.Watches >> area.Covered).Scoped(Some(area._watched)).Map(_ => area));
 
@@ -82,7 +82,7 @@ internal sealed partial class ViewportArea : IDisposable {
            from targets in _targets
            from pictures in _pictures.ValueIO
            let axes = AxesSide
-           let regions = toSeq(measured.Regions.OrderByDescending(region => active == Some(region.Key))).Map(region => region with {
+           let regions = measured.Regions.Map(region => region with {
                Occupied = region.Occupied + Occupied(held, region, axes),
                Beneath = Some(Beneath(held, pictures, region)),
            }).Strict()
@@ -90,7 +90,7 @@ internal sealed partial class ViewportArea : IDisposable {
            let projected = active.Bind(key => held.Views.Find(key).Bind(seat => indexed.Find(key)
                .Map(region => targets.Map(target => (World: target, Screen: At(seat.View, region, seat.View.ActiveViewport.WorldToClient(target))))))).IfNone([])
            from kept in _layout.SwapIO(_ => (indexed, projected))
-           select measured with { Regions = regions, Moving = held.Moving, Targets = projected.Map(static target => target.Screen) };
+           select measured with { Regions = regions, ActiveRegion = active, Moving = held.Moving, Targets = projected.Map(static target => target.Screen) };
 
     private static ToneField Beneath(Held held, HashMap<uint, CameraSample> pictures, StageRegion region) {
         Option<Seat> seat = held.Views.Find(region.Key);
@@ -137,7 +137,7 @@ internal sealed partial class ViewportArea : IDisposable {
 
     private IO<Unit> Painted(IO<Mount> mounted, DrawEventArgs args)
         => (args.Display.IsInViewCapture || args.Display.IsPrinting)
-            ? Optional(args.Viewport.ParentView).Filter(_viewports).Bind(Region)
+            ? Optional(args.Viewport?.ParentView).Filter(_viewports).Bind(Region)
                 .Filter(static region => region.Frame.Width > 0f)
                 .Traverse(region => Draw(mounted, args.Display, region)).As().Map(unit)
             : unitIO;
@@ -164,7 +164,7 @@ internal sealed partial class ViewportArea : IDisposable {
     }
 
     [SupportedOSPlatform("macos")]
-    private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, _doc.ModelAbsoluteTolerance).Map(static frame => frame.Print.IsSome).Bracket();
+    private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, _doc.ModelAbsoluteTolerance).Map(static frame => frame.Printing);
 
     private static IO<Unit> Placed(DisplayPipeline display, MountedPane pane, SKRect frame, float scale) {
         SKRect clip = SKRect.Create(pane.Clip.Location - pane.Frame.Location, pane.Clip.Size);
@@ -222,7 +222,7 @@ internal sealed partial class ViewportArea : IDisposable {
                .PerTurn().Within(_ => _held.ValueIO.Map(static held => held.Views.Map(static seat => seat with { Tones = Shades(seat.View) }))
                    .Bind(seats => _held.SwapIO(prior => prior with { Views = seats })).Bind(_ => Restaged))
            from drawn in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
-               .Choose(args => Optional(args.Viewport.ParentView).Bind(Of))
+               .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of))
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, seat) => seat.View.InDynamicViewChange)).Filter(moving => moving != _held.Value.Moving))
                .Within(moving => _held.SwapIO(prior => prior with { Moving = moving }).Bind(_ => Restaged))
            select unit;

@@ -69,14 +69,18 @@ static inline auto remapped(const float3 rgb, const float3 direction, const meta
 
 template <typename Read>
 static inline auto smoothed(const uint3 id, const int last, const Read& read) -> float3 {
-    const float scale = 1.0F / float(last);
-    const auto correction = [&](const int3 offset) {
-        const uint3 node = uint3(metal::clamp(int3(id) + offset, 0, last));
-        return read(node) - float3(node) * scale;
+    const float3 center = read(id);
+    const auto filtered = [&] {
+        const int3 point = int3(id);
+        const auto history = [&](const int3 offset) {
+            const int3 node = point + offset;
+            return metal::all(node >= 0 && node <= last) ? read(uint3(node)) - center : float3(0.0F);
+        };
+        const auto pair = [&](const int3 step) { return history(step) + history(-step); };
+        const float3 excess = (float3(point == 0) - float3(point == last)) / float(last);
+        return center + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1)) - excess) / 12.0F;
     };
-    const auto pair = [&](const int3 step) { return correction(step) + correction(-step); };
-    const float3 smooth = correction(int3(0)) * 0.5F + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1))) / 12.0F;
-    return float3(id) * scale + smooth;
+    return last > 0 ? filtered() : center;
 }
 
 template <typename Lookup>

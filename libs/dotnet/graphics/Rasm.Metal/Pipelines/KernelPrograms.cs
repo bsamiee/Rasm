@@ -26,7 +26,7 @@ internal static class KernelPrograms {
         => parameters.Called(Named(operation, variant), taps);
 
     private static KernelDispatch Kernel<T>(Parameters parameters, long taps) where T : unmanaged
-        => new(typeof(T).Assembly, PixelKernel.DefaultEntry<T>(), parameters) { WorkUnits = taps, SupportsRegions = typeof(T).Assembly == typeof(KernelPrograms).Assembly };
+        => new(typeof(T).Assembly, PixelKernel.DefaultEntry<T>(), parameters) { WorkUnits = taps };
 
     internal static KernelDispatch Kernel<T>(T record, long taps = 1L) where T : unmanaged => Kernel<T>(Parameters.Of(record), taps);
 

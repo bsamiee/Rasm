@@ -71,32 +71,37 @@ public sealed record CacheEntryPolicy(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+public sealed record CacheEntry<TKey, TValue>(
+    string Region, TKey Key, Option<StoreCodec<TValue>> Codec = default, Option<string> WireIdentity = default)
+    where TKey : notnull {
+    public Operation<CacheLookup<TValue>> Lookup(bool allowStale = false)
+        => new(Replay.Idempotent, (target, scope, _) => OutsideBatch(target, scope).Bind(_ => target.LookupCache(this, allowStale)));
+
+    public Operation<TValue> GetOrAdd(Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy = default)
+        => GetOrAdd(_ => factory().Map<CacheFillResult<TValue>>(static value => new CacheFillResult<TValue>.Modified(value)), policy);
+
+    public Operation<TValue> GetOrAdd(Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy = default)
+        => Write(Replay.Once, policy, target => target.GetOrAddCache(this, factory, policy));
+
+    public Operation<Unit> Set(TValue value, Option<CacheEntryPolicy> policy = default)
+        => Write(Replay.Idempotent, policy, target => target.SetCache(this, value, policy));
+
+    private Operation<TResult> Write<TResult>(Replay replay, Option<CacheEntryPolicy> policy, Func<StoreInterpreter, Fin<Execution<TResult>>> execute)
+        => new(replay, () => {
+            Fin<Option<CacheEntryPolicy>> valid = policy.Traverse(static entry => entry.Validated()).As();
+            return (target, scope, _) => (Scope.Writable(scope), OutsideBatch(target, scope), valid)
+                .Apply(static (_, _, _) => unit).As().Bind(_ => execute(target));
+        });
+
+    private Fin<Unit> OutsideBatch(StoreInterpreter target, Option<Scope> scope)
+        => Fault.Unless(!scope.Exists(static held => held is Scope.Batch), StorageReason.Unsupported, (Engine: target.GetType(), Region, Scope: scope));
+}
+
 public static class Cache {
-    public static Operation<CacheLookup<TValue>> Lookup<TKey, TValue>(string region, TKey key, bool allowStale = false) where TKey : notnull
-        => Read(region, target => target.LookupCache<TKey, TValue>(region, key, allowStale));
+    public static CacheEntry<TKey, TValue> Entry<TKey, TValue>(string region, TKey key) where TKey : notnull => new(region, key);
 
-    public static Operation<CacheLookup<TValue>> Lookup<TValue>(string region, string key, StoreCodec<TValue> codec, bool allowStale = false)
-        => Read(region, target => target.LookupCache(region, key, codec, allowStale));
-
-    public static Operation<TValue> GetOrAdd<TKey, TValue>(string region, TKey key, Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy = default) where TKey : notnull
-        => Entry(Replay.Once, region, policy, target => target.GetOrAdd(region, key, factory, policy));
-
-    public static Operation<TValue> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy = default)
-        => Entry(Replay.Once, region, policy, target => target.GetOrAdd(region, key, factory, codec, policy));
-
-    public static Operation<TValue> GetOrAdd<TKey, TValue>(string region, TKey key, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory,
-        Option<CacheEntryPolicy> policy = default) where TKey : notnull
-        => Entry(Replay.Once, region, policy, target => target.GetOrAddConditional(region, key, factory, policy));
-
-    public static Operation<TValue> GetOrAdd<TValue>(string region, string key, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory,
-        StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy = default)
-        => Entry(Replay.Once, region, policy, target => target.GetOrAddConditional(region, key, factory, codec, policy));
-
-    public static Operation<Unit> Set<TKey, TValue>(string region, TKey key, TValue value, Option<CacheEntryPolicy> policy = default) where TKey : notnull
-        => Entry(Replay.Idempotent, region, policy, target => target.SetCache(region, key, value, policy));
-
-    public static Operation<Unit> Set<TValue>(string region, string key, TValue value, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy = default)
-        => Entry(Replay.Idempotent, region, policy, target => target.SetCache(region, key, value, codec, policy));
+    public static CacheEntry<string, TValue> Entry<TValue>(string region, string key, StoreCodec<TValue> codec, Option<string> wireIdentity = default)
+        => new(region, key, Some(codec), wireIdentity);
 
     public static Operation<Unit> Evict<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Evict);
 
@@ -104,9 +109,7 @@ public static class Cache {
 
     public static Operation<Unit> Remove<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Remove);
 
-    public static Operation<Unit> EvictTag(string region, string tag)
-        => Fault.Unless(!string.IsNullOrEmpty(tag), StorageReason.Invalid, (Region: region, Tag: tag))
-            .Writing(Replay.Idempotent, (target, _) => target.EvictTag(region, tag));
+    public static Operation<Unit> EvictTag(string region, string tag) => EvictTags(region, Seq(tag));
 
     public static Operation<Unit> EvictTags(string region, Seq<string> tags)
         => Fault.Unless(tags.ForAll(static tag => !string.IsNullOrEmpty(tag)), StorageReason.Invalid, (Region: region, Tags: tags))
@@ -117,22 +120,5 @@ public static class Cache {
         => Operation.Write(Replay.Idempotent, target => target.Retain(region, keep));
 
     private static Operation<Unit> ChangeKey<TKey>(string region, TKey key, CacheRemoval mode) where TKey : notnull
-        => Operation.Write(Replay.Idempotent, target => key is string text ? target.RemoveCacheKey(region, text, mode) : target.RemoveCache(region, key, mode));
-
-    private static Operation<T> Read<T>(string region, Func<StoreInterpreter, Fin<IO<IO<T>>>> lookup)
-        => new(Replay.Idempotent, (target, scope, _) => Fault
-            .Unless(!scope.Exists(static held => held is Scope.Batch), StorageReason.Unsupported, (Engine: target.GetType(), Region: region, Scope: scope))
-            .Bind(_ => lookup(target)));
-
-    private static Operation<T> Entry<T>(Replay replay, string region, Option<CacheEntryPolicy> policy, Func<StoreInterpreter, Fin<IO<IO<T>>>> execute)
-        => new(replay, () => {
-            Fin<Unit> valid = policy.Traverse(static stated => stated.Validated()).As().Map(static _ => unit);
-            return (target, scope, _) => (
-                    Scope.Writable(scope),
-                    Fault.Unless(!scope.Exists(static held => held is Scope.Batch), StorageReason.Unsupported, (Engine: target.GetType(), Region: region, Scope: scope)),
-                    valid)
-                .Apply(static (_, _, _) => unit)
-                .As()
-                .Bind(_ => execute(target));
-        });
+        => Operation.Write(Replay.Idempotent, target => target.RemoveCache(region, key, mode));
 }

@@ -1,16 +1,14 @@
 #include "rhino/interactive/gestures/monitors.hpp"
 
 #import <AppKit/NSEvent.h>
-#import <AppKit/NSView.h>
-#import <Foundation/NSGeometry.h>
 #import <Foundation/NSProcessInfo.h>
+#include <boost/scope/scope_exit.hpp>
 #include <boost/scope/unique_resource.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -18,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include "rhino/interactive/gestures/solvers.hpp"
@@ -35,48 +34,43 @@ namespace rhino::interactive::gestures {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Gesture {
+    struct Tracking {
+        Hold held;
+        NSEventMask phases{};
+        bool sampling{};
+    };
+
     std::weak_ptr<scene::List> list;
-    std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered;
+    std::function<bool(const CRhinoViewport&)> shows;
+    std::function<bool(std::uint32_t part, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)> entered;
     std::function<void(Hold held, scene::Clock::time_point now)> ended;
-    Hold held{};
-    std::uint32_t document;
+    std::shared_ptr<Tracking> tracking{};
+    bool attached{true};
 };
 
 namespace {
 
-auto view_under(std::uint32_t document, NSEvent* event) -> std::optional<CRhinoView&> {
-    ON_SimpleArray<unsigned int> serials;
-    const auto count = CRhinoView::GetViewList(document, serials);
-    auto views = serials | std::views::take(count) | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); }) | std::views::join;
-    const auto under = std::ranges::find_if(views, [event](const CRhinoView& view) {
-        NSView* const shown = view.OSXView();
-        return shown.window == event.window && [shown mouse:[shown convertPoint:event.locationInWindow fromView:nil] inRect:shown.bounds];
-    });
-    return under == std::ranges::end(views) ? std::nullopt : std::optional<CRhinoView&>{*under};
-}
-
-auto motion_for(const scene::List& list, std::uint32_t part, NSEvent* event) -> std::optional<const rhino_motion&> {
+auto motion_for(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part, NSEvent* event) -> std::optional<const rhino_motion&> {
     const bool turns = event.type == NSEventTypeRotate;
     const auto kind = turns ? rhino_motion_kind_rotate : rhino_motion_kind_scale;
-    const auto held = scene::drag_motions(*list.rows, part);
+    const auto held = scene::drag_motions(rows, part);
     const auto steers = [turns](const rhino_motion& motion) { return !turns || motion.components.count == 1U || (scene::moves_plane(motion) && std::has_single_bit(motion.axes)); };
     const auto found = std::ranges::find_if(held, [kind, steers](const rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && steers(motion); });
     return found == held.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
 }
 
-auto steer(Holding& held, const rhino_motion& motion, std::optional<const CRhinoView&> view, NSEvent* event, scene::Clock::time_point now) -> bool {
+auto steer(Holding& held, const rhino_motion& motion, const CRhinoViewport& viewport, NSEvent* event, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const auto current = [&](std::size_t index) { return held.list->values[motion.components.first + index].current; };
     const bool framed = scene::moves_plane(motion);
     const ON_Plane frame = framed ? scene::plane_at(current) : scene::frame_of(motion.plane);
     const ON_3dVector axis = scene::axes_of(frame)[static_cast<std::size_t>(std::countr_zero(motion.axes))];
     const bool rotate = event.type == NSEventTypeRotate;
-    const bool away = view && axis * view->ActiveViewport().VP().CameraZ() < 0.0;
+    const bool away = axis * viewport.VP().CameraZ() < 0.0;
     const double radians = rotate ? ON_RadiansFromDegrees(static_cast<double>(away ? -event.rotation : event.rotation)) : 0.0;
     const double factor = rotate ? 1.0 : 1.0 + event.magnification;
-    const auto apply = [&](std::invocable<std::uint32_t> auto requested) {
-        return std::ranges::fold_left(std::views::indices(framed ? scene::plane_components : motion.components.count), false, [&](bool moved, std::uint32_t index) {
-            return apply_move(held, motion.components.first + index, std::invoke(requested, index), now).has_value() || moved;
-        });
+    const auto apply = [&](std::span<const double> requested) {
+        const bool moved = std::ranges::any_of(std::views::indices(requested.size()), [&](std::size_t index) { return std::islessgreater(current(index), requested[index]); });
+        return moved ? apply_move(held, motion.components, requested, now) : std::expected<void, values::Rhino_error>{};
     };
     const auto steer_plane = [&] {
         const scene::Reader pressed{held.drag->base.snapshot, held.drag->base.evaluation, held.drag->part};
@@ -84,75 +78,126 @@ auto steer(Holding& held, const rhino_motion& motion, std::optional<const CRhino
         ON_Plane plane = frame;
         const bool placed =
             rotate ? plane.Rotate(radians, axis, frame.origin) : plane.Transform(ON_Xform::ScaleTransformation(scene::frame_at(pressed, motion.plane, motion.origin), scale(0U), scale(1U), scale(2U)));
-        const std::array edges{plane.origin - ON_3dPoint::Origin, plane.xaxis, plane.yaxis};
-        return placed && apply([&edges](std::uint32_t index) { return edges[index / edges.size()][static_cast<int>(index % edges.size())]; });
+        return values::require(placed, values::Rhino_error::declined).and_then([&] {
+            return apply(std::array{plane.origin.x, plane.origin.y, plane.origin.z, plane.xaxis.x, plane.xaxis.y, plane.xaxis.z, plane.yaxis.x, plane.yaxis.y, plane.yaxis.z});
+        });
     };
-    return framed ? steer_plane() : apply([&](std::uint32_t index) { return std::fma(current(index), factor, radians); });
+    const auto steer_values = [&] {
+        std::array<double, scene::coordinates> requested{};
+        const auto active = std::span{requested}.first(motion.components.count);
+        std::ranges::transform(std::views::indices(active.size()), active.begin(), [&](std::size_t index) { return std::fma(current(index), factor, radians); });
+        return apply(active);
+    };
+    return framed ? steer_plane() : steer_values();
 }
 
-auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, std::uint32_t part, NSEvent* event, scene::Clock::time_point now) -> bool {
-    const bool canceled = (event.phase & NSEventPhaseCancelled) != 0U;
-    const bool ended = (event.phase & NSEventPhaseEnded) != 0U;
-    const auto motion = motion_for(*list, part, event);
-    const auto view = motion && !canceled ? view_under(gesture.document, event) : std::nullopt;
-    const auto begin = [&](CRhinoView& shown) -> std::optional<Holding&> {
-        gesture.held =
-            pointer_over(shown, event, now).and_then([&](const Pointer& pointer) { return press(list, part, pointer, shown.DocumentRuntimeSerialNumber(), shown.ActiveViewport()); }).value_or(Hold{});
-        return values::borrowed(gesture.held.get());
-    };
-    const auto move = [&](Holding& held) { return motion && steer(held, *motion, view, event, now); };
-    const auto finish = [&](Hold held) -> bool {
-        const auto land = [&] {
-            const bool moved = move(*held);
-            std::invoke(gesture.ended, std::move(held), now);
-            return moved || ended;
-        };
-        return canceled ? true : land();
-    };
-    return ended || canceled ? gesture.held && finish(std::exchange(gesture.held, Hold{}))
-                             : motion && values::borrowed(gesture.held.get()).or_else([&] { return view.and_then(begin); }).transform(move).value_or(false);
-}
-
-auto enter_pressed(const Gesture& gesture, std::uint32_t part, NSEvent* event, scene::Clock::time_point now) -> bool {
-    return view_under(gesture.document, event)
-        .and_then([](CRhinoView& view) { return values::borrowed(view.GetDocument()); })
-        .transform([&](CRhinoDoc& document) { return std::invoke(gesture.entered, part, document, now); })
-        .value_or(false);
+auto continue_gesture(Gesture& gesture, NSEvent* event, scene::Clock::time_point now) -> bool {
+    const auto tracking = gesture.tracking;
+    if (tracking->sampling) {
+        return true;
+    }
+    tracking->sampling = true;
+    const auto restore = boost::scope::make_scope_exit([&tracking] noexcept { tracking->sampling = false; });
+    Holding& held = *tracking->held;
+    const Drag& captured = *held.drag;
+    const auto viewport = values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(captured.settings.viewport));
+    const bool scoped = held.authority->active() && viewport && std::invoke(gesture.shows, *viewport)
+                        && held.part().transform([&](std::uint32_t part) { return scene::belongs_to(held.list->rows->parts[part], viewport->ViewportId()); }).value_or(false);
+    const NSEventPhase phase = event.phase;
+    if (!scoped || (phase & NSEventPhaseCancelled) != 0U) {
+        if (gesture.tracking == tracking) {
+            gesture.tracking.reset();
+        }
+        return true;
+    }
+    const NSEventMask kind = NSEventMaskFromType(event.type);
+    const bool ended = (phase & NSEventPhaseEnded) != 0U;
+    const auto motion = motion_for(*captured.base.snapshot.rows, captured.part, event);
+    if (!motion || (ended && (tracking->phases & kind) == 0U)) {
+        return false;
+    }
+    const auto outcome = pointer_over(*viewport, event, now).and_then([&](const Pointer& pointer) {
+        record(held, *viewport, pointer);
+        return steer(held, *motion, *viewport, event, now);
+    });
+    if (gesture.tracking != tracking) {
+        return true;
+    }
+    if (!held.authority->active()) {
+        gesture.tracking.reset();
+        return true;
+    }
+    tracking->phases = ended ? tracking->phases & ~kind : phase == NSEventPhaseNone ? tracking->phases : tracking->phases | kind;
+    if (tracking->phases == 0U) {
+        gesture.tracking.reset();
+        const bool changed = std::ranges::any_of(held.increments.keys(), [&](std::uint32_t column) { return !scene::identical(captured.initials[column], held.list->values[column].current); });
+        if (outcome && changed) {
+            std::invoke(gesture.ended, std::move(tracking->held), now);
+        }
+    }
+    return true;
 }
 
 auto handle_event(Gesture& gesture, NSEvent* event, scene::Clock::time_point now) -> bool {
+    const values::Protected_region region;
     const std::shared_ptr<scene::List> list = gesture.list.lock();
     const bool presses = event.type == NSEventTypePressure;
-    const auto deep = [&](std::uint32_t part) {
-        const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rhino_format_kind_item; };
-        return !gesture.held && event.stage == 2 && std::isgreater(event.stageTransition, 0.0) && step_of(*list, part).transform(numeric).value_or(false);
+    const auto begin = [&](std::uint32_t part, CRhinoViewport& viewport, const Pointer& pointer) {
+        const auto enter = [&] {
+            const CRhinoMouseEventArgs mouse{ON_Round(pointer.screen.x), ON_Round(pointer.screen.y), CRhinoMouseCallback::mouse_button::no_mouse_button, &viewport};
+            return std::invoke(gesture.entered, part, mouse, now);
+        };
+        const auto take = [&] {
+            return press(list, part, pointer, viewport.DocumentRuntimeSerialNumber(), viewport)
+                .transform([&](Hold accepted) {
+                    if (!gesture.attached || gesture.tracking || !accepted->authority->active()) {
+                        return false;
+                    }
+                    const auto tracking = std::make_shared<Gesture::Tracking>(Gesture::Tracking{.held = std::move(accepted)});
+                    gesture.tracking = tracking;
+                    tracking->held->authority->announce();
+                    return gesture.tracking != tracking || continue_gesture(gesture, event, now);
+                })
+                .value_or(false);
+        };
+        return presses ? enter() : take();
     };
-    const auto handle = [&](std::uint32_t part) {
-        const values::Protected_region region;
-        return presses ? deep(part) && enter_pressed(gesture, part, event, now) : track_gesture(gesture, list, part, event, now);
+    const auto admit = [&] {
+        const auto part = list && !list->interaction.pressed ? list->interaction.hovered : std::nullopt;
+        const auto selected = [&](std::uint32_t index) {
+            const auto viewport = values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(list->interaction.hover_viewport));
+            const bool scoped = viewport && std::invoke(gesture.shows, *viewport) && scene::belongs_to(list->rows->parts[index], viewport->ViewportId());
+            const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rhino_format_kind_item; };
+            const bool offered = presses ? event.stage == 2 && std::isgreater(event.stageTransition, 0.0) && step_of(*list, index).transform(numeric).value_or(false)
+                                         : (event.phase & (NSEventPhaseEnded | NSEventPhaseCancelled)) == 0U && motion_for(*list->rows, index, event).has_value();
+            return scoped && offered && pointer_over(*viewport, event, now).transform([&](const Pointer& pointer) { return begin(index, *viewport, pointer); }).value_or(false);
+        };
+        return part.transform(selected).value_or(false);
     };
-    return values::borrowed(list.get())
-        .and_then([&](const scene::List& shown) { return gesture.held                 ? gesture.held->part()
-                                                         : !shown.interaction.pressed ? shown.interaction.hovered
-                                                                                      : std::nullopt; })
-        .transform(handle)
-        .value_or(false);
+    return gesture.attached && (gesture.tracking ? !presses && continue_gesture(gesture, event, now) : admit());
 }
 
 }
 
 Gestures::Gestures(std::weak_ptr<scene::List> list,
-    std::uint32_t document,
-    std::function<bool(std::uint32_t part, CRhinoDoc& document, scene::Clock::time_point now)> entered,
+    std::function<bool(const CRhinoViewport&)> shows,
+    std::function<bool(std::uint32_t part, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)> entered,
     std::function<void(Hold held, scene::Clock::time_point now)> ended)
-    : gesture_(std::make_shared<Gesture>(Gesture{.list = std::move(list), .entered = std::move(entered), .ended = std::move(ended), .document = document})) {
+    : gesture_(std::make_shared<Gesture>(Gesture{.list = std::move(list), .shows = std::move(shows), .entered = std::move(entered), .ended = std::move(ended)})) {
     const std::shared_ptr<Gesture> gesture = gesture_;
     monitor_ = monitor_of(NSEventMaskRotate | NSEventMaskMagnify | NSEventMaskPressure, [gesture](NSEvent* event, scene::Clock::time_point now) { return handle_event(*gesture, event, now); });
 }
 
 Gestures::~Gestures() {
+    gesture_->attached = false;
     monitor_.reset();
-    gesture_->held.reset();
+    gesture_->tracking.reset();
+}
+
+auto Gestures::interrupt(std::uint64_t hold) -> void {
+    if (gesture_->tracking && gesture_->tracking->held->authority->contact.hold == hold) {
+        gesture_->tracking.reset();
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

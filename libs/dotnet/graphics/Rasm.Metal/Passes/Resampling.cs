@@ -10,7 +10,7 @@ namespace Rasm.Metal.Passes;
 internal static class Resampling {
     internal static IO<Seq<(PixelExtent Extent, T Image)>> Pyramid<T>(
         PixelExtent extent, T source, int across, int down, Func<T, PixelExtent, int, IO<T>> reduce, bool roundUp = true)
-        => toSeq(Range(0, int.Max(across, down))).FoldM(Seq((Extent: extent, Image: source)), (levels, level) =>
+        => Range(0, int.Max(across, down)).FoldM(Seq((Extent: extent, Image: source)), (levels, level) =>
             from next in IO.lift(PixelExtent.Validated(
                 Smaller(extent.Width, int.Min(across, level + 1), roundUp), Smaller(extent.Height, int.Min(down, level + 1), roundUp)))
             from sampled in reduce(levels[^1].Image, next, level)

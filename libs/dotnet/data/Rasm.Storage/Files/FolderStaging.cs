@@ -1,84 +1,57 @@
+using System.Net.Mime;
+using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.Storage.Digests;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class StageLock : IDisposable {
-    private static readonly FileStreamOptions s_windowsLease = new() {
-        Mode = FileMode.OpenOrCreate,
-        Access = FileAccess.ReadWrite,
-        Share = FileShare.None,
-        Options = FileOptions.DeleteOnClose,
-    };
-
-    private static readonly FileStreamOptions s_unixLease = new() {
-        Mode = FileMode.OpenOrCreate,
-        Access = FileAccess.ReadWrite,
-        Share = FileShare.None,
-    };
-
-    private readonly FilePath _path;
-    private readonly FileStream _stream;
-    private readonly bool _unlinkOnDispose;
+internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) : IDisposable {
     private int _disposed;
 
-    private StageLock(FilePath path, FileStream stream, bool unlinkOnDispose)
-        => (_path, _stream, _unlinkOnDispose) = (path, stream, unlinkOnDispose);
-
     internal static IO<StageLock> TryAcquire(FilePath path, bool unlinkOnDispose)
-        => FilePublication.OffUi(FilePublication.Answered(path,
-            OperatingSystem.IsWindows()
-                ? IO.lift(() => new StageLock(path, new FileStream(path, unlinkOnDispose ? s_windowsLease : s_unixLease), unlinkOnDispose: false))
-                : +Monad.recur(0, attempt => attempt >= 32
-                    ? IO.fail<Next<int, StageLock>>(Fault.Of(StorageReason.Contended, path))
-                    : (from stream in use(() => new FileStream(path, s_unixLease))
-                       from handleId in FilePublication.Identity(stream.SafeFileHandle, path)
-                       from pathId in FilePublication.Identity(path, follow: false)
-                       select (Stream: stream, Matched: handleId.IsSome && handleId == pathId))
-                      .BracketFail()
-                      .Bind(opened => opened.Matched
-                          ? IO.pure(Next.Done<int, StageLock>(new StageLock(path, opened.Stream, unlinkOnDispose)))
-                          : IO.lift(opened.Stream.Dispose).Map(_ => Next.Loop<int, StageLock>(attempt + 1))))));
+        => FilePublication.OffUi(FilePublication.Answered(path, IO.lift(() => new FileStream(path, new FileStreamOptions {
+            Mode = FileMode.OpenOrCreate,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+            Options = OperatingSystem.IsWindows() && unlinkOnDispose ? FileOptions.DeleteOnClose : FileOptions.None,
+        })).Transferring(held => OperatingSystem.IsWindows()
+            ? IO.pure(new StageLock(path, held, unlink: false))
+            : from handle in FilePublication.Identity(held.SafeFileHandle, path)
+              from linked in FilePublication.Identity(path)
+              from matched in IO.lift(Fault.Unless(handle.IsSome && handle == linked, StorageReason.Contended, path))
+              select new StageLock(path, held, unlinkOnDispose))));
 
     internal static IO<StageLock> WaitAcquire(FilePath path, bool unlinkOnDispose)
-        => +Monad.recur(5, delayMs => TryAcquire(path, unlinkOnDispose)
-            .Map(Next.Done<int, StageLock>)
-            | @catch(StorageReason.Contended.IsCauseOf, _ => IO.liftAsync(env => Task.Delay(delayMs, env.Token).ToUnit())
-                .Map(_ => Next.Loop<int, StageLock>(int.Min(delayMs * 2, 50)))));
+        => +Monad.recur(5, delay => TryAcquire(path, unlinkOnDispose).Map(Next.Done<int, StageLock>)
+            | @catch(StorageReason.Contended.IsCauseOf, _ => IO.liftAsync(env => Task.Delay(delay, env.Token).ToUnit())
+                .Map(_ => Next.Loop<int, StageLock>(int.Min(delay * 2, 50)))));
 
     public void Dispose() {
         if (Interlocked.Exchange(ref _disposed, 1) is not 0)
             return;
 
-        try {
-            if (_unlinkOnDispose && !OperatingSystem.IsWindows()) {
-                Fin<Option<(ulong VolumeId, ulong FileId)>> handleId = FilePublication.HandleIdentity(_stream.SafeFileHandle, _path);
-                Fin<Option<(ulong VolumeId, ulong FileId)>> pathId = FilePublication.PathIdentity(_path, follow: false);
-                Option<(ulong VolumeId, ulong FileId)> held = handleId.IfFail(None);
-                Option<(ulong VolumeId, ulong FileId)> linked = pathId.IfFail(None);
-                if (held.IsSome && held == linked)
-                    try {
-                        File.Delete(_path);
-                    } catch (FileNotFoundException) {
-                    } catch (DirectoryNotFoundException) {
-                    }
+        using FileStream owned = stream;
+        if (unlink && FilePublication.HandleIdentity(stream.SafeFileHandle, path).IfFail(None) is { IsSome: true } identity
+            && FilePublication.PathIdentity(path).IfFail(None) == identity) {
+            try {
+                File.Delete(path);
+            } catch (DirectoryNotFoundException) {
             }
-        } finally {
-            _stream.Dispose();
         }
     }
 }
 
 internal sealed partial class FolderInterpreter {
-    private sealed record StageFiles(string Key, FolderPath Folder, FilePath Manifest, FilePath Lock) {
+    private sealed record StageFiles(string Key, FolderPath Folder, FilePath Manifest, FilePath Complete, FilePath Lock) {
         internal IO<StageLock> Acquire => StageLock.TryAcquire(Lock, unlinkOnDispose: true);
 
         internal bool HasContent => Directory.Exists(Folder) || File.Exists(Manifest);
 
-        internal bool Exists => HasContent || File.Exists(Lock);
+        internal bool Exists => HasContent || File.Exists(Lock) || File.Exists(Complete);
 
         internal Instant Modified
             => Directory.Exists(Folder)
@@ -86,23 +59,37 @@ internal sealed partial class FolderInterpreter {
                 : Instant.Max(File.GetLastWriteTimeUtc(Manifest).ToInstant(), File.GetLastWriteTimeUtc(Lock).ToInstant());
 
         internal Fin<FilePath> PathOf(StageEntry entry) => FolderAddress.Parts(entry.RelativeName).Bind(Folder.File);
+
+        internal FilePath Ledger(string relative) => FilePath.From(Path.Join(Folder.To(), FilePublication.Temporary.To(), relative)).ThrowIfFail();
     }
 
     private Fin<StageFiles> Stage(Guid stageId, string prefix)
         => from path in _address.Staged<FilePath>($"{prefix}/{stageId:N}")
            from folder in FolderPath.From(path.To())
            from manifest in Beside(path, FolderAddress.Manifest)
+           from complete in Beside(path, FolderAddress.Complete)
            from gate in Beside(path, FolderAddress.Lock)
-           select new StageFiles(Path.GetRelativePath(_address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, gate);
+           select new StageFiles(Path.GetRelativePath(_address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, complete, gate);
 
-    private IO<T> Held<T>(StageFiles stage, IO<T> body) => iff(IO.lift(() => _stages.ContainsKey(stage.Lock) || !stage.Exists), body, use(stage.Acquire).Bind(_ => body).Bracket()).As();
+    private IO<T> Held<T>(StageFiles stage, IO<T> body)
+        => iff(IO.lift(() => _stages.ContainsKey(stage.Lock)),
+            body,
+            FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(stage.Lock.Folder))).Bind(_ => stage.Acquire)
+                .Using(_ => body, static (held, result) => Released(IO.lift(held.Dispose), result))).As();
 
     private IO<Unit> Unlocked(StageFiles stage)
-        => FilePublication.OffUi(IO.lift(() => _stages.Find(stage.Lock).Iter(static gate => gate.Dispose()))
-            .Bind(_ => IO.lift(() => _stages.Remove(stage.Lock)))
-            .Map(static _ => unit));
+        => FilePublication.OffUi(
+            from held in IO.lift(() => _stages.Find(stage.Lock))
+            from removed in IO.lift(() => _stages.Remove(stage.Lock))
+            from disposed in held.Traverse(gate => IO.lift(gate.Dispose)).As()
+            select unit);
 
     private sealed class FolderStaging(FolderInterpreter owner) : StageBackend {
+        private static readonly StoreCodec<Map<string, Precondition>> s_claims
+            = StoreCodec.Json<Map<string, Precondition>>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
+
+        private static readonly StoreCodec<FileReceipt> s_receipts = StoreCodec.Json<FileReceipt>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
+
         protected override StringComparer EntryComparer => StringComparer.OrdinalIgnoreCase;
 
         protected override Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
@@ -124,18 +111,26 @@ internal sealed partial class FolderInterpreter {
 
         protected override Fin<Unit> ValidateCondition(Option<Precondition> when) => Precondition.Revisioned(when);
 
+        protected override Fin<Unit> ValidatePointer(StagePointer pointer, Seq<StageEntry> entries)
+            => from separate in base.ValidatePointer(pointer, entries)
+               from path in owner._address.ResolvedFile(pointer.Key)
+               from allowed in ValidateCondition(pointer.Condition)
+               from distinct in NoAncestorCollision(entries.Map(static entry => entry.DestinationKey).Add(pointer.Key), EntryComparer)
+               select unit;
+
         protected override IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
                from confined in IO.lift(() => Confined(stage))
                from result in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(), mode switch {
                    StageGate.Acquire => iff(IO.lift(() => owner._stages.ContainsKey(stage.Lock)), body, Acquire(stage, body)).As(),
                    StageGate.Hold => owner.Held(stage, body),
-                   StageGate.Release => owner.Held(stage, body).Bind(value => owner.Unlocked(stage).Uninterrupted.Map(_ => value)),
+                   StageGate.Release => owner.Held(stage, body).Ensuring(result => Released(owner.Unlocked(stage), result)),
                }))
                select result;
 
         private Fin<Unit> Confined(StageFiles stage)
-            => (owner._address.Confined(stage.Folder), owner._address.Confined(stage.Manifest), owner._address.Confined(stage.Lock)).Apply(static (_, _, _) => unit).As();
+            => (owner._address.Confined(stage.Folder), owner._address.Confined(stage.Manifest), owner._address.Confined(stage.Complete), owner._address.Confined(stage.Lock))
+                .Apply(static (_, _, _, _) => unit).As();
 
         private IO<T> Acquire<T>(StageFiles stage, IO<T> body)
             => from scope in IO.env
@@ -150,83 +145,148 @@ internal sealed partial class FolderInterpreter {
 
         protected override IO<Option<StageRecord>> Read(Guid stageId, string prefix)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
-               from found in FilePublication.Read(stage.Manifest, StageManifest.Codec)
-               from record in IO.lift(found.Traverse(manifest => Opened(stageId, prefix, manifest)).As())
+               from confined in IO.lift(() => Confined(stage))
+               from complete in FilePublication.Read(stage.Complete, StageManifest.Codec)
+               from found in complete.Match(Some: held => IO.pure(Some(held)), None: () => FilePublication.Read(stage.Manifest, StageManifest.Codec))
+               from record in IO.lift(found.Traverse(manifest => Opened(stageId, prefix, stage, manifest)).As())
                select record;
 
-        private Fin<StageRecord> Opened(Guid stageId, string prefix, StageManifest manifest)
+        private Fin<StageRecord> Opened(Guid stageId, string prefix, StageFiles stage, StageManifest manifest)
             => from entries in Entries(stageId, prefix, manifest.Entries.Map(static row => (row.RelativeName, row.DestinationKey)))
                    .MapFail(error => Fault.Of(StorageReason.Corrupt, manifest, inner: error))
                from allowed in ValidateCondition(manifest.State is StageState.Committed committed ? committed.Condition : None)
                    .MapFail(error => Fault.Of(StorageReason.Corrupt, manifest, inner: error))
-               from valid in Fault.Unless(
-                   manifest.StageId == stageId && string.Equals(manifest.StagePrefix, prefix, StringComparison.Ordinal) && entries == manifest.Entries,
-                   StorageReason.Corrupt,
-                   manifest)
-               select (StageRecord)new StageRecord.Active(manifest);
+               from pointer in manifest.Pointer.Traverse(held => ValidatePointer(held, entries)).As()
+                   .MapFail(error => Fault.Of(StorageReason.Corrupt, manifest, inner: error))
+               from valid in Fault.Unless(manifest.StageId == stageId && string.Equals(manifest.StagePrefix, prefix, StringComparison.Ordinal)
+                   && entries.AsEnumerable().SequenceEqual(manifest.Entries), StorageReason.Corrupt, manifest)
+               select (StageRecord)Active(stage, manifest);
+
+        private StageRecord.Active Active(StageFiles stage, StageManifest manifest)
+            => new(manifest, manifest.State is StageState.Committed decision ? Some(Publish(stage, manifest, decision)) : None);
 
         protected override IO<StageRecord> Write(StageManifest manifest)
             => from stage in IO.lift(owner.Stage(manifest.StageId, manifest.StagePrefix))
-               from destinations in IO.lift(manifest.Entries.Traverse(entry => owner._address.ResolvedFile(entry.DestinationKey)).As())
-               from distinct in FilePublication.DistinctDestinations(destinations)
                from saved in FilePublication.Write(
-                   stage.Manifest, manifest, StageManifest.Codec, manifest.State is StageState.Prepared ? FileWriteMode.CreateNew : FileWriteMode.Overwrite, owner._address.Durability)
-               from touched in FilePublication.OffUi(IO.lift(() => Directory.SetLastWriteTimeUtc(stage.Folder, File.GetLastWriteTimeUtc(stage.Manifest))))
-               select (StageRecord)new StageRecord.Active(manifest);
+                   manifest.State is StageState.Published ? stage.Complete : stage.Manifest,
+                   manifest, StageManifest.Codec, manifest.State is StageState.Prepared ? FileWriteMode.CreateNew : FileWriteMode.Overwrite, owner._address.Durability)
+               from touched in manifest.State is StageState.Published ? unitIO : FilePublication.OffUi(IO.lift(() =>
+                   Directory.SetLastWriteTimeUtc(stage.Folder, File.GetLastWriteTimeUtc(stage.Manifest))))
+               select (StageRecord)Active(stage, manifest);
+
+        protected override IO<StageRecord> Decide(StageManifest decision)
+            => decision.State is StageState.Committed intent
+                ? from stage in IO.lift(owner.Stage(decision.StageId, decision.StagePrefix))
+                  from targets in IO.lift(decision.Entries.Map(static entry => entry.DestinationKey).Concat(decision.Pointer.Map(static pointer => pointer.Key).ToSeq())
+                      .Traverse(owner._address.ResolvedFile).As())
+                  from distinct in FilePublication.DistinctDestinations(targets)
+                  from entries in decision.Entries.Zip(intent.Receipts).MapM(row =>
+                      from path in IO.lift(stage.PathOf(row.First))
+                      from same in Owns(row.Second, path)
+                      from sealedSource in IO.lift(Fault.Unless(same, StorageReason.Corrupt, path))
+                      from claim in Observed(row.First.DestinationKey, intent.Condition)
+                      select claim)
+                  from pointer in decision.Pointer.Traverse(held => Observed(held.Key, held.Condition)).As()
+                  let conditions = toMap(entries + pointer.ToSeq())
+                  from saved in FilePublication.Write(stage.Ledger(nameof(conditions)), conditions, s_claims, FileWriteMode.Overwrite, owner._address.Durability)
+                  from committed in Write(decision)
+                  select committed
+                : IO.fail<StageRecord>(Fault.Of(StorageReason.Invalid, decision));
+
+        private IO<(string Key, Precondition Condition)> Observed(string key, Option<Precondition> when)
+            => from target in IO.lift(owner._address.ResolvedFile(key))
+               from current in owner.Entry(target)
+                   | @catch(error => when.IsNone && (error.HasException<UnauthorizedAccessException>() || StorageReason.AccessDenied.IsCauseOf(error))
+                       && Directory.Exists(target), static _ => IO.pure(Option<SidecarEntry>.None))
+               from condition in IO.lift(Tested(when, current, key))
+               select (key, current.Match<Precondition>(
+                   Some: held => new Precondition.Matching(held.Revision),
+                   None: static () => new Precondition.Absent()));
 
         // --- [SEALS]
 
         protected override IO<Seq<FileReceipt>> SealEntries(Guid stageId, string prefix, Seq<StageEntry> entries, DigestKind digest)
             => from stage in IO.lift(owner.Stage(stageId, prefix))
-               from staged in IO.lift(entries.Traverse(entry => Located(stage, entry)).As())
+               from staged in IO.lift(entries.Traverse(entry => stage.PathOf(entry).Map(path => (Entry: entry, Path: path))).As())
                from receipts in staged.MapM(row => Sealed(row.Entry, row.Path, digest))
                from flushed in FilePublication.Flushed(staged.Map(static row => row.Path.Folder), owner._address.Durability)
                select receipts;
 
-        private static Fin<(StageEntry Entry, FilePath Path)> Located(StageFiles stage, StageEntry entry) => stage.PathOf(entry).Map(path => (Entry: entry, Path: path));
-
         private IO<FileReceipt> Sealed(StageEntry entry, FilePath path, DigestKind digest)
-            => (from confined in IO.lift(() => owner._address.Confined(path))
-                from stream in use(path.OpenFlushable)
-                from before in FilePublication.Identity(stream.SafeFileHandle, path)
-                from identity in IO.lift(before.ToFin(Fault.Of(StorageReason.Invalid, path)))
-                from sidecar in IO.lift(Beside(path, FolderAddress.Meta)).Bind(static meta => FilePublication.Read(meta, Sidecar.Codec))
-                from metadata in sidecar.Traverse(held => held.Match(
-                    stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks, before)).As()
-                from hashed in HashedStream(stream, digest)
-                from flushed in FilePublication.FlushHandle(stream.SafeFileHandle, path, owner._address.Durability)
-                from after in FilePublication.Identity(path, follow: false)
-                from stable in IO.lift(Fault.Unless(
-                    before == after && RandomAccess.GetLength(stream.SafeFileHandle) == hashed.ByteCount,
-                    StorageReason.Corrupt,
-                    path))
-                from stamp in owner.Now
-                select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, Revision.Next(stamp)) {
-                    Headers = metadata.Bind(static matched => matched.Map(static held => held.Headers)),
-                }).Bracket();
+        => (from confined in IO.lift(() => owner._address.Confined(path))
+            from stream in use(path.OpenFlushable)
+            from before in FilePublication.Identity(stream.SafeFileHandle, path)
+            from identity in IO.lift(before.ToFin(Fault.Of(StorageReason.Invalid, path)))
+            from sidecar in IO.lift(Beside(path, FolderAddress.Meta)).Bind(static meta => FilePublication.Read(meta, Sidecar.Codec))
+            from metadata in sidecar.Traverse(held => held.Match(
+                stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks, before)).As()
+            from hashed in HashedStream(stream, digest)
+            from flushed in FilePublication.FlushHandle(stream.SafeFileHandle, path, owner._address.Durability)
+            from after in FilePublication.Identity(path, follow: false)
+            from stable in IO.lift(Fault.Unless(
+                before == after && RandomAccess.GetLength(stream.SafeFileHandle) == hashed.ByteCount,
+                StorageReason.Corrupt,
+                path))
+            from stamp in owner.Now
+            select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, Revision.Next(stamp)) {
+                Headers = metadata.Bind(static matched => matched.Map(static held => held.Headers)),
+            }).Bracket();
 
-        protected override IO<Seq<(StageEntry Entry, FileReceipt Receipt)>> VerifyEntries(StageManifest manifest, Seq<FileReceipt> receipts, Option<Precondition> when)
-            => from stage in IO.lift(owner.Stage(manifest.StageId, manifest.StagePrefix))
-               from pending in manifest.Entries.Zip(receipts).MapM(row => Verify(stage, manifest.State, row.First, row.Second, when))
-               select pending.Somes();
+        private IO<(Seq<FileReceipt> Receipts, Option<Revision> PointerRevision)> Publish(StageFiles stage, StageManifest manifest, StageState.Committed decision)
+            => from conditions in FilePublication.Read(stage.Ledger("conditions"), s_claims).Map(static found => found.IfNone(default(Map<string, Precondition>)))
+               from receipts in manifest.Entries.Zip(decision.Receipts).MapM(row =>
+                   PublishEntry(stage, row.First, row.Second, conditions.Find(row.First.DestinationKey) || decision.Condition))
+               from pointer in manifest.Pointer.Traverse(held => PublishPointer(held, manifest with {
+                   State = new StageState.Published(receipts) { Condition = decision.Condition },
+               }, conditions.Find(held.Key) || held.Condition)).As()
+               select (Receipts: receipts, PointerRevision: pointer);
 
-        private IO<Option<(StageEntry Entry, FileReceipt Receipt)>> Verify(StageFiles stage, StageState state, StageEntry entry, FileReceipt receipt, Option<Precondition> when)
-            => from destination in IO.lift(owner._address.ResolvedFile(entry.DestinationKey))
-               from staged in IO.lift(stage.PathOf(entry))
-               from published in state is StageState.Committed ? Owns(receipt, destination) : IO.pure(value: false)
-               from result in published ? IO.pure(Option<(StageEntry Entry, FileReceipt Receipt)>.None) : Pending(entry, receipt, staged, destination, when)
-               select result;
+        private IO<FileReceipt> PublishEntry(StageFiles stage, StageEntry entry, FileReceipt receipt, Option<Precondition> when) {
+            FilePath progress = stage.Ledger("receipts/" + entry.RelativeName);
+            IO<Unit> remember = FilePublication.Write(progress, receipt, s_receipts, FileWriteMode.Overwrite, owner._address.Durability);
+            return FilePublication.Read(progress, s_receipts).Bind(journal => journal.Match(
+                Some: held => held == receipt ? IO.pure(held) : IO.fail<FileReceipt>(Fault.Of(StorageReason.Corrupt, entry.DestinationKey)),
+                None: Place));
 
-        private IO<Option<(StageEntry Entry, FileReceipt Receipt)>> Pending(StageEntry entry, FileReceipt receipt, FilePath staged, FilePath destination, Option<Precondition> when)
-            => from ready in Owns(receipt, staged)
-               from valid in guard<Error>(ready, () => Fault.Of(StorageReason.Corrupt, staged))
-               from condition in when.Traverse(stated => owner.Entry(destination)
-                   .Bind(current => IO.lift(stated.Met(current.Map(static held => held.Revision), destination)))).As()
-               select Some((Entry: entry, Receipt: receipt));
+            IO<FileReceipt> Place()
+                => from staged in IO.lift(stage.PathOf(entry))
+                   from destination in IO.lift(owner._address.ResolvedFile(entry.DestinationKey))
+                   from prior in Owns(receipt, destination)
+                   from sidecar in prior
+                       ? IO.lift(Beside(destination, FolderAddress.Meta)).Bind(meta => FilePublication.Read(meta, Sidecar.Codec))
+                       : IO.pure(Option<Sidecar>.None)
+                   from published in sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && receipt.FileId == meta.Current.FileId)
+                       ? FilePublication.AfterClaim(FilePublication.Flushed(Seq(staged.Folder, destination.Folder), owner._address.Durability).Bind(_ => remember), receipt)
+                       : Claim(staged, destination)
+                   select receipt;
+
+            IO<Unit> Claim(FilePath staged, FilePath destination)
+                => from owns in Owns(receipt, staged)
+                   from present in IO.lift(Fin<Unit> () => owns
+                       ? unit
+                       : new StorageFailure(WriteDisposition.Unknown, entry.DestinationKey, Fault.Of(StorageReason.Corrupt, staged)))
+                   from placed in owner.Placed((staged, receipt.Digest, receipt.ByteCount), destination, owner.Probed(Seq(destination)),
+                       when, None, receipt.Headers.IfNone(static () => new BlobHeaders()), Some(receipt), _ => remember, entry.DestinationKey)
+                   select unit;
+        }
+
+        private IO<Revision> PublishPointer(StagePointer pointer, StageManifest payload, Option<Precondition> when)
+            => from path in IO.lift(owner._address.ResolvedFile(pointer.Key))
+               from current in owner.Pinned(path, held => StageManifest.Codec.Read(held.Stream).Map(value => value == payload ? Some(held.Entry.Revision) : None)
+                   | @catch(StorageReason.Corrupt.IsCauseOf, static _ => IO.pure(Option<Revision>.None))).Map(static found => found.Flatten())
+               from revision in current.Match(
+                   Some: held => FilePublication.AfterClaim(FilePublication.Flushed(path.Folder, owner._address.Durability), (pointer.Key, Revision: held)).Map(_ => held),
+                   None: () =>
+                       from bytes in IO.lift(StageManifest.Codec.Encode(payload))
+                       from outcome in owner.Digested(path.Folder, DigestKind.Xxh128, FilePublication.Writing(bytes.Bytes),
+                           staged => owner.Placed(staged, path, owner.Probed(Seq(path)), when, None, new BlobHeaders(ContentType: MediaTypeNames.Application.Json),
+                               key: pointer.Key, durable: true))
+                       select outcome.Revision)
+               select revision;
 
         private IO<bool> Owns(FileReceipt receipt, FilePath path)
             => IO.lift(() => owner._address.Confined(path)).Bind(_ => (
-                    from stream in use(() => path.OpenRead())
+                    from stream in use(path.OpenRead)
                     from identity in FilePublication.Identity(stream.SafeFileHandle, path)
                     let length = RandomAccess.GetLength(stream.SafeFileHandle)
                     from verified in identity.IsSome && identity == receipt.FileId && length == receipt.ByteCount
@@ -234,15 +294,6 @@ internal sealed partial class FolderInterpreter {
                         : IO.pure(value: false)
                     select verified).Bracket())
                 | @catch(FilePublication.Missing, static _ => IO.pure(value: false));
-
-        protected override IO<Seq<FileReceipt>> PublishEntries(StageManifest manifest, Seq<(StageEntry Entry, FileReceipt Receipt)> pending, Option<Precondition> when)
-            => manifest.State switch {
-                StageState.Committed { Receipts: var receipts } =>
-                    from stage in IO.lift(owner.Stage(manifest.StageId, manifest.StagePrefix))
-                    from placed in owner.Batched(scoped => pending.MapM(row => scoped.Publish(stage, row.Entry, row.Receipt, when)))
-                    select receipts,
-                StageState.Prepared or StageState.Sealed => IO.fail<Seq<FileReceipt>>(Fault.Of(StorageReason.PreconditionFailed, manifest)),
-            };
 
         // --- [RECOVERY]
 
@@ -257,7 +308,8 @@ internal sealed partial class FolderInterpreter {
             => from folder in IO.lift(owner._address.Staged<FolderPath>(prefix))
                from confined in IO.lift(() => owner._address.Confined(folder))
                from candidates in FilePublication.OffUi(FilePublication.Answered(folder, IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder))
-                       .Choose(static entry => Guid.TryParseExact(Path.GetFileNameWithoutExtension(entry), "N", out Guid id) ? Some(id) : None)
+                       .Choose(static entry => !string.Equals(Path.GetExtension(entry), FolderAddress.Complete, StringComparison.Ordinal)
+                           && Guid.TryParseExact(Path.GetFileNameWithoutExtension(entry), "N", out Guid id) ? Some(id) : None)
                        .Distinct()
                        .Strict())
                    | @catch(FilePublication.Missing, static _ => IO.pure(Seq<Guid>()))))
@@ -280,12 +332,4 @@ internal sealed partial class FolderInterpreter {
 
         private static bool Stale(StageFiles stage, Option<Instant> cutoff) => cutoff.ForAll(limit => stage.Modified <= limit);
     }
-
-    private IO<SidecarEntry> Publish(StageFiles stage, StageEntry entry, FileReceipt receipt, Option<Precondition> when)
-        => from staged in IO.lift(stage.PathOf(entry))
-           from destination in IO.lift(_address.ResolvedFile(entry.DestinationKey))
-           from confined in IO.lift(() => _address.Confined(destination))
-           from placed in Placed((staged, receipt.Digest, receipt.ByteCount), destination, Probed(Seq(destination), identity), when, None,
-               receipt.Headers.IfNone(static () => new BlobHeaders()), Some(receipt))
-           select placed;
 }

@@ -326,6 +326,14 @@ public static class Lights {
 
     // --- [WRITES]
 
+    public static IO<Unit> Solo(RhinoDoc doc, Guid id, bool enabled)
+        => (from row in Editable(doc, id)
+            from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+            let light = row.LightGeometry
+            let active = client.LightsInSoloStorage() > 0 && client.GetLightSolo(light)
+            from set in active == enabled ? unitIO : Calls.Accepted(() => client.SetLightSolo(light, enabled))
+            select unit).Bracket().OnMainThread;
+
     public static IO<LightObject> Editable(RhinoDoc doc, Guid id)
         => IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
             .Bind(index => Optional(doc.Lights.FindIndex(index)))

@@ -1,3 +1,4 @@
+using Darkroom.Interface.Views;
 using Darkroom.Queue.Planning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.UI;
@@ -7,7 +8,7 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing;
-using Rasm.Traversals;
+using Rasm.Skia.Interfaces;
 using Rhino.DocObjects;
 using Rhino.UI;
 
@@ -22,17 +23,16 @@ internal static class CameraGuides {
             })).IfFail(Widget.Empty);
 
     internal static Widget RailHandles(WidgetState<DarkroomState> state, QueuedRender entry, bool guides) {
-        return Monoid.combine(Seq(false, true).Choose(target => EntryPath(entry, target).Map(path => Draw(path, target))));
+        Seq<bool> targets = [false, true];
+        return Monoid.combine(targets.Choose(target => EntryPath(entry, target).Map(path => Draw(path, target))));
 
         Widget Draw(AnimationPath.FromPoints path, bool target) {
-            string title = DarkroomWords.Write(target ? "Camera.TargetPath" : "Camera.EyePath");
+            string title = DarkroomWords.Write(LocalText.Culture, target ? "Camera.TargetPath" : "Camera.EyePath");
             Key rail = new Key.Named(target ? "Camera.TargetPath" : "Camera.EyePath").Under(DarkroomInterface.KeyOf(entry.Id));
-            int count = path.Points.Count;
-            bool closed = count > 2 && path.Points[0] == path.Points[^1];
-            Seq<Bound<Point3d>> points = path.Points.Take(closed ? count - 1 : count).Map((_, index) => {
+            Seq<Bound<Point3d>> points = path.Vertices.Map((_, index) => {
                 string label = DarkroomWords.Write(LocalText.Culture, "Camera.Point", ("index", index + 1));
                 return state.Of(new Property<DarkroomState, Point3d>(new Key.Ordinal((uint)index).Under(rail), $"{title} · {label}",
-                    room => room.Chosen.Filter(held => held.Id == entry.Id).Bind(held => EntryPath(held, target)).Bind(held => held.Points.At(index))) {
+                    room => room.Chosen.Filter(held => held.Id == entry.Id).Bind(held => EntryPath(held, target)).Bind(held => held.Vertices.At(index))) {
                     Write = Some<Func<DarkroomState, Point3d, Fin<DarkroomState>>>((room, position) => Moved(room, entry.Id, target, index, position,
                         state.Units.Tolerances.Absolute)),
                 });
@@ -44,7 +44,7 @@ internal static class CameraGuides {
                     OccludedOpacity = 0.65d,
                 },
                 Tooltip = point.Name,
-            }))) + (guides && points.Count > 1 ? new Widget(RailStroke(points.Map(static point => (ScalarPoint)point), target, closed)) : Widget.Empty);
+            }))) + (guides && points.Count > 1 ? new Widget(RailStroke(points.Map(static point => (ScalarPoint)point), target, path.IsClosed)) : Widget.Empty);
         }
     }
 
@@ -76,16 +76,25 @@ internal static class CameraGuides {
         Func<Guid, int, string> label = CameraMotion.CueLabels(room, entry);
         return new(cues.Map(cue => new WidgetPart(new Primitive.Grip(cue.Eye) { Marker = Some(GripUserInterfaceObjectShape.Square) }) {
             Role = room.View.CameraFrame.Exists(frame => frame.Entry == entry.Id && frame.Frame == cue.Frame) ? WidgetRole.Caught : WidgetRole.Tick,
-            Input = new PartInput.Press(new StateEdit((_, _) => CameraNavigation.Seek(room.Document, entry, cue.Frame))) {
+            Input = new PartInput.Press(new StateEdit((_, _) =>
+                Visit(room, entry, cue, cues.Filter(peer => peer.Eye == cue.Eye), label))) {
                 Key = Some(CueKey(entry, cue)),
             },
-            Tooltip = label(cue.View, cue.Frame),
+            Tooltip = label(cue.Cue.View, cue.Frame),
             Style = new WidgetStyle { Reveal = WidgetReveal.Always, PickboxRadius = 8d, OccludedOpacity = 0.7d },
         }));
     }
 
+    internal static IO<Unit> Visit(DarkroomState room, QueuedRender entry, KeyPlanCue cue, Seq<KeyPlanCue> nearby,
+        Func<Guid, int, string> label)
+        => nearby.Count > 1
+            ? ViewRows.Chosen(room, "Camera.ChooseCue", cue, nearby,
+                choice => new Item<KeyPlanCue>(label(choice.Cue.View, choice.Frame)),
+                choice => CameraNavigation.Seek(room.Document, entry, choice.Cue.Occurrence))
+            : CameraNavigation.Seek(room.Document, entry, cue.Cue.Occurrence);
+
     internal static Key CueKey(QueuedRender entry, KeyPlanCue cue)
-        => new Key.Ordinal((uint)cue.Frame).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)));
+        => DarkroomInterface.KeyOf(cue.Cue.Occurrence).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)));
 
     internal static Widget Traces(Seq<KeyPlanTrace> traces)
         => new(traces.Filter(static trace => trace.World.Count > 1).Map(static trace => {

@@ -1,0 +1,98 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+using Taraz.CSharp.LanguageExt;
+using Taraz.CSharp.Semantics;
+
+namespace Taraz.CSharp.Numerics;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors.TensorPredicate) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        if (host.Type("T:System.Numerics.Tensors.TensorPrimitives") is not { } tensor || IsInSource(tensor)) return [];
+
+        INamedTypeSymbol? readOnlySpan = host.Type(typeof(ReadOnlySpan<>));
+        ImmutableArray<INamedTypeSymbol> contracts = [
+            .. host.Members("T:System.Numerics.INumberBase`1", "T:System.Numerics.IBinaryNumber`1").OfType<INamedTypeSymbol>(),
+        ];
+
+        bool IsTensorTest(IMethodSymbol method)
+            => method.TypeParameters is [var element] && method.ReturnType.SpecialType is SpecialType.System_Boolean
+            && method.Parameters is [{ Type: INamedTypeSymbol { TypeArguments: [var input] } span }]
+            && IsSame(span, readOnlySpan) && IsSame(input, element);
+
+        ImmutableDictionary<ISymbol, (IMethodSymbol? All, IMethodSymbol? Any)> predicates = (
+            from contract in contracts
+            from method in contract.GetMembers().OfType<IMethodSymbol>()
+            where method.IsStatic && method.ReturnType.SpecialType is SpecialType.System_Boolean && method.Parameters.Length is 1
+            let allTest = GetMethods(tensor, method.Name + nameof(Enumerable.All)).FirstOrDefault(IsTensorTest)
+            let anyTest = GetMethods(tensor, method.Name + nameof(Enumerable.Any)).FirstOrDefault(IsTensorTest)
+            where allTest is not null || anyTest is not null
+            select (Method: (ISymbol)method, Tests: (All: allTest, Any: anyTest)))
+            .ToImmutableDictionary(static row => row.Method, static row => row.Tests, SymbolEqualityComparer.Default);
+        if (predicates.IsEmpty) return [];
+
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        INamedTypeSymbol? immutable = host.Type(typeof(ImmutableArray<>));
+        ImmutableArray<ISymbol> spanCopies = host.Members("M:System.Span`1.ToArray", "M:System.ReadOnlySpan`1.ToArray");
+        ImmutableArray<IMethodSymbol> Queries(string query, string sequence)
+            => [
+                .. GetMethods(host.Type(typeof(Enumerable)), query).Concat(GetMethods(host.Type(typeof(ImmutableArrayExtensions)), query))
+                    .Where(static method => method.Parameters.Length is 2),
+                .. GetMethods(package.Seq, sequence).Where(static method => !IsInSource(method)),
+            ];
+        ImmutableArray<IMethodSymbol> all = Queries(nameof(Enumerable.All), "ForAll");
+        ImmutableArray<IMethodSymbol> any = Queries(nameof(Enumerable.Any), "Exists");
+        ImmutableArray<IMethodSymbol> factories = [
+            .. GetMethods(package.Prelude, "Seq").Where(static method => !IsInSource(method) && method.TypeParameters is [var element] && method.Parameters.Length > 1
+                && method.Parameters.All(parameter => IsSame(parameter.Type, element))),
+        ];
+
+        bool IsContiguous(IOperation source, bool isAll)
+            => MemberType(isAll ? DeclaredOperations.ReadOnlyVariable(source) : ReferencedSymbol(source)) is { } type
+            && (type is IArrayTypeSymbol { IsSZArray: true, NullableAnnotation: NullableAnnotation.NotAnnotated } || IsSame(type, immutable));
+
+        bool? AcceptsEmpty(IOperation receiver, bool isAll)
+            => SkipConversions(receiver) switch {
+                IConversionOperation { OperatorMethod: null, Type: IArrayTypeSymbol, Operand: ICollectionExpressionOperation collection } => collection,
+                var source => source,
+            } switch {
+                IInvocationOperation creation when IsOneOf(creation.TargetMethod, factories) => false,
+                IInvocationOperation { Instance: var span, TargetMethod: var method } when IsOneOf(method, spanCopies)
+                    && (!isAll || (span is not null && DeclaredOperations.ReadOnlyVariable(span) is not null)) => isAll,
+                IArrayCreationOperation { DimensionSizes: [{ ConstantValue: { HasValue: true, Value: int length } }] } when !isAll || length > 0 => false,
+                ICollectionExpressionOperation { Type: IArrayTypeSymbol, Elements: var elements }
+                    when (!isAll || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation) => false,
+                var source when IsContiguous(source, isAll) => isAll,
+                _ => null,
+            };
+
+        return [
+            new AnalyzerAction.MemberReference([.. all, .. any], (operation, analysis)
+                => operation is IInvocationOperation call && Receiver(call) is { } receiver
+                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate) is { Value: var callback }
+                    && Predicate(callback) is { } predicate && !IsInSource(predicate)
+                    && OverriddenOrImplementedMembers(predicate).Select(OriginalDeclaration).FirstOrDefault(predicates.ContainsKey) is { } contract
+                    && IsOneOf(call.TargetMethod, all) is var isAll
+                    && (isAll ? predicates[contract].All : predicates[contract].Any) is { } tensorTest && !IsCapturedAsSyntax(call, host)
+                    && AcceptsEmpty(receiver, isAll) is { } acceptsEmpty
+                        ? [Diagnostic.Create(Descriptors.TensorPredicate, NameLocation(call), tensorTest.Name, acceptsEmpty ? " and accept an empty span" : "")]
+                        : []),
+        ];
+    }
+
+    private static IMethodSymbol? Predicate(IOperation callback)
+        => SkipConversions(callback) switch {
+            IDelegateCreationOperation { Target: IMethodReferenceOperation { Instance: null, Method: var method } } => method,
+            IDelegateCreationOperation {
+                Target: IAnonymousFunctionOperation {
+                    Symbol.Parameters: [var parameter],
+                    Body.Operations: [IReturnOperation { ReturnedValue: IInvocationOperation { Arguments: [{ Value: IParameterReferenceOperation read }] } test }],
+                },
+            } when IsSame(read.Parameter, parameter) => test.TargetMethod,
+            _ => null,
+        };
+}

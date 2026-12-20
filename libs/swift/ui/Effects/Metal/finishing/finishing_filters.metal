@@ -37,7 +37,7 @@ INSTANTIATE_KERNEL("guided_fit_columns", guided_box, 1U, true);
     constant shader_guided_filter& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const uint rows = fitted.get_height() / record.channels;
-    output.write(enhancement::guided_reconstruction(fitted, id, texture_extent(output), rows, record.channels, straight_luma(guide.read(id))), id);
+    output.write(enhancement::guided_reconstruction(fitted, guide, id, texture_extent(output), rows, record.channels, [](const float4 color) { return straight_luma(color); }), id);
 }
 
 // --- [DEHAZE]
@@ -81,10 +81,11 @@ INSTANTIATE_KERNEL("guided_fit_columns", guided_box, 1U, true);
     constant shader_detail_tone& record [[buffer(0)]],
     const constant float* const gains [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
+    constexpr metal::sampler mip_level(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::nearest);
     const float4 original = input.read(id);
     const float2 uv = (float2(id) + 0.5F) / float2(texture_extent(output));
     const float change = fold(0U, record.levels, 1U, float2(0.0F, straight_luma(original)), [&](const uint index, const float2 held) {
-        const float coarser = straight_luma(pyramid.sample(enhancement::mip_sampler, uv, metal::level(float(index + 1U))));
+        const float coarser = straight_luma(pyramid.sample(mip_level, uv, metal::level(float(index + 1U))));
         return float2(held.x + enhancement::detail_band(held.y - coarser, coarser, gains[index], record), coarser);
     }).x;
     output.write(enhancement::detailed(original, change), id);

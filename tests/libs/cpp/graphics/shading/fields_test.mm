@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -30,7 +26,6 @@ extern "C" {
 namespace {
 
 using Catch::Matchers::WithinAbs;
-using shading::probe;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -62,7 +57,7 @@ constexpr auto record = [](metal_field_instruction_parameters instruction) stati
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and widths", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(shading::Probes, "Signed-distance primitives agree with hand-constructed boundaries and widths", "[gpu][shading][fields]") {
     const float heart_scale = 2.0F / (0.25F + (std::numbers::sqrt2_v<float> / 4.0F));
     const float heart_middle = (0.75F + (std::numbers::sqrt2_v<float> / 4.0F)) * heart_scale / 2.0F;
     const float squircle_diagonal = 2.0F * std::pow(0.5F, 0.25F);
@@ -106,7 +101,7 @@ TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and
     });
 }
 
-TEST_CASE("Smoothed field boundaries minimize the weighted distances while preserving the surviving widths", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weighted distances while preserving the surviving widths", "[gpu][shading][fields]") {
     constexpr std::array distances{-0.75F, -0.25F, 0.0F, 0.5F};
     constexpr std::array weights{0.0F, 0.5F, 1.0F};
     constexpr auto stride = distances.size() * weights.size();
@@ -116,9 +111,9 @@ TEST_CASE("Smoothed field boundaries minimize the weighted distances while prese
     const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{std::get<0>(row), 2.0F, std::get<1>(row), 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
     const auto actual = probe<std::array<float, 2>, csg_cases>("csg_probe", fields.size(), fields, amounts);
-    std::ranges::for_each(std::views::indices(fields.size()), [&](std::size_t index) {
-        const auto [first_distance, first_width, second_distance, second_width] = fields[index];
-        const auto smoothing = amounts[index];
+    std::ranges::for_each(actual.zip(fields, amounts), [](const auto& observation) static {
+        const auto& [field, smoothing, inverted, joined, difference, intersection, morph] = observation;
+        const auto [first_distance, first_width, second_distance, second_width] = field;
         CAPTURE(first_distance, second_distance, smoothing);
         const auto envelope = [smoothing](float left, float right) {
             return std::ranges::min(std::views::indices(9) | std::views::transform([=](int step) {
@@ -126,16 +121,15 @@ TEST_CASE("Smoothed field boundaries minimize the weighted distances while prese
                 return std::lerp(left, right, t) - smoothing * t * (1 - t);
             }));
         };
-        const auto results = std::span{actual}.subspan(index * csg_cases.size(), csg_cases.size());
-        CHECK(results[shading_csg_case_inverted] == std::array{-first_distance, inf});
-        CHECK(results[shading_csg_case_union] == std::array{envelope(first_distance, second_distance), second_width});
-        CHECK(results[shading_csg_case_difference] == std::array{-envelope(-first_distance, second_distance), first_width});
-        CHECK(results[shading_csg_case_intersection] == std::array{-envelope(-first_distance, -second_distance), first_width});
-        CHECK(results[shading_csg_case_morph] == std::array{std::lerp(first_distance, second_distance, smoothing), std::lerp(first_width, second_width, smoothing)});
+        CHECK(inverted == std::array{-first_distance, inf});
+        CHECK(joined == std::array{envelope(first_distance, second_distance), second_width});
+        CHECK(difference == std::array{-envelope(-first_distance, second_distance), first_width});
+        CHECK(intersection == std::array{-envelope(-first_distance, -second_distance), first_width});
+        CHECK(morph == std::array{std::lerp(first_distance, second_distance, smoothing), std::lerp(first_width, second_width, smoothing)});
     });
 }
 
-TEST_CASE("A morph from an empty field reaches a finite surface only at the final endpoint", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(shading::Probes, "A morph from an empty field reaches a finite surface only at the final endpoint", "[gpu][shading][fields]") {
     constexpr std::array field{inf, 0.0F, -1.0F, 2.0F};
     constexpr std::array amounts{0.0F, 0.5F, 1.0F};
     const auto results = probe<std::array<float, 2>, std::array{shading_csg_case_morph}>("csg_probe", amounts.size(), std::array{field, field, field}, amounts);
@@ -146,26 +140,32 @@ TEST_CASE("A morph from an empty field reaches a finite surface only at the fina
     });
 }
 
-TEST_CASE("At full stack depth every translated disc contributes to the signed distance of the union", "[gpu][shading][fields]") {
-    const auto leaves =
-        std::views::indices(8) | std::views::transform([](int leaf) { return record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{2, 0}, {0, 1}, {-3.0F * float(leaf), 0}}})); });
-    const auto records = std::views::concat(leaves, std::views::repeat(record(primitive(metal_distance_field_code_union)), 7)) | std::ranges::to<std::vector<Field_record>>();
-    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 8}};
-    const auto points = std::views::iota(-4, 47)
-                        | std::views::transform([](int x) static { return std::views::iota(-2, 3) | std::views::transform([x](int y) { return std::array{float(x) / 4, float(y)}; }); })
+TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc contributes to the signed distance of the union", "[gpu][shading][fields]") {
+    constexpr auto depth = static_cast<int>(metal_field_limit_stack);
+    constexpr int spacing = 3;
+    constexpr int stretch = 2;
+    constexpr int subdivisions = 4;
+    const auto leaves = std::views::indices(depth) | std::views::transform([](int leaf) static {
+        return record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{stretch, 0}, {0, 1}, {float(-spacing * leaf), 0}}}));
+    });
+    const auto records = std::views::concat(leaves, std::views::repeat(record(primitive(metal_distance_field_code_union)), depth - 1)) | std::ranges::to<std::vector>();
+    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = depth}};
+    const auto points = std::views::iota(-subdivisions, (depth - 1) * spacing * subdivisions / stretch + subdivisions + 1)
+                        | std::views::transform([](int x) static { return std::views::iota(-2, 3) | std::views::transform([x](int y) { return std::array{float(x) / subdivisions, float(y)}; }); })
                         | std::views::join
                         | std::ranges::to<std::vector>();
     const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
     std::ranges::for_each(std::views::zip(points, actual), [](const auto& entry) static {
         const auto [point, got] = entry;
-        const auto nearest = std::clamp(std::round(2 * point[0] / 3), 0.0F, 7.0F);
-        const float distance = std::hypot(2 * point[0] - 3 * nearest, point[1]) - 1;
+        const float x = stretch * point[0];
+        const auto nearest = std::clamp(std::round(x / spacing), 0.0F, float(depth - 1));
+        const float distance = std::hypot(x - spacing * nearest, point[1]) - 1;
         CAPTURE(point);
         CHECK_THAT(got, Catch::Matchers::RangeEquals(std::array<float, 2>{distance, 2}, test::Tolerance{2e-6}));
     });
 }
 
-TEST_CASE("Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
     constexpr std::uint32_t side = 256;
     constexpr std::size_t area = std::size_t{side} * std::size_t{side};
     constexpr std::size_t spots = std::size_t{metal_spot_function_code_cross} + 1U;
@@ -183,7 +183,7 @@ TEST_CASE("Halftone screens distribute thresholds uniformly over their unit cell
     });
 }
 
-TEST_CASE("Optical coverage preserves small nonzero optical depths and the branch seam", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(shading::Probes, "Optical coverage preserves small nonzero optical depths and the branch seam", "[gpu][shading][fields]") {
     const std::array depths{0.0F, 1e-7F, 1e-5F, 0.49F, 0.5F, 0.51F, 10.0F};
     const auto actual = probe<float>("optical_probe", depths.size(), depths);
     std::ranges::for_each(std::views::zip(depths, actual), [](const auto& entry) static {

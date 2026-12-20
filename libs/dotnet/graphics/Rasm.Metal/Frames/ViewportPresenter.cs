@@ -18,7 +18,9 @@ public readonly record struct PresentTarget(
 
 public sealed record ProjectedFrame(
     Matrix4x4 WorldToClip, Camera Camera, float SheetDepth,
-    int Columns, int Rows, float SilhouetteThreshold, bool FlipY = false);
+    int Columns, int Rows, float SilhouetteThreshold, bool FlipY = false) {
+    public ReadOnlyMemory<Vector4> ClipPlanes { get; init; }
+}
 
 [SmartEnum]
 public sealed partial class LineSide {
@@ -36,8 +38,10 @@ public readonly record struct HalfPlane(UnitLine Edge, LineSide Shown);
 public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
 
     private readonly PipelineCache _functions = new(device);
-    private readonly IScopedCache<(PresentTarget Target, bool Projected, Option<metal_pixel_alpha> Output), IMTLRenderPipelineState> _pipelines =
-        PipelineCache.Scoped<(PresentTarget, bool, Option<metal_pixel_alpha>), IMTLRenderPipelineState>(32);
+    private enum Geometry { Fullscreen, Placed, Projected, Clipped }
+
+    private readonly IScopedCache<(PresentTarget Target, Geometry Geometry, Option<metal_pixel_alpha> Output), IMTLRenderPipelineState> _pipelines =
+        PipelineCache.Scoped<(PresentTarget, Geometry, Option<metal_pixel_alpha>), IMTLRenderPipelineState>(32);
     private readonly IScopedCache<MTLCompareFunction, IMTLDepthStencilState> _depth =
         PipelineCache.Scoped<MTLCompareFunction, IMTLDepthStencilState>(Enum.GetValues<MTLCompareFunction>().Length);
 
@@ -46,8 +50,8 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
     public Fin<Unit> Draw(
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
         float opacity = 1f, bool flipY = false, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color = default)
-        => Submit(encoder, target, source, Presentation(source, opacity, flipY, halfPlane, clip), 3, color);
+        Option<(ColorMetadata Source, ColorMetadata Destination)> color = default, Option<Vector4> destinationClip = default)
+        => Submit(encoder, target, source, Presentation(source, opacity, flipY, halfPlane, clip), 3, color, destinationClip: destinationClip);
 
     public Fin<Unit> DrawProjected(
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
@@ -62,7 +66,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
                    sheet_depth = projection.SheetDepth, silhouette_threshold = projection.SilhouetteThreshold,
                    columns = (uint)columns, rows = (uint)rows, worn = depth.IsSome.Flag,
                    presentation = Presentation(source, opacity, projection.FlipY, halfPlane, clip),
-               }, 6 * (nuint)columns * (nuint)rows, color, Some(depth.IfNone(source)))
+               }, 6 * (nuint)columns * (nuint)rows, color, Some(depth.IfNone(source)), clipping: projection.ClipPlanes)
                select drawn;
     }
 
@@ -91,7 +95,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         return metadata.Content is PixelContent.Colors ? signal.Map(encoding => new metal_pixel_encoding { encoding = encoding, alpha = metadata.Content.Code() }) : None;
     }
 
-    private static Fin<Option<Present_color>> Converted(Option<(ColorMetadata Source, ColorMetadata Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
+    internal static Fin<Option<Present_color>> Converted(Option<(ColorMetadata Source, ColorMetadata Destination)> color, MTLPixelFormat source, MTLPixelFormat destination)
         => color.Filter(static pair => pair.Source.Content is PixelContent.Colors || pair.Destination.Content is PixelContent.Colors).Match(
             Some: mapping => (from input in Encoding(mapping.Source, source)
                               from output in Encoding(mapping.Destination, destination)
@@ -106,43 +110,71 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
             None: static () => Option<Present_color>.None);
 
     private Fin<Unit> Submit<T>(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, T parameters, nuint vertices,
-        Option<(ColorMetadata Source, ColorMetadata Destination)> color, Option<IMTLTexture> projectedDepth = default) where T : unmanaged
+        Option<(ColorMetadata Source, ColorMetadata Destination)> color, Option<IMTLTexture> projectedDepth = default, Option<Vector4> destinationClip = default,
+        ReadOnlyMemory<Vector4> clipping = default) where T : unmanaged
         => (from valid in Fault.Unless(encoder.Device.Handle == device.Handle && source.Supports(device, MTLTextureUsage.ShaderRead),
                 ImagingReason.Unsupported, (source.PixelFormat, source.Usage))
             from converted in Converted(color, source.PixelFormat, target.Color0)
             let output = converted.Map(static colors => colors.destination.alpha)
-            from pipeline in PipelineCache.Cached(_pipelines, (Target: target with { DepthCompare = default }, Projected: projectedDepth.IsSome, Output: output), CreatePipeline)
+            let geometry = !clipping.IsEmpty ? Geometry.Clipped : projectedDepth.IsSome ? Geometry.Projected : destinationClip.IsSome ? Geometry.Placed : Geometry.Fullscreen
+            from pipeline in PipelineCache.Cached(_pipelines, (Target: target with { DepthCompare = default }, Geometry: geometry, Output: output), CreatePipeline)
             select (Pipeline: pipeline, Color: converted)).Bind(held => {
                 using Lifetime<IMTLRenderPipelineState> pipeline = held.Pipeline;
                 MTLCompareFunction comparison = projectedDepth.IsSome && target.Depth is not MTLPixelFormat.Invalid ? target.DepthCompare : MTLCompareFunction.Always;
-                return PipelineCache.Cached(_depth, comparison, CreateDepthState).Map(depth => {
+                return PipelineCache.Cached(_depth, comparison, CreateDepthState).Bind(depth => {
                     using Lifetime<IMTLDepthStencilState> state = depth;
-                    encoder.SetDepthStencilState(state.Value);
-                    projectedDepth.Iter(texture => encoder.SetVertexTexture(texture, 0));
-                    encoder.SetRenderPipelineState(pipeline.Value);
-                    encoder.SetCullMode(MTLCullMode.None);
-                    encoder.SetFragmentTexture(source, 0);
-                    unsafe {
-                        T uniforms = parameters;
-                        encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
-                        encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
-                        held.Color.Iter(payload => encoder.SetFragmentBytes((nint)(&payload), (nuint)sizeof(Present_color), 1));
-                    }
-
-                    encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, vertices);
-                    return unit;
+                    return DrawTriangles(encoder, vertices, clipping, () => {
+                        encoder.SetDepthStencilState(state.Value);
+                        projectedDepth.Iter(texture => encoder.SetVertexTexture(texture, 0));
+                        encoder.SetRenderPipelineState(pipeline.Value);
+                        encoder.SetCullMode(MTLCullMode.None);
+                        encoder.SetFragmentTexture(source, 0);
+                        unsafe {
+                            T uniforms = parameters;
+                            encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
+                            encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
+                            destinationClip.Iter(destination => encoder.SetVertexBytes((nint)(&destination), (nuint)sizeof(Vector4), 1));
+                            held.Color.Iter(payload => encoder.SetFragmentBytes((nint)(&payload), (nuint)sizeof(Present_color), 1));
+                        }
+                    });
                 });
             });
+
+    private Fin<Unit> DrawTriangles(IMTLRenderCommandEncoder encoder, nuint vertices, ReadOnlyMemory<Vector4> clipping, Action bind) {
+        unsafe {
+            fixed (Vector4* planes = clipping.Span) {
+                uint count = (uint)clipping.Length;
+                nuint length = count * (nuint)sizeof(Vector4);
+                bool buffered = length >= 4096;
+                using IMTLBuffer? buffer = buffered ? device.CreateBuffer((nint)planes, length, MTLResourceOptions.StorageModeShared) : null;
+                if (buffered && buffer is null)
+                    return Fault.Of(MetalReason.Refused, length);
+                if (count > 0) {
+                    if (buffer is null)
+                        encoder.SetFragmentBytes((nint)planes, length, 2);
+                    else
+                        encoder.SetFragmentBuffer(buffer, 0, 2);
+                    encoder.SetFragmentBytes((nint)(&count), sizeof(uint), 3);
+                }
+
+                bind();
+                encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, vertices);
+                return unit;
+            }
+        }
+    }
 
     private Fin<IMTLDepthStencilState> CreateDepthState(MTLCompareFunction comparison) {
         using MTLDepthStencilDescriptor descriptor = new() { DepthCompareFunction = comparison, DepthWriteEnabled = false };
         return Optional(device.CreateDepthStencilState(descriptor)).ToFin(Fault.Of(MetalReason.Refused, comparison));
     }
 
-    private Fin<IMTLRenderPipelineState> CreatePipeline((PresentTarget Target, bool Projected, Option<metal_pixel_alpha> Output) key) {
+    private Fin<IMTLRenderPipelineState> CreatePipeline((PresentTarget Target, Geometry Geometry, Option<metal_pixel_alpha> Output) key) {
         PresentTarget target = key.Target;
-        string program = key.Projected ? "present_projected" : "present";
-        string fragmentName = key.Output.IsSome ? $"{program}_color_fragment" : $"{program}_fragment";
+        string program = key.Geometry is Geometry.Projected or Geometry.Clipped ? "present_projected" : "present";
+        string vertexName = key.Geometry is Geometry.Placed ? "present_placed_vertex" : $"{program}_vertex";
+        string fragments = key.Geometry is Geometry.Clipped ? $"{program}_clipped" : program;
+        string fragmentName = key.Output.IsSome ? $"{fragments}_color_fragment" : $"{fragments}_fragment";
         using MTLRenderPipelineDescriptor descriptor = new() {
             DepthAttachmentPixelFormat = target.Depth, StencilAttachmentPixelFormat = target.Stencil, RasterSampleCount = target.SampleCount,
         };
@@ -153,7 +185,8 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         color.DestinationRgbBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
         color.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
         descriptor.ColorAttachments[1].PixelFormat = target.Color1;
-        return _functions.WithFunction(typeof(ViewportPresenter).Assembly, $"{program}_vertex", vertex =>
+        descriptor.ColorAttachments[1].WriteMask = MTLColorWriteMask.None;
+        return _functions.WithFunction(typeof(ViewportPresenter).Assembly, vertexName, vertex =>
             _functions.WithFunction(typeof(ViewportPresenter).Assembly, fragmentName, fragment => {
                 (descriptor.VertexFunction, descriptor.FragmentFunction) = (vertex, fragment);
                 return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);

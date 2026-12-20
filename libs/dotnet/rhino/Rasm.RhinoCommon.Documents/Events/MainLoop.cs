@@ -48,7 +48,7 @@ public static class MainLoop {
     private static IO<Unit> ScheduleDrain()
         => RhinoApp.IsRunningHeadless switch {
             true when Application.Instance is { } app => IO.lift(() => app.AsyncInvoke(DrainPosted)),
-            true => IO.lift(static () => ignore(Task.Run(DrainPosted))),
+            true => IO.lift(static () => ignore(Task.Run(DrainPosted, CancellationToken.None))),
             false => IO.lift(static () => RhinoApp.Idle += Drained) >> (OperatingSystem.IsMacOS()
                 ? IO.lift(static () => DispatchQueue.MainQueue.DispatchAsync(DrainPosted))
                 : Application.Instance is { } app ? IO.lift(() => app.AsyncInvoke(DrainPosted)) : IO.lift(static () => RhinoApp.InvokeOnUiThread(DrainPosted))),

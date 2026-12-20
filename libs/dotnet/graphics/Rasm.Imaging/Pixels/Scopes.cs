@@ -80,15 +80,20 @@ public closed record Scope {
         }
     }
 
-    public sealed record Waveform(PixelExtent Plot, Gamut Working) : Scope(planes: 4);
+    public closed record Grid : Scope {
+        private protected Grid(PixelExtent plot, int planes) : base(planes) => Plot = plot;
 
-    public sealed record Vectorscope : Scope {
-        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(planes: 1) {
+        public PixelExtent Plot { get; init; }
+    }
+
+    public sealed record Waveform(PixelExtent Plot, Gamut Working) : Grid(Plot, planes: 4);
+
+    public sealed record Vectorscope : Grid {
+        private Vectorscope(PixelExtent plot, YbrConfiguration ybr, float magnification) : base(plot, planes: 1) {
             Configuration signal = new(ybrConfig: ybr);
-            (Plot, Ybr, Magnification, ToYpbpr) = (plot, ybr, magnification, Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr));
+            (Ybr, Magnification, ToYpbpr) = (ybr, magnification, Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr));
         }
 
-        public PixelExtent Plot { get; }
         public YbrConfiguration Ybr { get; }
         public float Magnification { get; }
 
@@ -101,7 +106,7 @@ public closed record Scope {
             => Fault.Unless(magnification is > 0f and <= float.MaxValue, ImagingReason.Range, magnification).Map(_ => new Vectorscope(plot, ybr, magnification));
     }
 
-    public sealed record Chromaticity(PixelExtent Plot, ColorEncoding Signal) : Scope(planes: 1);
+    public sealed record Chromaticity(PixelExtent Plot, ColorEncoding Signal) : Grid(Plot, planes: 1);
 }
 
 public closed record ChromaticWeight {
@@ -122,6 +127,7 @@ public closed record Measurement {
     public sealed record Percentiles(float Low, float High, Option<Gamut> Working) : Measurement;
     public sealed record Metering(Tone.Metering Meter, Gamut Working) : Measurement;
     public sealed record Scope(Pixels.Scope Kind) : Measurement;
+    public sealed record ScopeCells(Pixels.Scope.Grid Kind) : Measurement;
     public sealed record Clipping(LevelRange Levels) : Measurement;
     public sealed record Palette(int Size, Option<Rectangle> Region, Gamut Working) : Measurement;
     public sealed record Lighting(Gamut Working, PixelExtent Analysis, int PaletteSize) : Measurement;
@@ -138,8 +144,10 @@ public closed record MeasuredValue {
     public sealed record Levels(float Low, float High) : MeasuredValue;
     public sealed record Stops(float Value) : MeasuredValue;
     public sealed record Counts(Seq<ReadOnlyMemory2D<float>> Planes) : MeasuredValue;
+    public sealed record ScopeCells(PixelExtent Plot, ReadOnlyMemory2D<Vector4> Cells) : MeasuredValue;
     public sealed record Histogram(Seq<ReadOnlyMemory<uint>> Planes) : MeasuredValue;
     public sealed record Clipped(ImmutableArray<int> Below, ImmutableArray<int> Above) : MeasuredValue {
+        public int Eligible { get; init; }
         public int BelowAny { get; init; }
         public int AboveAny { get; init; }
     }

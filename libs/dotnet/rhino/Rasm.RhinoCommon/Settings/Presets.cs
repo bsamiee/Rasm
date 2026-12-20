@@ -33,15 +33,18 @@ public closed record PresetTier {
     public sealed record Stock(Seq<Preset> Presets) : PresetTier;
 
     public sealed record Stored(StoreAddress Address, string Collection) : PresetTier {
+        private DocumentSet<ValueSet> Records => new(Collection, ValueSetContext.Default.ValueSet);
+
         internal IO<Seq<(PresetName Name, Revision Revision)>> Names(Store store)
             => store.Run(Document.List(Collection)).Map(static rows => rows.Choose(static row =>
                 PresetName.Validated(row.Key).ToOption().Map(name => (name, row.Revision))).Strict());
 
         internal IO<Seq<Preset>> Read(Store store) {
-            IO<Seq<Preset>> listed = store.Run(Document.ListValues<ValueSet>(Collection, ValueSetContext.Default.ValueSet))
+            DocumentSet<ValueSet> records = Records;
+            IO<Seq<Preset>> listed = store.Run(records.ListValues())
                 .Map(rows => rows.Choose(entry => PresetName.Validated(entry.Key).ToOption().Map(name => ReadEntry(name, entry))).Strict());
             return listed | @catch(static error => !error.IsCancellation, _ => Names(store).Bind(names => names.MapM(row =>
-                store.Run(Document.Read<ValueSet>(Collection, row.Name, ValueSetContext.Default.ValueSet)).Map(entry => ReadEntry(row.Name, entry, row.Revision))
+                store.Run(records.Read(row.Name)).Map(entry => ReadEntry(row.Name, entry, row.Revision))
                     | @catch(static error => !error.IsCancellation, error => IO.pure(At(row.Name, error, row.Revision))))));
 
             Preset ReadEntry(PresetName name, DocumentEntry<ValueSet> entry, Option<Revision> prior = default)
@@ -57,7 +60,7 @@ public closed record PresetTier {
         private Preset At(PresetName name, Fin<ValueSet> values, Option<Revision> revision) => new(name, values) { Tier = Some(this), Revision = revision };
 
         internal IO<Preset> Put(Store store, PresetName name, ValueSet values, Precondition condition)
-            => store.Run(Document.Put(Collection, name, values, ValueSetContext.Default.ValueSet, Some(condition)))
+            => store.Run(Records.Put(name, values, condition))
                 .Map(revision => At(name, values, revision))
                 .MapFail(error => StorageReason.Taken.IsCauseOf(error) ? Fault.Of(RhinoReason.Taken, name, inner: error) : error);
 
@@ -65,10 +68,23 @@ public closed record PresetTier {
             => store.Run(Document.Delete(Collection, preset.Name, Some(preset.Condition)))
                 .Bind(removed => IO.lift(Fault.Unless(removed, RhinoReason.Missing, preset.Name)));
 
-        internal IO<Unit> Move(Store store, Preset source, Preset target)
-            => Remove(store, source) | @catch(error => Names(store)
-                .Bind(names => when(names.Exists(row => row.Name == source.Name), Remove(store, target)).As())
-                .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<Unit>(error));
+        internal IO<Preset> Move(Store store, Preset source, Func<Store, IO<Preset>> place) {
+            Operation<Preset> transaction = Operation.Transaction(scoped => place(scoped).Bind(target => Remove(scoped, source).Map(_ => target)));
+            return store.Check(transaction).Match(
+                Succ: _ => store.Run(transaction),
+                Fail: error => StorageReason.Unsupported.IsCauseOf(error)
+                    ? place(store).Bind(target => Remove(store, source).Map(_ => target)
+                        | @catch(StorageFailure.CanReplay, cause => Restore(target, cause)))
+                    : IO.fail<Preset>(error));
+
+            IO<Preset> Restore(Preset target, Error cause)
+                => Names(store)
+                    .MapFail(error => new StorageFailure(WriteDisposition.Partial, target, Error.Many(Seq(cause, error))))
+                    .Bind(names => names.Exists(row => row.Name == source.Name)
+                        ? Remove(store, target)
+                            .MapFail(error => new StorageFailure(WriteDisposition.Partial, target, Error.Many(Seq(cause, error)))) >> IO.fail<Preset>(cause)
+                        : IO.fail<Preset>(new StorageFailure(WriteDisposition.Partial, target, cause)));
+        }
     }
 
     public static Fin<Stored> Folder(SettingsLocation location, string owner)
@@ -135,9 +151,16 @@ public sealed record PresetBinding(
         };
 
     public IO<Source<Unit>> Changed
-        => Stores.MapM(tier => Scopes.Acquired(tier.Address.Open(Now), static store => IO.liftVAsync(() => store.DisposeAsync().ToUnit()))
-                .Bind(store => store.Run(ChangeNotice.Watch(tier.Collection))))
-            .Map(static sources => sources.IsEmpty ? Source.empty<Unit>() : Source.merge(sources).Map(static _ => unit));
+        => Stores.MapM(Changes).Map(static sources => sources.IsEmpty ? Source.empty<Unit>() : Source.merge(sources)).BracketFail();
+
+    private IO<Source<Unit>> Changes(PresetTier.Stored tier)
+        => Scopes.Started<Source<Unit>>(publish => tier.Address.Use(Now, store =>
+            store.Run(ChangeNotice.Subscribe(tier.Collection)).Using(subscription =>
+                from changes in IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1)))
+                from observed in (publish(changes.Source) >>
+                    subscription.Notices.ReduceIO(unit, (_, _) => changes.Post(unit).Map(static _ => Reduced.Continue(unit))))
+                    .Ensuring(outcome => outcome.Match(Succ: _ => changes.Complete(), Fail: changes.Fail))
+                select unit)));
 
     private IO<(ValueSet Values, HashSet<EntryKey> Locks)> Selection => Shown.Bind(values => Locked.Map(locks => (values, locks)));
 
@@ -220,8 +243,8 @@ public sealed record PresetBinding(
         Fin<Unit> Available(Seq<(PresetName Name, Revision Revision)> names) => Fault.Unless(!names.Exists(row => row.Name == name), RhinoReason.Taken, name);
 
         IO<Preset> Publish(Store store)
-            => from target in tier.Put(store, name, values, new Precondition.Absent())
-               from moved in source.Traverse(original => tier.Move(store, original, target)).As()
-               select target;
+            => source.Match(Some: original => tier.Move(store, original, Put), None: () => Put(store));
+
+        IO<Preset> Put(Store store) => tier.Put(store, name, values, new Precondition.Absent());
     }
 }

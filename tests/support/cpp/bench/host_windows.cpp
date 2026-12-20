@@ -5,7 +5,6 @@
 
 #include <cstdio>
 #include <functional>
-#include <optional>
 #include <print>
 #include <ranges>
 #include <string_view>
@@ -16,14 +15,12 @@ namespace bench {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto prepare_host() -> void {
+static auto prepare_host() -> void {
     SYSTEM_POWER_STATUS power{};
     const bool read = GetSystemPowerStatus(&power) != 0;
     benchmark::AddCustomContext("power_source", !read ? "unknown" : power.ACLineStatus == 1U ? "ac" : power.ACLineStatus == 0U ? "battery" : "unknown");
     benchmark::AddCustomContext("low_power_mode", read && power.SystemStatusFlag == 1U ? "true" : "false");
 }
-
-auto thermal_state() noexcept -> std::optional<Thermal> { return std::nullopt; }
 
 auto thread_meter() -> std::function<Reading()> {
     return [] static {
@@ -46,5 +43,5 @@ auto footprint() noexcept -> Reading {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
-    return bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
+    return bench::run(std::views::counted(argv, argc), {.prepare = bench::prepare_host}, [](std::string_view message) static { std::println(stderr, "{}", message); });
 }

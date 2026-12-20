@@ -10,6 +10,8 @@ namespace Rasm.Storage.Files;
 internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion, Instant UpdatedAt, long ByteCount, long Written, ContentDigest Digest, BlobHeaders Headers) {
     public Option<(ulong VolumeId, ulong FileId)> FileId { get; init; }
 
+    internal FileReceipt Receipt(string key) => new(key, ByteCount, Digest, FileId, Revision) { Headers = Some(Headers) };
+
     internal BlobMeta Describe(string key) => new(key, ByteCount, Some(Digest), Revision, UpdatedAt, Headers);
 
     internal Stored<T> Describe<T>(string key, T value) => new(key, value, Revision, UpdatedAt, ByteCount, SchemaVersion);

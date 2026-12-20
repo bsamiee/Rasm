@@ -37,11 +37,11 @@ internal static class ColorPixels {
 
     internal static Fin<T> Read<T>(PixelFrame frame, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> straight = default)
         => frame.Origin.IsEmpty && frame.Size == frame.Extent && (frame.Content, straight.IsSome) switch {
-            (PixelContent.Colors colors, true) => colors.Stated == straight && colors.Alpha != AlphaConvention.Associated,
-            (PixelContent.Colors colors, false) => colors.Alpha != AlphaConvention.Straight,
+            (PixelContent.Colors colors, true) => colors.Stated == straight && colors.Alpha == AlphaConvention.Straight,
+            (PixelContent.Colors colors, false) => colors.Alpha == AlphaConvention.Associated,
             (PixelContent.Values, _) => straight.IsNone,
         }
-            ? Fin.Succ(consume(MemoryMarshal.Cast<float, Vector4>(frame.Block)))
+            ? consume(MemoryMarshal.Cast<float, Vector4>(frame.Block))
             : Converted(frame, consume, straight);
 
     private static Fin<T> Converted<T>(PixelFrame frame, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> straight) {
@@ -65,8 +65,10 @@ internal static class ColorPixels {
                }
            });
 
-    internal static unsafe NSData Copied(ReadOnlySpan<Vector4> pixels) {
-        fixed (Vector4* start = pixels)
-            return NSData.FromBytes((nint)start, (nuint)pixels.Length * (nuint)sizeof(Vector4));
+    internal static NSData Copied(ReadOnlySpan<Vector4> pixels) {
+        unsafe {
+            fixed (Vector4* start = pixels)
+                return NSData.FromBytes((nint)start, (nuint)pixels.Length * (nuint)sizeof(Vector4));
+        }
     }
 }

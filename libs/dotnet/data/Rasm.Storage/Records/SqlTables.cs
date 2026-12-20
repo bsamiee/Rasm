@@ -53,53 +53,23 @@ public sealed class Upsert<TRow> where TRow : class {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public static class SqlTables {
-    public static Fin<Func<DataConnection, IO<Seq<TRow>>>> Select<TRow>(MappingSchema mapping, Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order,
-        Option<int> limit, Func<DataConnection, IQueryable<TRow>>? source = null) where TRow : class {
-        EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(TRow));
-        return (
-                Fault.Unless(limit.ForAll(static count => count >= 1) && order.ForAll(static key => Enum.IsDefined(key.Order)),
-                    StorageReason.Invalid, (Row: typeof(TRow), Limit: limit, Order: order)),
-                where.Traverse(term => term.Predicate(mapping)).As(),
-                order.Traverse(key => entity.Described(key.Column)).As())
-            .Apply((_, predicate, _) => (Func<DataConnection, IO<Seq<TRow>>>)(db => Statement(
-                typeof(TRow),
-                token => limit
-                    .Fold(
-                        order.Fold(
-                            predicate.Fold(Source(db, source), static (rows, held) => rows.Where(held)),
-                            static (rows, key) => key.Order switch {
-                                SortOrder.Ascending => rows.ThenOrBy(key.Column.Selector),
-                                SortOrder.Descending => rows.ThenOrByDescending(key.Column.Selector),
-                            }),
-                        static (rows, count) => rows.Take(count))
-                    .ToArrayAsync(token))
-                .Map(static rows => toSeq(rows))))
-            .As();
-    }
-
-    public static Fin<Func<DataConnection, IO<Seq<TRow>>>> Select<TRow>(MappingSchema mapping, Option<Filter<TRow>> where, Seq<RowSort<TRow>> order,
-        Option<RowCursor<TRow>> after, Option<int> limit, Func<DataConnection, IQueryable<TRow>>? source = null) where TRow : class {
+    public static Fin<Func<DataConnection, IO<Seq<TRow>>>> Select<TRow>(MappingSchema mapping, RowQuery<TRow> query,
+        Func<DataConnection, IQueryable<TRow>>? source = null, Func<EntityDescriptor, Seq<ColumnDescriptor>>? uniqueKey = null) where TRow : class {
         EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(TRow));
         return from valid in Fault.Unless(
-                   limit.ForAll(static count => count >= 1)
-                       && order.ForAll(static key => Enum.IsDefined(key.Order) && Enum.IsDefined(key.Nulls))
-                       && order.Map(static key => key.Column.MemberName).Distinct().Count == order.Count,
+                   query.Limit.ForAll(static count => count >= 1)
+                       && query.Order.ForAll(static key => Enum.IsDefined(key.Order) && Enum.IsDefined(key.Nulls))
+                       && (query.After.IsNone || query.Order.Map(static key => key.Column).Distinct().Count == query.Order.Count),
                    StorageReason.Invalid,
-                   (Row: typeof(TRow), Limit: limit, Order: order))
-               from descriptors in order.Traverse(key => entity.Described(key.Column)).As()
-               from sortable in order
-                   .Zip(descriptors, static (sort, descriptor) => (Sort: sort, Descriptor: descriptor))
-                   .Traverse(entry => Fault.Unless(
-                       !entry.Sort.Column.IsTextualExact(entry.Descriptor, mapping),
-                       StorageReason.Unsupported,
-                       (Row: typeof(TRow), Column: entry.Sort.Column.MemberName)))
-                   .As()
-               from predicate in @where.Traverse(term => term.Predicate(mapping)).As()
-               from seek in after.Traverse(cursor => SeekPredicate(entity, mapping, order, descriptors, cursor)).As()
-               let sorts = order.Zip(descriptors, static (sort, descriptor) => (Sort: sort, Nullable: sort.Column.IsNullable(descriptor))).Strict()
+                   (Row: typeof(TRow), query.Limit, query.Order))
+               from descriptors in query.Order.Traverse(key => entity.Described(key.Column)).As()
+               from predicate in query.Where.Traverse(term => term.Predicate(mapping)).As()
+               from seek in query.After.Traverse(cursor =>
+                   SeekPredicate(mapping, uniqueKey?.Invoke(entity) ?? (source is null ? entity.PrimaryKey : []), query.Order, descriptors, cursor)).As()
+               let sorts = query.Order.Zip(descriptors, static (sort, descriptor) => (Sort: sort, Nullable: sort.Column.IsNullable(descriptor))).Strict()
                select (Func<DataConnection, IO<Seq<TRow>>>)(db => Statement(
                    typeof(TRow),
-                   token => limit
+                   token => query.Limit
                        .Fold(
                            Ordered(
                                seek.Fold(
@@ -195,130 +165,101 @@ public static class SqlTables {
             (WriteMode.Delete, _) when keys.Count > 1 => dialect.KeyedStatements(mode),
             _ => unit,
         };
-        Func<DataConnection, IO<long>> run = rows.IsEmpty
-            ? static _ => IO.pure(0L)
-            : (mode, merge) switch {
-                (WriteMode.Insert or WriteMode.BulkCopy, _) => db => Statement(
-                        typeof(TRow),
-                        token => db.BulkCopyAsync(db.Options.BulkCopyOptions with { BulkCopyType = copy }, rows, token))
-                    .Map(static copied => copied.RowsCopied),
-                (WriteMode.Upsert, _) or (WriteMode.Merge, false) => db => Upserted(db, new Upsert<TRow>(db, keys), rows),
-                (WriteMode.Merge, true) => db => Merged(db, keys, rows, skipInsert: false),
-                (WriteMode.Update, true) => db => Merged(db, keys, rows, skipInsert: true),
-                (WriteMode.Update, false) => db => UpdatedSet(db, dialect, keys, rows),
-                (WriteMode.Delete, _) => db => DeletedSet(db, dialect, keys, rows),
-            };
-        return Fault
-            .Unless(
+        return Fault.Unless(
                 Enum.IsDefined(mode) && (mode is WriteMode.Insert or WriteMode.BulkCopy || (!keys.IsEmpty && !(conflict && keys.Exists(static key => key.SkipOnInsert)))),
-                StorageReason.Invalid,
-                (Row: typeof(TRow), Mode: mode, Keys: keys.Map(static key => key.MemberName)))
+                StorageReason.Invalid, (Row: typeof(TRow), Mode: mode, Keys: keys.Map(static key => key.MemberName)))
             .Bind(_ => dialectReady)
-            .Map(_ => run);
+            .Map<Func<DataConnection, IO<long>>>(_ => rows.IsEmpty
+                ? static _ => IO.pure(0L)
+                : (mode, merge) switch {
+                    (WriteMode.Insert or WriteMode.BulkCopy, _) => db => Statement(typeof(TRow),
+                        token => db.BulkCopyAsync(db.Options.BulkCopyOptions with { BulkCopyType = copy }, rows, token)).Map(static copied => copied.RowsCopied),
+                    (WriteMode.Upsert, _) or (WriteMode.Merge, false) => db => Upserted(db, new Upsert<TRow>(db, keys), rows),
+                    _ => db => KeyedWrite(db, dialect, keys, rows, mode, merge),
+                });
     }
 
     private static IO<long> Upserted<TRow>(DataConnection db, Upsert<TRow> upsert, Seq<TRow> rows) where TRow : class
-        => upsert.Into(rows, Some(upsert.Overwriting.IfNone("DO NOTHING")), operation: nameof(Write))
-            .FoldM(0L, (count, statement) => Statement(typeof(TRow), token => db.ExecuteAsync(statement.Sql, token, statement.Cells)).Map(changed => count + changed));
+        => Sum(upsert.Into(rows, Some(upsert.Overwriting.IfNone("DO NOTHING")), operation: nameof(Write)),
+            statement => Statement(typeof(TRow), token => db.ExecuteAsync(statement.Sql, token, statement.Cells)));
 
-    private static IO<long> Merged<TRow>(DataConnection db, Seq<ColumnDescriptor> keys, Seq<TRow> rows, bool skipInsert) where TRow : class {
+    private static IO<long> KeyedWrite<TRow>(DataConnection db, SqlDialect dialect, Seq<ColumnDescriptor> keys, Seq<TRow> rows, WriteMode mode, bool merge)
+        where TRow : class {
         ISqlBuilder names = db.DataProvider.CreateSqlBuilder(db.MappingSchema, db.Options);
         TablePlan plan = TablePlan.For<TRow>(db, names, keys);
-        int width = skipInsert ? plan.KeyColumns.Count + plan.UpdateColumns.Count : plan.InsertColumns.Count;
-        int batch = plan.BatchSize(width);
-        return toSeq(Keyed(keys, rows).AsEnumerable().Chunk(batch))
-            .FoldM(0L, (count, chunk) => Statement(
+        Seq<TRow> keyed = Keyed(keys, rows);
+        return (mode, merge) switch {
+            (WriteMode.Merge, true) => Merged(plan.InsertColumns.Count),
+            (WriteMode.Update, true) => Merged(plan.KeyColumns.Count + plan.UpdateColumns.Count),
+            (WriteMode.Update, false) => UpdatedSet(db, dialect, names, plan, keyed),
+            (WriteMode.Delete, _) => DeletedSet(db, dialect, names, plan, keyed),
+            _ => IO.fail<long>(Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Mode: mode))),
+        };
+
+        IO<long> Merged(int width)
+            => Sum(keyed.Chunk(plan.BatchSize(width)), chunk => Statement(
                 typeof(TRow),
-                token => skipInsert
+                token => mode is WriteMode.Update
                     ? db.GetTable<TRow>().UpsertAsync(chunk, static spec => spec.SkipInsert(), token)
-                    : db.GetTable<TRow>().UpsertAsync(chunk, static spec => spec, token))
-                .Map(changed => count + changed));
+                    : db.GetTable<TRow>().UpsertAsync(chunk, static spec => spec, token)));
     }
 
-    private static IO<long> UpdatedSet<TRow>(DataConnection db, SqlDialect dialect, Seq<ColumnDescriptor> keys, Seq<TRow> rows) where TRow : class {
-        ISqlBuilder names = db.DataProvider.CreateSqlBuilder(db.MappingSchema, db.Options);
-        TablePlan plan = TablePlan.For<TRow>(db, names, keys);
+    private static IO<long> UpdatedSet<TRow>(DataConnection db, SqlDialect dialect, ISqlBuilder names, TablePlan plan, Seq<TRow> rows) where TRow : class {
         Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> bound = plan.KeyColumns + plan.UpdateColumns;
-        Seq<string> assignments = (plan.UpdateColumns.IsEmpty ? Seq(plan.KeyColumns[0]) : plan.UpdateColumns)
-            .Map(static column => $"{column.Quoted} = _v.{column.Quoted}");
-        Fin<string> joinFin = plan.KeyColumns
-            .Traverse(key => key.Column.CanBeNull
-                ? dialect.NullSafeEquals($"_t.{key.Quoted}", $"_v.{key.Quoted}")
-                : $"_t.{key.Quoted} = _v.{key.Quoted}")
-            .As()
-            .Map(static parts => string.Join(" AND ", parts));
-        string columnList = string.Join(", ", bound.Map(static column => column.Quoted));
-        string setList = string.Join(", ", assignments);
+        string set = string.Join(", ", (plan.UpdateColumns.IsEmpty ? Seq(plan.KeyColumns[0]) : plan.UpdateColumns)
+            .Map(static column => $"{column.Quoted} = _v.{column.Quoted}"));
+        string fields = string.Join(", ", bound.Map(static column => column.Quoted));
         int width = bound.Count;
-        int batch = plan.BatchSize(width);
-        return IO.lift(joinFin).Bind(join => toSeq(Keyed(keys, rows).AsEnumerable().Chunk(batch)).FoldM(0L, (count, chunk) => {
-            string tuples = ValueRows(names, chunk.Length, width);
-            DataParameter[] cells = Parameters(chunk, bound, static (row, column, _) => column.GetProviderValue(row));
-            return IO.lift(dialect.UpdateFromValues(nameof(Write), plan.TableName, columnList, setList, tuples, join))
-                .Bind(sql => Statement(typeof(TRow), token => db.ExecuteAsync(sql, token, cells)).Map(changed => count + changed));
-        }));
+        string join = string.Join(" AND ", plan.KeyColumns.Map(key => key.Column.CanBeNull
+            ? dialect.NullSafeEquals($"_t.{key.Quoted}", $"_v.{key.Quoted}")
+            : $"_t.{key.Quoted} = _v.{key.Quoted}"));
+        return Sum(rows.Chunk(plan.BatchSize(width)), chunk => Statement(typeof(TRow), token => db.ExecuteAsync(
+            dialect.UpdateFromValues(nameof(Write), plan.TableName, fields, set, ValueRows(names, chunk.Length, width), join), token,
+            Parameters(chunk, bound, static (row, column, _) => column.GetProviderValue(row)))));
     }
 
-    private static IO<long> DeletedSet<TRow>(DataConnection db, SqlDialect dialect, Seq<ColumnDescriptor> keys, Seq<TRow> rows) where TRow : class {
-        ISqlBuilder names = db.DataProvider.CreateSqlBuilder(db.MappingSchema, db.Options);
-        TablePlan plan = TablePlan.For<TRow>(db, names, keys);
+    private static IO<long> DeletedSet<TRow>(DataConnection db, SqlDialect dialect, ISqlBuilder names, TablePlan plan, Seq<TRow> rows) where TRow : class {
         int width = plan.KeyColumns.Count;
         int batch = plan.BatchSize(width);
-        Seq<(object?[] Values, bool HasNull)> keyed = Keyed(keys, rows)
-            .Map(row => {
-                object?[] values = [.. plan.KeyColumns.Map(column => column.Column.GetProviderValue(row))];
-                return (Values: values, HasNull: System.Array.Exists(values, static value => value is null));
-            })
-            .Strict();
-        Seq<object?[]> nonNull = keyed.Filter(static item => !item.HasNull).Map(static item => item.Values).Strict();
-        Seq<object?[]> withNull = keyed.Filter(static item => item.HasNull).Map(static item => item.Values).Strict();
-        return from dense in DeleteNonNull(nonNull)
-               from sparse in DeleteWithNulls(withNull)
+        ILookup<bool, object?[]> keyed = rows.AsEnumerable()
+            .Select(row => plan.KeyColumns.Select(column => column.Column.GetProviderValue(row)).ToArray())
+            .ToLookup(static values => System.Array.Exists(values, static value => value is null));
+        return from dense in Sum(keyed[false].Chunk(batch), DeleteDense)
+               from sparse in Sum(keyed[true].Chunk(batch), DeleteSparse)
                select dense + sparse;
 
-        IO<long> DeleteNonNull(Seq<object?[]> items)
-            => items.IsEmpty
-                ? IO.pure(0L)
-                : toSeq(items.AsEnumerable().Chunk(batch)).FoldM(0L, (count, chunk) => {
-                    DataParameter[] cells = Parameters(chunk, plan.KeyColumns, static (values, _, at) => values[at]);
-                    Fin<string> predicateFin = width is 1
-                        ? $"{plan.KeyColumns[0].Quoted} IN ({string.Join(", ", Enumerable.Range(0, chunk.Length).Select(at => SqlDialect.Parameter(names, Parameter(at))))})"
-                        : dialect.RowValuesIn(
-                            plan.KeyColumnList,
-                            ValueRows(names, chunk.Length, width));
-                    return IO.lift(predicateFin)
-                        .Bind(predicate => Statement(typeof(TRow), token => db.ExecuteAsync($"/* {nameof(Write)} */ DELETE FROM {plan.TableName} WHERE {predicate}", token, cells))
-                            .Map(changed => count + changed));
-                });
+        IO<int> DeleteDense(object?[][] chunk)
+            => Delete(width is 1
+                ? $"{plan.KeyColumns[0].Quoted} IN ({string.Join(", ", Enumerable.Range(0, chunk.Length).Select(at => SqlDialect.Parameter(names, Parameter(at))))})"
+                : dialect.RowValuesIn(plan.KeyColumnList, ValueRows(names, chunk.Length, width)),
+                Parameters(chunk, plan.KeyColumns, static (values, _, at) => values[at]));
 
-        IO<long> DeleteWithNulls(Seq<object?[]> items)
-            => items.IsEmpty
-                ? IO.pure(0L)
-                : toSeq(items.AsEnumerable().Chunk(batch)).FoldM(0L, (count, chunk) => {
-                    Seq<Seq<(string Sql, Option<DataParameter> Cell)>> bound = toSeq(chunk).Map((values, row) =>
-                        plan.KeyColumns.Map((column, at) => BindKey(column, values[at], row * width + at)).Strict()).Strict();
-                    string predicate = string.Join(" OR ", bound.Map(static parts => $"({string.Join(" AND ", parts.Map(static part => part.Sql))})"));
-                    return Statement(typeof(TRow), token => db.ExecuteAsync(
-                            $"/* {nameof(Write)} */ DELETE FROM {plan.TableName} WHERE {predicate}",
-                            token,
-                            [.. bound.Bind(static parts => parts.Map(static part => part.Cell).Somes())]))
-                        .Map(changed => count + changed);
+        IO<int> DeleteSparse(object?[][] chunk) {
+            Seq<Seq<(string Sql, Option<DataParameter> Cell)>> bound = toSeq(chunk).Map((values, row) =>
+                plan.KeyColumns.Map((column, at) => BindKey(column, values[at], row * width + at)).Strict()).Strict();
+            return Delete(string.Join(" OR ", bound.Map(static parts => $"({string.Join(" AND ", parts.Map(static part => part.Sql))})")),
+                [.. bound.Bind(static parts => parts.Map(static part => part.Cell).Somes())]);
+        }
 
-                    (string Sql, Option<DataParameter> Cell) BindKey((ColumnDescriptor Column, DbDataType Type, string Quoted) column, object? value, int index) {
-                        string name = Parameter(index);
-                        return value is null
-                            ? ($"{column.Quoted} IS NULL", None)
-                            : ($"{column.Quoted} = {SqlDialect.Parameter(names, name)}", Some(new DataParameter(name, value, column.Type)));
-                    }
-                });
+        IO<int> Delete(string predicate, DataParameter[] cells)
+            => Statement(typeof(TRow), token => db.ExecuteAsync($"/* {nameof(Write)} */ DELETE FROM {plan.TableName} WHERE {predicate}", token, cells));
+
+        (string Sql, Option<DataParameter> Cell) BindKey((ColumnDescriptor Column, DbDataType Type, string Quoted) column, object? value, int at) {
+            string name = Parameter(at);
+            return value is null
+                ? ($"{column.Quoted} IS NULL", None)
+                : ($"{column.Quoted} = {SqlDialect.Parameter(names, name)}", Some(new DataParameter(name, value, column.Type)));
+        }
     }
 
-    private static Fin<Expression<Func<TRow, bool>>> SeekPredicate<TRow>(EntityDescriptor entity, MappingSchema mapping, Seq<RowSort<TRow>> order,
+    private static IO<long> Sum<T>(IEnumerable<T> batches, Func<T, IO<int>> write)
+        => batches.FoldM(0L, (total, batch) => write(batch).Map(affected => total + affected));
+
+    private static Fin<Expression<Func<TRow, bool>>> SeekPredicate<TRow>(MappingSchema mapping, Seq<ColumnDescriptor> uniqueKey, Seq<RowSort<TRow>> order,
         Seq<ColumnDescriptor> descriptors, RowCursor<TRow> cursor) where TRow : class {
-        Seq<ColumnDescriptor> primaryKey = entity.PrimaryKey;
         bool stable = !order.IsEmpty
-            && !primaryKey.IsEmpty
-            && primaryKey.ForAll(key => descriptors.Exists(column => column.MemberInfo.HasSameMetadataDefinitionAs(key.MemberInfo)));
+            && !uniqueKey.IsEmpty
+            && uniqueKey.ForAll(key => descriptors.Exists(column => column.MemberInfo.HasSameMetadataDefinitionAs(key.MemberInfo)));
         ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
         return Fault
             .Unless(
@@ -342,23 +283,22 @@ public static class SqlTables {
             bool nullable = sort.Column.IsNullable(descriptor);
             return column != sort.Column
                 ? Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName))
-                : value.Match(
-                    Some: held => sort.Column.Seek(row, descriptor, sort.Order, held, mapping)
-                        .Map(term => (term.Equal, After: Some(sort.Nulls is NullOrder.Last && nullable
-                            ? Expression.OrElse(term.After, StoreMapping.IsNull(access))
-                            : term.After))),
-                    None: () => nullable
-                        ? (Equal: StoreMapping.IsNull(access), After: sort.Nulls switch {
-                            NullOrder.First => Some(StoreMapping.IsNotNull(access)),
-                            NullOrder.Last => None,
-                        })
-                        : Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value)));
+                : sort.Column.IsTextualExact(descriptor, mapping) || (nullable && sort.Nulls is NullOrder.ProviderDefault)
+                    ? Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Column: sort.Column.MemberName, sort.Nulls))
+                    : value.Match(
+                        Some: held => sort.Column.Seek(row, descriptor, sort.Order, held, mapping)
+                            .Map(term => (term.Equal, After: Some(sort.Nulls is NullOrder.Last && nullable
+                                ? Expression.OrElse(term.After, StoreMapping.IsNull(access))
+                                : term.After))),
+                        None: () => nullable
+                            ? (Equal: StoreMapping.IsNull(access), After: sort.Nulls is NullOrder.First ? Some(StoreMapping.IsNotNull(access)) : None)
+                            : Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value)));
         }
     }
 
     private static Sql.NullsPosition Nulls(NullOrder policy, bool nullable)
         => (nullable, policy) switch {
-            (false, _) => Sql.NullsPosition.None,
+            (false, _) or (_, NullOrder.ProviderDefault) => Sql.NullsPosition.None,
             (true, NullOrder.First) => Sql.NullsPosition.First,
             (true, NullOrder.Last) => Sql.NullsPosition.Last,
         };
@@ -432,10 +372,10 @@ internal sealed record TablePlan(
 
     private static readonly ConditionalWeakTable<MappingSchema, ConcurrentDictionary<TablePlanKey, TablePlan>> s_cache = [];
 
-    internal int BatchSize(int width) {
-        int capacity = ParameterBudget / int.Max(1, width);
-        return int.Max(1, int.Min(MaxBatchSize, capacity));
-    }
+    internal int BatchSize(int width)
+        => int.Min(MaxBatchSize, ParameterBudget / int.Max(1, width)) is > 0 and var capacity
+            ? capacity
+            : Fault.Of(StorageReason.Invalid, (Table: TableName, Columns: width, ParameterBudget, MaxBatchSize)).Throw<int>();
 
     internal static TablePlan For<TRow>(DataConnection db, ISqlBuilder names, Seq<ColumnDescriptor> keys) where TRow : class {
         EntityDescriptor entity = db.MappingSchema.GetEntityDescriptor(typeof(TRow));

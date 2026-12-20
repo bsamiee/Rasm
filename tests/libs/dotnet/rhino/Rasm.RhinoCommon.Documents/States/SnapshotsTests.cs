@@ -1,6 +1,7 @@
 using NodaTime;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.States;
+using Rasm.Storage.Documents;
 using Rhino;
 using Rhino.FileIO;
 #if !WINDOWS
@@ -11,7 +12,6 @@ using System.Text.Json;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
 using Rhino.DocObjects.SnapShots;
 #endif
@@ -29,9 +29,9 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     public async Task AFileCannotAcceptLiveSnapshotClientData() {
         using File3dm file = new();
         SnapshotAddress address = new(file, SnapshotName.Validated("North").ThrowIfFail());
-        StoreCodec<int> codec = DictionaryCodec.Info<int>();
+        DocumentSet<int> client = new(Guid.NewGuid().ToString(), DictionaryCodec.Info<int>());
         await Expect.FailReasonAsync(address.Use(IO.pure(Instant.MinValue), store =>
-            store.Run(Document.Put(Guid.NewGuid().ToString(), address.Name, 2, codec))), StorageReason.Unsupported);
+            store.Run(client.Put(address.Name, 2))), StorageReason.Unsupported);
     }
 
     [Theory]
@@ -40,9 +40,9 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     public async Task PlanningRejectsAnInvalidClientOrAForeignSnapshotBeforeLookingUpEither(bool invalidClient) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         SnapshotName name = SnapshotName.Validated("North").ThrowIfFail();
-        StoreCodec<int> codec = DictionaryCodec.Info<int>();
+        DocumentSet<int> client = new(invalidClient ? "unassigned" : Guid.NewGuid().ToString(), DictionaryCodec.Info<int>());
         Fin<Unit> planned = await RhinoHost.RunAsync(new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
-            store => IO.pure(store.Check(Document.Put(invalidClient ? "unassigned" : Guid.NewGuid().ToString(), invalidClient ? "North" : "South", 2, codec)))));
+            store => IO.pure(store.Check(client.Put(invalidClient ? "North" : "South", 2)))));
 
         Expect.FailedReason(planned, StorageReason.Invalid);
     }
@@ -73,7 +73,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         SnapshotName name = SnapshotName.Validated("Plan").ThrowIfFail();
         SnapshotDefinition<int, Unit> client = PrecisionClient;
-        StoreCodec<int> codec = DictionaryCodec.Info<int>();
+        DocumentSet<int> records = new(client.Client.ToString(), DictionaryCodec.Info<int>());
         Fin<Envelope<Stored<int>, Stored<EncodedBytes>>> result = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
             from state in IO.lift(StateName.Validated(name))
@@ -81,7 +81,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
             from changed in Commits.Commit(doc, nameof(SnapshotEdit.ClientData),
                 Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client.Client, chunk)), new Redraw.Silent())
             from read in new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
-                store => store.Run(Document.Get(client.Client.ToString(), name, codec))).Try().Run().As()
+                store => store.Run(records.Read(name).MapFin(static entry => entry.Envelope()))).Try().Run().As()
             select read));
         Expect.FailedReason(result, StorageReason.Unreadable);
     }
@@ -95,14 +95,14 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         SnapshotName name = SnapshotName.Validated("Plan").ThrowIfFail();
         Instant saved = Instant.FromUnixTimeTicks(0x1020_3040_5060_708);
         SnapshotDefinition<int, Unit> client = PrecisionClient;
-        StoreCodec<int[]> codec = DictionaryCodec.Info<int[]>();
+        DocumentSet<int[]> records = new(client.Client.ToString(), DictionaryCodec.Info<int[]>(), WriteVersion: 258);
         int[] revisions = [7, 11, 13];
         ReadOnlyMemory<byte> chunk = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
             from state in IO.lift(StateName.Validated(name))
             from snapshot in NamedStates.Apply(doc, [new SnapshotState(state, Some(Seq(client.Client)))])
             from write in Commits.Commit(doc, "Revise", new SnapshotAddress(doc, name).Use(IO.pure(saved), store =>
-                store.Run(Document.Put(client.Client.ToString(), name, revisions, codec, schemaVersion: 258))), new Redraw.Silent())
+                store.Run(records.Put(name, revisions))), new Redraw.Silent())
             from written in RhinoHost.Write(doc, path)
             from bytes in new DocumentSource.Read(path).Use(reopened => Snapshots.Data(reopened, name, client.Client))
             select bytes));

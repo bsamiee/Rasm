@@ -173,7 +173,7 @@ public closed class PixelPass {
     public sealed class Denoised(PixelPass input, DenoiseFilter filter, DenoiseQuality quality) : InputPass(input) {
         public DenoiseFilter Filter { get; } = filter;
         public DenoiseQuality Quality { get; } = quality;
-        public uint MemoryBudgetMiB { get; init; }
+        public Option<uint> MemoryBudgetMiB { get; init; }
     }
 
     public sealed class Upscaled(PixelPass input, PixelExtent extent, UpscaleMethod method) : InputPass(input) {

@@ -56,23 +56,14 @@ public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid
 
 public closed record RenderingEvent {
     public sealed record SettingsChanged(RhinoDoc Document, RenderSetting Setting) : RenderingEvent;
-
     public sealed record RhinoSettingsChanged(RhinoDoc Document) : RenderingEvent;
-
     public sealed record Finished(Guid Session, Option<RhinoDoc> Document, bool Succeeded) : RenderingEvent;
-
     public sealed record EngineStateChanged(bool Busy) : RenderingEvent;
-
     public sealed record BakingCompleted : RenderingEvent;
-
     public sealed record PostEffectParameterChanged : RenderingEvent;
-
     public sealed record PostEffectSettingsChanged(RhinoDoc Document) : RenderingEvent;
-
     public sealed record TextureMappingsChanged(RhinoDoc Document, Guid Mapping) : RenderingEvent;
-
     public sealed record Cloned(Guid From, Guid To) : RenderingEvent;
-
     public sealed record ImageFileChanged(ImageFileEventArgs Change) : RenderingEvent;
 
     public static EventFamily<RenderingEvent> Events { get; } = new(nameof(RenderingEvent),
@@ -109,13 +100,9 @@ public closed record RenderingEvent {
 
 public closed record RenderWindowEvent {
     public sealed record ChannelChanged : RenderWindowEvent;
-
     public sealed record SessionStateChanged : RenderWindowEvent;
-
     public sealed record PostEffectProgressed : RenderWindowEvent;
-
     public sealed record HistogramChanged : RenderWindowEvent;
-
     public sealed record PostEffectToggled : RenderWindowEvent;
 
     private static readonly Seq<EventRow<RenderWindowEvent>> s_events = [
@@ -136,15 +123,10 @@ public sealed unsafe record RenderSession {
     private RenderSession(Guid id, uint document, RenderFrame frame, Rectangle dataWindow) => (Id, _document, Frame, DataWindow) = (id, document, frame, dataWindow);
 
     public Guid Id { get; }
-
     public RenderFrame Frame { get; }
-
     public Rectangle DataWindow { get; init; }
-
     internal Option<CameraView> SourceCamera { get; init; }
-
     internal Option<(Size Viewport, Rectangle Crop)> SourceRegion { get; init; }
-
     internal double Overscan { get; init; }
 
     public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreGraphics;
+using Eto.Drawing;
 using ObjCRuntime;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -66,6 +67,13 @@ public closed record ViewportSet {
     public sealed record Every(ViewTypeFilter Filter, bool Details) : ViewportSet;
 
     public sealed record Group(ComponentRef<PageViewGroup> Address, bool Details) : ViewportSet;
+}
+
+internal readonly record struct ViewportScreen(Transform Matrix, System.Drawing.Rectangle Port) {
+    internal Option<Point2d> Project(Point3d point) {
+        System.Drawing.Rectangle port = Port;
+        return Viewports.ClientPoint(Matrix, point).Map(at => Viewports.ToLocal(port, at));
+    }
 }
 
 [SmartEnum]
@@ -206,7 +214,9 @@ public static class Viewports {
 
     public static DocumentEvent<DrawEventArgs> ProjectionChanged { get; } =
         HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h)
-            .Distinct(static args => (Document: Conversions.Serial(args.RhinoDoc), Viewport: args.Viewport.Id), static args => args.Viewport.ChangeCounter)
+            .Choose(static args => Optional(args.Viewport).Map(viewport => (Args: args, Viewport: viewport.Id, Counter: viewport.ChangeCounter)))
+            .Distinct(static row => (Document: Conversions.Serial(row.Args.RhinoDoc), row.Viewport), static row => row.Counter)
+            .Choose(static row => Some(row.Args))
             .Documented(static args => Conversions.Serial(args.RhinoDoc));
 
     internal static DocumentEvent<PageViewSpaceChangeEventArgs> DetailChanged { get; } =
@@ -238,7 +248,7 @@ public static class Viewports {
 
     private static HostEvent<Guid> Edited(RhinoDoc doc)
         => Modified.In(doc).Choose(static args => Optional(args.View).Map(static view => view.ActiveViewportID))
-            + ProjectionChanged.In(doc).Choose(static args => Some(args.Viewport.Id))
+            + ProjectionChanged.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
             + DisplayModes.Switches.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
             + PageChanged.In(doc).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id));
 
@@ -320,7 +330,7 @@ public static class Viewports {
             Some(Activated.In(doc).Signal() + DetailChanged.In(doc).Signal())));
 
     internal static IO<Unit> Activate(RhinoPageView page, Option<Guid> detail)
-        => detail.Match(Some: id => Calls.Accepted(() => page.ActiveDetailId == id || page.SetActiveDetail(id) && page.ActiveDetailId == id),
+        => detail.Match(Some: id => Calls.Accepted(() => page.ActiveDetailId == id || (page.SetActiveDetail(id) && page.ActiveDetailId == id)),
             None: () => IO.lift(page.SetPageAsActive) >> IO.lift(() => Fault.Unless(page.PageIsActive, RhinoReason.Declined, page.RuntimeSerialNumber))).OnMainThread;
 
     private static IO<Unit> Refocus(RhinoDoc doc, ViewportFocus focus)
@@ -399,10 +409,10 @@ public static class Viewports {
 
     // --- [SCREENS]
 
-    public static IO<Eto.Drawing.RectangleF> Frame(RhinoView view)
+    public static IO<RectangleF> Frame(RhinoView view)
         => (from window in IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(view.Document)))
             let frame = view.ScreenRectangle
-            select new Eto.Drawing.RectangleF(frame.X, frame.Y, frame.Width, frame.Height) / window.LogicalPixelSize).OnMainThread;
+            select new RectangleF(frame.X, frame.Y, frame.Width, frame.Height) / window.LogicalPixelSize).OnMainThread;
 
     public static Fin<Unit> Resize(RhinoView view, System.Drawing.Size port)
         => from current in Fin.Succ(view.MainViewport.Size)
@@ -456,13 +466,23 @@ public static class Viewports {
         => viewport.IsValidCamera && viewport.IsValidFrustum
             && viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Screen) is { IsValid: true, IsIdentity: false } screen ? Some(screen) : None;
 
+    internal static Option<ViewportScreen> Screen(RhinoViewport viewport)
+        => from matrix in ScreenTransform(viewport)
+           let port = viewport.Bounds
+           where port is { Width: > 0, Height: > 0 }
+           select new ViewportScreen(matrix, port);
+
+    public static Point2d ToLocal(System.Drawing.Rectangle port, Point2d parent) => new(parent.X - port.X, parent.Y - port.Y);
+
+    public static Point2d ToParent(System.Drawing.Rectangle port, Point2d local) => new(local.X + port.X, local.Y + port.Y);
+
+    public static Option<Point2d> ProjectLocal(RhinoViewport viewport, Point3d point) => Screen(viewport).Bind(screen => screen.Project(point));
+
     private static Point4d Homogeneous(Transform screen, Point3d point) {
         Point4d projected = new(point);
         projected.Transform(screen);
         return projected;
     }
-
-    internal static double W(Transform screen, Point3d point) => Homogeneous(screen, point).W;
 
     internal static Option<Point2d> ClientPoint(Transform screen, Point3d point)
         => point.IsValid && screen.IsValid && Homogeneous(screen, point) is { W: > 0d and < double.PositiveInfinity } projected

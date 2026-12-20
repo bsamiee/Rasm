@@ -20,6 +20,9 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
     public DenoisePasses Guides { get; init; } = DenoisePasses.AlbedoNormal;
     public GuidePrefilter Prefilter { get; init; } = GuidePrefilter.Accurate;
 
+    [Description("Denoiser memory budget in MiB. Leave unset to use the device default")]
+    public Option<uint> MemoryBudgetMiB { get; init; }
+
     [Description("Largest image to filter before restoring fine detail. Leave unset to denoise at native resolution")]
     public Option<PixelExtent> Resolution { get; init; }
 
@@ -37,10 +40,10 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
             PixelPass source = Scaled(input);
             HashMap<GuideRole, PixelPass> found = context.Guides.Intersect(Guides.Roles);
             Option<DenoiseGuides> guides = found.Find(GuideRole.Albedo).Map(albedo =>
-                Prefilter.Cleaned(new DenoiseGuides(Scaled(albedo), found.Find(GuideRole.Normal).Map(Scaled), Clean: false), Quality));
+                Prefilter.Cleaned(new DenoiseGuides(Scaled(albedo), found.Find(GuideRole.Normal).Map(Scaled), Clean: false), Quality, MemoryBudgetMiB));
             PixelPass filtered = new PixelPass.Denoised(source, new DenoiseFilter.Beauty(guides) {
                 InputScale = size == context.Extent ? 0f : float.Exp2((float)-context.Exposure),
-            }, Quality);
+            }, Quality) { MemoryBudgetMiB = MemoryBudgetMiB };
             return size == context.Extent ? filtered : new PixelPass.Filtered(input, new ImageFilter.Residual(source, filtered));
         }
 
@@ -59,12 +62,12 @@ public sealed partial class DenoisePasses {
 
 [SmartEnum<string>]
 public sealed partial class GuidePrefilter {
-    public static readonly GuidePrefilter Off = new("off", static (guides, _) => guides with { Clean = true });
-    public static readonly GuidePrefilter Fast = new("fast", static (guides, _) => guides);
-    public static readonly GuidePrefilter Accurate = new("accurate", static (guides, quality) => guides.Prefiltered(quality));
+    public static readonly GuidePrefilter Off = new("off", static (guides, _, _) => guides with { Clean = true });
+    public static readonly GuidePrefilter Fast = new("fast", static (guides, _, _) => guides);
+    public static readonly GuidePrefilter Accurate = new("accurate", static (guides, quality, budget) => guides.Prefiltered(quality, budget));
 
     [UseDelegateFromConstructor]
-    public partial DenoiseGuides Cleaned(DenoiseGuides guides, DenoiseQuality quality);
+    public partial DenoiseGuides Cleaned(DenoiseGuides guides, DenoiseQuality quality, Option<uint> memoryBudgetMiB = default);
 }
 
 public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float Detail = 1f) : IEffect<Clarity>, IDomains<Clarity> {
@@ -116,7 +119,10 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
         DomainRule.Of(static (Painterly state) => state.Size.Value, static _ => Scale.Free with { Usual = Some((0.004d, 0.035d)) }),
     ];
 
-    public sealed record Classic : Painterly;
+    public sealed record Classic : Painterly {
+        [Description("Integrate fractional borders of the brush footprint")]
+        public bool Fractional { get; init; }
+    }
 
     public sealed record Anisotropic(float Sharpness = 8f, float Eccentricity = 1f) : Painterly {
         public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
@@ -159,7 +165,7 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
                ? Option<KuwaharaFinish>.None
                : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Extent), Weave).Map(Some)
            from pass in this switch {
-               Classic => Kuwahara.Quadrants(input, radius, finish),
+               Classic classic => Kuwahara.Quadrants(input, radius, finish, classic.Fractional),
                Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity, brush.Impasto, finish),
            }
            select ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass);

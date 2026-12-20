@@ -1,24 +1,25 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
-using Arches.Profiles;
+using Arches.Modeling.Profiles;
+using Arches.Viewport.Controls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Interfaces;
 using Rhino.Display;
 using Rhino.DocObjects;
-using static Arches.Viewport.GuideDrawing;
+using static Arches.Viewport.Drawing.GuideDrawing;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Drawing;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,13 +44,13 @@ internal static class Construction {
 
     // --- [OPENING]
 
-    public static Seq<Handle> Across(WidgetState<ArchState> state, Bound<double> rise, Handle crown)
+    public static Seq<Handle> Across(WidgetState<ArchState> state, Bound<double> rise, Handle crown, Option<DraftingAids> aids)
         => rise.Domain switch {
-            Domain<double>.Measured { Scale: var scale } => Opened(state, rise, scale, crown),
+            Domain<double>.Measured { Scale: var scale } => Opened(state, rise, scale, crown, aids),
             Domain<double>.Any or Domain<double>.Offered or Domain<double>.Text or Domain<double>.File => [crown],
         };
 
-    private static Seq<Handle> Opened(WidgetState<ArchState> state, Bound<double> rise, Scale scale, Handle crown) {
+    private static Seq<Handle> Opened(WidgetState<ArchState> state, Bound<double> rise, Scale scale, Handle crown, Option<DraftingAids> aids) {
         ArchState held = state.Value;
         Arch arch = held.Arch;
         double span = arch.Length;
@@ -62,10 +63,6 @@ internal static class Construction {
         WidgetPart right = WidgetPart.Anchored(face.PointAt(span / 2d, 0d));
         WidgetPart foot = WidgetPart.Anchored(face.Origin);
         WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
-        Option<DraftingAids> aids = Optional(state.Document.Views.ActiveView).Map(static view => {
-            using RhinoViewport viewport = view.ActiveViewport;
-            return DraftingAids.Current(viewport);
-        });
         ArchIncrements increments = held.Increments;
         Scalar width = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
         Scalar upright = ScalarPoint.OnScreen(foot).Distance(ScalarPoint.OnScreen(head));
@@ -107,7 +104,7 @@ internal static class Construction {
             }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always } }
             + new WidgetPart(new Primitive.Path(face.PointAt(-extent, height), face.PointAt(extent, height))) {
                 Style = s_line with {
-                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(caught, [new GradientStop(0d, Ink), new GradientStop(1d, Active)])),
+                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(caught, [new GradientStop(0d, Ink), new GradientStop(1d, Caught)])),
                     Opacity = Some<Scalar>(0.78d),
                 },
             }
@@ -230,7 +227,7 @@ internal static class Construction {
                 Inset = new Vector2d(5d, 2.5d),
                 States = HashMap(
                     (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Active), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Medium }),
-                    (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Active), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold })),
+                    (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Caught), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold })),
             };
             Readout difference = current == mark.At ? mark.Title : (current > mark.At ? "Down " : "Up ") + Readout.Length(double.Abs(current - mark.At));
             WidgetPart target = new(new Primitive.Label(mark.Title, Point3d.Origin) {
@@ -243,7 +240,7 @@ internal static class Construction {
             }, new Primitive.Path(Point3d.Origin, new Point3d(0.68d * span, 0d, 0d))) {
                 Frame = new PartFrame.Model(arch.Facing with { Origin = left }),
                 Input = new PartInput.Choose(rise, signed), Rank = 5, Role = WidgetRole.Label,
-                HoverInstance = new Key.Ordinal((uint)index).Under(new Key.Named(nameof(Levels))).Under(rise.Key),
+                HoverInstance = mark.Of.IfNone(() => new Key.Ordinal((uint)index)).Under(new Key.Named(nameof(Levels))).Under(rise.Key),
                 Readout = Some(Readout.Of($"Rise {Readout.Length(mark.At).Weighted(Font.FontWeight.Semibold)}\n{difference}")),
                 Style = style with { Width = Some<Scalar>(0d), Stroke = WidgetStyleSheet.Tint(Ink, 0d) },
             };
@@ -261,7 +258,7 @@ internal static class Construction {
                 Point3d from = neighbor.Top;
                 Point3d toe = from.DistanceTo(left) < from.DistanceTo(right) ? left : right;
                 WidgetStyle reached = s_line with {
-                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot.Max(caught), [new GradientStop(0d, Ink), new GradientStop(1d, Active)])),
+                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot + caught * (2d - hot), [new GradientStop(0d, Ink), new GradientStop(1d, Active), new GradientStop(2d, Caught)])),
                     Opacity = Some(0.72d + 0.28d * hot.Max(caught)),
                     Width = Some<Scalar>(1.25d),
                 };

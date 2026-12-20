@@ -29,48 +29,56 @@ public closed record Proximity {
     public sealed record Radius([property: Range(0d, double.MaxValue)] double Distance) : Proximity;
 }
 
-public sealed record Duplicates(Plane Plane) {
+public sealed record DuplicateShapes(Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)> Changes) : Shapes {
+    public override Seq<GeometryBase> Geometry => [.. Changes.Choose(static change => change.Replacement)];
+}
+
+public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, DuplicateShapes> {
+    private readonly record struct Change(int Object, bool Entire, Seq<ComponentIndex> Removed, Curve? Replacement);
+
     public DuplicateExtent Extent { get; init; }
 
     public Seq<GeometryBase> Locked { get; init; }
 
     public bool LockedExclusive { get; init; }
 
-    public IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Run(Conditions conditions, Seq<GeometryBase> objects)
-        => Calls.OnGeometry(objects + Locked,
+    public IO<DuplicateShapes> Run(Conditions conditions, Seq<GeometryBase> objects)
+        => Calls.OnGeometry(objects + Locked, (
             from extent in IO.lift(Conversions.Known(Extent))
             from plane in IO.lift(Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane))
             from token in cancelToken
             from result in IO.lift(static () => Native.Available).Bind(native => native
-                ? IO.lift(() => Read(conditions.Tolerances, objects, token))
+                ? Scopes.Captured(IO.lift(() => Read(conditions.Tolerances, objects, token)), static rows => rows.Map(static row => row.Replacement).AsEnumerable())
                 : extent is DuplicateExtent.Partial
-                    ? IO.fail<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>>(Fault.Of(RhinoReason.Unavailable, extent))
+                    ? IO.fail<Seq<Change>>(Fault.Of(RhinoReason.Unavailable, extent))
                     : Managed(conditions.Tolerances, objects))
-            select result);
+            from completed in token.Active
+            from changes in Calls.Each(result.Map(row =>
+                from valid in IO.lift(Conversions.Within(row.Object, objects.Count))
+                from curve in Calls.Maybe(() => row.Replacement)
+                select (row.Object, row.Entire, row.Removed, curve)))
+            select new DuplicateShapes(changes)).BracketFail());
 
-    private IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Managed(Tolerances tolerances, Seq<GeometryBase> objects)
-        => (from answer in Shapes.Captured(() => (
+    private IO<Seq<Change>> Managed(Tolerances tolerances, Seq<GeometryBase> objects)
+        => from answer in Scopes.Captured(() => (
                 Indices: GeometryBase.GetOverlaps(objects, Plane, tolerances.Absolute, Extent is DuplicateExtent.WholeCurves, Locked, LockedExclusive,
                     out bool[] entire, out ComponentIndex[][] removed, out Curve[] replacements),
                 Entire: entire, Removed: removed, Replacements: replacements), static made => made.Replacements ?? [])
-            from replacements in Calls.Each(toSeq(answer.Replacements ?? []).Map(static curve => Calls.Maybe(() => curve)))
-            from indices in IO.lift(Conversions.Required(answer.Indices, subject: nameof(GeometryBase.GetOverlaps)))
-            from entire in IO.lift(Conversions.Required(answer.Entire))
-            from removed in IO.lift(Conversions.Required(answer.Removed))
-            from paired in IO.lift(Fault.Unless(indices.Length == entire.Length && indices.Length == removed.Length && indices.Length == replacements.Count,
-                RhinoReason.Mismatched, (indices.Length, entire.Length, removed.Length, replacements.Count)))
-            select replacements.Map((replacement, at) => (indices[at], entire[at], Conversions.Rows(removed[at]), replacement)).Strict()).BracketFail();
+           from replacements in IO.lift(Conversions.Required(answer.Replacements))
+           from indices in IO.lift(Conversions.Required(answer.Indices, subject: nameof(GeometryBase.GetOverlaps)))
+           from entire in IO.lift(Conversions.Required(answer.Entire))
+           from removed in IO.lift(Conversions.Required(answer.Removed))
+           from paired in IO.lift(Fault.Unless(indices.Length == entire.Length && indices.Length == removed.Length && indices.Length == replacements.Length,
+               RhinoReason.Mismatched, (indices.Length, entire.Length, removed.Length, replacements.Length)))
+           select toSeq(replacements).Map((replacement, at) => new Change(indices[at], entire[at], Conversions.Rows(removed[at]), replacement)).Strict();
 
-    private unsafe Fin<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Read(
-        Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
+    private unsafe Fin<Seq<Change>> Read(Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
         using SimpleArrayGeometryPointer geometries = new(objects);
         using SimpleArrayGeometryPointer locked = new(Locked);
-        return Native.Cancelable(cancellation => Native.Rows<rhino_overlap_fate, (int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>(
-            (Extent, objects.Count), static fate => (
-                fate.@object,
-                fate.entire,
-                LanguageExt.Seq.createRange(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count))),
-                Optional(Interop.CreateFromNativePointer((nint)fate.replacement) as Curve)),
+        return Native.Cancelable(cancellation => Native.GeometryRows<rhino_overlap_fate, Change>(
+            (Extent, objects.Count), static (fate, geometry) => geometry.Traverse(value => Calls.Validated<Curve>(value, fate.@object)).As()
+                .Map(curve => new Change(fate.@object, fate.entire,
+                    LanguageExt.Seq.createRange(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count))), curve.ValueUnsafe())),
             fates => {
                 rhino_overlap options = new() {
                     plane = Plane,
@@ -80,7 +88,7 @@ public sealed record Duplicates(Plane Plane) {
                     locked_alone = LockedExclusive,
                     cancellation = cancellation,
                 };
-                return ModelingNative.rhino_overlaps_read((void*)geometries.ConstPointer(), &options, *fates);
+                return ModelingNative.rhino_overlaps_read_owned((void*)geometries.ConstPointer(), &options, *fates);
             }, objects, Locked, geometries, locked), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
     }
 }
@@ -103,15 +111,16 @@ public static class Search {
         }).Bracket();
 
     public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> boxes, Seq<SearchRegion> regions)
-        => Planted(boxes).Bind(tree => Calls.Each(regions.Map(region => region switch {
+        => Planted(boxes).Bind(tree => Calls.Each(regions.Map((region, index) => region switch {
             BoundingBox box => Collected(tree.Count > 0, found => tree.Search(box, found), static found => found.Id),
             Sphere sphere => Collected(tree.Count > 0, found => tree.Search(sphere, found), static found => found.Id),
+            null => IO.fail<Seq<int>>(Fault.Of(RhinoReason.Missing, nameof(SearchRegion), index)),
         }))).Bracket();
 
     // --- [POINTS]
 
     public static IO<Seq<Seq<int>>> Neighbors(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
-        => Calls.OnGeometry(points switch { PointCloud cloud => [cloud], Seq<Point3d> => [] },
+        => points is null ? IO.fail<Seq<Seq<int>>>(Fault.Of(RhinoReason.Missing, nameof(SearchPoints))) : Calls.OnGeometry(points is PointCloud source ? [source] : [],
             IO.lift(Fin<Seq<Seq<int>>> (EnvIO environment) => {
                 Fin<Seq<Seq<int>>> Rows(IEnumerable<int[]> found) {
                     using IDisposable? tree = found as IDisposable;

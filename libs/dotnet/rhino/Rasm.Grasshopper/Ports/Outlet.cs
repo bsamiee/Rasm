@@ -7,7 +7,6 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Parameters;
 using GrasshopperIO;
-using PolyType.Abstractions;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
 using Rasm.RhinoCommon.Documents;
@@ -24,18 +23,23 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
     private static readonly Outlet s_empty = new([], static (_, _) => unit);
     internal Seq<Error> Errors { get; private init; }
     internal bool HasPreview { get; private init; }
+    private Func<object?, Fin<object?>>? Project { get; init; }
+
+    internal static Func<object?, Fin<object?>>? Projection(StateShape shape) => shape.Read(new Result(new Slot())).Project;
 
     private static Outlet Failed(Error error) => new([], (_, _) => error) { Errors = [error] };
 
-    internal static Outlet Of(MethodInfo invoke, MethodInfo method, Option<Type> whole, bool expand)
-        => invoke.ReturnType switch {
-            var type when type == typeof(void) => s_empty,
+    internal static Outlet Of(Delegate function, PolyType.Abstractions.IFunctionTypeShape signature, Option<Type> whole, bool expand) {
+        MethodInfo? invoke = function.GetType().GetMethod(nameof(Action.Invoke));
+        return signature.ReturnType.Type switch {
+            _ when signature.IsVoidLike => s_empty,
             var type when expand && StateShape.Of(type) is StateShape.Record output => Members(new Slot().Within(type), output.Members),
             var type => StateShape.Of(type).Read(new Result(new Slot(),
-                Optional(invoke.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>()
-                    ?? (type == method.ReturnType ? method.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>() : null))
+                Optional(invoke?.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>()
+                    ?? (invoke?.ReturnType == function.Method.ReturnType ? function.Method.ReturnParameter.GetCustomAttribute<TupleElementNamesAttribute>() : null))
                     .Map(static held => toSeq(held.TransformNames)).IfNone([]), whole)),
         };
+    }
 
     // --- [RESULTS]
 
@@ -49,7 +53,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                 var type when whole.IsSome => StateShape.Of<T>() is StateShape.Sequence sequence
                     ? Distributed(sequence.Element.Read(new Result(slot, names)), type)
                     : Failed(Fault.Of(RhinoReason.Mismatched, (whole, type))),
-                { IsValueType: true, IsConstructedGenericType: true } when StateShape.Of<T>().Source is IObjectTypeShape { IsTupleType: true } tuple
+                { IsValueType: true, IsConstructedGenericType: true } when StateShape.Of<T>().Source is PolyType.Abstractions.IObjectTypeShape { IsTupleType: true } tuple
                     => Projected<ITuple>(toSeq(tuple.Properties).Map((property, index) =>
                         (StateShape.Of(property.PropertyType.Type).Read(new Result(slot.Under(tuple.Type, names.At(index).Bind(Optional).IfNone(property.Name)))),
                             new Func<ITuple, object?>(values => values[index]))).Strict(), value => Conversions.Cast<ITuple>(value, tuple.Type)),
@@ -57,7 +61,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
             };
 
         private Outlet Emitted<T>() where T : notnull
-            => Slot.Wired<T>(Side.Output).Match(
+            => Wire.For<T>(Side.Output).Match(
                 Some: wire => Single<T>(slot, wire, Access.Item, static Fin<object?> (held) => held),
                 None: () => slot.Holds(typeof(T)) ? Failed(slot.Repeated(typeof(T)))
                     : typeof(T).IsAssignableTo(typeof(Shapes)) ? Shaping<T>(slot, StateShape.Of<T>())
@@ -102,7 +106,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
 
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Slot.Wired<T>(Side.Output).Map(wire => carrier switch {
+            => Wire.For<T>(Side.Output).Map(wire => carrier switch {
                 var type when type == typeof(Option<T>) => Single<T>(slot, wire, Access.Item, static held => Conversions.Cast<Option<T>>(held, typeof(T))
                     .Map(static option => option.Match(Some: static object? (value) => value, None: static () => null))),
                 var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Untagging<T>(slot, wire)),
@@ -118,12 +122,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
 
     private static Outlet Single<T>(Slot slot, Wire wire, Access access, Func<object?, Fin<object?>> shape) where T : notnull {
         Port<T> port = (slot with { Fallback = None }).Leaf<T>(access, Requirement.MayBeMissing, wire);
-        return new([port], (at, value) => shape(value).Bind(held => Assigned(at, port, held)));
-    }
-
-    private static Fin<Unit> Assigned(Solving at, Port port, object? value) {
-        Port bound = at.Ports.Bound(Side.Output, port);
-        return at.Layout.Located(bound, Side.Output).Bind(index => bound.Wire.Write(at, index, bound, value));
+        return new([port], (at, value) => shape(value).Bind(held => at.Assigned(port, held))) { Project = shape };
     }
 
     // --- [COLLECTIONS]
@@ -137,7 +136,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
 
     private sealed class Items(Slot slot, Type carrier, bool optional = false) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Slot.Wired<T>(Side.Output).Match(
+            => Wire.For<T>(Side.Output).Match(
                 Some: wire => Single<T>(slot, wire, Access.Twig, held => optional
                     ? Conversions.Cast<IEnumerable<Option<T>>>(held, carrier).Map(static object? (items) => items)
                     : Conversions.Cast<IEnumerable<T>>(held, carrier).Map(static object? (items) => items)),
@@ -150,21 +149,21 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
 
     private sealed class Branches(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Slot.Wired<T>(Side.Output).Map(wire => Single<T>(slot, wire, Access.Tree, static held => Conversions.Cast<IEnumerable>(held, typeof(T))
+            => Wire.For<T>(Side.Output).Map(wire => Single<T>(slot, wire, Access.Tree, static held => Conversions.Cast<IEnumerable>(held, typeof(T))
                 .Map(static object? (rows) => Garden.TreeFromTwigs(rows.Cast<IEnumerable<T>>().Select(static row => Garden.TwigFromList(row))))))
                 .IfNone(() => Failed(slot.Missing(typeof(T))));
     }
 
     private sealed class Column(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Slot.Wired<T>(Side.Output).Map(wire => Single<T>(slot, wire, Access.Twig, static held => Conversions.Cast<Seq<Option<object>>>(held, typeof(T))
+            => Wire.For<T>(Side.Output).Map(wire => Single<T>(slot, wire, Access.Twig, static held => Conversions.Cast<Seq<Option<object>>>(held, typeof(T))
                 .Bind(static cells => cells.Traverse(static cell => cell.Traverse(static value => Conversions.Cast<T>(value)).As()).As())
                 .Map(static object? (items) => items))).IfNone(() => Failed(slot.Missing(typeof(T))));
     }
 
     private sealed class Failures(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Slot.Wired<T>(Side.Output).Map(wire => {
+            => Wire.For<T>(Side.Output).Map(wire => {
                 Port<T> port = slot.Leaf<T>(Access.Twig, Requirement.MayBeMissing, wire);
                 return new Outlet([port], (at, value) =>
                     from source in Conversions.Cast<IEnumerable<Fin<T>>>(value, port.Key)
@@ -172,7 +171,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                     from notified in at.Notify(results.Choose(static (index, result) => result.Match(
                         Succ: static _ => Option<SolveNotice>.None,
                         Fail: error => Some(SolveNotice.Warning(error.Message, index.ToString(CultureInfo.InvariantCulture)))))).RunSafe(at.Environment)
-                    from written in Assigned(at, port, results.Map(static result => result.ToOption()).Strict())
+                    from written in at.Assigned(port, results.Map(static result => result.ToOption()).Strict())
                     select unit);
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
     }
@@ -215,7 +214,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
             ? new Placement.Optional(slot.Category(cases.Type)) { Hidden = false }
             : new Placement.Optional(cases.Variants[index].Name))).Bind(static row => row).Strict();
         return new(chooser.Ports + ports, (at, value) => Optional(value).Bind(cases.Unmarshal)
-            .Bind(row => Conversions.Present(row.Index).Bind(variants.At).Map(variant => (Variant: variant, row.Index, row.Payload)))
+            .Bind(row => Conversions.Present(row.Index).Bind(at => variants.At(at)).Map(variant => (Variant: variant, row.Index, row.Payload)))
             .ToFin(Fault.Of(RhinoReason.Mismatched, (key, value?.GetType())))
             .Bind(row => chooser.Write(at, row.Index).Bind(_ => row.Variant.Write(at, row.Payload)))) {
             Errors = variants.Bind(static variant => variant.Errors).Strict(),
@@ -226,7 +225,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
     private static Outlet Shaping<T>(Slot slot, StateShape shape) where T : notnull {
         Port<GeometryBase> port = slot.Under(typeof(Shapes), nameof(Shapes.Geometry)).Leaf<GeometryBase>(Access.Twig, Requirement.MayBeMissing, new Wire<GeometryBase>());
         Outlet named = Members(slot.Within(typeof(T)), shape switch {
-            StateShape.Record { Source: IObjectTypeShape source, Members: var members } when Slot.Argument(typeof(T), typeof(Batch<>)).IsNone
+            StateShape.Record { Source: PolyType.Abstractions.IObjectTypeShape source, Members: var members } when Slot.Argument(typeof(T), typeof(Batch<>)).IsNone
                 => toSeq(source.Properties)
                     .Filter(static property => (property.MemberInfo switch {
                         PropertyInfo { GetMethod: { } getter } => getter.GetBaseDefinition().DeclaringType,
@@ -241,7 +240,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                 from shapes in Conversions.Cast<Shapes>(value, slot.Named(typeof(T)))
                 let warnings = shapes.Refusals.Map(static row => SolveNotice.Warning(row.Error.Message, row.Source.ToString(CultureInfo.InvariantCulture)))
                 from notified in at.Notify(shapes.Findings.Map(static finding => SolveNotice.Remark(finding.ToString() ?? nameof(Finding))) + warnings).RunSafe(at.Environment)
-                from geometry in Assigned(at, port, shapes.Geometry)
+                from geometry in at.Assigned(port, shapes.Geometry)
                 from written in named.Write(at, shapes)
                 select unit,
         };

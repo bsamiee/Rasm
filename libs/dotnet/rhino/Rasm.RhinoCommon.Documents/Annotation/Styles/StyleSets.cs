@@ -21,13 +21,13 @@ namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 public sealed record StyleSpec {
     private static readonly HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>> s_readers
         = HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>>(
-        (ModelFormat.Extension.To(), static (doc, path) => Scopes.Acquired(
+        (ModelFormat.Extension.To(), static (doc, path) => Scopes.Captured(
             Archives.Use(new ArchiveSource.Located(path) {
                 Filter = Some((
                     Tables: File3dm.TableTypeFilter.SectionStyle | File3dm.TableTypeFilter.Hatchpattern | File3dm.TableTypeFilter.Linetype | File3dm.TableTypeFilter.Dimstyle,
                     Objects: File3dm.ObjectTypeFilter.None)),
             }, read => IO.lift(() => Materialize(doc, read.Model))),
-            static bundle => IO.lift(() => Calls.Disposed(bundle.Owned)))
+            static bundle => bundle.Owned)
             .Map(static bundle => bundle.Spec)),
         (".pat", static (_, path) =>
             Scopes.Acquired(Calls.Many(() => HatchPattern.ReadFromFile(path.To(), quiet: true)))

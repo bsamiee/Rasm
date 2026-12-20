@@ -16,14 +16,13 @@ constexpr constant metal::float3x3 lms_to_rgb(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto rgb_to_oklab(const float3 rgb) -> float3 {
-    const float3 lms = rgb_to_lms * rgb;
-    const float3 root = metal::copysign(metal::precise::powr(metal::abs(lms), float3(1.0F / 3.0F)), lms);
-    return metal::all(rgb == rgb.r) ? float3(root.x, 0.0F, 0.0F) : lms_to_lab * root;
+    const auto root = [](const auto light) { return metal::copysign(metal::precise::powr(metal::abs(light), 1.0F / 3.0F), light); };
+    return metal::all(rgb == rgb.r) ? float3(root(rgb.r), 0.0F, 0.0F) : lms_to_lab * root(rgb_to_lms * rgb);
 }
 
 static inline auto oklab_to_rgb(const float3 lab) -> float3 {
     const float3 lms = lab_to_lms * lab;
-    return lms_to_rgb * (lms * lms * lms);
+    return metal::all(lab.yz == 0.0F) ? float3(lab.x * lab.x * lab.x) : lms_to_rgb * (lms * lms * lms);
 }
 
 static inline auto polar_lab(const float3 lab, const float reference) -> float3 {

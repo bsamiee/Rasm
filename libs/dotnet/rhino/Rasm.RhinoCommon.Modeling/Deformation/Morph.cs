@@ -2,6 +2,7 @@ using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
@@ -156,7 +157,11 @@ public closed record Morph {
             : this;
         Seq<GeometryBase> guides = source.Guides;
         IO<Built> make = IO.lift(static () => Native.Available).Bind(native => source.Made(conditions, settings, native));
-        return Calls.OnGeometry(guides, Scopes.Owned(make).Map(owned => new PreparedMorph(source, owned, settings, guides)));
+        IO<PreparedMorph> prepare = Scopes.Acquired(Scopes.Transfer(Resources.NewIO(parent: null), resources =>
+            make.Scoped(resources).Map(built => new PreparedMorph(source, built, settings, resources))), static prepared => prepared.Release);
+        return source is Flow || (source is Sequence ordered && ordered.Parts.Exists(static part => part is Flow))
+            ? prepare.OnMainThread
+            : Calls.OnGeometry(guides, prepare);
     }
 
     // --- [APPLICATION]
@@ -164,11 +169,14 @@ public closed record Morph {
     public IO<Seq<Point3d>> Points(Conditions conditions, Seq<Point3d> points)
         => Prepare(conditions).Bind(prepared => prepared.Points(points)).Bracket();
 
+    public IO<Seq<Vector3d>> Vectors(Conditions conditions, Seq<(Point3d Tail, Vector3d Direction)> vectors)
+        => Prepare(conditions).Bind(prepared => prepared.Vectors(vectors)).Bracket();
+
     public IO<Seq<Plane>> Planes(Conditions conditions, Seq<Plane> planes)
         => Prepare(conditions).Bind(prepared => prepared.Planes(planes)).Bracket();
 
-    internal IO<Unit> Applied(Conditions conditions, Seq<GeometryBase> staged)
-        => Prepare(conditions).Bind(prepared => prepared.Apply(staged)).Bracket();
+    public IO<Shapes<T>> Copies<T>(Conditions conditions, params Seq<T> subjects) where T : GeometryBase
+        => Prepare(conditions).Bind(prepared => prepared.Copies(subjects)).Bracket();
 
     // --- [MORPHERS]
 
@@ -254,8 +262,8 @@ public closed record Morph {
             Along along => from source in IO.lift(new FrameArray.Along(along.Base, along.Sampling).Stations(conditions.Tolerances))
                            from target in IO.lift(new FrameArray.Along(along.Target, new Spacing.Lengths(source.Map(static station => station.Normalized))).Stations(conditions.Tolerances))
                            from paired in IO.lift(Fault.Unless(source.Count >= 2 && source.Count == target.Count, RhinoReason.Mismatched, (source.Count, target.Count)))
-                           from origin in IO.lift(RailFlow.Of(along.Base.Path, source))
-                           from destination in IO.lift(RailFlow.Of(along.Target.Path, target))
+                           from origin in RailFlow.Of(along.Base.Path, source)
+                           from destination in RailFlow.Of(along.Target.Path, target)
                            select (Built)new Func<Point3d, Fin<Point3d>>(point => origin.Flowed(destination, along.Placement, point).Bind(static moved => Valid(moved))),
             Function function => IO.pure(PointsMap(function.Map)),
             Host { Value: TwistSpaceMorph twist } => new Twist(twist.TwistAxis, twist.TwistAngleRadians) { Infinite = twist.InfiniteTwist, PreserveStructure = PreserveStructure }
@@ -321,13 +329,37 @@ public closed record Morph {
             }
         }
 
-        private (rhino_status Status, nuint Refused) Apply(rhino_morph_settings settings, rhino_morph_subjects subjects) {
+        internal Fin<Shapes<T>> Copies<T>(rhino_morph_settings settings, Seq<T> subjects) where T : GeometryBase
+            => Borrowed(address => {
+                nint[] inputs = [.. subjects.Map(static geometry => Interop.NativeGeometryConstPointer(geometry))];
+                nuint refused = (nuint)inputs.Length;
+                return Native.GeometryRows<nuint, (int Source, T Copy)>(inputs.Length,
+                    static (source, copy) => Calls.Validated<T>(copy.ValueUnsafe(), source).Map(value => (checked((int)source), value)),
+                    rows => {
+                        fixed (nint* first = inputs) {
+                            nuint index = (nuint)inputs.Length;
+                            rhino_status status = ModelingNative.rhino_morph_apply_copies((void*)address, settings, (void**)first, (nuint)inputs.Length, *rows, &index);
+                            refused = index;
+                            return status;
+                        }
+                    }, subjects)
+                    .MapFail(error => refused < (nuint)inputs.Length ? error.Indexed((int)refused) : error)
+                    .Map(static rows => new Shapes<T>(rows.Map(static row => row.Copy).Strict()) { Sources = rows.Map(static row => Seq(row.Source)).Strict() });
+            });
+
+        private (rhino_status Status, nuint Refused) Apply(rhino_morph_settings settings, rhino_morph_subjects subjects)
+            => Borrowed(address => {
+                rhino_morph_subjects batch = subjects;
+                nuint refused = batch.count;
+                rhino_status status = ModelingNative.rhino_morph_apply((void*)address, settings, &batch, &refused);
+                return (status, refused);
+            });
+
+        private T Borrowed<T>(Func<nint, T> use) {
             SafeHandleMarshaller<NativeMorph>.ManagedToUnmanagedIn borrowed = new();
             try {
                 borrowed.FromManaged(this);
-                nuint refused = subjects.count;
-                rhino_status status = ModelingNative.rhino_morph_apply((void*)borrowed.ToUnmanaged(), settings, &subjects, &refused);
-                return (status, refused);
+                return use(borrowed.ToUnmanaged());
             } finally {
                 borrowed.Free();
             }
@@ -362,39 +394,93 @@ public closed record Morph {
 
 public sealed class PreparedMorph {
     private readonly Morph _source;
-    private readonly Owned<Morph.Built> _held;
+    private readonly Morph.Built _built;
     private readonly rhino_morph_settings _settings;
-    private readonly Seq<GeometryBase> _guides;
+    private readonly Lock _gate = new();
+    private Resources? _resources;
 
-    internal PreparedMorph(Morph source, Owned<Morph.Built> held, rhino_morph_settings settings, Seq<GeometryBase> guides)
-        => (_source, _held, _settings, _guides) = (source, held, settings, guides);
+    internal PreparedMorph(Morph source, Morph.Built built, rhino_morph_settings settings, Resources resources)
+        => (_source, _built, _settings, _resources) = (source, built, settings, resources);
 
-    public IO<Unit> Release => _held.Release;
+    public IO<Unit> Release => IO.lift(() => {
+        lock (_gate) Interlocked.Exchange(ref _resources, value: null)?.Dispose();
+    }).Uninterrupted;
+
+    private IO<T> Using<T>(Func<Fin<T>> run) => IO.lift(() => {
+        lock (_gate) return _resources is null ? Fault.Of(RhinoReason.Unavailable, _source) : run();
+    });
+
+    public Step<T> Stepped<T>() where T : GeometryBase => Step.Then<T>(Edited);
+
+    public IO<Shapes<T>> Copies<T>(params Seq<T> subjects) where T : GeometryBase
+        => Calls.OnGeometry([.. subjects], unitIO.Bind(_ =>
+            _built is Morph.NativeMorph native && subjects.ForAll(piece => piece.IsDeformable
+                && (_source.PreserveStructure || piece is not ((Surface and not Extrusion) or (Curve and not NurbsCurve))))
+                ? Using(() => native.Copies(_settings, subjects))
+                : Recipe<T>.Copies(subjects, [[Stepped<T>()]])));
+
+    internal IO<T> Edited<T>(T copy) where T : GeometryBase
+        => copy switch {
+            Surface surface and not Extrusion when !_source.PreserveStructure =>
+                (from brep in Scopes.Acquired(Calls.Of(surface.ToBrep))
+                 from moved in Moved(brep)
+                 from face in Scopes.Transfer(Calls.Of(moved.Faces[0].DuplicateSurface), static surface => IO.lift(Conversions.Cast<T>(surface, surface.ObjectType)))
+                 select face).Bracket(),
+            Curve curve and not NurbsCurve when !_source.PreserveStructure =>
+                Scopes.Transfer(Calls.Of(curve.ToNurbsCurve), nurbs => Moved(nurbs).Bind(moved => IO.lift(Conversions.Cast<T>(moved, moved.ObjectType)))),
+            _ => Scopes.Retained(copy, Step.Deformable<T>().Run(copy)).Bind(Moved).BracketFail(),
+        };
+
+    private IO<T> Moved<T>(T staged) where T : GeometryBase
+        => from morphable in IO.lift(() => Fault.Unless(SpaceMorph.IsMorphable(staged), RhinoReason.Mismatched, staged.ObjectType))
+           from applied in ApplyInPlace(staged)
+           from valid in IO.lift(() => Calls.Validated<T>(staged, staged.ObjectType))
+           select valid;
 
     public unsafe IO<Seq<Point3d>> Points(Seq<Point3d> points)
         => Mapped(points, static first => new() { kind = rhino_morph_subject_kind.points, data = new() { points = (Point3d*)first } },
             static (map, point) => Morph.Valid(point).Bind(map));
 
+    public unsafe IO<Seq<Vector3d>> Vectors(Seq<(Point3d Tail, Vector3d Direction)> vectors)
+        => Mapped(vectors.Map(static vector => new rhino_morph_vector { tail = vector.Tail, direction = vector.Direction }),
+            static first => new() { kind = rhino_morph_subject_kind.vectors, data = new() { vectors = (rhino_morph_vector*)first } },
+            static (map, vector) =>
+                from valid in Fault.Unless(vector.tail.IsValid && vector.direction.IsValid, RhinoReason.Invalid, vector)
+                from tail in map(vector.tail)
+                from tip in Morph.Valid(vector.tail + vector.direction).Bind(map)
+                from direction in Fault.Ensure(tip - tail, static moved => moved.IsValid, RhinoReason.Invalid)
+                select vector with { direction = direction })
+            .Map(static moved => moved.Map(static row => row.direction).Strict());
+
     public unsafe IO<Seq<Plane>> Planes(Seq<Plane> planes)
         => Mapped(planes, static first => new() { kind = rhino_morph_subject_kind.planes, data = new() { planes = (Plane*)first } }, MorphPlane);
 
-    public unsafe IO<Unit> Apply(Seq<GeometryBase> staged)
-        => Calls.OnGeometry(_guides + staged, IO.lift(() => _held.Value is Morph.NativeMorph native
-            ? native.Apply(_settings, staged.Map(static geometry => Interop.NativeGeometryNonConstPointer(geometry)),
-                static first => new() { kind = rhino_morph_subject_kind.geometries, data = new() { geometries = (void**)first } },
-                index => staged[index].ObjectType).Map(static _ => unit)
-            : Calls.Each(staged, (geometry, index) => _held.Value switch {
-                MorphControl control => Fault.Unless(control.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index),
-                SpaceMorph morph => Fault.Unless(morph.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index),
-                Func<Point3d, Fin<Point3d>> map => new Morph.PointMorph(map, _settings).Apply(morph => morph.Morph(geometry), geometry.ObjectType, index),
-                _ => Fault.Of(RhinoReason.Unavailable, _source, index),
-            }).Map(static _ => unit)));
+    public unsafe IO<Unit> ApplyInPlace(params Seq<GeometryBase> staged) {
+        return Calls.OnGeometry(staged, Using(() => {
+            Fin<Unit> applied = _built switch {
+                Morph.NativeMorph native => native.Apply(_settings, staged.Map(static geometry => Interop.NativeGeometryNonConstPointer(geometry)),
+                    static first => new() { kind = rhino_morph_subject_kind.geometries, data = new() { geometries = (void**)first } },
+                    index => staged[index].ObjectType).Map(static _ => unit),
+                MorphControl control => Each((geometry, index) => Fault.Unless(control.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)),
+                SpaceMorph morph => Each((geometry, index) => Fault.Unless(morph.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)),
+                Func<Point3d, Fin<Point3d>> map => MappedPoints(new Morph.PointMorph(map, _settings)),
+                null => Fault.Of(RhinoReason.Unavailable, _source),
+            };
+            GC.KeepAlive(staged);
+            return applied;
+        }));
+
+        Fin<Unit> Each(Func<GeometryBase, int, Fin<Unit>> apply)
+            => staged.Map(static (geometry, index) => (geometry, index)).FoldM(unit, (_, row) => apply(row.geometry, row.index)).As();
+
+        Fin<Unit> MappedPoints(Morph.PointMorph morph) => Each((geometry, index) => morph.Apply(value => value.Morph(geometry), geometry.ObjectType, index));
+    }
 
     private IO<Seq<T>> Mapped<T>(Seq<T> items, Func<nint, rhino_morph_subjects> subjects, Func<Func<Point3d, Fin<Point3d>>, T, Fin<T>> move) where T : unmanaged
-        => Calls.OnGeometry(_guides, IO.lift(() => _held.Value is Morph.NativeMorph native
+        => Using(() => _built is Morph.NativeMorph native
             ? native.Apply(_settings, items, subjects, index => items[index])
-            : _held.Value.Mapping(_settings, _source).Bind(map => Calls.Each(items, (item, index) =>
-                move(map, item).MapFail(error => error is { Count: 1, Head: Fault<RhinoReason> { Index.IsNone: true } fault } ? fault.At(index) : error)))));
+            : _built.Mapping(_settings, _source).Bind(map => Calls.Each(items, (item, index) =>
+                move(map, item).MapFail(error => error.Indexed(index)))));
 
     private Fin<Plane> MorphPlane(Func<Point3d, Fin<Point3d>> map, Plane source)
         => from valid in Fault.Unless(source.IsValid, RhinoReason.Invalid, source)
@@ -419,15 +505,16 @@ file sealed class RailFlow {
     private RailFlow(Curve path, ArcLengths lengths, Seq<(double Reached, Plane Frame)> stations, Seq<double> turns)
         => (_path, _lengths, _reached, _stations) = (path, lengths, [.. stations.Map(static station => station.Reached)], [.. stations.Zip(turns, static (station, turn) => (station.Frame, turn))]);
 
-    public static Fin<RailFlow> Of(Curve path, Seq<Station> stations)
-        => from lengths in ArcLengths.Of(path)
+    public static IO<RailFlow> Of(Curve guide, Seq<Station> stations)
+        => Scopes.Acquired(Calls.Of(guide.DuplicateCurve)).Bind(path => IO.lift(() =>
+           from lengths in ArcLengths.Of(path)
            from held in stations.TraverseM(station => lengths.At(station.Parameter).Map(reached => (Reached: reached, station.Frame))).As()
            let looped = path.IsClosed
                ? (held[^1] with { Reached = held[^1].Reached - lengths.Total }).Cons(held).Add(held[0] with { Reached = held[0].Reached + lengths.Total })
                : held
            from turns in looped.Zip(looped.Tail).Traverse(static pair => Carried(pair.First.Frame, pair.Second.Frame.Origin, pair.Second.Frame.ZAxis)
                .Map(carried => Alignment.Turn(carried, pair.Second.Frame))).As()
-           select new RailFlow(path, lengths, looped, turns.Add(0d));
+           select new RailFlow(path, lengths, looped, turns.Add(0d))));
 
     public Fin<Point3d> Flowed(RailFlow target, LawPlacement placement, Point3d point)
         => from t in Fault.Unless(_path.ClosestPoint(point, out double found), RhinoReason.Declined, point).Map(_ => found)

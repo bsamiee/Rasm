@@ -211,7 +211,7 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
         };
         return (from options in IO.lift(settings)
                 from continued in IO.lift(() => options.ContinueAcrossTangentFaces = TangentChain)
-                from response in Shapes.Captured(() => host(options), static made =>
+                from response in Scopes.Captured(() => host(options), static made =>
                     [.. made.Results?.Fillets ?? [], .. made.Results?.OutBreps0 ?? [], .. made.Results?.OutBreps1 ?? []])
                 from accepted in IO.lift(Fault.Unless(response.Accepted, RhinoReason.Declined, (Section, Split)))
                 from results in IO.lift(Conversions.Required(response.Results, subject: (Section, Split)))
@@ -229,7 +229,7 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
                select shapes).Bracket();
 
     private IO<FilletShapes> Listed(Func<List<Brep>, List<Brep>, List<Brep>, (bool Accepted, double[]? Fit)> host)
-        => (from lists in Shapes.Captured(static () => (Fillets: new List<Brep>(), First: new List<Brep>(), Second: new List<Brep>()),
+        => (from lists in Scopes.Captured(static () => (Fillets: new List<Brep>(), First: new List<Brep>(), Second: new List<Brep>()),
                 static made => [.. made.Fillets, .. made.First, .. made.Second])
             from fit in Calls.Accepted(() => host(lists.Fillets, lists.First, lists.Second))
             from shapes in ShapesOf(lists.Fillets, lists.First, lists.Second, fit)

@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Projections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
@@ -15,19 +15,19 @@ public sealed class WindowProjectionTests : CSharpRuleTest<IntermediateValueRule
 
         internal static class Charts {
             internal static (float, float)[] Bins(float[] edges) =>
-                edges.{|TRZ3055:Window(2)|}.Select(static pair => (pair[0], pair[1])).ToArray();
+                edges.{|TNET0209:Window(2)|}.Select(static pair => (pair[0], pair[1])).ToArray();
 
             internal static int[] Leading(int[] values) =>
-                values.{|TRZ3055:WindowLeft(3)|}.Select(static window => window[0]).ToArray();
+                values.{|TNET0209:WindowLeft(3)|}.Select(static window => window[0]).ToArray();
 
             internal static int[] Trailing(int[] values) =>
-                values.{|TRZ3055:WindowRight(3)|}.Select(static window => window[0]).ToArray();
+                values.{|TNET0209:WindowRight(3)|}.Select(static window => window[0]).ToArray();
 
             internal static List<int> Spread(ImmutableArray<int> values) =>
-                values.{|TRZ3055:Window(3)|}.Select(static window => window[2] - window[0]).ToList();
+                values.{|TNET0209:Window(3)|}.Select(static window => window[2] - window[0]).ToList();
 
             internal static int[] Differences(int[] values) =>
-                [.. values.{|TRZ3055:Window(2)|}.Select(static pair => pair[1] - pair[0])];
+                [.. values.{|TNET0209:Window(2)|}.Select(static pair => pair[1] - pair[0])];
         }
         """,
             """
@@ -65,10 +65,10 @@ public sealed class WindowProjectionTests : CSharpRuleTest<IntermediateValueRule
 
         internal static class Charts {
             internal static Seq<(float, float)> Bins(Seq<float> edges) =>
-                toSeq(edges.Strict().AsEnumerable().{|TRZ3055:Window(2)|}.Select(static pair => (pair[0], pair[1]))).Strict();
+                toSeq(edges.Strict().AsEnumerable().{|TNET0209:Window(2)|}.Select(static pair => (pair[0], pair[1]))).Strict();
 
             internal static int[] Named(int[] values) =>
-                Enumerable.Select(selector: static pair => pair[0], source: SuperEnumerable.{|TRZ3055:Window(size: 2, source: values)|}).ToArray();
+                Enumerable.Select(selector: static pair => pair[0], source: SuperEnumerable.{|TNET0209:Window(size: 2, source: values)|}).ToArray();
         }
         """);
 

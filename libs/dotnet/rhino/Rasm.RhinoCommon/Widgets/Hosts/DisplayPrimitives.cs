@@ -1,29 +1,29 @@
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
+using Rhino.Display;
 using Rhino.DocObjects;
 using SkiaSharp;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Conduits;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Media;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms programs, DisplayStyles styles) {
+internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms programs, DisplayStyles styles, DisplayIdentity identity) {
     private readonly Pool<rhino_graduation> _graduations = rows.Pool<rhino_graduation>(rhino_display_pool.graduations);
     private readonly Pool<rhino_label_place> _labelPlaces = rows.Pool<rhino_label_place>(rhino_display_pool.label_places);
     private readonly Pool<rhino_rail> _rails = rows.Pool<rhino_rail>(rhino_display_pool.rails);
+    private readonly Pool<rhino_rail_map> _railMaps = rows.Pool<rhino_rail_map>(rhino_display_pool.rail_maps);
     private readonly Pool<rhino_motion> _motions = rows.Pool<rhino_motion>(rhino_display_pool.motions);
     private readonly Pool<rhino_join> _joins = rows.Pool<rhino_join>(rhino_display_pool.joins);
     private readonly Pool<rhino_snap_curve> _snapCurves = rows.Pool<rhino_snap_curve>(rhino_display_pool.snap_curves);
@@ -33,74 +33,69 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
     private readonly Pool<rhino_inset_layer> _insetLayers = rows.Pool<rhino_inset_layer>(rhino_display_pool.inset_layers);
     private readonly Pool<uint> _insetGeometry = rows.Pool<uint>(rhino_display_pool.inset_geometry);
 
-    private readonly Dictionary<Rail, uint> _railed = rows.Cache<Rail, uint>(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<DisplayPrograms.Located<Rail>, uint> _railed = rows.Cache<DisplayPrograms.Located<Rail>, uint>();
     private readonly Dictionary<Seq<LabelPlace>, rhino_range> _placed = rows.Cache<Seq<LabelPlace>, rhino_range>();
+    private readonly Dictionary<uint, (Mesh Mesh, GrasshopperDisplayMaterial Material)> _patterns = rows.Cache<uint, (Mesh, GrasshopperDisplayMaterial)>();
+    private readonly Dictionary<(uint First, int Ordinal), uint> _apertures = rows.Cache<(uint, int), uint>();
 
-    internal rhino_range Motions(Seq<Motion> motions) => _motions.Add(motions, MotionRow);
+    // --- [PLACEMENT]
 
-    internal uint Drag(Drag drag) => _drags.Add(DragRow(drag));
-
-    internal rhino_range DragMotions(uint drag) => _drags.Rows[(int)drag].motions;
-
-    internal rhino_range Enclosed(Seq<(ScalarPoint At, Bound<bool> Flag)> members)
-        => _joins.Add(members, member => new rhino_join { when = DisplayPrograms.Whole, component = programs.First(member.Flag) });
-
-    internal rhino_range Primitives(Seq<Primitive> primitives, uint style, uint label, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image)
-        => _primitives.Each(primitives, primitive => PrimitiveRows(primitive, style, label, environment, image).Iter(row => _primitives.Add(row)));
-
-    private rhino_motion MotionRow(Motion motion)
-        => (motion switch {
-            Motion.Translate { By: var by, Plane: var plane, Axes: var axes } => Moved(rhino_motion_kind.translate, by, plane, axes),
-            Motion.Rotate { By: var by, Plane: var plane, Axes: var axes } => Moved(rhino_motion_kind.rotate, by, plane, axes),
-            Motion.Scale { By: var by, Plane: var plane, Axes: var axes } => Moved(rhino_motion_kind.scale, by, plane, axes),
-            Motion.Along { By: var by, Rail: var rail } => new rhino_motion {
-                kind = rhino_motion_kind.along,
-                plane = Plane.WorldXY,
-                components = programs.RangeOf(by),
-                rail = Rail(rail),
-            },
-            Motion.Outward { By: var by, Rail: var rail, Plane: var plane } => new rhino_motion {
-                kind = rhino_motion_kind.outward,
-                plane = plane,
-                axes = Axes.Z.Mask,
-                components = programs.RangeOf(by),
-                rail = Rail(rail),
-            },
-        }) with {
-            origin = motion.Origin.Match(Some: programs.Lowered, None: () => DisplayPrograms.At(motion.Frame.Origin)),
-            spans = programs.Lowered(motion.Spans),
-            flags = (motion is Motion.Along { FollowsTangent: true } or Motion.Outward { FollowsTangent: true } ? rhino_motion_flags.follows_tangent : rhino_motion_flags.none)
-                | (motion.GripFrame ? rhino_motion_flags.grip_frame : rhino_motion_flags.none),
-        };
-
-    private rhino_motion Moved(rhino_motion_kind kind, Bound by, Plane plane, Axes axes) => new() { kind = kind, plane = plane, axes = axes.Mask, components = programs.RangeOf(by) };
+    internal rhino_range Motions(Seq<Motion> motions)
+        => _motions.Add(motions, motion => {
+            Plane frame = motion.Frame;
+            rhino_range components = programs.RangeOf(motion.By);
+            (rhino_motion_kind kind, uint axes, uint rail, bool follows) = motion switch {
+                Motion.Translate { Axes.Mask: var mask } => (rhino_motion_kind.translate, mask, 0u, false),
+                Motion.Rotate { Axes.Mask: var mask } => (rhino_motion_kind.rotate, mask, 0u, false),
+                Motion.Scale { Axes.Mask: var mask } => (rhino_motion_kind.scale, mask, 0u, false),
+                Motion.Along along => (rhino_motion_kind.along, 0u, Rail(along.Rail), along.FollowsTangent),
+                Motion.Outward outward => (rhino_motion_kind.outward, Axes.Z.Mask, Rail(outward.Rail), outward.FollowsTangent),
+            };
+            return new rhino_motion {
+                kind = kind,
+                plane = frame,
+                axes = axes,
+                components = components,
+                rail = rail,
+                origin = motion.Origin.Map(programs.Lowered).IfNone(DisplayPrograms.At(frame.Origin)),
+                spans = programs.Lowered(motion.Spans),
+                flags = (follows ? rhino_motion_flags.follows_tangent : rhino_motion_flags.none)
+                    | (motion.GripFrame ? rhino_motion_flags.grip_frame : rhino_motion_flags.none),
+            };
+        });
 
     private static rhino_path_flags CurveFlags(Primitive.Path path)
         => (path.Interpolated ? rhino_path_flags.interpolated : rhino_path_flags.none)
             | (path.Closed ? rhino_path_flags.closed : rhino_path_flags.none);
 
+    private rhino_range Position(Option<ScalarPoint> point)
+        => point.IsSome ? programs.Lowered(point.ToSeq(), programs.Lowered) : default;
+
     private uint Rail(Rail rail)
-        => DisplayRows.Intern(_railed, rail, key => _rails.Add((key.Shape switch {
+        => DisplayRows.Intern(_railed, new DisplayPrograms.Located<Rail>(rail, programs.LocationOf), placed => _rails.Add((placed.Value.Shape switch {
             RailShape.Geometry { Curve: var curve } => new rhino_rail { geometry = rows.Geometry(curve) },
             RailShape.Path { Value.Through.Count: < 2 and var count } => rows.Failing(Fault.Of(RhinoReason.Missing, count), default(rhino_rail)),
-            RailShape.Path { Value: var path } => new rhino_rail { places = programs.Lowered(path.Through, programs.Lowered), degree = path.Degree, path_flags = CurveFlags(path) },
-            RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = rows.Geometry(key) },
+            RailShape.Path { Value: var path } => new rhino_rail { places = programs.Lowered(path.Through, programs.Lowered), degree = int.Max(1, path.Degree), path_flags = CurveFlags(path) },
+            RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = rows.Geometry(placed.Value) },
         })
             with {
-            from = programs.Lowered(key.From),
-            to = programs.Lowered(key.To),
-            flags = key.ByLength ? rhino_rail_flags.by_length : rhino_rail_flags.none,
-            curve = key.Scaling.Lowered,
+            from = programs.Lowered(placed.Value.From),
+            to = programs.Lowered(placed.Value.To),
+            flags = placed.Value.ByLength ? rhino_rail_flags.by_length : rhino_rail_flags.none,
+            curve = placed.Value.Scaling.Lowered,
+            mappings = _railMaps.Add(placed.Value.Mappings, mapping => new rhino_rail_map {
+                curve = mapping.Curve.Lowered, domain = mapping.Domain, from = programs.Lowered(mapping.From), to = programs.Lowered(mapping.To),
+            }),
         }));
 
     // --- [DRAGS]
 
-    private rhino_drag DragRow(Drag drag)
-        => new() {
+    internal uint Drag(Drag drag)
+        => _drags.Add(new rhino_drag {
             constraint = drag.Guide.LowerConstraint(rows.Geometry),
             draw_bounds = drag.Guide.DrawBounds.IfNone(default(BoundingBox)),
             base_object = drag.Guide.BaseReference,
-            @base = programs.Lowered(drag.Base.ToSeq(), programs.Lowered),
+            @base = Position(drag.Base),
             distance = programs.Constant(drag.Distance),
             motions = Motions(drag.Motions),
             joins = _joins.Add(drag.Joins, join => new rhino_join { when = programs.Lowered(join.When), component = programs.First(join.Of) }),
@@ -117,92 +112,67 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             elevator = (int)drag.Guide.Elevator,
             flags = drag.Guide.Flags | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
                 | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none)
+                | (drag.AcrossViewports && drag.Scrub.IsNone ? rhino_drag_flags.portable : rhino_drag_flags.none)
                 | drag.Ruling.Map(static ruling => ruling.Enabled ? rhino_drag_flags.ruler_snap : rhino_drag_flags.free_ruler).IfNone(rhino_drag_flags.none),
             excluded = drag.Guide.ExcludedObject,
-        };
+        });
+
+    internal rhino_range DragMotions(uint drag) => _drags.Rows[(int)drag].motions;
+
+    internal rhino_range Enclosed(Seq<(ScalarPoint At, Bound<bool> Flag)> members)
+        => _joins.Add(members, member => new rhino_join { when = DisplayPrograms.Whole, component = programs.First(member.Flag) });
 
     // --- [PRIMITIVES]
 
-    private Seq<rhino_primitive> PrimitiveRows(Primitive primitive, uint style, uint label, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image)
-        => primitive switch {
-            Primitive.Geometry { Value: Point point } => [Point(DisplayPrograms.At(point.Location))],
-            Primitive.Geometry shape => [new rhino_primitive {
-                kind = rhino_primitive_kind.geometry,
-                fill = styles.Gradient(shape.Fill, environment),
-                data = new() { geometry = new() {
-                    geometry = rows.Geometry(shape.Value), texture = shape.Texture.Map(styles.Text).IfNone(default(rhino_range)),
-                    display = shape.Display, feature_angle = shape.FeatureAngle,
-                    lighting = shape.Material.Map(static material => material.Lit ? rhino_preview_lighting.shaded : rhino_preview_lighting.unlit).IfNone(rhino_preview_lighting.automatic),
-                    gloss = shape.Material.Map(static material => (float)material.Gloss).IfNone(0f),
-                } },
-            }],
-            Primitive.Field field => [new rhino_primitive {
-                kind = rhino_primitive_kind.field,
-                data = new() { field = new() {
-                    plane = field.Plane, program = (void*)(nint)field.Program.Handle, scalars = programs.Lowered(field.Scalars),
-                    left = field.Bounds.X.T0, bottom = field.Bounds.Y.T0, right = field.Bounds.X.T1, top = field.Bounds.Y.T1,
-                } },
-            }],
-            Primitive.Burst when environment.Choices.Contains(DisplayChoice.LessMotion) => [],
-            Primitive.Burst burst => [new rhino_primitive {
-                kind = rhino_primitive_kind.burst,
-                data = new() { burst = new() { at = programs.Lowered(burst.At), seed = burst.Seed, count = burst.Count, span = burst.Span.TotalSeconds } },
-            }],
-            Primitive.Inset inset => [new rhino_primitive {
-                kind = rhino_primitive_kind.inset,
-                data = new() { inset = Framed(inset, environment, image) },
-            }],
-            Primitive.Painting painting => rows.Failing(Fault.Of(RhinoReason.Missing, painting.View), Seq<rhino_primitive>()),
-            Primitive.Built { Identity: var identity } => rows.Failing(Fault.Of(RhinoReason.Missing, identity), Seq<rhino_primitive>()),
-            Primitive.Sector sector => [new rhino_primitive {
-                kind = rhino_primitive_kind.sector,
-                fill = styles.Gradient(sector.Fill, environment),
-                hatch_pitch = sector.Hatch.Map(static hatch => hatch.Pitch).IfNone(0d),
-                hatch_angle = sector.Hatch.Map(static hatch => hatch.Angle).IfNone(0d),
-                data = new() {
+    internal rhino_range Primitives(Seq<Primitive> primitives, uint style, uint label, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
+        uint first = (uint)_primitives.Rows.Length;
+        int cameraOrdinal = 0;
+        Dictionary<object, int>? ordinals = null;
+        return _primitives.Each(primitives, primitive => {
+            _ = primitive switch {
+                Primitive.Geometry { Value: Point point } => At(DisplayPrograms.At(point.Location)),
+                Primitive.Geometry shape => Geometry(shape),
+                Primitive.Field field => Add(rhino_primitive_kind.field, new() {
+                    field = new() {
+                        plane = field.Plane, program = (void*)(nint)field.Program.Handle, scalars = programs.Lowered(field.Scalars),
+                        left = field.Bounds.X.T0, bottom = field.Bounds.Y.T0, right = field.Bounds.X.T1, top = field.Bounds.Y.T1,
+                    }
+                }),
+                Primitive.Burst when environment.Choices.Contains(DisplayChoice.LessMotion) => unit,
+                Primitive.Burst burst => Add(rhino_primitive_kind.burst, new() {
+                    burst = new() {
+                        at = programs.Lowered(burst.At), seed = burst.Seed, count = burst.Count, span = burst.Span.TotalSeconds,
+                    }
+                }),
+                Primitive.Inset inset => Add(rhino_primitive_kind.inset, new() { inset = Framed(inset, environment, image) }),
+                Primitive.Painting painting => rows.Failing(Fault.Of(RhinoReason.Missing, painting.View), unit),
+                Primitive.Built built => rows.Failing(Fault.Of(RhinoReason.Missing, built.Identity), unit),
+                Primitive.Sector sector => Add(rhino_primitive_kind.sector, new() {
                     sector = new() {
-                        plane = sector.Plane,
-                        origin = sector.Origin.Match(Some: programs.Lowered, None: () => DisplayPrograms.At(sector.Plane.Origin)),
-                        inner = programs.Lowered(sector.Inner),
-                        outer = programs.Lowered(sector.Outer),
-                        from = programs.Lowered(sector.From),
-                        to = programs.Lowered(sector.To),
-                        start_arrow = sector.Start,
-                        end_arrow = sector.End,
-                    },
-                },
-            }],
-            Primitive.Path { Through: [] } or Primitive.Samples { Values: [] } => [],
-            Primitive.Path { Through: [var at] } => [Point(programs.Lowered(at))],
-            Primitive.Path path => [new rhino_primitive {
-                kind = rhino_primitive_kind.path,
-                fill = styles.Gradient(path.Fill, environment),
-                hatch_pitch = path.Hatch.Map(static hatch => hatch.Pitch).IfNone(0d),
-                hatch_angle = path.Hatch.Map(static hatch => hatch.Angle).IfNone(0d),
-                data = new() {
+                        plane = sector.Plane, origin = sector.Origin.Map(programs.Lowered).IfNone(DisplayPrograms.At(sector.Plane.Origin)),
+                        inner = programs.Lowered(sector.Inner), outer = programs.Lowered(sector.Outer), from = programs.Lowered(sector.From), to = programs.Lowered(sector.To),
+                        start_arrow = sector.Start, end_arrow = sector.End,
+                    }
+                }, styles.Gradient(sector.Fill, environment), sector.Hatch),
+                Primitive.Path { Through: [] } or Primitive.Samples { Values: [] } => unit,
+                Primitive.Path { Through: [var at] } => At(programs.Lowered(at)),
+                Primitive.Path path => Add(rhino_primitive_kind.path, new() {
                     path = new() {
-                        places = programs.Lowered(path.Through, programs.Lowered),
-                        degree = path.Degree,
-                        start_arrow = path.Start,
-                        end_arrow = path.End,
+                        places = programs.Lowered(path.Through, programs.Lowered), degree = int.Max(1, path.Degree), start_arrow = path.Start, end_arrow = path.End,
                         flags = CurveFlags(path) | (path.ScreenRectangle ? rhino_path_flags.screen_rectangle : rhino_path_flags.none),
-                    },
-                },
-            }],
-            Primitive.Samples { Values: [var value], Across: var across, Along: var along }
-                => [Point(programs.Lowered(new ScalarPoint(across.From, along.From + (along.To - along.From) * value, 0d)))],
-            Primitive.Samples { Values: var values, Across: var across, Along: var along } => [new rhino_primitive {
-                kind = rhino_primitive_kind.path,
-                data = new() { path = new() { samples = programs.Samples(values),
-                    spans = programs.Lowered(Seq(across, along)), degree = 1 } },
-            }],
-            Primitive.Ruler ruler => [new rhino_primitive { kind = rhino_primitive_kind.ruler,
-                fill = styles.Gradient(ruler.Stroke, environment), data = new() { ruler = Ruler(ruler, label) } }],
-            Primitive.Shape { Form: var form, Unit: var unit, Sweep: var sweep } => [new rhino_primitive {
-                kind = rhino_primitive_kind.shape,
-                data = new() {
+                    }
+                }, styles.Gradient(path.Fill, environment), path.Hatch),
+                Primitive.Samples { Values: [var value], Across: var across, Along: var along }
+                    => At(programs.Lowered(new ScalarPoint(across.From, along.From + (along.To - along.From) * value, 0d))),
+                Primitive.Samples { Values: var values, Across: var across, Along: var along } => Add(rhino_primitive_kind.path, new() {
+                    path = new() {
+                        samples = programs.Samples(values), spans = programs.Lowered(Seq(across, along)), degree = 1,
+                    }
+                }),
+                Primitive.Ruler ruler => Add(rhino_primitive_kind.ruler, new() { ruler = Ruler(ruler, label) }, styles.Gradient(ruler.Stroke, environment)),
+                Primitive.Shape { Form: var form, Unit: var placed, Sweep: var sweep } => Add(rhino_primitive_kind.shape, new() {
                     shape = form.Lowered with {
-                        unit = unit,
+                        unit = placed,
                         sweep = sweep.Map(static held => new rhino_sweep {
                             horizontal = held.Horizontal,
                             vertical = held.Vertical,
@@ -211,35 +181,91 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                             latitude_highlight = held.LatitudeHighlight.IfNone(0),
                             longitude_highlight = held.LongitudeHighlight.IfNone(0),
                         }).IfNone(default(rhino_sweep)),
-                    },
+                    }
+                }),
+                Primitive.Label held => Label(held, programs.Lowered(held.At)),
+                Primitive.Image { Of: var of, At: var at, Width: var width, Height: var height } => Add(rhino_primitive_kind.image, new() {
+                    image = new() {
+                        image = image(of), at = programs.Lowered(at), width = programs.Lowered(width), height = programs.Lowered(height),
+                    }
+                }),
+                Primitive.Object { Id: var id } => Add(rhino_primitive_kind.@object, new() { @object = id }),
+                Primitive.Grip { Dot.IsNone: true, Direction.IsNone: true } grip => At(programs.Lowered(grip.At)),
+                Primitive.Grip grip => Grip(grip),
+                CameraPicture picture => Mark(picture.Identity),
+            };
+        });
+
+        Unit Geometry(Primitive.Geometry shape) {
+            Option<(Mesh, GrasshopperDisplayMaterial)> pattern = shape is { Value: Mesh mesh, Display: rhino_geometry_display.faces }
+                ? shape.Pattern.Map(material => (mesh, material)) : None;
+            (rhino_preview_lighting lighting, float gloss) = shape.Material.Map(static material =>
+                (material.Lit ? rhino_preview_lighting.shaded : rhino_preview_lighting.unlit, (float)material.Gloss)).IfNone((rhino_preview_lighting.automatic, 0f));
+            uint index = _primitives.Add(new rhino_primitive {
+                kind = rhino_primitive_kind.geometry, fill = styles.Gradient(shape.Fill, environment),
+                data = new() {
+                    geometry = new() {
+                        geometry = rows.Geometry(shape.Value), texture = shape.Texture.Map(styles.Text).IfNone(default(rhino_range)),
+                        display = shape.Display, feature_angle = shape.FeatureAngle, lighting = lighting, gloss = gloss,
+                        flags = pattern.IsSome ? rhino_geometry_primitive_flags.pattern : rhino_geometry_primitive_flags.none,
+                    }
                 },
-            }],
-            Primitive.Label held => [Labeled(held, programs.Lowered(held.At), styles[style], environment)],
-            Primitive.Image { Of: var of, At: var at, Width: var width, Height: var height } => [new rhino_primitive {
-                kind = rhino_primitive_kind.image,
-                data = new() { image = new() { image = image(of), at = programs.Lowered(at), width = programs.Lowered(width), height = programs.Lowered(height) } },
-            }],
-            Primitive.Object { Id: var id } => [new rhino_primitive { kind = rhino_primitive_kind.@object, data = new() { @object = id } }],
-            Primitive.Grip { At: var at, Dot: var dot, Direction: var direction } => Seq(Point(programs.Lowered(at)))
-                + dot.Map(text => Labeled(new Primitive.Label(text, at), programs.Lowered(at), styles[style], environment)).ToSeq()
-                + direction.Map(mark => new rhino_primitive {
-                    kind = rhino_primitive_kind.path,
-                    data = new() {
-                        path = new() {
-                            places = programs.Lowered(Seq(at, at + mark.Along * mark.Length.IfNone(1f)), programs.Lowered),
-                            degree = 1,
-                            start_arrow = mark.OneWay ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.SolidTriangle,
-                            end_arrow = DimensionStyle.ArrowType.SolidTriangle,
-                        },
-                    },
-                }).ToSeq(),
-            CameraPicture picture => rows.Failing(Fault.Of(RhinoReason.Invalid, picture.Identity), Seq<rhino_primitive>()),
-        };
+            });
+            return pattern.Iter(pair => _patterns.Add(index, pair));
+        }
+
+        Unit At(rhino_place point) => Add(rhino_primitive_kind.point, new() { point = point });
+
+        Unit Label(Primitive.Label held, rhino_place at) => Add(rhino_primitive_kind.label, new() {
+            label = new() {
+                at = at,
+                readout = styles.Readout(held.Readout, styles[style], environment),
+                along = held.Along.IsSome ? programs.Lowered(held.Along.ToSeq(), static along => DisplayPrograms.At((Point3d)along)) : default,
+                rail = DisplayRows.Indexed(held.Rail, Rail),
+                places = Places(held.Places),
+                most = held.Most,
+                priority = held.Priority,
+                flags = held.Leads ? rhino_label_flags.leads : rhino_label_flags.none,
+            }
+        });
+
+        Unit Grip(Primitive.Grip grip) {
+            rhino_place at = programs.Lowered(grip.At);
+            _ = grip.Direction.ForAll(static mark => mark.PointShown) ? At(at) : unit;
+            grip.Dot.Iter(text => Label(new Primitive.Label(text, grip.At), at));
+            return grip.Direction.Iter(mark => Add(rhino_primitive_kind.path, new() {
+                path = new() {
+                    places = programs.Lowered(Seq(at, programs.Lowered(grip.At + mark.Along * mark.Length.IfNone(1f))), static point => point),
+                    degree = 1,
+                    start_arrow = mark.OneWay ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.SolidTriangle,
+                    end_arrow = DimensionStyle.ArrowType.SolidTriangle,
+                }
+            }));
+        }
+
+        Unit Mark(object camera) {
+            int ordinal = CollectionsMarshal.GetValueRefOrAddDefault(ordinals ??= [], camera, out _)++;
+            uint index = _primitives.Add(new rhino_primitive { kind = rhino_primitive_kind.aperture, data = new() { aperture = identity.Aperture(camera, ordinal) } });
+            _apertures.Add((first, cameraOrdinal++), index);
+            return unit;
+        }
+
+        Unit Add(rhino_primitive_kind kind, rhino_primitive_data data, rhino_range fill = default, Option<(double Pitch, double Angle)> hatch = default) {
+            (double pitch, double angle) = hatch.IfNone((0d, 0d));
+            return ignore(_primitives.Add(new rhino_primitive { kind = kind, data = data, fill = fill, hatch_pitch = pitch, hatch_angle = angle }));
+        }
+    }
+
+    internal Option<(Mesh Mesh, GrasshopperDisplayMaterial Material)> Pattern(uint primitive)
+        => _patterns.TryGetValue(primitive, out (Mesh Mesh, GrasshopperDisplayMaterial Material) pattern) ? Some(pattern) : None;
+
+    internal Option<uint> Aperture(rhino_range range, int ordinal)
+        => _apertures.TryGetValue((range.first, ordinal), out uint index) && index - range.first < range.count ? Some(index) : None;
 
     private rhino_inset Framed(Primitive.Inset inset, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         rhino_inset frame = new() {
-            center = programs.Lowered(inset.Center), zoom = programs.Lowered(inset.Zoom), radius = programs.Lowered(inset.Radius), places = programs.Lowered(inset.Places),
-            anchor = programs.Lowered(inset.Anchor.ToSeq(), programs.Lowered),
+            center = programs.Lowered(inset.Center), zoom = programs.Lowered(inset.Zoom), radius = programs.Lowered(inset.Radius), places = Places(inset.Places),
+            anchor = Position(inset.Anchor),
             clip = inset.Clip.Map(outline => 1u + rows.Geometry(outline)).IfNone(0u),
             filter = inset.Filter.Match(Some: filter => filter switch {
                 SKFilterMode.Nearest => rhino_inset_filter.nearest,
@@ -252,12 +278,12 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 || model.Sections.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
                 || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
                 => rows.Failing(Fault.Of(RhinoReason.Invalid, model), frame),
-            Primitive.Inset.Model model => frame with {
+            Primitive.Inset.Model { Camera.Fit: var fitted } model => frame with {
                 viewport = model.Viewport.IfNone(Guid.Empty),
                 mode = model.Mode.IfNone(Guid.Empty),
                 objects = _objects.Add(model.Objects.AsSpan()),
                 geometry = _insetGeometry.Add(model.PreviewGeometry, rows.Geometry),
-                camera_axes = programs.Lowered(model.Camera.Oriented.ToSeq().Bind(static plane => Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis)), DisplayPrograms.At),
+                camera_axes = model.Camera.Oriented.Map(plane => programs.Lowered(Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis), DisplayPrograms.At)).IfNone(default(rhino_range)),
                 layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty || !layer.PreviewGeometry.IsEmpty), layer => new rhino_inset_layer {
                     objects = _objects.Add(layer.Objects.AsSpan()),
                     geometry = _insetGeometry.Add(layer.PreviewGeometry, rows.Geometry),
@@ -265,8 +291,8 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                     ink = layer.Ink.Map(ink => styles.Colors(ink, environment, floor: 0d, opaque: true).Shown).IfNone(default(rhino_color)),
                 }),
                 section = programs.Lowered(model.Sections.Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), DisplayPrograms.At),
-                edge = programs.Lowered(model.Camera.Fit.ToSeq(), fit => programs.Lowered(fit.Edge)),
-                minimum = model.Camera.Fit.Map(fit => programs.Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
+                edge = Position(fitted.Map(static fit => fit.Edge)),
+                minimum = fitted.Map(fit => programs.Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
                 image = model.Annotations.Map(image).IfNone(default(rhino_handle)),
                 flags = (model.Annotations.IsSome ? rhino_inset_flags.annotations : default)
                     | (model.Selection ? rhino_inset_flags.selection : default),
@@ -286,40 +312,21 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
         };
     }
 
-    private rhino_primitive Labeled(Primitive.Label label, rhino_place at, WidgetStyle style, StyleEnvironment environment)
-        => new() {
-            kind = rhino_primitive_kind.label,
-            data = new() {
-                label = new() {
-                    at = at,
-                    readout = styles.Readout(label.Readout, style, environment),
-                    along = programs.Lowered(label.Along.ToSeq(), static held => DisplayPrograms.At((Point3d)held)),
-                    rail = DisplayRows.Indexed(label.Rail, Rail),
-                    places = Places(label.Places),
-                    most = label.Most,
-                    priority = label.Priority,
-                    flags = label.Leads ? rhino_label_flags.leads : rhino_label_flags.none,
-                },
-            },
-        };
-
     private rhino_range Places(Seq<LabelPlace> places)
         => DisplayRows.Intern(_placed, places, key => _labelPlaces.Add(key, static place => new rhino_label_place {
             offset = place.Offset,
             cost = place.Cost, horizontal = place.Horizontal, vertical = place.Vertical,
         }));
 
-    private static rhino_primitive Point(rhino_place at) => new() { kind = rhino_primitive_kind.point, data = new() { point = at } };
-
     private rhino_ruler Ruler(Primitive.Ruler ruler, uint label) {
-        (Scalar from, Scalar to) = ruler.Drawn.IfNone((ruler.Rail.From, ruler.Rail.To));
-        (Interval across, double minorWidth, double majorReach, double minorReach) = ruler.Facing is RulerFacing.In { Grid: var grid }
-            ? grid.IfNone((Interval.Unset, 0d, 0d, 0d)) : (Interval.Unset, 0d, 0d, 0d);
-        (Plane plane, rhino_ruler_flags faces) = ruler.Facing switch {
-            RulerFacing.View => (Plane.WorldXY, rhino_ruler_flags.none),
-            RulerFacing.Normal => (Plane.WorldXY, rhino_ruler_flags.faces_normal),
-            RulerFacing.In { Plane: var held } => (held, rhino_ruler_flags.faces_plane),
+        (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Rail.Domain);
+        (double reach, double length, double strength) = ruler.Proximity.IfNone((0d, 0d, 0d));
+        (Plane plane, rhino_ruler_flags faces, Option<(Interval, double, double, double)> grid) = ruler.Facing switch {
+            RulerFacing.View => (Plane.WorldXY, rhino_ruler_flags.none, None),
+            RulerFacing.Normal => (Plane.WorldXY, rhino_ruler_flags.faces_normal, None),
+            RulerFacing.In { Plane: var held, Grid: var lines } => (held, rhino_ruler_flags.faces_plane, lines),
         };
+        (Interval across, double minorWidth, double majorReach, double minorReach) = grid.IfNone((Interval.Unset, 0d, 0d, 0d));
         return new() {
             plane = plane,
             drawn_from = programs.Lowered(from),
@@ -334,16 +341,16 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             major = ruler.Major,
             medium = ruler.Medium,
             minor = ruler.Minor,
-            reach = ruler.Proximity.Map(static near => near.Reach).IfNone(0d),
-            length = ruler.Proximity.Map(static near => near.Length).IfNone(0d),
-            strength = ruler.Proximity.Map(static near => near.Strength).IfNone(0d),
+            reach = reach,
+            length = length,
+            strength = strength,
             across = across,
             minor_width = minorWidth,
             major_reach = majorReach,
             minor_reach = minorReach,
             component = DisplayRows.Indexed(ruler.SnapTo, programs.First),
             flags = faces
-                | (ruler.Facing is RulerFacing.In { Grid.IsSome: true } ? rhino_ruler_flags.grid : rhino_ruler_flags.none)
+                | (grid.IsSome ? rhino_ruler_flags.grid : rhino_ruler_flags.none)
                 | ruler.Side.Flags
                 | (ruler.Cells ? rhino_ruler_flags.cells : rhino_ruler_flags.none)
                 | (ruler.Labeled ? rhino_ruler_flags.labels : rhino_ruler_flags.none)

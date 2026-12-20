@@ -1,3 +1,4 @@
+using Rasm.Traversals;
 using Darkroom.Interface.Cameras;
 using Darkroom.Interface;
 using Darkroom.Looks;
@@ -38,7 +39,7 @@ internal static class RenderPreview {
                from stamp in DocumentEvents.Stamp(doc)
                from saved in job.Take(doc, selected.Moment, selected.Previous, take =>
                    KeptFrames.Capture(take, entry.Id, settings.KeptSide, grade, Some(stamp)))
-               from shown in ShowPrint(doc, saved.Entry, moment)
+               from shown in ShowPrint(doc, saved, Some(grade))
                select unit)
            select unit;
 
@@ -63,11 +64,10 @@ internal static class RenderPreview {
                from accepted in Accept(doc, tile, settings)
                from stamp in DocumentEvents.Stamp(doc)
                from merged in tile.Take(doc, new RenderMoment(Some(source.Moment), prior.Time), None, take =>
-                   from run in DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty)
-                   from rendered in use(GradedFrame.Open(run with { Working = prior.Working }, take))
-                   from saved in use(KeptFrames.Patch(source.Entry, source.Moment.To(), prior, rendered, region, settings.KeptSide, Some(stamp)))
-                   select unit)
-               from shown in ShowPrint(doc, source.Entry, source.Moment.To())
+                   DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty)
+                       .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, take)))
+                       .Bind(rendered => KeptFrames.Patch(source, prior, rendered, region, settings.KeptSide, Some(stamp))))
+               from shown in ShowPrint(doc, merged, replaced: Some(source))
                let share = (double)region.Width * region.Height / ((double)prior.Extent.Width * prior.Extent.Height)
                from said in IO.lift(() => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Pill.Repaired",
                    ("share", share.ToString("P0", LocalText.Culture))))).OnMainThread
@@ -76,10 +76,15 @@ internal static class RenderPreview {
 
     private static IO<Unit> Accept(RhinoDoc doc, RenderJob job, QueueSettings settings)
         => RenderFindings.Of(new RenderPlan(doc, [job], []), Some(RenderCheck.Standard(settings.DiskReserve)))
-            .Bind(findings => IO.lift(findings.Accepted));
+            .Bind(static findings => IO.lift(findings.Accepted));
 
-    private static IO<Unit> ShowPrint(RhinoDoc doc, Guid entry, int moment)
-        => DarkroomState.Write(doc, view => view with { Entry = Some(entry), Moment = moment, PinnedPrints = [] });
+    private static IO<Unit> ShowPrint(RhinoDoc doc, KeptGeneration kept, Option<EffectChain> grade = default, Option<KeptGeneration> replaced = default)
+        => DarkroomState.Write(doc, view => view with {
+            Entry = Some(kept.Entry),
+            Moment = kept.Moment.To(),
+            PinnedPrints = HashMap((kept.Moment.To(), kept)),
+            PinnedGrade = grade || view.PinnedGrade.Filter(_ => replaced.Exists(source => view.PinnedPrints.Find(source.Moment.To()) == Some(source))),
+        });
 
     private static IO<Unit> Preview(IO<Unit> render)
         => IO.lift(() => ignore(Session.StartAsync(render.Bracket().Ensuring(QueueStore.Signal))));

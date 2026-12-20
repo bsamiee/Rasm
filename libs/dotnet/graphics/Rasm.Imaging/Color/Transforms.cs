@@ -254,7 +254,9 @@ public closed record ColorTransform {
 
     public sealed record Cdl(CdlStyle Style, Vector3 Slope, Vector3 Offset, Vector3 Power, float Saturation) : ColorTransform;
 
-    public sealed record Transfer(Color.Transfer Function, bool Inverted = false) : ColorTransform;
+    public sealed record Transfer(Color.Transfer Function, bool Inverted = false) : ColorTransform {
+        public Gamut Working { get; init; } = Gamut.Rec2020;
+    }
 
     public sealed record GamutCompression(Color.GamutCompression Compression, bool Inverted = false) : ColorTransform;
 

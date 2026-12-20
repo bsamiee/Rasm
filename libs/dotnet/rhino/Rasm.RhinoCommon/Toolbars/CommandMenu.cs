@@ -44,7 +44,7 @@ public sealed record CommandMenu<TAction>(
             ((HostEvent.Of<EventArgs>(h => menu.Value.Closed += h, h => menu.Value.Closed -= h)
                 + HostEvent.Of<EventArgs>(h => owner.UnLoad += h, h => owner.UnLoad -= h))
                 .Within(_ => menu.Release, Delivery.Posted).Scoped(Some(menu.Scope))
-             >> IO.lift(() => menu.Value.Show(owner, at.ToNullable())))
+             >> IO.lift(() => menu.Value.Show(owner, at.IfNone(() => owner.PointFromScreen(Mouse.Position)))))
             | @catch(error => IO.fail<Unit>(error).Ensuring(menu.Release))).OnMainThread;
 
     public IO<Unit> Attach(Control owner)
@@ -57,7 +57,7 @@ public sealed record CommandMenu<TAction>(
     private IO<(Option<RhinoDoc> Document, bool Available)> Context
         => Document.Map(found => {
             Option<RhinoDoc> live = found.Filter(CommandMenu.Available);
-            return (live, live.IsSome || found.IsNone && CapturedDocument.IsNone);
+            return (live, live.IsSome || (found.IsNone && CapturedDocument.IsNone));
         });
 
     private static Option<RhinoDoc> Live(uint serial) => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(CommandMenu.Available);
@@ -105,7 +105,15 @@ public sealed record CommandMenu<TAction>(
                 from activated in HostEvent.Of<EventArgs>(handler => made.Click += handler, handler => made.Click -= handler).Within(_ => Activate(item.Run))
                 select new Rendered(made, [new(item.Run.Enabled.ToSeq() + item.Run.Marked.ToSeq(),
                (doc, live) => State(made, live ? item.Run.Read(doc) : Disabled))]),
-            MenuEntry<TAction>.Submenu submenu => SubmenuItem(submenu),
+            MenuEntry<TAction>.Submenu submenu =>
+                from children in Render(submenu.Children)
+                from item in use(static () => new ButtonMenuItem())
+                from decorated in Decorated(item, submenu.Menu.Presentation)
+                from added in IO.lift(() => item.Items.AddRange(children.Map(static child => child.Item)))
+                let enabled = submenu.Menu.Enabled
+                let binding = new Binding(enabled.ToSeq(), (doc, live) => State(item,
+                    live ? Condition.Applies(enabled, doc).Map(static allowed => (allowed, Option<bool>.None)) : Disabled))
+                select new Rendered(item, binding.Cons(children.Bind(static child => child.Bindings))),
         };
 
     private IO<Unit> Activate(CommandItem<TAction>.Run run)
@@ -118,16 +126,6 @@ public sealed record CommandMenu<TAction>(
                 Some: session => session.StartAsync(work, run.Presentation.Name),
                 None: () => Session.StartAsync(work, run.Presentation.Name)))))).As();
         });
-
-    private IO<Rendered> SubmenuItem(MenuEntry<TAction>.Submenu submenu)
-        => from children in Render(submenu.Children)
-           from item in use(static () => new ButtonMenuItem())
-           from decorated in Decorated(item, submenu.Menu.Presentation)
-           from added in IO.lift(() => item.Items.AddRange(children.Map(static child => child.Item)))
-           let enabled = submenu.Menu.Enabled
-           let binding = new Binding(enabled.ToSeq(), (doc, live) => State(item,
-               live ? Condition.Applies(enabled, doc).Map(static allowed => (allowed, Option<bool>.None)) : Disabled))
-           select new Rendered(item, binding.Cons(children.Bind(static child => child.Bindings)));
 
     private static IO<(bool Enabled, Option<bool> Marked)> Disabled => IO.pure((false, Option<bool>.None));
 

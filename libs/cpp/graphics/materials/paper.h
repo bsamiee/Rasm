@@ -48,21 +48,23 @@ struct Paper {
         };
         const float3 fiber = compressed(fibers[0], 0U);
         const float3 tooth_relief = compressed(tooth[0], 1U);
-        const float phase = metal::fract(at.point.y / record.laid);
-        const float2 laid = harmonic(at, phase, float3(0.0F, 1.0F / record.laid, 0.0F));
+        const float2 wire_steps = float2(at.dx.y, at.dy.y) / record.laid;
+        const float2 resolved = phase_detail(wire_steps);
+        const auto laid = Wave_moments::sampled(period_product(at.point.y, 1.0F / record.laid), wire_steps, resolved.x * resolved.y);
         const float laid_height = 0.2F * record.fiber;
         const float laid_rate = math_tau * laid_height / record.laid * (1.0F - pressed);
-        const float3 laid_sheet(float2(0.0F, -laid_rate * laid.y * metal::sinpi(2.0F * phase)) - laid_height * laid.x * pressure_slope, laid_height * (1.0F - pressed) * laid.x);
+        const float3 laid_sheet(float2(0.0F, laid_rate * laid.slope) - laid_height * laid.height * pressure_slope, laid_height * (1.0F - pressed) * laid.height);
         const float3 relief = formation[0] + fiber + tooth_relief + laid_sheet + folded[0];
         const float shade = metal::max(0.0F, 1.0F + 0.10F * formation[0].z + 0.04F * fiber.z + 0.015F * laid_sheet.z);
-        const float2 laid_power(0.0F, 0.5F * lift * lift * laid_rate * laid_rate);
+        const float2 laid_power(0.0F, lift * lift * laid_rate * laid_rate);
         const float2 fiber_power = fibers[1].xy * (packing.x * packing.x);
         const float2 tooth_power = tooth[1].xy * (packing.y * packing.y);
-        const float2 power = formation[1].xy * formation[1].z + fiber_power * fibers[1].z + tooth_power * tooth[1].z + laid_power * (1.0F - laid.y * laid.y);
-        const float2 texture = formation[1].xy + fiber_power + tooth_power + laid_power;
+        const float2 power = formation[1].xy * formation[1].z + fiber_power * fibers[1].z + tooth_power * tooth[1].z + laid_power * laid.variance;
+        const float2 texture = formation[1].xy + fiber_power + tooth_power + 0.5F * laid_power;
         const float2 direction = safe_div(folded[2].xy + float2(texture.y - texture.x, 0.0F), float2(folded[2].z + texture.x + texture.y));
         const float roughness = variance_roughness(field.finish.roughness * (1.0F - 0.17F * pressed + 0.08F * tooth_relief.z), folded[2].z + power.x + power.y);
-        return field.built(record.tint * float4(float3(shade), 1.0F), lift * relief.z, roughness, float4(fiber.z, tooth_relief.z, laid.x, folded[0].z), direction, 1.0F, 0.0F, float3(lift * relief.xy, 0.0F));
+        return field.built(
+            record.tint * float4(float3(shade), 1.0F), lift * relief.z, roughness, float4(fiber.z, tooth_relief.z, laid.height, folded[0].z), direction, 1.0F, 0.0F, float3(lift * relief.xy, 0.0F));
     }
 };
 

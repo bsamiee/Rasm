@@ -2,7 +2,6 @@ using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
@@ -205,7 +204,10 @@ public static class Exchange {
         HashSet<Guid> ids = toHashSet(objects.Map(static item => item.Id));
         return ThroughArchive(path,
             staging => subset ? WithSelection(doc, objects, Archive(doc, staging, selected: true)) : Archive(doc, staging, selected: false),
-            copy => subset ? Write(copy, path, target, writing, None) : Prune(copy, ids) >> Write(copy, path, target, writing, None));
+            copy => (subset ? unitIO : ObjectTarget.All.Every(ObjectType.AnyObject).In(copy).Bind(found =>
+                IO.lift(() => Calls.Each(found.Filter(item => !item.IsInstanceDefinitionGeometry && !ids.Contains(item.Id)),
+                    (item, index) => Fault.Unless(copy.Objects.Delete(item, quiet: true, ignoreModes: true), RhinoReason.Declined, item.Id, index))).Map(unit)))
+                >> Write(copy, path, target, writing, None));
     }
 
     private static IO<T> WithSelection<T>(RhinoDoc doc, Seq<RhinoObject> objects, IO<T> write)
@@ -226,11 +228,6 @@ public static class Exchange {
             UpdateDocumentPath = false,
             WriteSelectedObjectsOnly = selected,
         }).Bind(options => Calls.Accepted(() => doc.Write3dmFile(path, options))).Bracket();
-
-    private static IO<Unit> Prune(RhinoDoc doc, HashSet<Guid> keep)
-        => ObjectTarget.All.Every(ObjectType.AnyObject).In(doc).Bind(found =>
-            IO.lift(() => Calls.Each(found.Filter(item => !item.IsInstanceDefinitionGeometry && !keep.Contains(item.Id)),
-                (item, index) => Fault.Unless(doc.Objects.Delete(item, quiet: true, ignoreModes: true), RhinoReason.Declined, item.Id, index))).Map(unit));
 
     private static IO<FileWritten> Write(RhinoDoc doc, FilePath path, WriteTarget target, Writing writing, Option<ObjectTarget> scope)
         => (target, Native.Available, writing) switch {

@@ -1,8 +1,8 @@
-using System.Diagnostics.CodeAnalysis;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Typography;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.Skia.Styling;
 
@@ -10,12 +10,12 @@ namespace Rasm.Skia.Styling;
 
 [SmartEnum]
 public sealed partial class StyleState {
-    public static readonly StyleState Rest = new();
-    public static readonly StyleState Hovered = new();
-    public static readonly StyleState Pressed = new();
-    public static readonly StyleState Dragged = new();
-    public static readonly StyleState Disabled = new();
-    public static readonly StyleState Muted = new();
+    public static readonly StyleState Rest = new() { Tone = true };
+    public static readonly StyleState Hovered = new() { Tone = true };
+    public static readonly StyleState Pressed = new() { Tone = true };
+    public static readonly StyleState Dragged = new() { Tone = true };
+    public static readonly StyleState Disabled = new() { Tone = true, Inherited = true };
+    public static readonly StyleState Muted = new() { Inherited = true };
 
     public static readonly StyleState Chosen = new();
     public static readonly StyleState Changed = new();
@@ -34,8 +34,8 @@ public sealed partial class StyleState {
     public static readonly StyleState Descending = new();
     public static readonly StyleState Good = new();
     public static readonly StyleState Warning = new();
-    public static readonly StyleState Borderless = new();
-    public static readonly StyleState Compact = new();
+    public static readonly StyleState Borderless = new() { Inherited = true };
+    public static readonly StyleState Compact = new() { Inherited = true };
 
     public static readonly StyleState Dark = new();
     public static readonly StyleState MoreContrast = new();
@@ -43,15 +43,26 @@ public sealed partial class StyleState {
     public static readonly StyleState LessMotion = new();
     public static readonly StyleState WithoutColor = new();
 
-    public bool Tone => this == Rest || this == Hovered || this == Pressed || this == Dragged || this == Disabled;
-    internal bool Inherited => this == Disabled || this == Muted || this == Borderless || this == Compact;
+    [IgnoreMember]
+    public bool Tone { get; private init; }
+
+    [IgnoreMember]
+    internal bool Inherited { get; private init; }
 }
 
 public sealed record Phase(StyleState Tone, HashSet<StyleState> Marks) {
+    private static readonly Seq<StyleState> s_ranked = [.. StyleState.Items];
+    private static readonly Seq<StyleState> s_tones = s_ranked.Filter(static state => state.Tone).Rev().Strict();
+
     public static Phase Of(HashSet<StyleState> states)
-        => new(toSeq(StyleState.Items).Filter(state => state.Tone && states.Contains(state)).Last.IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
+        => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
 
     public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
+
+    internal Seq<StyleState> Matching => s_ranked.Filter(Has);
+
+    internal Phase With(StyleState state)
+        => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };
 }
 
 public enum Clipping { None, Content }
@@ -63,59 +74,65 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
     public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Material>(), Strokes = Seq<Stroke>() };
 
-    [SetsRequiredMembers]
-    public ViewStyle() { }
+    public Option<Clipping> Clip { get; init; }
+    public Option<StackingOrder> Order { get; init; }
+    public Option<Seq<Material>> Fills { get; init; }
+    public Option<Seq<Stroke>> Strokes { get; init; }
+    public Option<ColorValue> Text { get; init; }
+    public Option<TypeRole> Type { get; init; }
+    public TextFace Face { get; init; } = TextFace.Empty;
+    public Option<Seq<Shadow>> Shadows { get; init; }
+    public Option<Seq<Filter>> Filters { get; init; }
+    public Option<Seq<ColorValue>> Palette { get; init; }
+    public Option<ColorRamp> Scale { get; init; }
+    public Option<Shape> Shape { get; init; }
+    public Option<CornerCurve> Curve { get; init; }
+    public Option<Backdrop> Backdrop { get; init; }
+    public Option<SKBlender> Blend { get; init; }
+    public Option<TimingCurve> Transition { get; init; }
+    public Option<float> Turn { get; init; }
+    public Option<Fraction> Opacity { get; init; }
+    public Option<Factor> Aspect { get; init; }
+    public HashMap<StyleLength, Metric> Lengths { get; init; }
+    public HashMap<StyleState, ViewStyle> States { get; init; }
+    public HashMap<StyleRole, ViewStyle> Within { get; init; }
 
-    private ViewStyle(Unit _) { }
-
-    public required Option<Clipping> Clip { get; init; }
-    public required Option<StackingOrder> Order { get; init; }
-    public required Option<Seq<Material>> Fills { get; init; }
-    public required Option<Seq<Stroke>> Strokes { get; init; }
-    public required Option<ColorValue> Text { get; init; }
-    public required Option<TypeRole> Type { get; init; }
-    public required TextFace Face { get; init; } = TextFace.Empty;
-    public required Option<Seq<Shadow>> Shadows { get; init; }
-    public required Option<Seq<Filter>> Filters { get; init; }
-    public required Option<Seq<ColorValue>> Palette { get; init; }
-    public required Option<ColorRamp> Scale { get; init; }
-    public required Option<Shape> Shape { get; init; }
-    public required Option<CornerCurve> Curve { get; init; }
-    public required Option<Backdrop> Backdrop { get; init; }
-    public required Option<SKBlender> Blend { get; init; }
-    public required Option<TimingCurve> Transition { get; init; }
-    public required Option<float> Turn { get; init; }
-    public required Option<Fraction> Opacity { get; init; }
-    public required Option<Factor> Aspect { get; init; }
-    public required HashMap<StyleLength, Metric> Lengths { get; init; }
-    public required HashMap<StyleState, ViewStyle> States { get; init; }
-    public required HashMap<StyleRole, ViewStyle> Within { get; init; }
+    internal (ViewStyle Style, HashSet<StyleState> Matched) For(Phase phase) {
+        Seq<StyleState> matching = phase.Matching.Strict();
+        return States.IsEmpty || matching.IsEmpty ? (this, []) : SuperEnumerable.TraverseBreadthFirst(
+            (Row: this, State: Option<StyleState>.None),
+            branch => matching.Choose(state => branch.Row.States.Find(state).Map(row => (Row: row, State: Some(state)))).AsEnumerable())
+            .Aggregate((Style: Empty, Matched: HashSet<StyleState>()), static (result, branch) =>
+                (result.Style.Combine(branch.Row), branch.State.Fold(result.Matched, static (marks, state) => marks.TryAdd(state))));
+    }
 
     public ViewStyle Combine(ViewStyle rhs)
-        => new(unit) {
-            Clip = rhs.Clip | Clip,
-            Order = rhs.Order | Order,
-            Fills = rhs.Fills | Fills,
-            Strokes = rhs.Strokes | Strokes,
-            Text = rhs.Text | Text,
-            Type = rhs.Type | Type,
-            Face = Face.Combine(rhs.Face),
-            Shadows = rhs.Shadows | Shadows,
-            Filters = rhs.Filters | Filters,
-            Palette = rhs.Palette | Palette,
-            Scale = rhs.Scale | Scale,
-            Shape = rhs.Shape | Shape,
-            Curve = rhs.Curve | Curve,
-            Backdrop = rhs.Backdrop | Backdrop,
-            Blend = rhs.Blend | Blend,
-            Transition = rhs.Transition | Transition,
-            Turn = rhs.Turn | Turn,
-            Opacity = rhs.Opacity | Opacity,
-            Aspect = rhs.Aspect | Aspect,
-            Lengths = Lengths.Union(rhs.Lengths, Merge: static (_, _, over) => over),
-            States = States.Union(rhs.States, Merge: static (_, under, over) => under.Combine(over)),
-            Within = Within.Union(rhs.Within, Merge: static (_, under, over) => under.Combine(over)),
-        };
+        => ReferenceEquals(rhs, Empty) ? this
+            : ReferenceEquals(this, Empty) ? rhs
+            : new() {
+                Clip = rhs.Clip | Clip,
+                Order = rhs.Order | Order,
+                Fills = rhs.Fills | Fills,
+                Strokes = rhs.Strokes | Strokes,
+                Text = rhs.Text | Text,
+                Type = rhs.Type | Type,
+                Face = Face.Combine(rhs.Face),
+                Shadows = rhs.Shadows | Shadows,
+                Filters = rhs.Filters | Filters,
+                Palette = rhs.Palette | Palette,
+                Scale = rhs.Scale | Scale,
+                Shape = rhs.Shape | Shape,
+                Curve = rhs.Curve | Curve,
+                Backdrop = rhs.Backdrop | Backdrop,
+                Blend = rhs.Blend | Blend,
+                Transition = rhs.Transition | Transition,
+                Turn = rhs.Turn | Turn,
+                Opacity = rhs.Opacity | Opacity,
+                Aspect = rhs.Aspect | Aspect,
+                Lengths = Lengths.Union(rhs.Lengths, Merge: static (_, _, over) => over),
+                States = States.Union(rhs.States, Merge: static (_, under, over) => under.Combine(over)),
+                Within = Within.Union(rhs.Within, Merge: static (_, under, over) => under.Combine(over)),
+            };
 }
 
 [SmartEnum]
@@ -139,9 +156,10 @@ public sealed partial class StyleLength {
 
 [SmartEnum]
 public sealed partial class Channel {
-    public static readonly Channel Fill = new();
-    public static readonly Channel Stroke = new();
-    public static readonly Channel Text = new();
+    public static readonly Channel Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Material.Solid>().Select(static solid => solid.Color)));
+    public static readonly Channel Stroke = new(static style => style.Strokes.IfNone([]).Map(static stroke => stroke.Color));
+    public static readonly Channel Text = new(static style => style.Text.ToSeq());
 
-    internal bool Inherited => this == Text;
+    [UseDelegateFromConstructor]
+    internal partial Seq<ColorValue> Colors(ViewStyle style);
 }

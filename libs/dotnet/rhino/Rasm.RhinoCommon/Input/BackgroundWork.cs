@@ -36,8 +36,8 @@ internal static class BackgroundWork {
     }
 
     private static unsafe void Cancelled(rhino_cancellation stop, CancellationTokenSource finishing)
-        => when(!finishing.IsCancellationRequested && stop.requested(stop.context), IO.lift(finishing.Cancel))
-            .As().RunSafe().IfFail(static error => Session.Failed(error));
+        => ignore(when(!finishing.IsCancellationRequested && stop.requested(stop.context), IO.lift(finishing.Cancel))
+            .As().RunSafe().IfFail(static error => Session.Failed(error)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rhino_status Invoked(void* context, rhino_cancellation stop)

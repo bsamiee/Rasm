@@ -51,7 +51,14 @@ public sealed class RefusalServer : IAsyncLifetime {
             """, "application/xml"));
     }
 
-    public S3Address Address(string bucket) => new(new Uri(_host.Urls.Single()), bucket, "us-east-1", Some<AWSCredentials>(new BasicAWSCredentials("client", "secret")));
+    public S3Address Address(string bucket)
+        => new(new Uri(_host.Urls.Single()), bucket, "us-east-1", Some<AWSCredentials>(new BasicAWSCredentials("client", "secret"))) {
+            Conditions = Some(bucket switch {
+                "partial" => S3Conditions.PutAbsent,
+                "conflicts" => S3Conditions.PutAbsent | S3Conditions.PutMatching,
+                _ => S3Conditions.None,
+            }),
+        };
 
     public async ValueTask InitializeAsync() => await _host.StartAsync(TestContext.Current.CancellationToken);
 

@@ -27,7 +27,7 @@ internal sealed record DarkroomSettings : IDomains<DarkroomSettings> {
     // --- [STORAGE]
 
     private static IO<Preference<DarkroomSettings>> Opened
-        => IO.lift(static () => SettingsNode.Current.Map(static node => Preference.Of(node, new Key.Named(nameof(DarkroomSettings)), new DarkroomSettings())));
+        => IO.lift(static () => Preference.Current(new Key.Named(nameof(DarkroomSettings)), new DarkroomSettings()));
 
     public static Preference<DarkroomSettings> Stored { get; } =
         Preference.Of(Opened.Bind(static preference => preference.Read), static settings => Opened.Bind(preference => preference.Write(settings)));

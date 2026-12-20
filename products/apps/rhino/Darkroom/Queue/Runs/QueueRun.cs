@@ -1,3 +1,5 @@
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.Skia.Editing.Properties;
 using Darkroom.Interface.Cameras;
 using System.Diagnostics;
 using Darkroom.Interface;
@@ -13,7 +15,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -135,43 +136,44 @@ internal static partial class QueueRun {
 
     // --- [ACTS]
 
-    public static IO<Unit> Act(RhinoDoc doc, RunAct act)
-        => act switch {
+    public static IO<Unit> Act(RhinoDoc doc, RunAct act) {
+        return act switch {
             RunAct.Now now => RenderPreview.Render(doc, now.Entry),
             RunAct.Patch patch => RenderPreview.Repair(doc, patch.Entry, patch.Source, patch.Region),
             RunAct.Start start => RenderQueue.Read(doc).Bind(queue => Started(doc, queue, start.Target)),
             RunAct.Resume => Read(doc).Bind(reading => IO.lift(reading.Work.Filter(_ => reading.CanResume)
                 .ToFin(Fault.Of(DarkroomReason.Missing, act))).Bind(item => QueueWorker.Resume(item.Id, item.Partition, reading.Settings))),
             RunAct.Retry retry => Retried(doc, retry.Entry),
-            RunAct.Pause or RunAct.Continue or RunAct.Stop => Controlled(doc, act),
+            RunAct.Pause or RunAct.Continue or RunAct.Stop => Controlled(),
         };
+
+        IO<Unit> Controlled()
+            => from settings in Settings
+               from items in QueueStore.Use(settings, static store => store.Run(QueueStore.Items(new WorkFilter(Statuses: [WorkStatus.Leased, WorkStatus.Ready]))))
+               from belongs in IO.lift(() => QueueJob.Belongs(doc)).OnMainThread
+               let own = items.Filter(item => belongs(item.Data))
+               let active = own.Filter(static item => item.Status is WorkStatus.Leased).Last
+               from local in QueueWorker.Active(active.Map(static item => item.Id))
+               from action in act is RunAct.Stop
+                   ? (from cancelled in (active || own.Filter(static item => item.Status is WorkStatus.Ready).Last)
+                          .Traverse(item => QueueStore.Release(settings, item.Id, new ReleaseAction.Cancel())).As()
+                      from interrupted in local.Traverse(static held => held.Stop).As()
+                      from stopped in when(active.IsNone, RenderJob.Current(doc).Bind(static found =>
+                          found.Traverse(static held => held.Stop).As().Map(unit))).As()
+                      from cleared in QueueWorker.After(None)
+                      select unit)
+                   : (from runner in IO.lift(local.ToFin(Fault.Of(RhinoReason.Unsupported, act)))
+                      from controlled in runner.Toggle(act is RunAct.Pause)
+                      select unit)
+               from changed in QueueStore.Signal
+               select unit;
+    }
 
     public static IO<Unit> ActivateOther(uint documentSerial)
         => from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(documentSerial), subject: documentSerial)).OnMainThread
            from focused in IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread
            from panel in DarkroomPanel.Interface.Show(doc, expand: true)
            from selected in panel.Session.Show(state => state with { Layout = state.Layout with { Tool = DarkroomInterface.Views } })
-           select unit;
-
-    private static IO<Unit> Controlled(RhinoDoc doc, RunAct act)
-        => from settings in Settings
-           from items in QueueStore.Use(settings, static store => store.Run(QueueStore.Items(new WorkFilter(Statuses: [WorkStatus.Leased, WorkStatus.Ready]))))
-           from belongs in IO.lift(() => QueueJob.Belongs(doc)).OnMainThread
-           let own = items.Filter(item => belongs(item.Data))
-           let active = own.Filter(static item => item.Status is WorkStatus.Leased).Last
-           from local in QueueWorker.Active(active.Map(static item => item.Id))
-           from action in act is RunAct.Stop
-               ? (from cancelled in (active || own.Filter(static item => item.Status is WorkStatus.Ready).Last)
-                      .Traverse(item => QueueStore.Release(settings, item.Id, new ReleaseAction.Cancel())).As()
-                  from interrupted in local.Traverse(static held => held.Stop).As()
-                  from stopped in when(active.IsNone, RenderJob.Current(doc).Bind(static found =>
-                      found.Traverse(static held => held.Stop).As().Map(unit))).As()
-                  from cleared in QueueWorker.After(None)
-                  select unit)
-               : (from runner in IO.lift(local.ToFin(Fault.Of(RhinoReason.Unsupported, act)))
-                  from controlled in runner.Toggle(act is RunAct.Pause)
-                  select unit)
-           from changed in QueueStore.Signal
            select unit;
 
     private static IO<Option<RenderSession>> Current(RhinoDoc doc, Option<WorkItem<QueueJob, QueueProgress>> leased, Option<QueueWorker> local)
@@ -193,8 +195,8 @@ internal static partial class QueueRun {
                    let edited = current.Entries.Find(held => held.Id == id).IfNone(entry) with { Active = true }
                    let originals = remaining ? work.Data.Entries.Map(held => held.Id == id ? edited : held) : Seq(edited)
                    let continued = remaining ? Some(prior with {
-                       Batch = new BatchProgress(prior.Batch.Takes.Map((held, index) => work.Data.Entries[index].Id == id
-                           ? new TakeProgress(None, [], None) { PriorFailure = held.PriorFailure } : held).Strict()),
+                       Batch = new BatchProgress(prior.Batch.Takes.Map(held => held.Take == id && held.Pending.IsNone
+                           ? new TakeProgress(id) { PriorFailure = held.PriorFailure } : held).Strict()),
                        Generations = prior.Generations.Remove(id),
                        Grades = [],
                        Rendering = None,
@@ -215,7 +217,7 @@ internal static partial class QueueRun {
                from current in scoped.Run(QueueStore.Items(new WorkFilter(Id: Some(batch))))
                from ready in IO.lift(Fault.Unless(current.Exists(item => item.Status is WorkStatus.Leased
                    && item.Checkpoint.Exists(progress => !progress.RetrySealed
-                       && progress.Batch.Takes.At(item.Data.Entries.FindIndex(shot => shot.Id == entry)).Exists(static take => take.SkippedAt.IsSome))),
+                       && progress.Take(entry).Exists(static take => take.SkippedAt.IsSome))),
                    DarkroomReason.Busy, batch))
                let key = entry.ToString("N")
                from submitted in scoped.Run(Work.Enqueue(QueueStore.RetryQueue(batch), key, entry, DictionaryCodec.Info<Guid>(), 1, dedupe: Some(new Dedupe(key))))
@@ -258,7 +260,7 @@ internal static partial class QueueRun {
            let text = DarkroomWords.Write(LocalText.Culture, "Queue.FileSaved", ("file", packed.File.To()))
            from logged in IO.lift(() => RhinoApp.WriteLine(text)).OnMainThread
            from panel in DarkroomPanel.Interface.Show(doc)
-           from told in panel.Session.Tell(new Toast(text) {
+           from told in panel.Session.Tell(new Rasm.Skia.Interfaces.Toast(text) {
                Action = Some((DarkroomWords.Write(LocalText.Culture, "Files.ShowInFinder"), FileViewer.Reveal([packed.File]))),
            })
            select unit;
@@ -296,7 +298,7 @@ internal static partial class QueueRun {
     // --- [JOBS]
 
     public static IO<Unit> Offered => QueueStore.Watch >> IO.lift(static () => ignore(Session.StartAsync(
-        QueueStore.Location.Bind(file => when(File.Exists(file.To()), Offering).As()))));
+        QueueStore.Location.Bind(static file => when(File.Exists(file.To()), Offering).As()))));
 
     public static IO<Unit> Job(CommandRun run)
         => from key in IO.lift(Variable(JobVariable))
@@ -324,7 +326,7 @@ internal static partial class QueueRun {
         => from settings in Settings
            from now in Clock
            from worker in WorkerId.Current
-           from found in QueueStore.Use(settings, store =>
+           from found in QueueStore.Use<Seq<WorkItem<QueueJob, QueueProgress>>>(settings, store =>
                from leased in store.Run(QueueStore.Summaries(new WorkFilter(Statuses: [WorkStatus.Leased])))
                from reclaimed in leased.Filter(item => item.Owner.Exists(owner => string.Equals(owner.Host, worker.Host, StringComparison.OrdinalIgnoreCase)))
                    .MapM(item => item.Owner.Traverse(static owner => owner.IsLocalAlive()).As()

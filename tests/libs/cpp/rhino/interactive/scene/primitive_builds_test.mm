@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 
@@ -70,10 +71,12 @@ TEST_CASE("A fill gradient reaches the strokes of every outline and also grades 
     const std::span stops{ramp.stops};
     const std::array expected{ON_Color{0, 32, 64, 0}, ON_Color{255, 128, 0, 191}};
     REQUIRE(stops.size() == expected.size());
-    std::ranges::for_each(indices_of(expected), [&](std::uint32_t index) {
+    std::ranges::for_each(std::views::enumerate(std::views::zip(stops, expected)), [&](const auto& entry) {
+        const auto& [index, stop] = entry;
+        const auto& [actual, color] = stop;
         CAPTURE(index);
-        CHECK(stops[index].m_color == expected[index]);
-        CHECK_THAT(stops[index].m_position, Catch::Matchers::WithinAbs(static_cast<double>(index), ON_ZERO_TOLERANCE));
+        CHECK(actual.m_color == color);
+        CHECK_THAT(actual.m_position, Catch::Matchers::WithinAbs(static_cast<double>(index), ON_ZERO_TOLERANCE));
     });
     CHECK(values::borrowed(built.fill.get()).transform(&ON_Hatch::GetGradientType) == (closed ? std::optional{type} : std::nullopt));
 }
@@ -99,8 +102,9 @@ TEST_CASE("A label moved to another place keeps the run measured under its uncha
     const auto& rebuilt = build(reader, 0U);
     REQUIRE(rebuilt.key != placed_key);
     REQUIRE((rebuilt.text && rebuilt.text->run));
-    CHECK(rebuilt.text->key == measured);
-    CHECK(rebuilt.text->run->max == extent);
+    const auto& text = *rebuilt.text;
+    CHECK(text.key == measured);
+    CHECK(text.run->max == extent);
 }
 
 }

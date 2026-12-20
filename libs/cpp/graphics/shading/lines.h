@@ -2,17 +2,9 @@
 
 #include "primitives.h"
 
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
-
 typedef enum metal_surface_mark_code : uint32_t { metal_surface_mark_code_hatch, metal_surface_mark_code_dots } metal_surface_mark_code;
 
 typedef enum metal_hatch_filter_code : uint32_t { metal_hatch_filter_code_stroke, metal_hatch_filter_code_area } metal_hatch_filter_code;
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-}
-#endif
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
@@ -38,13 +30,11 @@ static inline auto line_coverage(const float distance, const float footprint, co
 
 static inline auto strip_coverage(const float position, const float footprint, const float diameter) -> float {
     const float duty = metal::saturate(diameter);
-    const auto average = [&] {
-        const float tail = metal::fract(footprint);
-        const float start = metal::fract(position - metal::round(position) + 0.5F - 0.5F * footprint);
-        const auto mass = [&](const float at) { return metal::floor(at) * duty + metal::clamp(metal::fract(at) - 0.5F * (1.0F - duty), 0.0F, duty); };
-        return metal::saturate(duty + (mass(start + tail) - mass(start) - duty * tail) / footprint);
-    };
-    return footprint > FLT_EPSILON ? average() : float(periodic_distance(position) <= 0.5F * duty);
+    const float2 edges = 0.5F + 0.5F * duty * float2(-1.0F, 1.0F);
+    const auto overlap = [&](const float at, const float length) { return metal::max(0.0F, metal::min(length, edges.y - at) - metal::max(0.0F, edges.x - at)) / length; };
+    return duty <= 0.0F || duty >= 1.0F ? duty
+           : footprint > 0.0F           ? metal::saturate(periodic_box_average(position - metal::round(position) + 0.5F, footprint, duty, 1.0F, overlap))
+                                        : float(periodic_distance(position) <= 0.5F * duty);
 }
 
 static inline auto isoline(const float2 field, const float2 widths, const float index_step) -> float {
@@ -166,7 +156,8 @@ static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const floa
         const float footprint = (slope(int2(1, 0)) + slope(int2(0, 1))) / style.x;
         const float marks = isoline(float2(level, footprint), float2(style.z, index_width), style.y);
         const float mapped = metal::mix(sample.x, origin + (metal::floor(level) + 0.5F) * style.x, style.w);
-        const float4 color = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, metal::saturate((mapped - range.x) / (range.y - range.x)));
+        const float tone = metal::saturate(safe_div(mapped - range.x, range.y - range.x, metal::step(range.x, mapped)));
+        const float4 color = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, tone);
         const float coverage = marks > 0.0F ? marks * (1.0F - metal::saturate(gap())) : 0.0F;
         return metal::saturate(sample.y) * blend_normal_premul(premultiply(color), with_coverage(ink, coverage));
     };

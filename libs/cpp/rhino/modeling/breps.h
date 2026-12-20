@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 
@@ -128,6 +129,9 @@ typedef struct rhino_brep_edit {
 // --- [EDGE_CHAINS]
 
 [[gnu::nothrow]] rhino_status rhino_edge_chain_read(const void* brep, const rhino_edge_link* chain, size_t count, double normalized, rhino_tangent_direction direction, rhino_edge_tangents* tangents);
+
+[[gnu::nothrow]] rhino_status rhino_edge_chain_sample(
+    const void* brep, const rhino_edge_link* _Nullable chain, size_t link_count, rhino_tangent_direction direction, const double* _Nullable parameters, size_t sample_count, rhino_rows tangents);
 
 // --- [EDITS]
 

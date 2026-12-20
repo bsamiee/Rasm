@@ -2,7 +2,9 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <array>
 #include <cstdint>
+#include <ranges>
 #include <vector>
 
 #include "catch2/corpus.hpp"
@@ -23,11 +25,13 @@ TEST_CASE("List decoding agrees with the text and postfix corpus", "[rhino][list
 TEST_CASE("A deep postfix sum needs its final addition", "[rhino][lists]") {
     const auto depth = GENERATE(33UZ, 65536UZ);
     CAPTURE(depth);
-    std::vector<std::uint8_t> bytes(depth, 0U);
-    bytes.resize(2U * depth, 1U);
-    REQUIRE(replay_list(bytes) == true);
-    bytes[bytes.size() - 2U] = 0U;
-    CHECK(replay_list(bytes) == false);
+    constexpr std::uint8_t constant = 0U;
+    constexpr std::uint8_t addition = 1U;
+    constexpr std::array postfix{addition};
+    auto program = std::views::concat(std::views::repeat(constant, depth), std::views::repeat(addition, depth - 1U), postfix) | std::ranges::to<std::vector>();
+    REQUIRE(replay_list(program) == true);
+    program[program.size() - 2U] = constant;
+    CHECK(replay_list(program) == false);
 }
 
 }

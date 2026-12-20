@@ -101,35 +101,27 @@ static_assert(sizeof(Transfer_log_parameters) == 180U && alignof(Transfer_log_pa
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-static inline auto log_curve_logarithmic(const Log_curve_parameters curve, const float3 linear) -> float3 {
-    const float3 argument = metal::fma(float3(curve.lin_side_slope), linear, float3(curve.lin_side_offset));
-    return metal::fma(float3(curve.log2_slope), metal::log2(metal::max(argument, FLT_MIN)), float3(curve.log_side_offset));
-}
-
-inline auto log_curve_forward(const Log_curve_parameters curve, const float3 linear) -> float3 {
-    const float3 knee = float3(curve.lin_side_break);
-    const bool3 toe = bool3(curve.has_camera != 0U) && linear <= knee;
-    const float3 logged = log_curve_logarithmic(curve, metal::select(linear, knee, toe));
-    return metal::select(logged, logged + float3(curve.linear_slope) * (linear - knee), toe);
-}
-
-inline auto log_curve_inverse(const Log_curve_parameters curve, const float3 encoded) -> float3 {
-    const auto logarithmic = [&](const float3 code) {
-        return (metal::exp2((code - float3(curve.log_side_offset)) / float3(curve.log2_slope)) - float3(curve.lin_side_offset)) / float3(curve.lin_side_slope);
-    };
-    const auto with_toe = [&] {
+inline auto log_curve_applied(const Log_curve_parameters curve, const float3 value, const bool inverse) -> float3 {
+    const float3 linear_scale(curve.lin_side_slope);
+    const float3 linear_offset(curve.lin_side_offset);
+    const float3 log_scale(curve.log2_slope);
+    const float3 log_offset(curve.log_side_offset);
+    const auto encode = [&](const float3 linear) { return metal::fma(log_scale, metal::log2(metal::max(metal::fma(linear_scale, linear, linear_offset), FLT_MIN)), log_offset); };
+    const auto logarithmic = [&](const float3 sample) { return inverse ? (metal::exp2((sample - log_offset) / log_scale) - linear_offset) / linear_scale : encode(sample); };
+    const auto camera = [&] {
         const float3 knee = float3(curve.lin_side_break);
-        const float3 joint = log_curve_logarithmic(curve, knee);
+        const float3 joint = encode(knee);
         const float3 slope = float3(curve.linear_slope);
-        const bool3 toe = metal::select(encoded >= joint, encoded <= joint, slope > 0.0F);
-        return metal::select(logarithmic(metal::select(encoded, joint, toe)), knee + safe_div(encoded - joint, slope), toe);
+        const float3 cut = inverse ? joint : knee;
+        const bool3 toe = metal::select(value <= cut, value >= cut, bool3(inverse) && slope < 0.0F);
+        const float3 offset = value - cut;
+        const float3 linear = inverse ? knee + safe_div(offset, slope) : metal::fma(offset, slope, joint);
+        return metal::select(logarithmic(metal::select(value, cut, toe)), linear, toe);
     };
-    return curve.has_camera != 0U ? with_toe() : logarithmic(encoded);
+    return curve.has_camera != 0U ? camera() : logarithmic(value);
 }
 
-inline auto log_applied(const float3 color, const Log_parameters parameters) -> float3 {
-    return parameters.inverted != 0U ? log_curve_inverse(parameters.curve, color) : log_curve_forward(parameters.curve, color);
-}
+inline auto log_applied(const float3 color, const Log_parameters parameters) -> float3 { return log_curve_applied(parameters.curve, color, parameters.inverted != 0U); }
 
 inline auto exponent_applied(const float3 color, const Exponent_parameters parameters) -> float3 {
     const bool forward = parameters.forward != 0U;
@@ -144,11 +136,13 @@ inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_para
     return power_curve_with_toe(color, float3(parameters.exponent), float3(parameters.offset), parameters.transfer.inverted != 0U);
 }
 
-inline auto pq_encoded(const float3 light, const Dynamic_range_parameters range) -> float3 {
-    const float3 response = metal::powr(metal::saturate(light * (range.white / st2084_peak)), st2084_m1);
+inline auto pq_encoded(const float3 relative_light) -> float3 {
+    const float3 response = metal::powr(metal::saturate(relative_light), st2084_m1);
     const float3 numerator = metal::fma(float3(st2084_c2), response, float3(st2084_c1));
     return metal::powr(numerator / metal::fma(float3(st2084_c3), response, float3(1.0F)), st2084_m2);
 }
+
+inline auto pq_encoded(const float3 light, const Dynamic_range_parameters range) -> float3 { return pq_encoded(light * (range.white / st2084_peak)); }
 
 inline auto pq_decoded(const float3 code, const Dynamic_range_parameters range) -> float3 {
     const float3 response = metal::powr(metal::saturate(code), 1.0F / st2084_m2);
@@ -161,24 +155,30 @@ inline auto transfer_pq_applied(const float3 color, const Transfer_pq_parameters
 }
 
 static inline auto hlg_oetf(const float3 light) -> float3 {
-    const float3 argument = 12.0F * light;
-    return metal::select(hlg_a * metal::log(metal::max(argument, 1.0F) - hlg_b) + hlg_c, metal::sqrt(argument * 0.25F), argument <= 1.0F);
+    constexpr float join = 1.0F / 12.0F;
+    const float3 high = hlg_a * (metal::log(metal::max(light, join) - hlg_b / 12.0F) + metal::log(12.0F)) + hlg_c;
+    return metal::select(high, metal::sqrt(3.0F * metal::min(light, join)), light <= join);
 }
 
 static inline auto hlg_inverse_oetf(const float3 code) -> float3 {
-    return metal::select((metal::exp((code - hlg_c) / hlg_a) + hlg_b) / 12.0F, code * code / 3.0F, code <= 0.5F);
+    const float3 high = metal::exp((code - hlg_c) / hlg_a - metal::log(12.0F)) + hlg_b / 12.0F;
+    return metal::select(high, code * code / 3.0F, code <= 0.5F);
+}
+
+inline auto hlg_display(const float3 color, const Dynamic_range_parameters range, const float3 weights, const bool decode, const float black = 0.0F) -> float3 {
+    const float relative_peak = range.peak / 1000.0F;
+    const float gamma = relative_peak >= 0.4F && relative_peak <= 2.0F ? metal::fma(0.42F, metal::log10(relative_peak), 1.2F) : 1.2F * metal::powr(1.111F, metal::log2(relative_peak));
+    const float lift = black > 0.0F ? metal::sqrt(3.0F * metal::powr(black / range.peak, 1.0F / gamma)) : 0.0F;
+    const float signal_span = 1.0F - lift;
+    const float scale = range.white / range.peak;
+    const float3 light = decode ? hlg_inverse_oetf(metal::max(metal::fma(float3(signal_span), color, float3(lift)), 0.0F)) : metal::max(color, 0.0F) * scale;
+    const float luma = metal::dot(light, weights);
+    const float3 adapted = luma > 0.0F ? (light / luma) * metal::powr(luma, decode ? gamma : 1.0F / gamma) : float3(0.0F);
+    return decode ? adapted / scale : (hlg_oetf(adapted) - lift) / signal_span;
 }
 
 inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_parameters parameters) -> float3 {
-    const bool inverted = parameters.transfer.inverted != 0U;
-    const float gamma = 1.2F + 0.42F * metal::log10(parameters.range.peak / 1000.0F);
-    const float scale = parameters.range.white / parameters.range.peak;
-    const float3 positive = metal::max(color, 0.0F);
-    const float3 light = inverted ? hlg_inverse_oetf(positive) : positive * scale;
-    const float luma = metal::dot(light, float3(parameters.luminance));
-    const float exponent = inverted ? gamma : 1.0F / gamma;
-    const float3 adapted = luma > 0.0F ? (light / luma) * metal::powr(luma, exponent) : float3(0.0F);
-    return inverted ? adapted / scale : hlg_oetf(adapted);
+    return hlg_display(color, parameters.range, float3(parameters.luminance), parameters.transfer.inverted != 0U);
 }
 
 inline auto transfer_aces_cc_applied(const float3 color, const Transfer_parameters parameters) -> float3 {
@@ -199,15 +199,18 @@ inline auto transfer_aces_cc_applied(const float3 color, const Transfer_paramete
 
 inline auto transfer_log_applied(const float3 color, const Transfer_log_parameters parameters) -> float3 {
     const bool inverse = parameters.transfer.inverted != 0U;
-    const auto segment = [&](const Log_curve_parameters curve) { return inverse ? log_curve_inverse(curve, color) : log_curve_forward(curve, color); };
+    const auto segment = [&](const Log_curve_parameters curve) { return log_curve_applied(curve, color, inverse); };
     const auto joined = [&] {
-        const float3 joint = inverse ? log_curve_forward(parameters.curve, float3(parameters.joint)) : float3(parameters.joint);
-        const bool3 rising = float3(parameters.curve.log2_slope) * float3(parameters.curve.lin_side_slope) > 0.0F;
-        const bool3 below = metal::select(color < joint, color > joint, bool3(inverse) && !rising);
+        const Log_curve_parameters curve = parameters.curve;
+        const float3 knee(parameters.joint);
+        const float3 joint = inverse ? log_curve_applied(curve, knee, false) : knee;
+        const float3 slope = metal::select(float3(curve.log2_slope) * float3(curve.lin_side_slope), float3(curve.linear_slope), bool3(curve.has_camera != 0U) && knee <= float3(curve.lin_side_break));
+        const bool3 rising = slope > 0.0F;
+        const bool3 below = metal::select(color<joint, color> joint, bool3(inverse) && !rising);
         const auto lower = [&]() -> float3 {
             return parameters.lower == lower_segment_code_logarithmic ? segment(parameters.below)
-                : inverse ? metal::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift
-                          : parameters.scale * metal::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent);
+                   : inverse                                          ? metal::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift
+                                                                      : parameters.scale * metal::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent);
         };
         return metal::all(below) ? lower() : metal::any(below) ? metal::select(segment(parameters.curve), lower(), below) : segment(parameters.curve);
     };

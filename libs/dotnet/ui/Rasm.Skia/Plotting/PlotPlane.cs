@@ -10,7 +10,9 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Rendering;
 using Rasm.Skia.Typography;
 using SkiaSharp;
 
@@ -25,9 +27,9 @@ public sealed record PlotChannel(Key Id, PhysicalAxis Along) {
         => Id == other.Id && Along == other.Along && Axis.SameUnit(Unit, other.Unit);
 
     internal bool Compatible(PlotPlane plane, Option<PlotChannel> target)
-        => target.Match(
+        => plane.Dimension(Along).Exists(axis => target.Match(
             Some: Compatible,
-            None: () => plane.Dimension(Along).Exists(axis => Unit.IsNone || Axis.SameUnit(Unit, axis.Unit)));
+            None: () => Unit.IsNone || Axis.SameUnit(Unit, axis.Unit)));
 }
 
 public closed record PlotPlane : IInterpolated<PlotPlane> {
@@ -53,14 +55,15 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     public Option<Factor> Proportion
         => Aspect || (from x in Dimension(PhysicalAxis.Horizontal)
                       from y in Dimension(PhysicalAxis.Vertical)
-                      from ratio in Factor.Validated(MathF.Abs(x.Domain.Span / y.Domain.Span)).ToOption()
-                      select ratio);
+                      select MathF.Abs(x.Domain.Span / y.Domain.Span)).Bind(static ratio => Factor.Validated(ratio).ToOption());
 
     public Vector2 Center => Value(new SKPoint(0.5f, 0.5f));
 
     public PlotFrame In(SKRect content) {
-        SKRect box = Aspect.Map(ratio => content.AspectFit(new SKSize((float)ratio, 1f))).IfNone(content);
-        return new PlotFrame(this, SKMatrix.CreateScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
+        Option<(ImageFit Fit, SKSize Source)> fit = this is Cartesian cartesian ? cartesian.FrameFit : None;
+        SKRect box = fit.Map(held => held.Fit.Fitted(content, held.Source))
+            .IfNone(() => Aspect.Map(ratio => ImageFit.Contain.Fitted(content, new SKSize((float)ratio, 1f))).IfNone(content));
+        return new PlotFrame(this, SkiaMatrices.ScaleTranslation(box.Width, -box.Height, box.Left, box.Bottom));
     }
 
     public Vector2 Value(SKPoint square) {
@@ -155,18 +158,24 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             Cartesian or Track or Mapped => 1f,
         };
 
-    internal virtual void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at) {
-        (SKPoint from, SKPoint to) = pen.Snapped(frame.Matrix.MapPoint(held.With(Vector2.Zero, at)), frame.Matrix.MapPoint(held.With(Vector2.One, at)));
-        path.MoveTo(from);
-        path.LineTo(to);
+    internal virtual void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at, AxisRange across) {
+        (Vector2 from, Vector2 to) = (held.With(new Vector2(across.From), at), held.With(new Vector2(across.To), at));
+        if (Separable) {
+            (SKPoint start, SKPoint end) = pen.Snapped(frame.Projected(from), frame.Projected(to));
+            path.MoveTo(start);
+            path.LineTo(end);
+        } else Interpolation.Linear.Edges(path, frame.Walked([from, to], closed: false, pen), Interpolation.Chords, closed: false);
     }
 
     internal virtual void Enclose(SKPathBuilder path, PlotFrame frame, Pen pen, (float Low, float High)[] across, (float Low, float High)[] up)
         => System.Array.ForEach(across, x => System.Array.ForEach(up, y => {
-            SKRect cell = frame.Matrix.MapRect(new SKRect(x.Low, y.Low, x.High, y.High));
-            SKPoint low = pen.Snapped(cell.Location);
-            SKPoint high = pen.Snapped(new SKPoint(cell.Right, cell.Bottom));
-            path.AddRect(new SKRect(low.X, low.Y, high.X, high.Y));
+            if (Separable) {
+                Span<SKPoint> ring = [new(x.Low, y.Low), new(x.High, y.Low), new(x.High, y.High), new(x.Low, y.High)];
+                frame.Matrix.MapPoints(ring, ring);
+                ring.Projected(pen, static (held, at) => held.Snapped(at));
+                path.AddPoly(ring, close: true);
+            } else Interpolation.Linear.Edges(path, frame.Walked([new(x.Low, y.Low), new(x.High, y.Low), new(x.High, y.High), new(x.Low, y.High)],
+                closed: true, pen), Interpolation.Chords, closed: true);
         }));
 
     internal float Fraction(PhysicalAxis along, float value) => Ruler(along).Fraction(value);
@@ -226,6 +235,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         public static Cartesian Unit { get; } = new(new Axis.Linear(AxisRange.Unit), new Axis.Linear(AxisRange.Unit));
 
         public Option<Factor> FrameAspect { get; init; }
+        public Option<(ImageFit Fit, SKSize Source)> FrameFit { get; init; }
 
         public static Fin<Cartesian> FromBounds(SKRect bounds, Option<PhysicalAxis> reversed = default) {
             return (DomainOf(PhysicalAxis.Horizontal), DomainOf(PhysicalAxis.Vertical))
@@ -269,39 +279,40 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             Valued(square);
         }
 
-        internal override void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at)
-            => held.Switch(
-                (Path: path, Center: frame.Projected(Vector2.Zero), Rim: frame.Projected(new Vector2(at, 1f)), Radius: Half(frame) * at),
+        internal override void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at, AxisRange across)
+            => held.Switch((Path: path, Frame: frame, At: at, Across: across),
                 horizontal: static ray => {
-                    ray.Path.MoveTo(ray.Center);
-                    ray.Path.LineTo(ray.Rim);
+                    ray.Path.MoveTo(ray.Frame.Projected(new Vector2(ray.At, ray.Across.From)));
+                    ray.Path.LineTo(ray.Frame.Projected(new Vector2(ray.At, ray.Across.To)));
                 },
-                vertical: static ring => ring.Path.AddCircle(ring.Center.X, ring.Center.Y, ring.Radius));
+                vertical: static radial => Some(radial.At).Filter(static value => value > 0f).Iter(value => {
+                    float turn = float.RadiansToDegrees(MathF.Tau);
+                    using SKPath ring = Outline.Built(builder => builder.AddArc(Oval(value), radial.Across.From * turn, radial.Across.Span * turn));
+                    radial.Path.AddPath(ring, radial.Frame.Matrix);
+                }));
 
         internal override void Enclose(SKPathBuilder path, PlotFrame frame, Pen pen, (float Low, float High)[] across, (float Low, float High)[] up) {
-            SKPoint center = frame.Projected(Vector2.Zero);
-            float half = Half(frame);
-            float turn = MathF.CopySign(360f, frame.Matrix.ScaleX * frame.Matrix.ScaleY);
+            if (across.Length is 0 || up.Length is 0) return;
+            float turn = float.RadiansToDegrees(MathF.Tau);
+            float start = across[0].Low * turn;
             float extent = across.Sum(static span => span.High - span.Low);
-            float start = across is [var first, ..] ? first.Low * turn : 0f;
             float sweep = extent * turn;
-            bool rings = extent >= 1f;
-            path.FillType = rings && up.Length > 0 ? SKPathFillType.EvenOdd : path.FillType;
-            System.Array.ForEach(up, rings ? Ring : Wedge);
-
-            void Ring((float Low, float High) ring)
-                => Seq(ring.High, ring.Low).Filter(static radius => radius > 0f).Iter(radius => path.AddCircle(center.X, center.Y, half * radius));
-
-            void Wedge((float Low, float High) ring) {
-                path.ArcTo(Oval(center, half * float.Max(0f, ring.High)), start, sweep, forceMoveTo: true);
-                path.ArcTo(Oval(center, half * float.Max(0f, ring.Low)), start + sweep, -sweep, forceMoveTo: false);
-                path.Close();
-            }
+            using SKPath outline = Outline.Built(builder => System.Array.ForEach(up, ring => {
+                if (!(ring.High > float.Max(0f, ring.Low)) || !(extent > 0f)) return;
+                if (extent >= 1f) {
+                    builder.AddOval(Oval(ring.High));
+                    if (ring.Low > 0f) builder.AddOval(Oval(ring.Low), SKPathDirection.CounterClockwise);
+                } else {
+                    builder.ArcTo(Oval(ring.High), start, sweep, forceMoveTo: true);
+                    if (ring.Low > 0f) builder.ArcTo(Oval(ring.Low), start + sweep, -sweep, forceMoveTo: false);
+                    else builder.LineTo(0.5f, 0.5f);
+                    builder.Close();
+                }
+            }));
+            path.AddPath(outline, frame.Matrix);
         }
 
-        private static float Half(PlotFrame frame) => MathF.Abs(frame.Matrix.ScaleX) / 2f;
-
-        private static SKRect Oval(SKPoint center, float radius) => SKRect.Create(center.X - radius, center.Y - radius, 2f * radius, 2f * radius);
+        private static SKRect Oval(float radius) => SKRect.Create((1f - radius) / 2f, (1f - radius) / 2f, radius, radius);
     }
 
     public sealed record Mapped : PlotPlane {
@@ -340,16 +351,9 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
         internal override void Unprojected(Span<Vector2> square) {
             Span<SKPoint> points = MemoryMarshal.Cast<Vector2, SKPoint>(square);
-            SKMatrix.CreateScaleTranslation(World.Width, World.Height, World.Left, World.Top).MapPoints(points, points);
+            SkiaMatrices.ScaleTranslation(World.Width, World.Height, World.Left, World.Top).MapPoints(points, points);
             _inverse(square);
         }
-
-        internal override void GridLine(SKPathBuilder path, PlotFrame frame, Pen pen, PhysicalAxis held, float at)
-            => path.AddPoly(frame.Walked([held.With(Vector2.Zero, at), held.With(Vector2.One, at)], closed: false, pen), close: false);
-
-        internal override void Enclose(SKPathBuilder path, PlotFrame frame, Pen pen, (float Low, float High)[] across, (float Low, float High)[] up)
-            => System.Array.ForEach(across, x => System.Array.ForEach(up, y =>
-                path.AddPoly(frame.Walked([new(x.Low, y.Low), new(x.High, y.Low), new(x.High, y.High), new(x.Low, y.High)], closed: true, pen), close: true)));
 
         private static Fin<Mapped> Bounded(Axis x, Axis y, Action<Span<Vector2>> forward, Action<Span<Vector2>> inverse, Func<AxisRange, AxisRange, SKRect> bounds) {
             SKRect world = bounds(x.Domain, y.Domain);

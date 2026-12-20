@@ -4,6 +4,8 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Media;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 public closed record Shape {
     internal bool Weighted
         => this switch {
@@ -20,11 +22,13 @@ public closed record Shape {
     public sealed record Outlined : Shape {
         private readonly int _hash;
 
-        private Outlined(SKPath path, string data) => (Path, PathData, _hash) = (path, data, StringComparer.Ordinal.GetHashCode(data));
+        private Outlined(SKPath path, SKRect bounds, string data)
+            => (Path, Bounds, PathData, _hash) = (path, bounds, data, StringComparer.Ordinal.GetHashCode(data));
 
         public string PathData { get; }
 
         internal SKPath Path { get; }
+        internal SKRect Bounds { get; }
 
         public bool Equals([NotNullWhen(true)] Outlined? other) => other is not null && _hash == other._hash && string.Equals(PathData, other.PathData, StringComparison.Ordinal);
 
@@ -32,9 +36,15 @@ public closed record Shape {
 
         [MethodShape]
         public static Fin<Outlined> Validated(string pathData)
-            => Optional(SKPath.ParseSvgPathData(pathData)).ToFin(Fault.Of(SkiaReason.Unreadable, pathData))
-                .Bind(path => Fault.Unless(!path.Bounds.IsEmpty, SkiaReason.Unreadable, pathData)
-                    .BiMap(Succ: _ => new Outlined(path, path.ToSvgPathData()), Fail: refused => path.Using(_ => refused)));
+            => Fault.Unless(!string.IsNullOrWhiteSpace(pathData), SkiaReason.Unreadable, pathData)
+                .Bind(_ => Optional(SKPath.ParseSvgPathData(pathData)).ToFin(Fault.Of(SkiaReason.Unreadable, pathData)))
+                .Bind(path => {
+                    SKRect bounds = path.TightBounds;
+                    return Fault.Unless(path.SegmentMasks is not default(SKPathSegmentMask)
+                            && bounds is { Width: > 0f } or { Height: > 0f }
+                            && float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height), SkiaReason.Unreadable, pathData)
+                        .BiMap(Succ: _ => new Outlined(path, bounds, pathData), Fail: refused => path.Using(_ => refused));
+                });
     }
 
     public sealed record Icon(IconSet Set, Outlined Outline) : Shape;

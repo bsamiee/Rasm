@@ -56,25 +56,21 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     // --- [TRANSFORMS]
 
+    public ColorTransform Encode => Transfer.Transform(decode: false, Gamut);
+
+    public ColorTransform Decode => Transfer.Transform(decode: true, Gamut);
+
     public ColorTransform To(ColorEncoding target)
         => this == target ? ColorTransform.Of([]) : RelativeWhite(target) switch {
-            1f when Gamut == target.Gamut => ColorTransform.Of([Transfer.Decode, target.Transfer.Encode]),
-            var scale => ColorTransform.Of([Transfer.Decode, new ColorTransform.Affine(LinearTo(target, scale)), target.Transfer.Encode]),
+            1f when Gamut == target.Gamut => ColorTransform.Of([Decode, target.Encode]),
+            var scale => ColorTransform.Of([Decode, new ColorTransform.Affine(LinearTo(target, scale)), target.Encode]),
         };
 
-    internal Fin<Func<Vector4, Vector4>> Transform(ColorEncoding target) {
-        if (this == target)
-            return Fin.Succ<Func<Vector4, Vector4>>(identity);
-
-        (Func<float, float> light, _) = Transfer.Response;
-        (_, Func<float, float> signal) = target.Transfer.Response;
+    internal Func<Vector4, Vector4> Transform(ColorEncoding target) {
+        (Func<Vector3, Vector3> light, _) = Transfer.Response(Gamut);
+        (_, Func<Vector3, Vector3> signal) = target.Transfer.Response(target.Gamut);
         Matrix4x4 linear = LinearTo(target, RelativeWhite(target));
-        return Fin.Succ<Func<Vector4, Vector4>>(Convert);
-
-        Vector4 Convert(Vector4 sample) {
-            Vector3 color = Vector3.Transform(new(light(sample.X), light(sample.Y), light(sample.Z)), linear);
-            return new(signal(color.X), signal(color.Y), signal(color.Z), sample.W);
-        }
+        return sample => new(signal(Vector3.Transform(light(sample.AsVector3()), linear)), sample.W);
     }
 
     private float RelativeWhite(ColorEncoding target) => (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance);

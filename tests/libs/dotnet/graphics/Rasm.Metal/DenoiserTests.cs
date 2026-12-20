@@ -83,7 +83,7 @@ public sealed class DenoiserTests(TestHost host) {
         using TextureLease input = encoder.Textures.Leased(shape, storage, storage.Length / extent.Height).ThrowIfFail();
         using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
         PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        FrameTextures frame = new(input.Texture, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty);
+        FrameTextures frame = new(input.Texture, output, []);
         using MPSCommandBuffer buffer = await encoder.Encode(pass, frame).RunAsync(token);
         await PassEncoder.Completed(buffer).RunAsync(token);
 

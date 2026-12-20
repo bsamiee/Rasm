@@ -29,8 +29,8 @@ constexpr float diagonal = std::numbers::sqrt2_v<float> / 2;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto occlusion = [](const Image& image, auto elevation, id<MTLTexture> normals, std::uint32_t has_normals) static {
-    const Surface surface{.extent = image.extent};
-    const auto positions = image.plane(surface.texels([&](float x, float y) { return std::array{x, y, elevation(x, y) - 10, 1.0F}; }), image.extent.width);
+    const Surface surface{.image = image};
+    const auto positions = surface.positions([&](float x, float y) { return elevation(x, y) - 10; });
     const Render_occlusion settings{.camera = surface.camera(), .style = {0.8F, 0.8F, 1, 16}, .steps = 32, .seed = 7, .has_normals = has_normals, .reserved = 0};
     return image.pass("render_occlusion", {positions, normals}, {image.uniform(settings), image.uniform(metal_grid_origin{})});
 };
@@ -59,8 +59,8 @@ TEST_CASE("Face-on and grazing planes stay unoccluded with stored or derived nor
 TEST_CASE("Inside corners darken toward a right-angle crease and clear beyond the occlusion radius", "[gpu][finish]") {
     constexpr NSUInteger side = 32;
     with_image(side, side, [](const Image& image) static {
-        const Surface surface{.extent = image.extent};
-        const auto normals = image.plane(surface.texels([](float x, float) static { return std::array{std::copysign(diagonal, -x), 0.0F, diagonal, 0.0F}; }), side);
+        const Surface surface{.image = image};
+        const auto normals = surface.plane([](float x, float) static { return std::array{std::copysign(diagonal, -x), 0.0F, diagonal, 0.0F}; });
         const auto actual = occlusion(image, [](float x, float) static { return std::abs(x); }, normals, 1);
         const auto segment = [](double cosine) static {
             const double bounded = std::min(cosine, 1.0);
@@ -81,11 +81,11 @@ TEST_CASE("Sun shadows cover the floor behind a raised block at maximum steps an
     constexpr NSUInteger height = 4;
     with_image(width, height, [](const Image& image) static {
         constexpr std::array color{0.25F, 0.5F, 0.75F, 1.0F};
-        const Surface surface{.extent = image.extent};
+        const Surface surface{.image = image};
         const Render_shadow settings{
             .camera = surface.camera(), .sun = {diagonal, 0, diagonal, 0.99998917F}, .up = {0, 0, 1, 0}, .tracing = {4, 0.45F, 0.02F, 1}, .steps = 128, .samples = 16, .has_normals = 1, .seed = 0
         };
-        const auto positions = image.plane(surface.texels([](float x, float y) static { return std::array{x, y, x < 0 ? -10.0F : -9.0F, 1.0F}; }), width);
+        const auto positions = surface.positions([](float x, float) static { return x < 0 ? -10.0F : -9.0F; });
         const auto actual =
             image.pass("render_shadow", {positions, image.solid({0, 0, 1, 0}, width, height), image.solid(color, width, height)}, {image.uniform(settings), image.uniform(metal_grid_origin{})});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& texel) {

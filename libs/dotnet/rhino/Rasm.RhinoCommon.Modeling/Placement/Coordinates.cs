@@ -20,10 +20,16 @@ public static class Coordinates {
         public Point3d ToPoint3d() => new(point.X, point.Y, point.Z);
 
         public Point3d ToPoint3d(Plane frame) => frame.PointAt(point.X, point.Y, point.Z);
+
+        public Vector3d ToDirection() => new(point.X, point.Y, point.Z);
     }
 
     extension(Interval interval) {
         public Fin<ParameterSpan> ToSpan() => ParameterSpan.Validated(interval.T0, interval.T1).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, interval));
+    }
+
+    extension(ParameterSpan span) {
+        public Interval ToInterval() => new(span.Start, span.End);
     }
 
     extension(Transform xform) {
@@ -32,6 +38,15 @@ public static class Coordinates {
                 ? AffineMap.Validated((xform * Vector3d.XAxis).ToVector3D(), (xform * Vector3d.YAxis).ToVector3D(), (xform * Vector3d.ZAxis).ToVector3D(), (xform * Point3d.Origin).ToVector3D())
                     .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, xform))
                 : Fault.Of(RhinoReason.Unsupported, xform);
+    }
+
+    extension(AffineMap map) {
+        public Fin<Transform> ToTransform()
+            => Transform.ChangeBasis(map.Translation.ToPoint3d(), map.X.ToDirection(), map.Y.ToDirection(), map.Z.ToDirection(),
+                Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis) switch {
+                { IsValid: true } transform => transform,
+                    _ => Fault.Of(RhinoReason.Invalid, map),
+                };
     }
 
     extension(BoundingBox box) {

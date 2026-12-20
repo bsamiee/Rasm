@@ -1,24 +1,18 @@
 using Darkroom.Interface.Picture;
 using Darkroom.Looks;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using Rasm.Imaging;
 using Rasm.Metal.Passes;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Skia;
 using System.Globalization;
@@ -190,7 +184,7 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
             Control = new FieldForm<float>.Drawn(static bound => GradeTrack.Of(bound)),
         };
 
-    private static Operation<Effect> Tool(DarkroomState room, string name, PictureTool tool)
+    private static Rasm.Skia.Interfaces.Operation<Effect> Tool(DarkroomState room, string name, PictureTool tool)
         => Row.Run<Effect>(name, _ => DarkroomState.Write(room.Document, view => view with { Tool = Some(tool), Preview = None }));
 
     private Items<Effect, CoverageLayer> CoverageLayers(Property<Effect, Coverage> coverage) {
@@ -227,6 +221,7 @@ internal sealed record EffectParameters(Option<DarkroomState> Room) : EffectRead
         public Field<Effect> Read<T>() where T : notnull
             => (Property, Field) is (Property<Effect, T> member, Field<Effect, T> row) && member.Domain(Effect) is Domain<T>.Measured
                 ? row with {
+                    Member = member with { Default = Some<Func<Effect, Option<T>>>(_ => member.Read(LookLibrary.Basis(Room.BaseLook, Effect))) },
                     Arrangement = new Arrangement.List(),
                     Control = new FieldForm<T>.Drawn(bound => GradeTrack.Of(bound with { Name = row.Name.IfNone(bound.Name) }, proof: Proof)),
                     Actions = row.Actions + Some(member).Filter(property => Proof && property.Read(Effect).Bind(static value => Domain.Number(value)).IsSome)

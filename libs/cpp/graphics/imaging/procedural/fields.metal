@@ -1,4 +1,5 @@
 #include "graphics/imaging/grid.h"
+#include "graphics/shading/aperture.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/scatter.h"
@@ -30,16 +31,19 @@
     const float pixel = 1.0F / metal::min(extent.x, extent.y);
     const float softness = parameters.softness;
     const auto band = [=](const float radius) { return metal::max(pixel, softness * radius); };
-    const auto reach = [=](const float radius, const float, const Scatter_lattice) { return metal::max(radius + band(radius) * 0.5F, M_SQRT2_F * pixel); };
+    const auto reach = [=](const float radius, const float, const Scatter_lattice) { return radius + metal::max(band(radius) * 0.5F, M_SQRT1_2_F * pixel); };
     const auto paint = [=](const float held, const Scattered site, const float2 offset, const Scatter_lattice) {
-        const float radius = metal::max(site.size, 0.0F);
+        const float radius = site.size;
         const float resolved = field_coverage(metal::length(offset) - radius, band(radius));
-        const float2 tent = metal::saturate(1.0F - metal::abs(offset) / pixel);
-        const float ratio = metal::min(radius / pixel, 0.5F);
-        const float unresolved = M_PI_F * ratio * ratio * tent.x * tent.y;
-        const float coverage = metal::mix(unresolved, resolved, metal::smoothstep(0.25F, 0.5F, ratio));
+        const float ratio = radius / pixel;
+        const auto integrated = [&] {
+            const float2 local = offset / pixel;
+            const float unresolved = iris_disc_mass(ratio, float4(local - 0.5F, local + 0.5F));
+            return metal::mix(unresolved, resolved, metal::smoothstep(0.25F, 0.5F, ratio));
+        };
+        const float coverage = ratio < 0.5F ? integrated() : resolved;
         return metal::fma(1.0F - held, metal::saturate(coverage * site.gain * site.share), held);
     };
-    const float alpha = scatter_fold(parameters.scatter, pixel_offset(position, extent) * pixel, reach, pixel, varied_across(extent), 0.0F, paint);
+    const float alpha = scatter_fold(parameters.scatter, pixel_offset(position, extent) * pixel, reach, 0.0F, varied_across(extent), 0.0F, paint);
     output.write(float4(float3(alpha), 1.0F), position);
 }

@@ -12,16 +12,15 @@ TEST_CASE_METHOD(test::Headless_document, "Snapshot names distinguish invalid in
     const auto [name, expected] = GENERATE(
         table<rhino_text, rhino_status>({{test::nul_split_text(0UZ), rhino_status_invalid}, {test::nul_split_text(1UZ), rhino_status_missing}, {test::nul_split_text(3UZ), rhino_status_invalid}}));
     CAPTURE(name.count);
+    const auto document_serial = serial();
     const rhino_snapshot_request request{.name = name, .client = {}, .width = 0, .height = 0, .kind = rhino_snapshot_read_kind_clients, .reserved = 0U};
-    const rhino_snapshot_change change{
-        .name = name, .kind = rhino_snapshot_change_kind_client_partial_restore, .reserved = 0U, .data = {.client_partial_restore = {.client = {}, .partial = false, .reserved = {}}}
-    };
+    const rhino_snapshot_change change{.name = name, .kind = rhino_snapshot_change_kind_client_partial_restore, .reserved = 0U, .data = {.client_partial_restore = {}}};
     unsigned deliveries{};
     ON_Viewport camera;
-    CHECK(rhino_snapshot_read(serial(), &request, test::counting_rows(deliveries)) == expected);
+    CHECK(rhino_snapshot_read(document_serial, &request, test::counting_rows(deliveries)) == expected);
     CHECK(deliveries == 0U);
-    CHECK(rhino_snapshot_camera_read(serial(), name, &camera) == expected);
-    CHECK(rhino_snapshot_change_apply(serial(), &change) == expected);
+    CHECK(rhino_snapshot_camera_read(document_serial, name, &camera) == expected);
+    CHECK(rhino_snapshot_change_apply(document_serial, &change) == expected);
 }
 
 TEST_CASE_METHOD(test::Headless_document, "A snapshot text value that is empty or holds a NUL is refused before its snapshot is looked up", "[rhino][document]") {

@@ -8,6 +8,7 @@ using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Custom;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents;

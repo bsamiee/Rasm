@@ -34,7 +34,7 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
                 return regions.Iter(region => {
                     kernel.ClipRect = region;
                     kernel.Offset = new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z };
-                    return Encode(region.Size.Width, region.Size.Height);
+                    _ = Encode(region.Size.Width, region.Size.Height);
                 });
             } finally {
                 (kernel.ClipRect, kernel.Offset) = (clip, offset);

@@ -30,9 +30,11 @@ public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClic
 public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane) {
     public Vector3d Direction { get; init; }
     public Space Space { get; init; } = Space.Model;
+    internal Option<uint> Parent { get; init; }
 
     public static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) {
         Direction = -viewport.CameraZ, Space = Viewports.SpaceIn(Some(viewport)),
+        Parent = Optional(viewport.ParentView).Map(static view => view.RuntimeSerialNumber),
     };
 }
 
@@ -96,10 +98,10 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
     private static Option<(Plane Frame, Option<Plane> Plane, ComponentIndex Component)> Meshed(
         Mesh mesh, MeshPoint hit, Option<double> tolerance, ComponentIndex component) {
         MeshFace corners = mesh.Faces[hit.FaceIndex];
-        Plane flat = new(mesh.Vertices[corners.A], mesh.Vertices[corners.B], mesh.Vertices[corners.C]);
+        Plane flat = new(mesh.Vertices.Point3dAt(corners.A), mesh.Vertices.Point3dAt(corners.B), mesh.Vertices.Point3dAt(corners.C));
         Vector3d normal = mesh.NormalAt(hit);
         return Sample(new Plane(hit.Point, normal.IsValid && !normal.IsZero ? normal : flat.Normal),
-            tolerance.Filter(distance => flat.IsValid && (corners.IsTriangle || double.Abs(flat.DistanceTo(mesh.Vertices[corners.D])) <= distance))
+            tolerance.Filter(distance => flat.IsValid && (corners.IsTriangle || double.Abs(flat.DistanceTo(mesh.Vertices.Point3dAt(corners.D))) <= distance))
                 .Map(_ => flat with { Origin = hit.Point }),
             ComponentOf(component, new ComponentIndex(ComponentIndexType.MeshFace, hit.FaceIndex)));
     }
@@ -163,39 +165,47 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
 
     public Option<Vector3d> Direction => Base.Map(start => Point - start);
 
-    internal static IO<PointPick> Of(GetBaseClass getter, RhinoDoc doc)
-        => getter is GetPoint point
-            ? IO.env.Bind(scope => Of(point, doc, scope))
-            : IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport))
-                .Map(viewport => new PointPick(getter.Point(), Viewports.Units(doc, viewport), viewport.Map(ViewFrame.Of)) { GotDefault = getter.GotDefault() });
+    private static Option<RhinoViewport> Main(Option<RhinoView> view)
+        => view.Filter(static parent => parent is not RhinoPageView).Map(static parent => parent.MainViewport);
+
+    internal static IO<T> AtResult<T>(RhinoDoc doc, Option<RhinoView> parent, Option<PointMove> last, Option<System.Drawing.Point> window,
+        Func<Option<RhinoViewport>, IO<T>> use)
+        => last.Filter(move => window == Some(move.WindowPoint) && move.View.Parent == parent.Map(static view => view.RuntimeSerialNumber) && parent.IsSome)
+            .Match(Some: move => Viewports.With(doc, move.View.Viewport, live => use(Some(live.Viewport))),
+                None: () => use(Main(parent)));
 
     internal static IO<PointPick> Of(
-        GetPoint getter, RhinoDoc doc, EnvIO scope, Option<PointMove> last = default, Option<Func<FaceHit, bool>> faces = default, bool projectFaces = true)
-        => from pickedView in IO.lift(() => Optional(getter.View()).Map(static view => view.ActiveViewport))
-           let viewport = pickedView || Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport)
-           let point = getter.Point()
-           let tolerance = Viewports.SpaceIn(viewport) == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance
-           let view = viewport.Map(ViewFrame.Of)
-           let gotDefault = getter.GotDefault()
-           let window = getter.Point2d()
-           let client = Conversions.Present(!gotDefault && pickedView.IsSome && window.X != RhinoMath.UnsetIntIndex && window.Y != RhinoMath.UnsetIntIndex, window)
-           let landed = last.Filter(move => client == Some(move.WindowPoint) && point.IsValid && move.Resolved.DistanceToSquared(point) <= tolerance * tolerance
-               && view.Exists(frame => frame.Viewport == move.View.Viewport))
-           from touched in gotDefault ? IO.pure(Option<ObjRef>.None) : Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())).Scoped(Some(scope))
-           from snap in gotDefault ? IO.pure(Option<PointSnap>.None) : PointSnap.Read(getter, point, Some(touched))
-           from face in (from port in pickedView from at in client from accepts in faces select (Port: port, At: at, Accepts: accepts)).Match(
-               Some: sample => landed.Match(Some: move => IO.pure(move.Face),
-                   None: () => PickFace(doc, sample.Port, sample.At, point, tolerance, snap, projectFaces && !getter.NumberPreview(out _), sample.Accepts)),
-               None: () => IO.lift(() => touched.Bind(reference => FaceHit.Of(reference, point, tolerance))
-                   .Bind(hit => hit.Landed(point, tolerance)).Filter(hit => faces.ForAll(accepts => accepts(hit)))))
-           select new PointPick(point, Viewports.Units(doc, viewport), view) {
-               Base = Conversions.Present(getter.TryGetBasePoint(out Point3d start), start),
-               On = touched,
-               Face = face,
-               Snap = snap,
-               WindowPoint = client,
-               GotDefault = gotDefault,
-           };
+        GetPoint getter, RhinoDoc doc, EnvIO scope, Option<PointMove> last, Option<Func<FaceHit, bool>> faces, Guide guide) {
+        return from parent in IO.lift(() => Optional(getter.View()))
+               let point = getter.Point()
+               let gotDefault = getter.GotDefault()
+               let client = gotDefault || parent.IsNone ? None : Client(getter.Point2d())
+               from picked in AtResult(doc, parent, last, client, viewport => Pick(point, client, gotDefault, viewport))
+               select picked;
+
+        IO<PointPick> Pick(Point3d point, Option<System.Drawing.Point> client, bool gotDefault, Option<RhinoViewport> viewport)
+            => from touched in gotDefault ? IO.pure(Option<ObjRef>.None) : Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())).Scoped(Some(scope))
+               from snap in gotDefault ? IO.pure(Option<PointSnap>.None) : PointSnap.Read(getter, point, Some(touched))
+               let tolerance = Viewports.SpaceIn(viewport) == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance
+               let view = viewport.Map(ViewFrame.Of)
+               from face in (from port in viewport from at in client from accepts in faces select (Port: port, At: at, Accepts: accepts)).Match(
+                   Some: sample => last.Filter(move => client == Some(move.WindowPoint) && point.IsValid && move.Resolved.DistanceToSquared(point) <= tolerance * tolerance
+                           && view.Exists(frame => frame.Viewport == move.View.Viewport) && move.Snap == snap)
+                       .Match(Some: move => IO.pure(move.Face), None: () => PickFace(doc, sample.Port, sample.At, point, tolerance, snap,
+                           guide.Constraint.IsNone && !getter.NumberPreview(out _), sample.Accepts)),
+                   None: () => IO.lift(() => touched.Bind(reference => FaceHit.Of(reference, point, tolerance))
+                       .Bind(hit => hit.Landed(point, tolerance)).Filter(hit => faces.ForAll(accepts => accepts(hit)))))
+               let at = face.Map(static hit => hit.At).IfNone(point)
+               select new PointPick(at, Viewports.Units(doc, viewport), view) {
+                   Base = Conversions.Present(getter.TryGetBasePoint(out Point3d start), start),
+                   On = touched, Face = face, Snap = snap, WindowPoint = client, GotDefault = gotDefault,
+                   RawPoint = Conversions.Present(at != point, point),
+                   Frame = guide.Frame(getter, viewport, at),
+               };
+    }
+
+    internal static Option<System.Drawing.Point> Client(System.Drawing.Point window)
+        => Conversions.Present(window.X != RhinoMath.UnsetIntIndex && window.Y != RhinoMath.UnsetIntIndex, window);
 
     internal static IO<Option<FaceHit>> PickFace(RhinoDoc doc, RhinoViewport viewport, System.Drawing.Point at, Point3d point, double tolerance,
         Option<PointSnap> snap, bool project, Func<FaceHit, bool> accept)
@@ -247,9 +257,10 @@ public sealed record PointRequest : Request<PointPick> {
         => atomIO(Option<PointMove>.None).Bind(hovered => asked.Run(doc, () => create(hovered), (getter, wake) =>
                     from previewed in Preview.Traverse(preview => Previewed(doc, hovered, preview, PreviewInModelPass)).As()
                     let handlers = (Handlers + previewed.IfNone(Seq<PointHandler>())).Strict()
-                    let listening = needsSamples || Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
-                        ? handlers.Add(Hovering(doc, handlers.Choose(static handler => handler.Follows)))
-                        : handlers
+                    let samples = needsSamples || Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
+                    let release = On is PickMoment.Release || handlers.Exists(static handler => handler.Releases)
+                    let listening = handlers.Add(Hovering(doc, handlers.Choose(static handler => handler.Follows), samples))
+                        + Conversions.Present(release, PointHandler.Acquiring((active, latest, args) => Sample(doc, active, latest, args, samples).Map(unit))).ToSeq()
                     from based in IO.lift(() => Base.Iter(point => getter.SetBasePoint(point, showDistanceInStatusBar: true)))
                     from retained in Scopes.Released(IO.lift(() => GC.KeepAlive(Guide)))
                     from guided in Guide.Applied(getter, Base)
@@ -262,36 +273,31 @@ public sealed record PointRequest : Request<PointPick> {
                         DrawColor.Iter(color => getter.DynamicDrawColor = color);
                     })
                     from attached in listening.Choose(static handler => handler.Attach).IterM(attach => attach(getter, hovered, wake))
-                    from result in get(getter, On is PickMoment.Release || handlers.Exists(static handler => handler.Releases))
+                    from result in get(getter, release)
                     select result,
                 getter => [answered(getter, hovered)]));
 
     internal IO<PointPick> Picked(GetPoint getter, RhinoDoc doc, Atom<Option<PointMove>> hovered, EnvIO scope)
-        => hovered.ValueIO.Bind(last => PointPick.Of(getter, doc, scope, last, Faces, Guide.Constraint.IsNone)).Map(pick => {
-            Point3d at = pick.Face.Map(static hit => hit.At).IfNone(pick.Point);
-            return pick with {
-                Point = at,
-                RawPoint = pick.Face.Map(_ => pick.Point),
-                Frame = Guide.Frame(getter, Optional(getter.View()).Map(static view => view.ActiveViewport), at),
-            };
-        });
+        => hovered.ValueIO.Bind(last => PointPick.Of(getter, doc, scope, last, Faces, Guide));
 
-    private PointHandler Hovering(RhinoDoc doc, Seq<Func<PointMove, IO<Unit>>> follows)
+    private PointHandler Hovering(RhinoDoc doc, Seq<Func<PointMove, IO<Unit>>> follows, bool detailed)
         => PointHandler.Moving((getter, hovered, args) =>
-            from move in Moved(doc, getter, args)
-            from held in hovered.SwapIO(_ => Some(move))
+            from move in Sample(doc, getter, hovered, args, detailed)
             from followed in follows.IterM(follow => follow(move))
             select unit);
 
-    private IO<PointMove> Moved(RhinoDoc doc, GetPoint getter, GetPointMouseEventArgs args)
-        => from snap in PointSnap.Read(getter, args.Point)
-           from sample in PointMove.Of(args, snap)
-           let tolerance = Viewports.SpaceIn(Some(args.Viewport)) == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance
-           from face in Faces.Match(Some: accepts => PointPick.PickFace(doc, args.Viewport, args.WindowPoint, args.Point, tolerance,
-                   snap, Guide.Constraint.IsNone && sample.Typed.IsNone, accepts),
-               None: static () => IO.pure(Option<FaceHit>.None))
-           let move = sample.On(face)
-           select move with { Frame = Guide.Frame(getter, Some(args.Viewport), move.At) };
+    private IO<PointMove> Sample(RhinoDoc doc, GetPoint getter, Atom<Option<PointMove>> hovered, GetPointMouseEventArgs args, bool detailed)
+        => from move in detailed ? (
+               from snap in PointSnap.Read(getter, args.Point)
+               from sample in PointMove.Of(args, snap)
+               from face in Faces.Match(Some: accepts => PointPick.PickFace(doc, args.Viewport, args.WindowPoint, args.Point,
+                       sample.View.Space == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance, snap, Guide.Constraint.IsNone && sample.Typed.IsNone, accepts),
+                   None: static () => IO.pure(Option<FaceHit>.None))
+               let landed = sample.On(face)
+               select landed with { Frame = Guide.Frame(getter, Some(args.Viewport), landed.At) })
+               : IO.lift(() => new PointMove(args.Point, None, ViewFrame.Of(args.Viewport), HeldKey.None, None) { WindowPoint = args.WindowPoint })
+           from held in hovered.SwapIO(_ => Some(move))
+           select move;
 
     private static IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Atom<Option<PointMove>> hovered, Func<PointMove, Widget> preview, bool modelPass)
         => from rendered in atomIO(Option<PointMove>.None)
@@ -311,15 +317,17 @@ public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<WindowPick, IO<T>> answered)
         => Shape switch {
             WindowShape.Point => Point.Asked(doc, asked, static _ => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release, get2DPoint: true)),
-                (getter, _) => new Route<T>(GetResult.Point2d, IO.lift(() => new WindowPick(
-                    getter.Point2d(),
-                    Optional(getter.View()).Map(static view => ViewFrame.Of(view.ActiveViewport)))).Bind(answered))),
+                (getter, sampled) => new Route<T>(GetResult.Point2d, sampled.ValueIO.Bind(last => {
+                    System.Drawing.Point at = getter.Point2d();
+                    return PointPick.AtResult(doc, Optional(getter.View()), last, PointPick.Client(at),
+                        viewport => answered(new WindowPick(at, viewport.Map(ViewFrame.Of))));
+                }))),
             WindowShape.Rectangle or WindowShape.SolidRectangle => asked.Closed(doc,
                 IO.lift(() => (RhinoGet.Get2dRectangle(Shape is WindowShape.SolidRectangle, out System.Drawing.Rectangle rectangle, out RhinoView view),
                     (Rectangle: rectangle, View: view))),
                 framed => answered(new WindowPick(
                     framed.Rectangle,
-                    Optional(framed.View).Map(static view => ViewFrame.Of(view.ActiveViewport))))),
+                    Optional(framed.View).Map(static view => ViewFrame.Of(view.MainViewport))))),
         };
 }
 
@@ -341,9 +349,10 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
             : IO.lift(getter.GetXform));
 
     private IO<TransformPick> Picked(TransformGetter getter, RhinoDoc doc, Atom<Option<PointMove>> hovered, EnvIO scope)
-        => Point.Picked(getter, doc, hovered, scope).Map(pick => new TransformPick(pick, Optional(getter.View()).Match(
-            Some: view => Some(Transform(view.ActiveViewport, pick)).Filter(static moved => moved.IsValid),
-            None: () => Conversions.Present(getter.HaveTransform && getter.Transform.IsValid, getter.Transform))));
+        => Point.Picked(getter, doc, hovered, scope).Bind(pick => pick.View.Match(
+            Some: view => Viewports.With(doc, view.Viewport, live => IO.lift(() => Transform(live.Viewport, pick)).Map(static moved => Conversions.Present(moved.IsValid, moved))),
+            None: () => IO.lift(() => Conversions.Present(getter.HaveTransform && getter.Transform.IsValid, getter.Transform)))
+            .Map(moved => new TransformPick(pick, moved)));
 }
 
 public sealed record PointHandler {
@@ -385,9 +394,11 @@ public sealed record PointHandler {
         => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseMove += handler, handler => getter.MouseMove -= handler),
             (getter, hovered, args) => IO.lift(getter.InterruptMouseMove).Bind(interrupted => unless(interrupted, handle(getter, hovered, args)).As()));
 
+    internal static PointHandler Acquiring(Func<GetPoint, Atom<Option<PointMove>>, GetPointMouseEventArgs, IO<Unit>> handle)
+        => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseDown += handler, handler => getter.MouseDown -= handler), handle);
+
     private static PointHandler Pressing(Func<GetPoint, GetPointMouseEventArgs, IO<Unit>> handle)
-        => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseDown += handler, handler => getter.MouseDown -= handler),
-            (getter, _, args) => handle(getter, args)) with { Releases = true };
+        => Acquiring((getter, _, args) => handle(getter, args)) with { Releases = true };
 
     private static PointHandler Drawing(Func<Atom<Option<PointMove>>, GetPointDrawEventArgs, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<GetPointDrawEventArgs>(handler => getter.DynamicDraw += handler, handler => getter.DynamicDraw -= handler),

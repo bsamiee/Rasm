@@ -69,23 +69,20 @@ internal static class Documents {
             directory.Layers.Filter(static layer => layer.Section is not 3).Map(static layer => layer.Name)).Strict()));
 
     internal static IO<ImageFile.Document> Read(string path)
-        => ImageFile.Opened(
-            path,
-            _ => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, path)),
-            static (stream, name) => Opened(stream, name, (tiff, headers) =>
+        => ImageFile.Opened(path, (stream, family) => family is ImageFamily.Tiff
+            ? Opened(stream, path, (tiff, headers) =>
                 from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, SourceField.Tag)))
-                from pixels in TiffFiles.Pixels(tiff, name)
+                from pixels in TiffFiles.Pixels(tiff, path)
                 from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
                 from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Decoded(merged, environment.Token))
-                select new ImageFile.Document(directory.Depth, layers, merged)),
-            static (_, name) => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, name)));
+                select new ImageFile.Document(directory.Depth, layers, merged))
+            : IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, path)));
 
     internal static IO<Seq<DocumentLayerSource>> Sources(string path)
-        => ImageFile.Opened(path,
-            static _ => IO.pure(Seq<DocumentLayerSource>()),
-            static (stream, name) => Opened(stream, name, (tiff, headers) =>
-                headers.Traverse(directory => IO.lift(directory.Sources(tiff))).As().Map(static sources => sources.IfNone([]))),
-            static (_, _) => IO.pure(Seq<DocumentLayerSource>()));
+        => ImageFile.Opened(path, (stream, family) => family is ImageFamily.Tiff
+            ? Opened(stream, path, (tiff, headers) =>
+                headers.Traverse(directory => IO.lift(directory.Sources(tiff))).As().Map(static sources => sources.IfNone([])))
+            : IO.pure(Seq<DocumentLayerSource>()));
 
     private static IO<T> Opened<T>(Stream stream, string path, Func<Tiff, Option<LayerDirectory>, IO<T>> read)
         => (from tiff in TiffFiles.Opened(stream, path, "r")
@@ -103,7 +100,7 @@ internal static class Documents {
                select sources;
 
         public Fin<Seq<DocumentLayer>> Decoded(PixelFrame composite, CancellationToken token)
-            => Read<DocumentLayer>(composite.Extent, composite.Content.Encoding,
+            => Read(composite.Extent, composite.Content.Encoding,
                 (layer, color, mask) =>
                     from mode in layer.Blend().Bind(held => held.ToFin(Fault.Of(ImagingReason.Unsupported, layer.Mode)))
                     from pixels in color(token)
@@ -116,7 +113,7 @@ internal static class Documents {
             Func<LayerHeader, Func<CancellationToken, Fin<PixelFrame>>, Option<Func<CancellationToken, Fin<PixelFrame>>>, Fin<T>> raster,
             Func<LayerHeader, Seq<T>, Fin<Seq<T>>> folder) {
             LayerData data = Data.FromStart();
-            return Layers.FoldM(Seq(Seq<T>()), (groups, layer) => data.Channels(layer.Channels, layer.Name).Bind<Seq<Seq<T>>>(channels =>
+            return Layers.FoldM(Seq(Seq<T>()), (groups, layer) => data.Channels(layer.Channels, layer.Name).Bind(channels =>
                 (layer.Section, groups) switch {
                     (3, _) => Seq<T>().Cons(groups),
                     (1 or 2, [var children, var parent, ..]) =>

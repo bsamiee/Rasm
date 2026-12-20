@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -68,8 +67,8 @@ internal sealed record Pointers {
     internal (Pointers Next, Seq<IO<Unit>> Effects) Unlatched
         => Latch.Map(latch => (Next: this with { Latch = latch.Rested }, Effects: latch.Cancelled)).IfNone((Next: this, Effects: Seq<IO<Unit>>()));
 
-    internal (Pointers Next, Seq<IO<Unit>> Effects) Pruned(HitMap map) {
-        Option<PointerCapture> captured = Capture.Filter(held => held.Owned(map));
+    internal (Pointers Next, Seq<IO<Unit>> Effects) Pruned(HitMap map, Option<TextSession> entering) {
+        Option<PointerCapture> captured = Capture.Filter(held => held.Owned(map, entering));
         Option<Latch> latched = Latch.Filter(held => held.Owned(map));
         return (this with { Capture = captured, Latch = latched },
             Capture.Filter(_ => captured.IsNone).Map(static held => held.Cancelled).IfNone([]) + Latch.Filter(_ => latched.IsNone).Map(static held => held.Cancelled).IfNone([]));
@@ -141,22 +140,42 @@ internal sealed record Pointers {
                     || (from at in Pointer
                         from tree in map.Presented(at.Pane)
                         where !map.Inert(tree.Pane)
-                        from layout in tree.Pointing.Find(layout => tree.Visible(layout.Path).Exists(shown => shown.Contains(at.At)))
-                        from near in map.Nearest(layout.Path, at.At)
+                        from near in tree.Pointing.Filter(layout => tree.Visible(layout.Path).Exists(shown => shown.Contains(at.At)))
+                            .Choose(layout => map.Nearest(layout.Path, at.At)).Head
                         select near),
             },
         };
     }
 
-    internal Seq<IO<Unit>> Watching(StageLayout laid, StageLayout was, Pointers prior)
-        => (was.Map.SameGeometry(laid.Map) && prior.Hover == Hover && prior.Pointer == Pointer && prior.Nearest == Nearest) switch {
+    internal Seq<IO<Unit>> Watching(StageLayout laid, StageLayout was, Pointers prior) {
+        return (was.Map.SameGeometry(laid.Map) && prior.Hover == Hover && prior.Pointer == Pointer && prior.Nearest == Nearest) switch {
             true => [],
-            false => laid.Panes.Choose(pane => laid.Map.Presented(pane.Pane)).Bind(tree => tree.Watching.Bind(layout => Watched(
-                from held in was.Map.Presented(tree.Pane)
-                from before in held.Index.Find(layout.Path)
-                select new HoverState(held, before, prior.Hover, prior.At(tree.Pane), prior.Nearest),
-                new HoverState(tree, layout, Hover, At(tree.Pane), Nearest)))),
+            false => Ordered(),
         };
+
+        Seq<IO<Unit>> Ordered() {
+            Seq<HoverState> previous = prior.Observed(was.Map).Strict();
+            Seq<HoverState> current = Observed(laid.Map).Strict();
+            HashMap<Seq<Key>, HoverState> before = toHashMap(previous.Map(static state => (state.Layout.Path, state)));
+            HashSet<Seq<Key>> remaining = toHashSet(current.Map(static state => state.Layout.Path));
+            (Seq<HoverState> active, Seq<HoverState> inactive) = current.Partition(Active);
+            return previous.Filter(state => !remaining.Contains(state.Layout.Path)).Bind(Left)
+                + inactive.Bind(state => Watched(before.Find(state.Layout.Path), state))
+                + toSeq(active.OrderBy(static state => state.Layout.Path.Count)).Bind(state => Watched(before.Find(state.Layout.Path), state));
+        }
+
+        static bool Active(HoverState state)
+            => state.Hover.Exists(path => path.StartsWith(state.Layout.Path)) || state.Plotted.IsSome || state.Near.IsSome;
+    }
+
+    internal Seq<IO<Unit>> Leaving(StageLayout laid)
+        => Observed(laid.Map).Bind(Left);
+
+    private Seq<HoverState> Observed(HitMap map)
+        => map.Panes.Choose(pane => map.Presented(pane.Tree.Pane)).Bind(tree => tree.Watching
+            .Map(layout => new HoverState(tree, layout, Hover, At(tree.Pane), Nearest)));
+
+    private static Seq<IO<Unit>> Left(HoverState state) => Watched(Some(state), state with { Hover = [], Pointer = None, Nearest = None });
 
     internal HashMap<Seq<Key>, View> Overlays(HitMap map)
         => toHashMap((from near in Nearest
@@ -167,7 +186,7 @@ internal sealed record Pointers {
                                from overlay in Previewed(map, part) | part.Track.Preview.Map(figure => Selected(map, part.Owner, figure))
                                select (part.Owner, overlay)).ToSeq());
 
-    internal CursorShape Pointing(StageLayout laid, KeyModifiers modifiers)
+    internal CursorShape Pointing(StageLayout laid)
         => Rejected(laid.Map).Match(
             Some: static _ => CursorShape.NotAllowed,
             None: () => Capture.Match(
@@ -180,7 +199,7 @@ internal sealed record Pointers {
                               from held in laid.Movable(at.Pane)
                               where Edge(held.Frame, held.Tree, at.At).IsSome
                               select CursorShape.Resizing(PhysicalAxis.Horizontal))
-                    | (from path in Hover.Head from at in Pointer select Prospective(laid.Map, path, at.At, modifiers))).IfNone(CursorShape.Default)));
+                    | (from path in Hover.Head from at in Pointer select Prospective(laid.Map, path, at.At))).IfNone(CursorShape.Default)));
 
     // --- [READS]
 
@@ -195,14 +214,15 @@ internal sealed record Pointers {
         };
     }
 
-    internal static Option<View> Helped(HitMap map, Seq<Key> path)
-        => from tree in map.Tree(path)
+    internal static Option<View> Helped(StageLayout laid, Seq<Key> path)
+        => from tree in path.Head.Bind(laid.Map.Presented)
            let above = path.Inits.Rev().Choose(tree.Index.Find).Strict()
            let shown = Seq(
                above.Choose(static layout => layout.View.Behavior.Help).Head
                || tree.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held =>
                    held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => (View)new View.Text(text.Written.Content))).Head),
-               above.Choose(static layout => layout.View.Spoken.Shortcut).Head.Map(static shortcut => (View)new View.Text(shortcut.Spelled) { Role = TypeRole.Note })).Somes()
+               above.Choose(static layout => layout.View.Spoken.Shortcut).Head
+                   .Map(shortcut => (View)new View.Text(shortcut.Spell(laid.Theme.Host.Modifiers, laid.Theme.Host.Format.Culture)) { Role = TypeRole.Note })).Somes()
            from view in shown switch {
                [] => None,
                [var only] => Some(only),
@@ -212,7 +232,7 @@ internal sealed record Pointers {
 
     internal static Option<View> Previewed(HitMap map, PointerCapture.Part part)
         => from lifting in part.Track.Lifted
-           from tree in map.Tree(part.Owner)
+           from tree in part.Owner.Head.Bind(map.Presented)
            from held in tree.At(part.Owner)
            from lift in held.Layout.View.Behavior.Lift
            from preview in lift.Preview
@@ -251,17 +271,16 @@ internal sealed record Pointers {
 
     private static View Selected(HitMap map, Seq<Key> owner, Figure figure) {
         View.Mark mark = new(figure) { Style = new Look(StyleRole.Selection) };
-        return map.Tree(owner).Bind(tree => tree.At(owner)).Bind(static held => held.Place.Plotted(held.Layout)).Map<View>(_ => mark)
+        return owner.Head.Bind(map.Presented).Bind(tree => tree.At(owner)).Bind(static held => held.Place.Plotted(held.Layout)).Map<View>(_ => mark)
             .IfNone(() => new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, mark)).Grown());
     }
 
-    private static CursorShape Prospective(HitMap map, Seq<Key> path, SKPoint pointer, KeyModifiers modifiers)
+    private static CursorShape Prospective(HitMap map, Seq<Key> path, SKPoint pointer)
         => (Thumb(map, path).IsSome, path.Inits.Rev().Choose(map.PartAt).Head.Exists(static owner => !owner.Enabled)) switch {
             (true, _) => CursorShape.Default,
             (false, true) => CursorShape.NotAllowed,
-            (false, false) => map.Owners(path).Choose(owner => map.Tree(owner.Path)
-                .Bind(tree => new HitTarget(tree, owner, path).Began(new Gesture.Press(pointer, None, PointerButton.Primary, 1) { Modifiers = modifiers })))
-                .Map(static reply => reply.Track.Map(static track => track.Cursor).IfNone(CursorShape.Default))
+            (false, false) => map.Owners(path).Choose(owner => owner.Path.Head.Bind(map.Presented)
+                .Bind(tree => new HitTarget(tree, owner, path).Cursor(pointer)))
                 .Head
                 .IfNone(CursorShape.Default),
         };

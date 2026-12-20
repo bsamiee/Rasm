@@ -16,7 +16,7 @@ public sealed class UnsharedGateTests : CSharpRuleTest<UnsharedGateRule> {
             private int _version;
 
             internal void Fresh() {
-                lock ({|TRZ1015:new object()|}) {
+                lock ({|TNET0901:new object()|}) {
                     state.Swap(static current => current + 1);
                     state.Swap(static current => current + 1);
                 }
@@ -24,13 +24,13 @@ public sealed class UnsharedGateTests : CSharpRuleTest<UnsharedGateRule> {
 
             internal void Scoped() {
                 Lock gate = new();
-                using var scope = {|TRZ1015:gate|}.EnterScope();
+                using var scope = {|TNET0901:gate|}.EnterScope();
                 state.Swap(static current => current + 1);
             }
 
             internal void Paired() {
                 object gate = new();
-                Monitor.Enter({|TRZ1015:gate|});
+                Monitor.Enter({|TNET0901:gate|});
                 try {
                     state.Swap(static current => current + 1);
                 } finally {
@@ -60,7 +60,7 @@ public sealed class UnsharedGateTests : CSharpRuleTest<UnsharedGateRule> {
 
             internal System.Action Isolated() => () => {
                 object gate = new();
-                lock ({|TRZ1015:gate|}) state.Swap(static current => current + 1);
+                lock ({|TNET0901:gate|}) state.Swap(static current => current + 1);
             };
 
             internal void Shared(object gate) {

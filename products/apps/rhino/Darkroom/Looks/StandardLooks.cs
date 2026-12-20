@@ -111,7 +111,26 @@ internal static class StandardLooks {
         .Bind(static kind => kind.Looks.Map(look => new Look.Single(
             ContentKeys.Of(nameof(StandardLooks), hash => ContentKeys.Id(hash, kind.Id).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
 
-    public static Seq<Look> All { get; } = [.. Stacks, .. Singles];
+    private static Seq<Look.Stack> Variations { get; } = Stacks.Bind(static basis =>
+        basis.Name switch {
+            "Dusk" => [Variation(basis, "Amber Dusk", static effect => effect is Effect<WhiteBalance> white
+                ? white with { State = new WhiteBalance(new(6950d)) } : effect is Effect<Bloom> bloom
+                    ? bloom with { State = bloom.State with { Tint = new Unicolour("#FFBD7D"), Strength = 0.42f } } : effect)],
+            "Film 500T" => [Variation(basis, "Soft Print", static effect => effect is Effect<FilmGrain> grain
+                ? grain with { State = grain.State with { Intensity = grain.State.Intensity * 0.55f } }
+                : effect is Effect<Halation> halation ? halation with { Mix = halation.Mix * 0.55f } : effect)],
+            "Mist" => [Variation(basis, "Clear Mist", static effect => effect is Effect<Fog> fog ? fog with { Mix = fog.Mix * 0.35f }
+                : effect is Effect<Bloom> bloom ? bloom with { Mix = bloom.Mix * 0.7f } : effect)],
+            _ => Seq<Look.Stack>(),
+        }).Strict();
+
+    private static Look.Stack Variation(Look.Stack basis, string name, Func<Effect, Effect> change)
+        => new(ContentKeys.Of(nameof(StandardLooks), hash => ContentKeys.Id(hash, basis.Id).Text(name)).Id,
+            name, LookPlace.Included, EffectChain.Validated(basis.Effects.Effects.Map(change), basis.Effects.Unread).ThrowIfFail()) {
+            Basis = Some(new LookBasis(basis.Id, basis.Effects)),
+        };
+
+    public static Seq<Look> All { get; } = [.. Stacks, .. Variations, .. Singles];
 
     private static readonly HashMap<Guid, Look> s_byId = toHashMap(All.DistinctBy(static look => look.Id).Select(static look => (look.Id, look)));
 
@@ -138,8 +157,8 @@ internal static class StandardLooks {
     private static Effect<FilmGrain> Grain(float amount, float chroma)
         => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Shadows = 0.55f, Midtones = 0.9f, Highlights = 0.22f });
 
-    private static ColorRamp PrintRamp(params Seq<(float At, string Ink)> stops)
-        => new ColorRamp.Smooth(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Clamped(stop.At))));
+    private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
+        => new(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Clamped(stop.At))));
 
     private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null) where T : class, IEffect<T> {
         EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => stage is null || kind.Stage == stage);

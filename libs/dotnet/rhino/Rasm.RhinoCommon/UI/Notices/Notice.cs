@@ -60,7 +60,14 @@ public closed record Notice {
             Position { At: var point } => Transient(IO.lift(() => StatusBar.SetPointPane(point))),
             Number { Value: var value } => Transient(IO.lift(() => StatusBar.SetNumberPane(value))),
             Badge { Label: var label } => Transient(s_badges.Held(Some(label))),
-            Toast toast => Transient(Toasted(toast)),
+            Toast toast => Transient(
+                from valid in IO.lift(() => Fault.Unless(toast.At.IsNone || toast.TextHeight.IsSome, RhinoReason.Unsupported, (toast.At, toast.TextHeight)))
+                from rows in Viewports.Resolve(toast.Document, toast.Views)
+                let text = LocalText.Of(toast.Text).Local
+                from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => toast.TextHeight.Match(
+                    Some: height => toast.At.Match<Fin<uint>>(Some: at => view.ShowToast(text, height, at), None: () => view.ShowToast(text, height)),
+                    None: () => view.ShowToast(text))).As())
+                select unit),
             Posted posted => Scopes.Owned(Raised(posted)).Map(static raised => Some(raised.Value)),
             TextWindow { Title: var title, Text: var text } => Transient(StockDialog.Attended >> IO.lift(() => Dialogs.ShowTextDialog(text, title.Local))),
             Tray tray => Transient(Scopes.Owned(Trayed(tray)).Map(unit)),
@@ -75,15 +82,6 @@ public closed record Notice {
         Atom<IO<Unit>> active = Atom(clear);
         return Preference.Of(active.ValueIO, next => active.SwapIO(_ => next).Map(unit) >> next);
     }
-
-    private static IO<Unit> Toasted(Toast toast)
-        => from valid in IO.lift(() => Fault.Unless(toast.At.IsNone || toast.TextHeight.IsSome, RhinoReason.Unsupported, (toast.At, toast.TextHeight)))
-           from rows in Viewports.Resolve(toast.Document, toast.Views)
-           let text = LocalText.Of(toast.Text).Local
-           from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => toast.TextHeight.Match(
-               Some: height => toast.At.Match<Fin<uint>>(Some: at => view.ShowToast(text, height, at), None: () => view.ShowToast(text, height)),
-               None: () => view.ShowToast(text))).As())
-           select unit;
 
     private static IO<Rhino.Runtime.Notifications.Notification> Raised(Posted posted)
         => from raised in Scopes.Acquired(IO.lift(() => ExecuteAssemblyProtectedCode(() => {

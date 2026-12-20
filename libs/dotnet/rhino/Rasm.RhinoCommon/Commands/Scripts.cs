@@ -188,18 +188,22 @@ public sealed record Assignment<TState>(
     Func<TState, Fin<TState>> Apply,
     Func<TState, bool> Holds) where TState : notnull;
 
-public sealed record NodePort(int Index, string Name, Option<string> Description, Option<string> TypeName, bool Optional);
+public sealed record NodePort(int Index, Option<string> Name, Option<string> Description, Option<string> TypeName, bool Optional);
 
-public sealed record NodeOutput(int Index, string Name, Option<string> Description, Option<string> TypeName, Option<object> Value, NodeTree Tree);
+public sealed record NodeOutput(int Index, Option<string> Name, Option<string> Description, Option<string> TypeName, Option<object> Value, NodeTree Tree);
 
 public sealed record NodeEvaluation(Guid ComponentId, NodeTree Tree, Seq<NodeOutput> Outputs, Seq<string> Warnings) {
     public Option<NodeOutput> Port(int index) => index < 0 ? None : Outputs.At(index);
 
-    public Seq<NodeOutput> Named(string name) => Outputs.Filter(output => string.Equals(output.Name, name, StringComparison.Ordinal)).Strict();
+    public Seq<NodeOutput> Named(string name)
+        => Outputs.Filter(output => output.Name.Exists(held => string.Equals(held, name, StringComparison.Ordinal))).Strict();
 
     public Fin<HashMap<string, Option<object>>> ByName
-        => Conversions.Unique(Outputs, static output => output.Name, StringComparer.Ordinal)
-            .Map(static rows => toHashMap(rows.Map(static row => (row.Name, row.Value))));
+        => Outputs.Traverse(static output => output.Name
+                .ToFin(Fault.Of(RhinoReason.Missing, output.Index, output.Index))
+                .Map(name => (Name: name, output.Value))).As()
+            .Bind(static named => Conversions.Unique(named, static row => row.Name, StringComparer.Ordinal))
+            .Map(static rows => toHashMap(rows));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -236,7 +240,7 @@ public static class Scripts {
         }.Run(doc);
 
     public static Seq<NodePort> Inputs(ComponentFunctionInfo node)
-        => toSeq(node.InputNames).Map((name, index) => new NodePort(index, name ?? "",
+        => toSeq(node.InputNames).Map((name, index) => new NodePort(index, Conversions.Present(name),
             Conversions.Present(node.InputDescriptions.ElementAtOrDefault(index)), Conversions.Present(node.InputTypeNames.ElementAtOrDefault(index)),
             node.InputsOptional.ElementAtOrDefault(index))).Strict();
 
@@ -260,7 +264,7 @@ public static class Scripts {
                    : Fault.Of(RhinoReason.Declined, node.ComponentGuid, inner: Error.Many(warnings.Map(Error.New))))
                from count in Fault.Unless(outputs.Length == node.OutputNames.Count, RhinoReason.Mismatched, (node.ComponentGuid, outputs.Length, node.OutputNames.Count))
                select new NodeEvaluation(node.ComponentGuid, mode, toSeq(outputs).Map((value, index) => new NodeOutput(
-                   index, node.OutputNames[index] ?? "", Conversions.Present(node.OutputDescriptions.ElementAtOrDefault(index)),
+                   index, Conversions.Present(node.OutputNames[index]), Conversions.Present(node.OutputDescriptions.ElementAtOrDefault(index)),
                    Conversions.Present(node.OutputTypeNames.ElementAtOrDefault(index)), Optional(value), mode)).Strict(), warnings);
     }
 }

@@ -1,5 +1,6 @@
 using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
@@ -13,88 +14,95 @@ namespace Rasm.Skia.Accessibility;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal sealed record AccessibilityProjection(PaneTree Tree, HashSet<Seq<Key>> Open) {
-    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered).Strict();
+internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> open) {
+    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered || act == Act.SelectAll).Strict();
     private static readonly Seq<Act> s_directions = toSeq(Act.Items).Filter(static act => act.Toward.IsSome).Strict();
 
-    private sealed record References(HashMap<Key, Seq<Seq<Key>>> Paths, HashSet<Seq<Key>> Labelled);
+    private sealed record References(HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> Nodes, HashMap<Seq<Key>, bool> Targets);
 
-    private References Refs => field ??= ReferencesIn(Tree.Layout);
+    private sealed record Scope(Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> Owner, Seq<HashSet<Seq<Key>>> SelectionTargets,
+        bool Absorbed, bool Secret, Accessible Inherited, Seq<Act> InheritedActs, HashSet<string> Superseded, HashMap<Seq<Key>, AccessGrid> Cells);
+
+    private References Refs => field ??= ReferencesIn(tree.Layout);
+
+    internal Seq<AccessibilityNode> Project()
+        => Projected([tree.Layout], new Scope(None, [], Absorbed: false, Secret: false, Accessible.Derived, [], [], []), []).Run();
 
     private static References ReferencesIn(LayoutNode root) {
-        Seq<LayoutNode> visible = Visible(root).Strict();
-        Seq<(Seq<Key> Source, Key Target)> labels = visible.Choose(static node => node.View.Spoken.LabelledBy.Map(target => (node.Path, target))).Strict();
-        HashSet<Key> wanted = toHashSet(labels.Map(static label => label.Target) + visible.Choose(static node => node.View.Spoken.Relations)
-            .Bind(static rel => Seq(rel.Controls, rel.DescribedBy, rel.ErrorMessage, rel.ActiveDescendant).Somes() + rel.Owns));
+        Seq<(LayoutNode Layout, bool Secret)> visible = toSeq(SuperEnumerable.TraverseDepthFirst((Layout: root, Secret: DeclaredSecret(root)),
+            static entry => entry.Layout.Children.Filter(static child => child.Visible).Map(child => (child, entry.Secret || DeclaredSecret(child))))).Strict();
+        Seq<(Seq<Key> Source, Key Target, bool Label)> links = visible.Bind(static entry => {
+            LayoutNode node = entry.Layout;
+            return node.View.Spoken.LabelledBy.Map(key => (Source: node.Path, Target: key, Label: true)).ToSeq()
+                + node.View.Spoken.Relations.ToSeq().Bind(static rel => rel.Linked + rel.ActiveDescendant.ToSeq())
+                    .Map(key => (Source: node.Path, Target: key, Label: false));
+        }).Strict();
+        HashSet<Key> wanted = toHashSet(links.Map(static pair => pair.Target));
         bool qualified = wanted.Exists(static key => key is Key.Path);
-        Seq<(Key Key, Seq<Key> Path)> targets = visible.Bind(node => {
-            Option<Key> local = node.Path.Last;
-            Option<Key> full = qualified ? Some<Key>(new Key.Path(node.Path)).Filter(path => local != Some(path)) : None;
-            return Seq(local, full).Somes().Filter(wanted.Contains).Map(key => (key, node.Path));
-        });
-        HashMap<Key, Seq<Seq<Key>>> paths = wanted.IsEmpty ? [] : toHashMap(targets.GroupBy(static held => held.Key, static held => held.Path)
+        HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> nodes = wanted.IsEmpty ? [] : toHashMap(visible.Bind(entry =>
+            Seq(entry.Layout.Path.Last, qualified ? Some<Key>(new Key.Path(entry.Layout.Path)) : None).Somes().Distinct().Filter(wanted.Contains)
+                .Map(key => (Key: key, Target: entry))).GroupBy(static held => held.Key, static held => held.Target)
             .Select(static group => (group.Key, toSeq(group).Strict())));
-        return new(paths, toHashSet(labels.Choose(held => ResolveTarget(paths, held.Source, held.Target).Filter(path => path != held.Source))));
+        return new(nodes, toHashMap(links.Choose(link => ResolveTarget(nodes, link.Source, link.Target).Map(held => (held.Layout.Path, link.Label)))
+            .GroupBy(static target => target.Path, static target => target.Label).Select(static group => (group.Key, group.Any(static label => label)))));
     }
 
-    private static Option<Seq<Key>> ResolveTarget(HashMap<Key, Seq<Seq<Key>>> paths, Seq<Key> source, Key target)
-        => paths.Find(target).Bind(matches => matches.Find(path => path.Last != Some(target))
-            || Some(matches.AsEnumerable().MaxBy(path => source.AsSpan().CommonPrefixLength(path.AsSpan()))));
+    private static Option<(LayoutNode Layout, bool Secret)> ResolveTarget(HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> nodes, Seq<Key> source, Key target)
+        => nodes.Find(target).Bind(matches => matches.Filter(entry => entry.Layout.Path != source)
+            .MinItemsBy(entry => (entry.Layout.Path.Last == Some(target), -source.AsSpan().CommonPrefixLength(entry.Layout.Path.AsSpan())))
+            .TrySingle(zero: false, one: true, many: false, static (unique, entry) => unique ? Some(entry) : None));
 
-    private Option<Key> ResolvedKey(Seq<Key> source, Option<Key> target)
-        => target.Bind(key => ResolveTarget(Refs.Paths, source, key).Map(static path => (Key)new Key.Path(path)) || Some(key));
-
-    private static Seq<LayoutNode> Visible(LayoutNode root, bool forSpeech = false) {
-        bool Included(LayoutNode node) => node.Visible && (!forSpeech || !IsSecretLayout(node));
-        return Included(root) ? toSeq(SuperEnumerable.TraverseDepthFirst(root, node => node.Children.Filter(Included))) : [];
-    }
-
-    internal Trampoline<(Seq<AccessibilityNode> Nodes, int Next)> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner,
-        bool absorbed, Accessible inherited, int start, HashSet<string> superseded = default, Seq<AccessibilityNode> projected = default)
-        => Trampoline.More(() => layouts.Head.Match(
-            Some: layout => layout.Visible
-                ? Described(layout, owner, absorbed, inherited, start, superseded)
-                    .Bind(shown => Projected(layouts.Tail, owner, absorbed, inherited, shown.Next, superseded, projected + shown.Nodes))
-                : Projected(layouts.Tail, owner, absorbed, inherited, start, superseded, projected),
-            None: () => Trampoline.Pure((Nodes: projected, Next: start))));
+    private Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Scope scope, Seq<AccessibilityNode> projected, int index = 0)
+        => index >= layouts.Count
+            ? Trampoline.Pure(projected)
+            : Trampoline.More(() => layouts[index] is { Visible: true } layout
+                ? Described(layout, scope).Bind(shown => Projected(layouts, scope, shown.Fold(projected, static (held, node) => held.Add(node)), index + 1))
+                : Projected(layouts, scope, projected, index + 1));
 
     private (Accessible Spoken, Seq<Act> Acts) Labeled(LayoutNode layout, bool absorbed, bool secret) {
         View view = layout.View;
-        bool plain = !absorbed && view.Behavior.Link.IsNone;
-        Accessible linked = !absorbed && view.Behavior.Link.IsSome ? new() { Role = AccessRole.Link } : Accessible.Derived;
+        bool expanded = open.Contains(layout.Path);
+        Option<AccessRole> interaction = view.Behavior.Link.Map(static _ => AccessRole.Link) || view.Behavior.Part.Bind(static part => part switch {
+            Part.Enter or Part.Chord => Some(AccessRole.TextBox),
+            Part.Select => Some(AccessRole.Text),
+            Part.Press or Part.Browse => Some(AccessRole.Button),
+            Part.Choose or Part.Drag or Part.Navigate or Part.Trace => None,
+        });
         (Accessible description, Seq<Act> acts) = view switch {
-            View.Opening { Trigger: var trigger } => (trigger.AnchorRole
-                .Map(role => new Accessible { Role = role, Expanded = Open.Contains(layout.Path) }).IfNone(linked), trigger.Acts),
+            View.Opening opening when new OpenedView(layout, opening).IsSubmenu => (new Accessible { Expanded = expanded }, opening.Trigger.Acts
+                + (expanded ? Seq(Act.Left, Act.Right) : Seq(tree.Layout.Cascade.Theme.Host.Format.Culture.TextInfo.IsRightToLeft ? Act.Left : Act.Right))),
+            View.Opening { Trigger: var trigger }
+                => (trigger.AnchorRole.Map(role => new Accessible { Role = role, Expanded = expanded }).IfNone(Accessible.Derived), trigger.Acts),
             View.Native => (new Accessible { Role = AccessRole.Group }, []),
-            View.Scroll when plain => Tree.ScrollerAt(layout.Path).Map(static scroller => {
+            View.Scroll => tree.ScrollerAt(layout.Path).Map(scroller => {
                 float extent = scroller.Overflow.Max;
+                bool axisRange = extent > 0f && view.Spoken.Role.ForAll(static role => role == AccessRole.ScrollArea);
                 Accessible scroll = new() {
                     Role = AccessRole.ScrollArea,
-                    Value = extent > 0f ? Some<AccessValue>(new AccessValue.Ranged(scroller.Value, 0d, extent) { Settable = true }) : None,
-                    Range = extent > 0f ? Some(new AccessRange(scroller.Value, 0d, extent) {
-                        SmallStep = scroller.Step, LargeStep = scroller.Overflow.Viewport, Settable = true,
+                    Range = axisRange ? Some(new AccessRange(scroller.Value, 0d, extent) {
+                        SmallStep = scroller.Step, LargeStep = scroller.Overflow.Viewport,
                     }) : None,
+                    Value = axisRange ? Some<AccessValue>(new AccessValue.Ranged(scroller.Value, 0d, extent)) : None,
                     Orientation = scroller.Axis,
                 };
                 return (scroll, s_directions.Filter(act => act.Toward.Bind(scroller.Navigated)
                     .Exists(value => scroller.Overflow.Clamped(value).CompareTo(scroller.Value) is not 0)));
             }).IfNone((Accessible.Derived, [])),
-            View.Text { Content: var content } when plain && !secret
-                => (!Refs.Labelled.IsEmpty && layout.Path.Inits.Exists(Refs.Labelled.Contains)
-                    ? new Accessible { Role = AccessRole.Text, Value = new AccessValue.Text(content) }
-                    : new Accessible { Role = AccessRole.Text, Label = content }, []),
-            View.Plotted { Crosshair.IsSome: true } when plain && layout.Preorder.Exists(static mark => mark.View.Key.IsSome && mark.View.Inspectable.IsSome)
-                => (new Accessible { Role = AccessRole.Image },
-                    s_directions.Filter(act => act.Toward.Exists(bearing => layout.Preorder.Exists(mark =>
-                        mark.View.Key.IsSome && mark.View.Inspectable.Exists(figure => figure.Walks(bearing.Along)))))),
-            View.Glyph or View.Image when plain && view.Spoken.Label.IsSome => (new Accessible { Role = AccessRole.Image }, []),
+            View.Text when !absorbed && !secret => (new Accessible { Role = interaction || Some(AccessRole.Text) }, []),
+            View.Plotted { Crosshair.IsSome: true } when !absorbed => layout.Preorder.Choose(static mark => mark.View.Key.IsSome ? mark.View.Inspectable : None).Strict() switch {
+                [] => (Accessible.Derived, Seq<Act>()),
+                var inspectable => (new Accessible { Role = AccessRole.Image },
+                    s_directions.Filter(act => act.Toward.Exists(bearing => inspectable.Exists(figure => figure.Walks(bearing.Along))))),
+            },
+            View.Glyph or View.Image when !absorbed && view.Spoken.Label.IsSome => (new Accessible { Role = AccessRole.Image }, []),
             View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted
-                or View.Mark or View.Text or View.Glyph or View.Image or View.Component => (linked, []),
+                or View.Mark or View.Text or View.Glyph or View.Image or View.Component => (Accessible.Derived, []),
         };
-        Option<AccessRole> root = layout.Path == Tree.Layout.Path
-            ? Tree.Tier.Map<Option<AccessRole>>(panel: None, card: None, strip: None, tag: AccessRole.Tooltip, menu: AccessRole.Popover, modal: AccessRole.Dialog, body: None)
+        Option<AccessRole> root = layout.Path == tree.Layout.Path
+            ? tree.Tier.Map<Option<AccessRole>>(panel: None, card: None, strip: None, tag: AccessRole.Tooltip, menu: AccessRole.Popover, modal: AccessRole.Dialog, body: None)
             : None;
-        Accessible described = view.Spoken.Combine(description with { Role = root | description.Role });
+        Option<AccessRole> inferredRole = root || description.Role || interaction;
+        Accessible described = view.Spoken.Combine(inferredRole == description.Role ? description : description with { Role = inferredRole });
         return ((from chart in described.Chart
                  from frame in layout.Plotted(SKPoint.Empty)
                  let grids = (from member in layout.Children
@@ -119,168 +127,263 @@ internal sealed record AccessibilityProjection(PaneTree Tree, HashSet<Seq<Key>> 
         => layout is LayoutNode.Text text && text.Typeset.Paragraph.Passage.Faces
             .Exists(face => face.Style.ReplacementCharacter is not '\0' && (part.IsNone || face.Style.Part == part));
 
-    private static bool IsSecretLayout(LayoutNode layout)
-        => Masked(layout) || layout.View.Spoken.Text.Exists(static text => text.Secret)
+    private static bool DeclaredSecret(LayoutNode layout)
+        => layout.View.Spoken.Text.Exists(static text => text.Secret)
             || layout.View.Behavior.Part.Exists(static part => part is Part.Enter { Rules.Secret: true } or Part.Select { Secret: true });
 
-    private static Option<string> Contents(LayoutNode layout)
-        => Accessible.Joined(Visible(layout, forSpeech: true).Choose(static node => node.TextNode).Map(static text => text.Written.Content));
+    private static Option<string> Contents(LayoutNode layout) {
+        Seq<LayoutNode> visible = DeclaredSecret(layout) ? [] : toSeq(SuperEnumerable.TraverseDepthFirst(layout, static parent =>
+            parent.Children.Filter(static child => child.Visible && !DeclaredSecret(child) && child.View.Behavior.Part.IsNone))).Strict();
+        return Accessible.Joined(visible.Choose(static node => node.TextNode).Map(static text => Masked(text)
+                ? string.Concat(text.Typeset.Paragraph.Passage.Faces.Filter(static span => span.Style.ReplacementCharacter is '\0').Map(static span => span.Text))
+                : text.Written.Content))
+            || Accessible.Joined(visible.Filter(static node => node.View is View.Glyph or View.Image)
+                .Choose(static node => node.View.Spoken.Label));
+    }
 
-    private Trampoline<(Seq<AccessibilityNode> Nodes, int Next)> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner,
-        bool absorbed, Accessible inherited, int start, HashSet<string> superseded) {
-        Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> here = Tree.PartAt(layout.Path).Map(static held => (Owner: held, Offers: held.Part.Offers(held.Layout)));
-        Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning = here || owner;
+    private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Scope scope) {
+        Option<PartOwner> here = from part in layout.View.Behavior.Part
+                                 from bounds in tree.Frame(layout.Path)
+                                 select new PartOwner(layout.Path, layout, part, bounds);
+        Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> declared = here.Map(static owner => (Owner: owner, Offers: owner.Part.Offers(owner.Layout)));
+        Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning = declared || scope.Owner;
+        Seq<HashSet<Seq<Key>>> selectionTargets = declared
+            .Filter(static held => held.Owner.Enabled && held.Owner.Part is Part.Choose choose && choose.Chosen.Exists(static bound => bound.Settable))
+            .Map(static held => held.Offers.Remove(held.Owner.Path)).ToSeq() + scope.SelectionTargets;
         Option<PartOwner> control = owning.Filter(held => held.Offers.Contains(layout.Path)).Map(static held => held.Owner);
         Option<Key> native = layout.View.Case<View.Native>().Map(static view => view.Control);
-        bool secret = IsSecretLayout(layout);
-        (Accessible accessible, Seq<Act> acts) = Labeled(layout, absorbed || here.IsSome, secret);
-        Option<(AccessRole Role, SKRect Frame)> shown = accessible.Role.Bind(role => Tree.Frame(layout.Path).Map(frame => (role, frame)));
-        Option<(Key Key, Option<string> Text)> caption = (accessible.LabelledBy || inherited.LabelledBy)
-            .Bind(label => ResolveTarget(Refs.Paths, layout.Path, label)).Filter(path => path != layout.Path).Bind(Tree.Index.Find)
-            .Map(static held => (Key: (Key)new Key.Path(held.Path), Text: Contents(held)));
+        Option<LayoutNode> collapsedFace = layout.View is View.Opening { Trigger: Trigger.Press } && layout.Children is [var face]
+            && face.Visible && !face.HasTrait(NodeTrait.Watching) && !face.HasTrait(NodeTrait.Opening) && !face.HasTrait(NodeTrait.Hosting)
+            && !Refs.Targets.ContainsKey(face.Path)
+            && face.View.Spoken.Role.Exists(static role => role == AccessRole.PopUpButton || role == AccessRole.MenuButton || role == AccessRole.Button)
+            ? Some(face) : None;
+        Option<bool> referenced = Refs.Targets.Find(layout.Path);
+        bool labelled = referenced.IfNone(noneValue: false);
+        bool protectedContent = scope.Secret || DeclaredSecret(layout) || collapsedFace.Exists(DeclaredSecret);
+        bool secret = protectedContent || Masked(layout) || collapsedFace.Exists(static face => Masked(face));
+        (Accessible rawAccessible, Seq<Act> acts) = Labeled(layout, scope.Absorbed && referenced.IsNone, protectedContent);
+        Accessible accessible = collapsedFace.Map(child => rawAccessible.Combine(child.View.Spoken) with {
+            Role = child.View.Spoken.Role == Some(AccessRole.MenuButton) ? child.View.Spoken.Role : rawAccessible.Role,
+        }).IfNone(rawAccessible);
+        Phase phase = collapsedFace.Map(child => Phase.Of(
+            layout.Style.Phase.Marks.TryAdd(layout.Style.Phase.Tone).Union(child.Style.Phase.Marks).TryAdd(child.Style.Phase.Tone)))
+            .IfNone(layout.Style.Phase);
+        Accessible merged = accessible.Combine(scope.Inherited);
+        Option<AccessGrid> metadata = Accessible.Merge(merged.Grid,
+            scope.Cells.Find(layout.Path).Filter(_ => accessible.Role != Some(AccessRole.Row) && accessible.Role != Some(AccessRole.TreeItem)));
+        Option<AccessRole> gridCell = metadata.Exists(static grid => grid.ColumnIndex.IsSome) && layout.View.Spoken.Role.IsNone && (accessible.Role == Some(AccessRole.Text)
+            || (accessible.Role.IsNone && !protectedContent && Contents(layout).IsSome)) ? Some(AccessRole.GridCell) : None;
+        Option<AccessRole> semanticRole = gridCell || accessible.Role || (labelled ? Some(AccessRole.Text)
+            : referenced.IsSome || (merged.Live.Announces && layout.Children.Count is not 1) ? Some(AccessRole.Group) : None);
+        Option<(AccessRole Role, SKRect Frame)> shown = semanticRole.Bind(held => (here.Map(static owner => owner.Bounds) || tree.Frame(layout.Path)).Map(frame => (held, frame)));
+        Option<(Key Key, Option<string> Text)> caption = merged.LabelledBy.Bind(label => ResolveTarget(Refs.Nodes, layout.Path, label))
+            .Map(static held => (Key: (Key)new Key.Path(held.Layout.Path), Text: held.Secret ? None
+                : held.Layout.View.Spoken.Label || (Masked(held.Layout) ? None : held.Layout.View.Spoken.Value.Bind(static value => value is AccessValue.Text text ? Some(text.Value) : None))
+                    || Contents(held.Layout)));
         Option<string> replacement = caption.Bind(static held => held.Text);
-        HashSet<string> replaced = (accessible.Label || inherited.Label)
-            .Filter(label => replacement.Exists(text => !string.Equals(text, label, StringComparison.Ordinal)))
-            .Map(superseded.TryAdd).IfNone(superseded);
-        bool covered = here.IsSome || accessible.Role.Map(static role => role.NamedByContents).IfNone(absorbed);
-        Accessible passed = accessible.Role.IsSome ? Accessible.Derived : new Accessible {
-            Label = accessible.Label, Help = accessible.Help, Shortcut = accessible.Shortcut, LabelledBy = accessible.LabelledBy,
-        }.Combine(inherited);
-        int first = shown.IsSome ? start + 1 : start;
-        Trampoline<(Seq<AccessibilityNode> Nodes, int Next)> nested = native.IsSome
-            ? Trampoline.Pure((Nodes: Seq<AccessibilityNode>(), Next: first))
-            : Projected(layout.Children, owning, covered, passed, first, replaced);
+        HashSet<string> replaced = merged.Label.Filter(label => replacement.Exists(text => !string.Equals(text, label, StringComparison.Ordinal)))
+            .Map(scope.Superseded.TryAdd).IfNone(scope.Superseded);
+        bool covered = semanticRole.Map(static held => held.NamedByContents).IfNone(scope.Absorbed);
+        bool canAct = native.IsNone && !phase.Has(StyleState.Disabled);
+        Seq<Act> ownActions = canAct ? control.Map(part => Offered(part, layout.Path, secret)).IfNone([]) + acts : [];
+        Seq<Act> childActs = !canAct || (shown.IsSome && !ownActions.IsEmpty) ? [] : shown.IsSome ? scope.InheritedActs
+            : scope.InheritedActs + (layout.Children.Count is 1 ? acts : acts.Filter(static act => act == Act.ShowMenu));
+        Accessible passed = shown.IsSome ? Accessible.Derived
+            : layout.Children.Count is 1 ? merged
+            : new Accessible { Label = merged.Label, Help = merged.Help, Shortcut = merged.Shortcut, LabelledBy = merged.LabelledBy, Live = merged.Live };
+        bool row = semanticRole.Exists(role => role.IsGridRow(metadata));
+        bool gridContainer = semanticRole == Some(AccessRole.Grid) || (semanticRole == Some(AccessRole.Tree) && metadata.IsSome);
+        HashMap<Seq<Key>, AccessGrid> cells = layout.View is View.Grid arranged && (gridContainer || row)
+            && layout.Members.Exists(static member => member.View.Spoken.Grid.ForAll(static grid => grid.RowIndex.IsNone || grid.ColumnIndex.IsNone))
+            ? toHashMap(from placed in Lattice.Of(layout, arranged).Cells
+                        where placed.Layout.View.Spoken.Grid.ForAll(static grid => grid.RowIndex.IsNone || grid.ColumnIndex.IsNone)
+                        select (placed.Layout.Path, new AccessGrid {
+                            RowIndex = metadata.Bind(static grid => grid.RowIndex) || (gridContainer ? Some(placed.Line) : None),
+                            ColumnIndex = placed.Track, RowSpan = placed.Down, ColumnSpan = placed.Across,
+                        })) : [];
+        Trampoline<Seq<AccessibilityNode>> nested = native.IsSome ? Trampoline.Pure(Seq<AccessibilityNode>())
+            : Projected(collapsedFace.Map(static child => child.Children).IfNone(layout.Children),
+                new Scope(owning, selectionTargets, covered, protectedContent, passed, childActs, replaced, cells), []);
 
         return from result in nested
-               let spans = Inline(layout, result.Next)
-               let next = result.Next + spans.Count
-               let items = Listed(layout, accessible, (result.Nodes + spans).Strict())
-               select (Nodes: shown.Map(item => {
-                   Option<string> name = accessible.Label
-                       || (item.Role.NamedByContents && !(item.Role == AccessRole.Text && accessible.Value.IsSome) ? Contents(layout) : None)
-                       || inherited.Label;
-                   Option<AccessValue> value = accessible.Value.Filter(_ => !secret).Map(held => held is AccessValue.Ranged range && item.Role != AccessRole.ScrollArea
-                       ? range with { Settable = control.Exists(part => part.Enabled && part.Part is Part.Drag drag && drag.CanAssign(new HitTarget(Tree, part, layout.Path))) }
-                       : held);
-                   (Option<AccessText> text, Option<AccessValidation> validation) = Text(layout, control, accessible, secret);
-                   Accessible spoken = accessible with {
-                       Label = replacement || name.Filter(label => !superseded.Contains(label)),
+               let combined = shown.IsSome ? merged : accessible
+               let items = Listed(layout, combined, here, (result + Inline(layout, protectedContent)).Strict())
+               select shown.Map(item => {
+                   Option<string> name = replacement || accessible.Label
+                       || (item.Role.NamedByContents && !protectedContent ? Contents(layout) : None) || scope.Inherited.Label;
+                   bool title = labelled && item.Role == AccessRole.Text && !secret;
+                   Accessible text = Text(layout, phase, control, combined, secret);
+                   Option<AccessValue> value = secret ? None : (item.Role.Toggleable ? accessible.Value : text.Value)
+                       || (title ? name.Map<AccessValue>(static label => new AccessValue.Text(label)) : None);
+                   Option<AccessRange> range = secret ? None : Accessible.Merge(combined.Range, value.Bind(static held => held is AccessValue.Ranged ranged
+                       ? Some(new AccessRange(ranged.Value, ranged.Min, ranged.Max) { Description = ranged.Description }) : None));
+                   bool writable = native.IsNone && range.IsSome && !phase.Has(StyleState.Disabled)
+                       && (item.Role == AccessRole.ScrollArea ? layout.View is View.Scroll && tree.ScrollerAt(layout.Path).Exists(static scroller => scroller.Overflow.Max > 0f)
+                           : control.Exists(part => part.Enabled && part.Part is Part.Drag drag && drag.CanAssign(new HitTarget(tree, part, layout.Path))));
+                   (Seq<AccessibilityNode> children, Option<AccessGrid> grid) = gridContainer ? Grid(metadata, items.Children)
+                       : (row ? Indexed(items.Children, PhysicalAxis.Horizontal, metadata.Bind(static held => held.RowIndex)) : items.Children, metadata);
+                   Accessible spoken = text with {
+                       Role = item.Role,
+                       Label = title ? None : name.Filter(label => !scope.Superseded.Contains(label)),
                        LabelledBy = caption.Map(static held => held.Key),
-                       Help = accessible.Help || inherited.Help,
-                       Shortcut = accessible.Shortcut || inherited.Shortcut,
                        Value = value,
-                       Text = text,
-                       Range = secret ? None : accessible.Range || AccessRange.From(value),
-                       Validation = validation,
-                       Relations = ResolveRelations(layout.Path, accessible.Relations, control, items.Children),
+                       Range = range.Map(held => held with { Settable = writable }),
+                       Relations = ResolveRelations(layout.Path, item.Role, combined.Relations, here, children),
                        Collection = items.Collection,
-                       Grid = item.Role == AccessRole.Grid ? Grid(accessible.Grid, items.Children) : accessible.Grid,
+                       Grid = grid,
                    };
-                   Seq<Act> actions = layout.Style.Phase.Has(StyleState.Disabled) || native.IsSome ? []
-                       : (control.Map(part => Offered(part, layout.Path)).IfNone([]) + acts).Distinct().Strict();
-                   return Seq(new AccessibilityNode(native.IfNone(() => new Key.Path(layout.Path)), item.Role, spoken, actions, layout.Style.Phase, item.Frame, items.Children) {
+                   Seq<Act> actions = ownActions.IsEmpty ? [] : (ownActions + scope.InheritedActs).Distinct().Strict();
+                   return Seq(new AccessibilityNode(native.IfNone(() => new Key.Path(layout.Path)), item.Role, spoken, actions, phase, item.Frame, children) {
                        Path = layout.Path,
-                       Clip = Some(Tree.Visible(layout.Path).IfNone(SKRect.Empty)),
-                       LogicalOrder = start,
-                       IsNative = native.IsSome,
+                       Clip = Some(tree.Visible(layout.Path).IfNone(SKRect.Empty)),
                        NativeControl = native,
                        IsSecret = secret,
+                       CanSelect = canAct && item.Role.Selectable && selectionTargets.Exists(targets => targets.Contains(layout.Path)),
                    });
-               }).IfNone(items.Children), Next: next);
+               }).IfNone(items.Children);
     }
 
-    private Seq<AccessibilityNode> Inline(LayoutNode layout, int start)
+    private Seq<AccessibilityNode> Inline(LayoutNode layout, bool secret)
         => layout.TextNode.Map(text => toSeq(text.Typeset.Parts.Keys.Order()).Choose(head =>
-            from owner in Tree.PartAt(layout.Path.Add(new Key.Position((uint)head)))
+            from owner in tree.PartAt(layout.Path.Add(new Key.Position((uint)head)))
             let span = text.Written.Spans[head]
             let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessRole.Link : AccessRole.Button
-            let masked = Masked(text, head)
-            let label = masked ? None : Some(string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Part == span.Part).Map(static held => held.Text)).Trim())
-            select new AccessibilityNode(new Key.Path(owner.Path), role, new Accessible { Role = role, Label = label }, Offered(owner, owner.Path),
-                Phase.Of(layout.Style.Phase.Marks.Add(layout.Style.Phase.Tone).Union(span.States)), owner.Bounds, []) {
+            let masked = secret || Masked(text, head)
+            let phase = Phase.Of(layout.Style.Phase.Marks.Remove(StyleState.Focused).TryAdd(layout.Style.Phase.Tone)
+                .Union(span.States).Union(tree.Pass.Live.Find(owner.Path).IfNone([])))
+            let label = masked ? None : Optional(string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Part == span.Part).Map(static held => held.Text)).TrimOrNullify())
+            select new AccessibilityNode(new Key.Path(owner.Path), role, new Accessible { Role = role, Label = label },
+                phase.Has(StyleState.Disabled) ? [] : Offered(owner, owner.Path, masked), phase, owner.Bounds, []) {
                 Path = owner.Path,
-                Clip = Some(Tree.Visible(owner.Path).IfNone(SKRect.Empty)),
+                Clip = Some(tree.Visible(owner.Path).IfNone(SKRect.Empty)),
                 IsSecret = masked,
-            }).Map((node, index) => node with { LogicalOrder = start + index }).Strict()).IfNone([]);
+            }).Strict()).IfNone([]);
 
-    private static (Seq<AccessibilityNode> Children, Option<AccessSet> Collection) Listed(LayoutNode layout, Accessible spoken, Seq<AccessibilityNode> children) {
-        Option<View.List> list = layout.View.Case<View.List>();
-        bool grouped = spoken.Role.Exists(static role => role.Owns.IsSome && role != AccessRole.Grid && role != AccessRole.Row);
-        int count = list.Map(static view => view.Keys.Count).IfNone(children.Count);
-        Option<AccessSet> collection = grouped ? Accessible.Merge(spoken.Collection, new AccessSet {
-            SetSize = count,
-            Virtualized = list.IsSome,
-            MultiSelectable = spoken.Role == Some(AccessRole.List) && layout.View.Behavior.Part.Exists(static part => part is Part.Choose { Chosen.IsSome: true }),
-        }) : spoken.Collection;
-        HashMap<Key, int> positions = list.IsNone ? [] : toHashMap(layout.Members.Zip(layout.Ordinals)
-            .Choose(static row => row.First.Path.Last.Map(key => (key, row.Second + 1))));
-        return (list.IsNone && !grouped ? children : children.Map((child, index) => {
-            Option<Key> key = list.Bind(_ => child.Path.At(layout.Path.Count));
-            AccessSet item = new() {
-                PositionInSet = key.Bind(positions.Find).IfNone(index + 1),
-                SetSize = count,
-                VirtualKey = key,
-                Virtualized = list.IsSome,
-                Selected = child.Selected,
-            };
-            return child with { Spoken = child.Spoken with { Collection = Accessible.Merge(child.Spoken.Collection, item) } };
-        }).Strict(), collection);
+    private static (Seq<AccessibilityNode> Children, Option<AccessSet> Collection) Listed(
+        LayoutNode layout, Accessible spoken, Option<PartOwner> here, Seq<AccessibilityNode> children) {
+        Option<int> size = layout.View.Case<View.List>().Map(static list => list.Keys.Count);
+        HashMap<Key, int> positions = size.IsNone ? [] : toHashMap(layout.Members.Zip(layout.Ordinals)
+            .Choose(static row => row.First.Path.Last.Map(key => (Key: key, Position: row.Second + 1))).DistinctBy(static entry => entry.Key));
+        Seq<AccessibilityNode> realized = positions.IsEmpty ? children : children.Map(child =>
+            (from key in child.Path.At(layout.Path.Count)
+             from position in positions.Find(key)
+             let item = new AccessSet {
+                 PositionInSet = child.Role == AccessRole.GridCell ? None : Some(position),
+                 SetSize = child.Role == AccessRole.GridCell ? None : size,
+                 VirtualKey = child.FullPath,
+             }
+             select child with { Spoken = child.Spoken with { Collection = Accessible.Merge(child.Spoken.Collection, item) } }).IfNone(child)).Strict();
+        return spoken.Role.Filter(static role => role.IsCollection).Map(role => {
+            Seq<AccessibilityNode> owned = AccessibilityNode.CollectOwned(role, realized).Strict();
+            Option<Part.Choose> choose = here.Bind(static owner => owner.Part is Part.Choose choice ? Some(choice) : None);
+            int count = (size.ToSeq() + choose.Map(static part => part.Keys.Count).ToSeq()
+                + owned.Choose(static item => item.Spoken.Collection.Bind(static set => set.SetSize))).Max(owned.Count);
+            bool virtualized = size.IsSome || owned.Exists(static child => child.Virtual);
+            Option<Selection> selected = choose.Bind(static part => part.Chosen).Bind(static bound => bound.Value);
+            Option<AccessSet> set = Accessible.Merge(spoken.Collection, new AccessSet { SetSize = Some(count) })
+                .Map(held => held with {
+                    MultiSelectable = selected.Map(static selection => selection is Selection.Many).IfNone(held.MultiSelectable),
+                    SelectedCount = selected.Map(static selection => selection.Ordered.Distinct().Count) || held.SelectedCount,
+                });
+            Seq<AccessibilityNode> numbered = virtualized || role == AccessRole.Grid || owned.IsEmpty ? realized
+                : Number(realized, 0, child => child.OwnedBy(role), (child, index) => {
+                    AccessSet position = new() { PositionInSet = index + 1, SetSize = count };
+                    return (child with { Spoken = child.Spoken with { Collection = Accessible.Merge(child.Spoken.Collection, position) } }, index + 1);
+                }).Nodes;
+            return (Children: numbered, Collection: set);
+        }).IfNone((Children: realized, spoken.Collection));
     }
 
-    private static (Option<AccessText> Text, Option<AccessValidation> Validation) Text(LayoutNode layout, Option<PartOwner> control, Accessible spoken, bool secret) {
-        Option<Part.Enter> entry = control.Bind(static owner => Optional(owner.Part as Part.Enter));
-        Option<Part.Select> selectable = control.Bind(static owner => Optional(owner.Part as Part.Select));
-        Option<Error> refused = entry.Bind(static enter => enter.Text.Refused);
-        bool invalid = layout.Style.Phase.Has(StyleState.Refused) || refused.IsSome;
-        Option<AccessValidation> validation = invalid
-            ? Accessible.Merge(spoken.Validation, new AccessValidation(Invalid: true) { Message = refused.Map(static error => error.Message) })
-            : spoken.Validation;
-        int lines = layout.TextNode.Map(static text => int.Max(1, text.Typeset.Lines.Count)).IfNone(1);
-        Option<AccessText> text = spoken.Text || entry.Map(static enter => new AccessText {
-            Editable = enter.Text.Settable,
-            ReadOnly = !enter.Text.Settable,
-            MultiLine = enter.Rules.Lines > 1,
-            Placeholder = enter.Rules.Placeholder,
-            MaxLength = enter.Rules.Length,
-        }) || selectable.Map(_ => new AccessText { ReadOnly = true, MultiLine = lines > 1 });
-        Option<TextSelection> selection = secret ? None : entry.Bind(static enter => enter.Selection).Bind(static bound => bound.Value)
-            || selectable.Bind(static select => select.Selection.Value);
-        return (text.Map(held => held with {
-            Editable = held.Editable && control.ForAll(static owner => owner.Enabled),
-            Secret = secret,
-            Invalid = held.Invalid || invalid,
-            LineCount = int.Max(held.LineCount, lines),
-            Selection = secret ? None : held.Selection || selection.Map(static current => current.Range),
-            Marked = secret ? None : held.Marked || selection.Bind(static current => current.Marked),
-            Affinity = selection.Map(static current => current.Affinity).IfNone(held.Affinity),
-            Clauses = secret ? [] : selection.Map(static current => current.Clauses).IfNone(held.Clauses),
-        }), validation);
+    private static Accessible Text(LayoutNode layout, Phase phase, Option<PartOwner> control, Accessible spoken, bool secret) {
+        Option<Part.Enter> entry = control.Bind(static owner => owner.Part is Part.Enter enter ? Some(enter) : None);
+        Option<Part.Select> selectable = control.Bind(static owner => owner.Part is Part.Select select ? Some(select) : None);
+        Option<string> refusal = entry.Bind(static enter => enter.Text.Refused).Map(static error => error.Message);
+        Option<AccessValidation> validation = Accessible.Merge(spoken.Validation, phase.Has(StyleState.Refused) || refusal.IsSome
+            ? Some(new AccessValidation(Invalid: true) { Message = refusal }) : None);
+        Option<string> validationMessage = validation.Bind(static held => held.Message);
+        Option<string> content = entry.Bind(static enter => enter.Text.Value) || layout.TextNode.Map(static written => written.Written.Content);
+        Option<TextSelection> selection = content.Bind(text => selectable.Bind(select => select.Share(text))
+            || entry.Bind(static enter => enter.Selection).Bind(static bound => bound.Value).Filter(held => string.Equals(held.Text, text, StringComparison.Ordinal)));
+        bool editable = layout.View is View.Native || (!phase.Has(StyleState.Disabled) && entry.Exists(static enter => enter.Text.Settable));
+        Option<AccessText> pattern = spoken.Text
+            || entry.Map(static enter => new AccessText { MultiLine = enter.Rules.Lines > 1, Placeholder = enter.Rules.Placeholder, MaxLength = enter.Rules.Length })
+            || selectable.Map(_ => new AccessText { MultiLine = layout.TextNode.Exists(static written => written.Typeset.Lines.Count > 1) });
+        return spoken with {
+            Value = secret ? None : spoken.Value || content.Filter(_ => pattern.IsSome).Map<AccessValue>(static held => new AccessValue.Text(held)),
+            Help = spoken.Help.Filter(Exposed),
+            StatusText = spoken.StatusText.Filter(Exposed),
+            Validation = secret ? validation.Map(static held => held with { Message = None }) : validation,
+            Text = pattern.Map(held => held with {
+                ReadOnly = held.ReadOnly || !editable,
+                Secret = secret,
+                Selection = secret ? None : selectable.IsSome ? selection : selection || held.Selection,
+            }),
+        };
+
+        bool Exposed(string message) => !secret || (Some(message) != refusal && Some(message) != validationMessage);
     }
 
-    private Option<AccessRelations> ResolveRelations(Seq<Key> path, Option<AccessRelations> relations, Option<PartOwner> control, Seq<AccessibilityNode> children) {
-        Option<Key> active = ResolvedKey(path, relations.Bind(static rel => rel.ActiveDescendant))
-            || control.Bind(static owner => owner.Part is Part.Choose choose ? choose.Led(owner.Layout).Map<Key>(static lead => new Key.Path(lead)) : None)
-            || children.Find(static child => child.Selected).Map(static child => child.FullPath);
+    private Option<AccessRelations> ResolveRelations(
+        Seq<Key> path, AccessRole role, Option<AccessRelations> relations, Option<PartOwner> here, Seq<AccessibilityNode> children) {
+        Seq<AccessibilityNode> members = role.IsCollection ? AccessibilityNode.CollectOwned(role, children) : children;
+        Option<Seq<Key>> lead = here.Bind(static owner => owner.Layout.Lead);
+        Option<Key> active = Resolve(relations.Bind(static rel => rel.ActiveDescendant))
+            || (role.Composite || lead.IsSome ? members.Find(static child => child.Focusable && child.Phase.Has(StyleState.Focused))
+                || lead.Bind(wanted => members.Find(child => child.Path.StartsWith(wanted)))
+                || members.Find(static child => child.Selected) : None).Map(static child => child.FullPath);
         return relations.Map(rel => rel with {
-            Controls = ResolvedKey(path, rel.Controls),
-            DescribedBy = ResolvedKey(path, rel.DescribedBy),
-            ErrorMessage = ResolvedKey(path, rel.ErrorMessage),
+            Controls = Resolve(rel.Controls),
+            DescribedBy = Resolve(rel.DescribedBy),
+            ErrorMessage = Resolve(rel.ErrorMessage),
             ActiveDescendant = active,
-            Owns = rel.Owns.Choose(key => ResolvedKey(path, Some(key))).Strict(),
+            Owns = rel.Owns.Choose(key => Resolve(Some(key))).Distinct().Strict(),
         }) || active.Map(static key => new AccessRelations { ActiveDescendant = key });
+        Option<Key> Resolve(Option<Key> target) => target.Bind(key => ResolveTarget(Refs.Nodes, path, key).Map(static entry => (Key)new Key.Path(entry.Layout.Path)));
     }
 
-    private static Option<AccessGrid> Grid(Option<AccessGrid> existing, Seq<AccessibilityNode> children) {
-        Seq<AccessibilityNode> rows = children.Filter(static child => child.Role == AccessRole.Row).Strict();
-        int columns = rows.Map(static row => row.Children.Sum(static cell => cell.Spoken.Grid.Map(static grid => grid.ColumnSpan).IfNone(1))).Max(0);
-        return Accessible.Merge(existing, new AccessGrid {
-            RowCount = rows.IsEmpty ? None : Some(rows.Count),
-            ColumnCount = columns > 0 ? Some(columns) : None,
+    private static Seq<AccessibilityNode> Indexed(Seq<AccessibilityNode> children, PhysicalAxis along, Option<int> enclosingRow = default)
+        => Number(children, 0, child => along == PhysicalAxis.Vertical ? child.GridRow : child.OwnedBy(AccessRole.Row), (child, offset) => {
+            AccessGrid grid = child.Spoken.Grid.IfNone(static () => new AccessGrid());
+            int index = grid.Index(along).IfNone(offset);
+            AccessGrid positioned = along == PhysicalAxis.Vertical ? grid with { RowIndex = index } : grid with { RowIndex = grid.RowIndex || enclosingRow, ColumnIndex = index };
+            return (grid == positioned ? child : child with {
+                Spoken = child.Spoken with { Grid = positioned },
+                Children = along == PhysicalAxis.Vertical ? Indexed(child.Children, PhysicalAxis.Horizontal, index) : child.Children,
+            }, positioned.End(along).Filter(end => end > offset).IfNone(offset));
+        }).Nodes;
+
+    private static (Seq<AccessibilityNode> Children, Option<AccessGrid> Grid) Grid(
+        Option<AccessGrid> existing, Seq<AccessibilityNode> children) {
+        Seq<AccessibilityNode> indexed = AccessibilityNode.CollectOwned(AccessRole.Grid, children).Exists(static item => item.Virtual) ? children : Indexed(children, PhysicalAxis.Vertical);
+        Seq<AccessibilityNode> members = AccessibilityNode.CollectOwned(AccessRole.Grid, indexed).Strict();
+        Seq<AccessibilityNode> rows = members.Filter(static item => item.GridRow);
+        Seq<AccessibilityNode> cells = members.Bind(static item => item.GridRow ? item.GridCells : Seq(item));
+        int rowCount = int.Max(rows.Count, Extent(cells + rows, PhysicalAxis.Vertical));
+        int columnCount = Extent(cells, PhysicalAxis.Horizontal);
+        return (indexed, Accessible.Merge(existing, new AccessGrid {
+            RowCount = rowCount > 0 ? Some(rowCount) : None,
+            ColumnCount = columnCount > 0 ? Some(columnCount) : None,
+        }));
+
+        static int Extent(Seq<AccessibilityNode> nodes, PhysicalAxis along)
+            => nodes.Choose(node => node.Spoken.Grid.Bind(grid => grid.End(along))).Max(0);
+    }
+
+    private static (Seq<AccessibilityNode> Nodes, int Next) Number(Seq<AccessibilityNode> nodes, int start, Func<AccessibilityNode, bool> matches,
+        Func<AccessibilityNode, int, (AccessibilityNode Node, int Next)> place)
+        => nodes.Fold((Nodes: Seq<AccessibilityNode>(), Next: start), (acc, child) => {
+            (AccessibilityNode node, int next) = matches(child) ? place(child, acc.Next)
+                : child.CollectionWrapper
+                    ? Number(child.Children, acc.Next, matches, place) switch { var inner => (child with { Children = inner.Nodes }, inner.Next) }
+                    : (child, acc.Next);
+            return (acc.Nodes.Add(node), next);
         });
-    }
 
-    private Seq<Act> Offered(PartOwner owner, Seq<Key> path) {
-        HitTarget target = new(Tree, owner, path);
-        return owner.Enabled ? s_offered.Filter(act => owner.Part.CanPerform(act, target)).Strict() : [];
+    private Seq<Act> Offered(PartOwner owner, Seq<Key> path, bool secret) {
+        HitTarget target = new(tree, owner, path);
+        return owner.Enabled ? s_offered.Filter(act => (!secret || (act != Act.Copy && act != Act.Cut && act != Act.SelectAll))
+            && (act != Act.ShowMenu || owner.Part is not Part.Choose)
+            && (owner.Part.CanPerform(act, target) || (act == Act.Press && owner.Part is Part.Choose choice
+                && choice.Acted(new Gesture.Perform(act) { Modifiers = KeyModifiers.Primary }, target).IsSome))).Strict() : [];
     }
 }

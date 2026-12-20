@@ -1,8 +1,7 @@
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
-using Rasm.Skia.Styling;
-using SkiaSharp;
+using Rasm.Skia.Layout;
 
 namespace Rasm.Eto.Accessibility;
 
@@ -13,9 +12,12 @@ internal sealed record AccessibilityPeers<TPeer>(AccessibilityTree Tree, HashMap
 
     internal Option<TPeer> Find(Key key) => Tree.Find(key).Bind(node => Peers.Find(node.FullPath));
 
+    internal Option<AccessibilityNode> Current(Key path, TPeer peer)
+        => Peers.Find(path).Filter(held => ReferenceEquals(held, peer)).Bind(_ => Tree.FindByPath(path));
+
     internal AccessibilityPeers<TPeer> Reconcile(AccessibilityTree tree, Func<AccessibilityNode, bool> native, Func<AccessibilityNode, TPeer> create)
         => new(tree, toHashMap(tree.Flattened.Filter(node => !native(node)).DistinctBy(static node => node.FullPath)
-            .Select(node => (node.FullPath, Tree.FindByPath(node.FullPath).Filter(prior => prior.Role == node.Role)
+            .Select(node => (node.FullPath, Tree.FindByPath(node.FullPath).Filter(prior => prior.Identity == node.Identity)
                 .Bind(prior => Peers.Find(prior.FullPath)).IfNone(() => create(node))))));
 }
 
@@ -24,52 +26,46 @@ internal sealed record AccessibilityPeers<TPeer>(AccessibilityTree Tree, HashMap
 internal static class AccessibilityNodes {
     internal static bool Includes(this AccessChangeKind change, AccessChangeKind choices) => (change & choices) is not AccessChangeKind.None;
 
-    internal static Seq<(int Start, int End)> VisibleText(this TextSession session, SKRect viewport)
-        => session.Geometry.Map(geometry => {
-            string text = session.Selection.Text;
-            Seq<(int Start, int End, int Following)> lines = [.. LanguageExt.List.unfold(Some(0), next => next.Map(offset => {
-                (int start, int end) = geometry.LineRange(offset);
-                int following = end < text.Length && text[end] is '\n' ? end + 1 : int.Max(offset + 1, end);
-                return ((Start: start, End: end, Following: following),
-                    end < text.Length && following <= text.Length ? Some(following) : Option<int>.None);
-            }))];
-            return toSeq(lines.DistinctBy(static range => (range.Start, range.End)))
-                .Filter(range => geometry.FirstVisualLine(range.Start, range.End).IntersectsWith(viewport))
-                .Fold(Seq<(int Start, int End, int Following)>(), static (ranges, next) => ranges.Head
-                    .Filter(prior => prior.Following == next.Start)
-                    .Match(Some: prior => Seq((prior.Start, next.End, next.Following)) + ranges.Tail, None: () => Seq(next) + ranges))
-                .Rev().Map(static range => (range.Start, range.End));
-        }).IfNone([]);
+    internal static bool PlacementsChanged<T>(this HashMap<Key, T> previous, HashMap<Key, T> next) where T : class
+        => previous.Count != next.Count || next.Exists((key, child) => previous.Find(key).ForAll(prior => !ReferenceEquals(prior, child)));
+
+    internal static Seq<(Key Path, AccessRole Role, Option<Key> Native)> ChildIdentities(this Seq<AccessibilityNode> nodes)
+        => nodes.Map(static node => node.Identity);
+
+    internal static Option<AccessibilityNode> SelectionOwner(this AccessibilityTree tree, Key path)
+        => tree.Ancestors(path).Find(owner => owner.SelectsItems && owner.Items.Exists(item => item.FullPath == path));
 
     extension(AccessibilityNode node) {
         internal Option<T> NativeIn<T>(HashMap<Key, T> controls)
-            => node.NativeControl.Bind(controls.Find) || controls.Find(node.Key).Filter(_ => node.IsNative);
+            => node.NativeControl.Bind(controls.Find);
 
-        internal Option<TextSession> SessionFor(Option<TextSession> session)
-            => session.Filter(held => held.Field == node.FullPath);
+        internal bool Offers(Act act) => node.Enabled && node.Actions.Exists(act.Equals);
 
-        internal Option<string> TextStatus(Option<string> introduction = default) {
-            Seq<string> parts = toSeq(Seq(introduction, node.Spoken.Validation.Filter(static validation => validation.Invalid)
-                    .Bind(static validation => validation.Message), node.Spoken.StatusText)
-                .Somes().Filter(static part => !string.IsNullOrWhiteSpace(part)).AsEnumerable().Distinct(StringComparer.Ordinal)).Strict();
-            return parts.IsEmpty ? None : Some(string.Join(' ', parts));
-        }
+        internal Option<AccessRange> RangeFor(Option<TextSession> entering) => node.Secret(entering) ? None : node.RangePattern;
 
-        internal bool IsSelected => node.Phase.Has(StyleState.Chosen) || node.Spoken.Collection.Exists(static collection => collection.Selected);
+        internal Option<AccessRange> WritableRange(Option<TextSession> entering)
+            => node.Enabled ? node.RangeFor(entering).Filter(static range => range.Settable) : None;
 
-        internal bool IsCollection
-            => node.Role == AccessRole.List || node.Role == AccessRole.TabList || node.Role == AccessRole.RadioGroup
-                || node.Role == AccessRole.Tree || node.Role == AccessRole.Grid || node.Role == AccessRole.Menu;
+        internal bool HasGrid => node.Role == AccessRole.Grid || node.Spoken.Grid.Exists(static grid => grid.RowCount.IsSome || grid.ColumnCount.IsSome);
 
-        internal Seq<AccessibilityNode> Rows => node.Children.Filter(static child => child.Role == AccessRole.Row);
+        internal bool SelectsItems => node.Role.IsCollection && node.Role != AccessRole.Menu;
+        internal bool MultipleSelection => node.Spoken.Collection.Exists(static collection => collection.MultiSelectable);
+        internal bool SelectionRequired => node.Role == AccessRole.RadioGroup || node.Role == AccessRole.TabList;
+        internal int SelectedCount => node.Spoken.Collection.Bind(static collection => collection.SelectedCount)
+            .IfNone(() => node.Items.Filter(static item => item.Selected).Count);
 
-        internal Seq<AccessibilityNode> Cells => node.Children.Bind(static child => child.Role == AccessRole.Row ? child.Children : Seq(child));
+        internal int GridCount(PhysicalAxis axis)
+            => node.Spoken.Grid.Bind(grid => axis.Map(horizontal: grid.ColumnCount, vertical: grid.RowCount))
+                .IfNone(() => {
+                    Seq<AccessibilityNode> rows = node.GridRows;
+                    bool vertical = axis == PhysicalAxis.Vertical;
+                    int realized = vertical ? rows.Count : rows.Map(static row => row.GridCells.Count).DefaultIfEmpty(0).Max();
+                    return int.Max(realized, (vertical ? rows + node.GridCells : node.GridCells)
+                        .Choose(cell => cell.Spoken.Grid.Bind(grid => grid.End(axis)))
+                        .DefaultIfEmpty(0).Max());
+                });
 
-        internal Option<AccessibilityNode> Cell(int row, int column)
-            => node.Cells.Find(cell => cell.Spoken.Grid.Exists(grid => grid.RowIndex == Some(row) && grid.ColumnIndex == Some(column)))
-                || node.Rows.At(row).Bind(held => held.Children.At(column));
-
-        internal Seq<AccessibilityNode> Headers(Func<AccessGrid, Option<int>> position)
-            => node.Cells.Filter(cell => cell.Spoken.Grid.Exists(grid => grid.IsHeader && position(grid) == Some(0)));
+        internal bool Perform(Act act, Func<InputEvent, bool> send)
+            => node.Offers(act) && send(new InputEvent.Perform(act, new Target.Element(node.FullPath)));
     }
 }

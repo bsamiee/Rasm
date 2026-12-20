@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -40,8 +41,8 @@ public closed record OptionGrammar {
                 Some: limit => Fault.Unless(text.Length <= limit, RhinoReason.OutOfRange, (word, text.Length, limit)),
                 None: static () => unit),
             (FilePath { Rules: var rules }, ScriptValue.Quoted { Value: var path }) => Fault.Unless(
-                rules.Choice == FileChoice.Folder || rules.Kinds.IsEmpty || Path.GetExtension(path).TrimStart('.') is { Length: > 0 } ext
-                    && rules.Kinds.Bind(static kind => kind.Extensions).Exists(allowed => StringComparer.OrdinalIgnoreCase.Equals(allowed.TrimStart('.'), ext)),
+                rules.Choice == FileChoice.Folder || rules.Kinds.IsEmpty || (Path.GetExtension(path).TrimStart('.') is { Length: > 0 } ext
+                    && rules.Kinds.Bind(static kind => kind.Extensions).Exists(allowed => StringComparer.OrdinalIgnoreCase.Equals(allowed.TrimStart('.'), ext))),
                 RhinoReason.Invalid, (word, path)),
             (Choice { Values: var choices }, _) => Fault.Unless(choices.Exists(choice => (choice, value) switch {
                 (ScriptValue.Named left, ScriptValue.Named right) => StringComparer.OrdinalIgnoreCase.Equals(left.Value, right.Value),

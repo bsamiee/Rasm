@@ -30,6 +30,35 @@ namespace Rasm.Eto.Panes;
 
 [SupportedOSPlatform("macos")]
 public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstResponder, bool InOwnedWindow) {
+    private static readonly HashMap<char, ConsoleKey> s_named = HashMap(
+        ('\r', ConsoleKey.Enter), ('\u0003', ConsoleKey.Enter), ('\t', ConsoleKey.Tab), ('\u0019', ConsoleKey.Tab), ('\u001b', ConsoleKey.Escape), (' ', ConsoleKey.Spacebar),
+        ('\u007f', ConsoleKey.Backspace), ((char)NSFunctionKey.Delete, ConsoleKey.Delete),
+        ((char)NSFunctionKey.Insert, ConsoleKey.Insert), ((char)NSFunctionKey.Home, ConsoleKey.Home),
+        ((char)NSFunctionKey.End, ConsoleKey.End), ((char)NSFunctionKey.PageUp, ConsoleKey.PageUp), ((char)NSFunctionKey.PageDown, ConsoleKey.PageDown),
+        ((char)NSFunctionKey.LeftArrow, ConsoleKey.LeftArrow), ((char)NSFunctionKey.RightArrow, ConsoleKey.RightArrow), ((char)NSFunctionKey.UpArrow, ConsoleKey.UpArrow),
+        ((char)NSFunctionKey.DownArrow, ConsoleKey.DownArrow));
+
+    public static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
+        => (Keypad(theEvent) || (theEvent.CharactersIgnoringModifiers switch {
+            [var written, ..] => Some((NSFunctionKey)written switch {
+                >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
+                _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
+            }),
+            _ => Option<KeyName>.None,
+        })).Map(key => (key, AppKitPaneView.Modifiers(theEvent.ModifierFlags)));
+
+    internal static Option<KeyName> Keypad(NSEvent theEvent)
+        => theEvent.KeyCode switch {
+            0x41 => Some<KeyName>(ConsoleKey.Decimal),
+            0x43 => Some<KeyName>(ConsoleKey.Multiply),
+            0x45 => Some<KeyName>(ConsoleKey.Add),
+            0x4B => Some<KeyName>(ConsoleKey.Divide),
+            0x4E => Some<KeyName>(ConsoleKey.Subtract),
+            _ when theEvent.ModifierFlags.HasFlag(NSEventModifierMask.NumericPadKeyMask)
+                && theEvent.CharactersIgnoringModifiers is [>= '0' and <= '9' and var digit, ..] => Some<KeyName>(ConsoleKey.NumPad0 + (digit - '0')),
+            _ => None,
+        };
+
     internal static bool Allowed(KeyGuardContext context) => context.InOwnedWindow && context.FirstResponder.ForAll(static responder => responder is not NSText);
 }
 
@@ -42,7 +71,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private sealed record Overlay(NSWindow Window, AppKitHostView View, HashMap<Key, NSView> Views, EnvIO Watched);
 
-    private sealed record PaneEntry(AppKitPaneView View, PanePlane Plane, int Order, Option<Key> Region, long Generation);
+    private sealed record PaneEntry(AppKitPaneView View, PaneSeat Seat);
 
     private readonly TimeProvider _clock;
     private readonly AppKitHostView _docked;
@@ -53,6 +82,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private Func<Key, SKRect, GraphiteDevice, Option<(SKImage Image, SKRect Frame)>> _underlay = static (_, _, _) => None;
     private bool _hasUnderlay;
+    private readonly PaneChanges _changes = new();
     private HashMap<Key, PaneEntry> _panes;
     private HashMap<(PaintDevice Device, bool Extended), Painter> _painters;
     private HashMap<Key, (NSPanel Panel, AppKitHostView View)> _floated;
@@ -60,15 +90,11 @@ public sealed class AppKitPaneHost : IPaneHost {
     private Seq<Overlay> _overlays;
     private Option<NSWindow> _origin;
     private HashMap<NSWindow, Option<NSResponder>> _rested;
-    private HashMap<ushort, (Key Pane, KeyName Key)> _chorded;
+    private HashMap<ushort, (PaneTicket Ticket, KeyName Key)> _chorded;
     private Option<NSEvent> _passed;
     private Option<AppKitPaneView> _scrolling;
-    private Option<Key> _focused;
-    private Option<Key> _entering;
     private Option<AppKitHostView> _pacing;
     private Option<Stage> _lastStage;
-    private CursorShape _cursor = CursorShape.Default;
-    private long _nextGeneration;
     private double _lastTickTarget = double.NegativeInfinity;
     private int _transactionDepth;
     private bool _deferredStage;
@@ -105,12 +131,12 @@ public sealed class AppKitPaneHost : IPaneHost {
             _passed = None;
             return monitored.Type switch {
                 NSEventType.KeyDown when monitored.Window?.FirstResponder is { } responder && OwnsPlacedResponder(responder) => monitored,
-                NSEventType.KeyDown when _entering.IsSome && monitored.Window?.FirstResponder is AppKitPaneView => monitored,
+                NSEventType.KeyDown when _changes.Ledger.Entering.IsSome && monitored.Window?.FirstResponder is AppKitPaneView => monitored,
                 NSEventType.KeyDown when Chorded(monitored) => null!,
                 NSEventType.KeyDown => ignore(_passed = monitored).Return(monitored),
                 NSEventType.KeyUp when Released(AppKitPaneView.Modifiers(monitored.ModifierFlags), monitored.KeyCode) => null!,
                 NSEventType.KeyUp => monitored,
-                NSEventType.FlagsChanged => ignore(Released(AppKitPaneView.Modifiers(monitored.ModifierFlags))).Return(monitored),
+                NSEventType.FlagsChanged => ModifiersChanged(monitored),
                 _ => monitored,
             };
         });
@@ -128,8 +154,10 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     internal AppKitTransfer Transfer { get; } = new();
 
-    internal NSCursor Pointer
-        => _cursor.Map(
+    internal NSCursor Pointer => Cursor(_changes.Ledger.Cursor);
+
+    private static NSCursor Cursor(CursorShape shape)
+        => shape.Map(
             @default: NSCursor.ArrowCursor, pointer: NSCursor.PointingHandCursor, text: NSCursor.IBeamCursor, crosshair: NSCursor.CrosshairCursor, move: NSCursor.OpenHandCursor,
             grab: NSCursor.OpenHandCursor, grabbing: NSCursor.ClosedHandCursor, columnResize: NSCursor.ColumnResizeCursor, rowResize: NSCursor.RowResizeCursor,
             notAllowed: NSCursor.OperationNotAllowedCursor);
@@ -145,6 +173,14 @@ public sealed class AppKitPaneHost : IPaneHost {
     private bool OwnsPlacedResponder(NSResponder responder) => toSeq(_panes.Values).Exists(held => held.View.OwnsPlacedResponder(responder));
 
     internal void ReportFailure(Error error) => Faulted.Iter(log => log(error));
+
+    internal bool Takes(Key key, AppKitPaneView view, SKPoint at, Touches needed)
+        => _panes.Find(key).Filter(held => ReferenceEquals(held.View, view)).Bind(held => _changes.Ledger.Find(held.Seat.Ticket))
+            .Exists(seat => seat.Accepts(at + seat.Frame.Location, needed));
+
+    internal bool Sent(Key key, AppKitPaneView view, InputEvent input)
+        => _panes.Find(key).Exists(held => ReferenceEquals(held.View, view) && _changes.Ledger.Owns(held.Seat.Ticket))
+            && Sent(new HostSignal.Received(key, input));
 
     private bool IsOwnedWindow(NSWindow window)
         => Seats.Exists(seat => window.Equals(seat.Window));
@@ -192,7 +228,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             return unit;
         }
 
-        ignore(Restyled((key, entry) => ReferenceEquals(Seated(key, entry.Plane, entry.Region), seat)));
+        ignore(Restyled((_, entry) => ReferenceEquals(Seated(entry.Seat), seat)));
         return SyncPacing();
     }
 
@@ -307,7 +343,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private Unit Restyled(Func<Key, PaneEntry, bool> affected)
         => InTransaction(() => {
             _panes.Filter(affected).Iter((key, entry) => {
-                _ = entry.View.DisplayChanged(entry.Plane == PanePlane.Window, _hasUnderlay);
+                _ = entry.View.DisplayChanged(entry.Seat.Plane == PanePlane.Window, _hasUnderlay);
                 _ = Laid(key, entry.View);
             });
             return Stacked();
@@ -351,17 +387,17 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private AppKitHostView Housed(Option<Key> region) => region.Bind(key => _overlays.Find(held => held.Views.ContainsKey(key))).Map(static held => held.View).IfNone(() => Staging);
 
-    private AppKitHostView Seated(Key key, PanePlane plane, Option<Key> region)
-        => plane.Switch(
-            (Host: this, Key: key, Region: region),
+    private AppKitHostView Seated(PaneSeat pane)
+        => pane.Plane.Switch(
+            (Host: this, Pane: pane),
             docked: static state => state.Host._docked,
-            above: static state => state.Host.Housed(state.Region),
-            window: static state => state.Host._floated.Find(state.Key).Map(static held => held.View).IfNone(state.Host._docked),
+            above: static state => state.Host.Housed(state.Pane.Region),
+            window: static state => state.Host._floated.Find(state.Pane.Ticket.Pane).Map(static held => held.View).IfNone(state.Host._docked),
             framed: static state => state.Host._docked);
 
     private Unit Stacked() {
-        ILookup<AppKitHostView, AppKitPaneView> panes = _panes.AsIterable().OrderBy(static held => held.Value.Order)
-            .ToLookup(held => Seated(held.Key, held.Value.Plane, held.Value.Region), static held => held.Value.View);
+        ILookup<AppKitHostView, AppKitPaneView> panes = _panes.Values.OrderBy(static held => held.Seat.StackOrder)
+            .ToLookup(held => Seated(held.Seat), static held => held.View);
         return Seats.Iter(seat => {
             Seq<AppKitPaneView> seated = toSeq(panes[seat]);
             Seq<NSView> roots = seated.Map(static pane => pane.Root).Strict();
@@ -396,7 +432,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         }));
 
     internal bool Sent(HostSignal signal)
-        => !_disposed && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
+        => !_disposed && _changes.Admits(signal) && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
 
     internal Unit SyncPacing() {
         if (_disposed) {
@@ -462,41 +498,46 @@ public sealed class AppKitPaneHost : IPaneHost {
         Option<NSWindow> window = Optional(theEvent.Window) || seat.Bind(static view => Optional(view.Window))
             .Filter(held => held.WindowNumber == theEvent.WindowNumber);
         if (window.Bind(static held => Optional(held.FirstResponder)).Exists(OwnsPlacedResponder)) return false;
-        Option<Key> keyboard = window.Bind(windowed => (_entering || _focused).Filter(key => _panes.Find(key).Exists(pane => windowed.Equals(pane.View.Window)))
-            || toSeq(_panes.AsIterable().Where(pane => windowed.Equals(pane.Value.View.Window))
-                .OrderByDescending(static pane => pane.Value.View.CanDisplay)
-                .ThenByDescending(static pane => pane.Value.Order)).Head.Map(static pane => pane.Key));
-        Option<(Key Pane, KeyName Key)> taken =
+        Option<Key> keyboard = _chorded.Find(theEvent.KeyCode).Bind(held => _changes.Ledger.Find(held.Ticket)).Map(static held => held.Ticket.Pane)
+            || window.Bind(windowed => _changes.Ledger.KeyboardOwner.Filter(key => _panes.Find(key)
+                .Exists(pane => pane.Seat.Visible && windowed.Equals(pane.View.Window)))
+                || toSeq(_panes.AsIterable().Where(pane => pane.Value.View.CanDisplay && windowed.Equals(pane.Value.View.Window))
+                    .OrderByDescending(static pane => pane.Value.Seat.StackOrder)).Head.Map(static pane => pane.Key));
+        Option<(PaneTicket Ticket, KeyName Key)> taken =
             from pane in keyboard
             from found in _panes.Find(pane)
-            let owner = Seated(pane, found.Plane, found.Region)
+            let owner = Seated(found.Seat)
             where seat.ForAll(view => ReferenceEquals(view, owner)) && _passed.ForAll(prior => prior.Handle != theEvent.Handle)
             let owned = window.Exists(held => held.Equals(owner.Window) && IsOwnedWindow(held))
             where owned && InterceptsKey(new KeyGuardContext(theEvent, window.Bind(static held => Optional(held.FirstResponder)), owned))
-            from keyed in AppKitPaneView.Keyed(theEvent)
+            from keyed in KeyGuardContext.Keyed(theEvent)
             where Sent(new HostSignal.Received(pane, new InputEvent.Pressed(keyed.Key) { Modifiers = keyed.Modifiers, Repeated = theEvent.IsARepeat }))
-            select (pane, keyed.Key);
-        taken.Iter(held => _chorded = _chorded.AddOrUpdate(theEvent.KeyCode, held));
+            select (found.Seat.Ticket, keyed.Key);
+        taken.Filter(held => _changes.Ledger.Owns(held.Ticket)).Iter(held => _chorded = _chorded.AddOrUpdate(theEvent.KeyCode, held));
         return taken.IsSome;
     }
 
-    internal void Unfocused(Key key, AppKitPaneView view) {
-        Option<long> generation = _panes.Find(key).Filter(held => ReferenceEquals(held.View, view)).Map(static held => held.Generation);
-        generation.Iter(token => ignore(PaneHost.PostMain(() => {
-            if (_disposed || (_entering || _focused) != Some(key)) return;
-            _panes.Find(key).Filter(held => held.Generation == token && ReferenceEquals(held.View, view))
-                .Filter(_ => !Equals(view.Window?.FirstResponder, view))
-                .Iter(_ => ignore(Sent(new HostSignal.Received(key, new InputEvent.Unfocused()))));
+    internal void Unfocused(Key key, AppKitPaneView view)
+        => _panes.Find(key).Filter(held => ReferenceEquals(held.View, view)).Iter(held => ignore(PaneHost.PostMain(() => {
+            if (!_disposed && _changes.Ledger.KeyboardOwner == Some(key) && _changes.Ledger.Owns(held.Seat.Ticket)
+                && view.Window is { FirstResponder: var responder } && !Equals(responder, view)
+                && (responder is null || !view.OwnsPlacedResponder(responder)))
+                _ = Sent(new HostSignal.Received(key, new InputEvent.Unfocused()));
         })));
+
+    private NSEvent ModifiersChanged(NSEvent theEvent) {
+        KeyModifiers modifiers = AppKitPaneView.Modifiers(theEvent.ModifierFlags);
+        _panes.Iter((_, pane) => {
+            if (pane.View.Window?.WindowNumber == theEvent.WindowNumber) pane.View.ModifiersChanged(modifiers);
+        });
+        return theEvent;
     }
 
     internal bool Released(KeyModifiers modifiers, Option<ushort> code = default) {
-        HashMap<ushort, (Key Pane, KeyName Key)> released = _chorded.Filter((key, _) => code.ForAll(held => held == key));
+        HashMap<ushort, (PaneTicket Ticket, KeyName Key)> released = _chorded.Filter((key, _) => code.ForAll(held => held == key));
         _chorded = _chorded.RemoveRange(released.Keys);
-        toSeq(released.Values).Iter(held => {
-            Option<Key> recipient = Some(held.Pane).Filter(_panes.ContainsKey) || _entering || _focused || toSeq(_panes.Keys).Head;
-            recipient.Iter(key => ignore(Sent(new HostSignal.Received(key, new InputEvent.Released(held.Key) { Modifiers = modifiers }))));
-        });
+        toSeq(released.Values).Filter(held => _changes.Ledger.Owns(held.Ticket)).Iter(held =>
+            ignore(Sent(new HostSignal.Received(held.Ticket.Pane, new InputEvent.Released(held.Key) { Modifiers = modifiers }))));
         return !released.IsEmpty;
     }
 
@@ -548,7 +589,8 @@ public sealed class AppKitPaneHost : IPaneHost {
         => IO.lift(() => PaneHost.OnMain(() => {
             if (_disposed) return unit;
             try {
-                return InTransaction(() => changes.FoldM(unit, (_, change) => Applied(change)).RunSafe());
+                return InTransaction(() => _changes.Apply(this, changes, Projected,
+                    error => ignore(PaneHost.Recorded(nameof(Apply), error, Some(ReportFailure)))).RunSafe());
             } finally {
                 ignore(SyncPacing());
             }
@@ -556,120 +598,114 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Fin<PaneEntry> Found(Key key) => _panes.Find(key).ToFin(Fault.Of(SkiaReason.Missing, key));
 
-    private IO<Unit> Applied(PaneChange change)
-        => change switch {
-            PaneChange.Opened opened => IO.lift(() => Opened(opened)),
+    private IO<Unit> Projected(PaneChange change, HostLedger next, Option<PaneTicket> ticket) {
+        return change switch {
+            PaneChange.Opened opened => IO.lift(() => next.Panes[opened.Pane]).Bind(seat =>
+                seat.Plane == PanePlane.Window ? Windowed(seat) : Kept(seat)),
             PaneChange.Moved moved => IO.lift(() => Found(moved.Pane).Map(held => {
-                _panes = _panes.SetItem(moved.Pane, held with { Region = moved.Region });
-                ignore(held.Region != moved.Region ? Stacked() : unit);
+                PaneSeat seat = next.Panes[moved.Pane];
+                _panes = _panes.SetItem(moved.Pane, held with { Seat = seat });
                 held.View.Moved(moved.Frame, moved.Clip, moved.Opacity);
-                return Laid(moved.Pane, held.View);
-            })),
+                if (held.Seat.Region != moved.Region) _ = Stacked();
+                _ = Laid(moved.Pane, held.View);
+                return (held.View, Refocus: seat.Visible != held.Seat.Visible && next.KeyboardOwner == Some(moved.Pane));
+            })).Bind(held => held.View.Placed().Bind(_ => when(held.Refocus, IO.lift(() => Responding(next, reclaim: false))).As())),
             PaneChange.Painted painted => IO.lift(() => Found(painted.Pane).Map(held => {
                 held.View.Painted(painted.Painting, painted.Damage);
-                StartPrefetch(painted.Pane, held, painted.Painting);
+                StartPrefetch(held, painted.Painting);
                 return Laid(painted.Pane, held.View);
             })),
             PaneChange.Backed backed => IO.lift(() => Found(backed.Pane).Map(held => {
-                held.View.Backed(backed.Shapes, held.Plane == PanePlane.Window, _hasUnderlay);
+                held.View.Backed(backed.Shapes, held.Seat.Plane == PanePlane.Window, _hasUnderlay);
                 _ = Stacked();
                 return Laid(backed.Pane, held.View);
             })),
-            PaneChange.Touchable touchable => Changed(touchable.Pane, pane => pane.Touched(touchable.Shapes)),
-            PaneChange.Spoken spoken => Changed(spoken.Pane, pane => pane.PublishAccessibility(spoken.Tree, spoken.Notices)),
-            PaneChange.Placed placed => IO.lift(() => Found(placed.Pane)).Bind(held => held.View.Placed(placed)),
-            PaneChange.Pointing pointing => IO.lift(() => {
-                _cursor = pointing.Cursor;
-                Pointer.Set();
+            PaneChange.Touchable => unitIO,
+            PaneChange.Spoken spoken => IO.lift(() => Found(spoken.Pane).Map(held => held.View.PublishAccessibility(spoken.Tree, spoken.Notices))),
+            PaneChange.Placed placed => IO.lift(() => Found(placed.Pane)).Bind(held => held.View.Placed(placed, _changes.Speech(held.Seat.Ticket))),
+            PaneChange.Pointing pointing => IO.lift(() => Cursor(pointing.Cursor).Set()),
+            PaneChange.Entering entering => IO.lift(() => {
+                _panes.Iter((key, held) => ignore(held.View.Entered(entering.Session.Filter(session => session.Pane == key))));
+                return Responding(next);
             }),
-            PaneChange.Entering entering => Directed(entering.Session.Map(static session => session.Pane), next => {
-                _entering.Filter(key => next != Some(key)).Bind(_panes.Find).Iter(static held => ignore(held.View.Entered(None)));
-                _entering = next;
-                next.Bind(_panes.Find).Iter(held => ignore(held.View.Entered(entering.Session)));
-            }),
-            PaneChange.Lifted lifted => IO.lift(() => Found(lifted.Pane).Bind(held =>
-                lifted.Preview.Traverse(Pictured).As().Bind(preview => held.View.Lifted(lifted, Transfer, preview)))),
-            PaneChange.Focused focused => Directed(focused.Pane, next => {
-                _focused = next;
-                _panes.Iter((key, held) => held.View.Focused = next == Some(key));
+            PaneChange.Lifted lifted => ForTicket(owned => IO.lift(() => Found(owned.Pane).Bind(held =>
+                lifted.Preview.Traverse(Pictured).As().Bind(preview => held.View.Lifted(lifted, Transfer, preview))))),
+            PaneChange.Focused focused => IO.lift(() => {
+                _panes.Iter((key, held) => held.View.Focused = focused.Pane == Some(key));
+                return Responding(next);
             }),
             PaneChange.Closed closed => IO.lift(() => Found(closed.Pane).Map(held => {
+                Option<(NSPanel Panel, AppKitHostView View)> floated = _floated.Find(closed.Pane);
                 _panes = _panes.Remove(closed.Pane);
-                (_focused, _entering, _scrolling) = (_focused.Filter(key => key != closed.Pane),
-                    _entering.Filter(key => key != closed.Pane), _scrolling.Filter(pane => !ReferenceEquals(pane, held.View)));
-                _ = held.View.Close();
-                ignore(Responding());
-                ignore(Stacked());
-                _floated.Find(closed.Pane).Iter(static floated => {
-                    Optional(floated.Panel.ParentWindow).Iter(parent => parent.RemoveChildWindow(floated.Panel));
-                    floated.Panel.Close();
-                    floated.View.Dispose();
-                    floated.Panel.Dispose();
-                });
                 _floated = _floated.Remove(closed.Pane);
-                return held.View;
-            })).Bind(static pane => pane.Released.Ensuring(IO.lift(pane.Relinquish))),
-            PaneChange.Copied copied => IO.lift(() => Transfer.Written(NSPasteboard.GeneralPasteboard, copied.Transfer)),
-            PaneChange.Pasting pasting => IO.lift(() => Found(pasting.Pane).Map(held =>
-                PaneHost.PostMain(() => {
-                    if (_disposed) return;
-                    _panes.Find(pasting.Pane)
-                        .Filter(current => current.Generation == held.Generation && ReferenceEquals(current.View, held.View))
-                        .Bind(_ => Transfer.Read(NSPasteboard.GeneralPasteboard))
-                        .Iter(transfer => ignore(Sent(new HostSignal.Received(pasting.Pane, new InputEvent.Pasted(transfer)))));
-                }))),
-            PaneChange.Browsing browsing => IO.lift(() => Found(browsing.Pane).Map(held => Browsed(held.View, held.Generation, browsing))),
+                _chorded = _chorded.Filter((_, key) => key.Ticket != held.Seat.Ticket);
+                _scrolling = _scrolling.Filter(pane => !ReferenceEquals(pane, held.View));
+                return PaneChanges.Releasing(Seq(
+                    IO.lift(() => Responding(next)),
+                    IO.lift(Stacked),
+                    Released(held.View)) + floated.ToSeq().Map(Retired));
+            })).Flatten(),
+            PaneChange.Copied copied => IO.lift(() => AppKitTransfer.Copy(copied.Transfer)),
+            PaneChange.Pasting pasting => ForTicket(owned => IO.lift(() => PaneHost.PostMain(() =>
+                ignore(_changes.Responded(owned, () => AppKitTransfer.Read(NSPasteboard.GeneralPasteboard, clipboard: true)
+                    .Map(InputEvent (transfer) => new InputEvent.Pasted(transfer, pasting.Request)), Sent, ReportFailure))))),
+            PaneChange.Browsing browsing => ForTicket(owned => IO.lift(() => Found(owned.Pane).Map(held => Browsed(held.View, owned, browsing)))),
         };
 
-    private IO<Unit> Changed(Key key, Func<AppKitPaneView, Unit> change) => IO.lift(() => Found(key).Map(held => change(held.View)));
-
-    private IO<Unit> Directed(Option<Key> pane, Action<Option<Key>> direct)
-        => IO.lift(() => pane.Traverse(Found).As().Map(_ => {
-            direct(pane);
-            return Responding();
-        }));
-
-    private Fin<Unit> Opened(PaneChange.Opened opened)
-        => Fault.Unless(!_panes.ContainsKey(opened.Pane), SkiaReason.Repeated, opened.Pane).Bind(_ => opened.Plane.Switch(
-            (Host: this, Opened: opened),
-            docked: static state => state.Host.Kept(state.Opened),
-            above: static state => state.Host.Kept(state.Opened),
-            window: static state => state.Host.Windowed(state.Opened),
-            framed: static Fin<Unit> (state) => Fault.Of(SkiaReason.Refused, state.Opened.Plane)));
-
-    private Fin<Unit> Windowed(PaneChange.Opened opened)
-        => Optional(Staging.Window).ToFin(Fault.Of(SkiaReason.Refused, opened.Pane)).Bind(parent => {
-            NSPanel panel = new(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true) {
-                IsOpaque = false, BackgroundColor = NSColor.Clear, HasShadow = false,
-            };
-            panel.ReleaseWhenClosed(value: false);
-            AppKitHostView seat = new(this);
-            panel.ContentView = seat;
-            _floated = _floated.AddOrUpdate(opened.Pane, (panel, seat));
-            return Kept(opened).Bind(_ => Try.lift(() => fun(() => parent.AddChildWindow(panel, NSWindowOrderingMode.Above))()).Run())
-                .MapFail(error => {
-                    _panes.Find(opened.Pane).Iter(static held => held.View.Relinquish());
-                    _panes = _panes.Remove(opened.Pane);
-                    _floated = _floated.Remove(opened.Pane);
-                    panel.Close();
-                    seat.Dispose();
-                    panel.Dispose();
-                    return error;
-                });
-        });
-
-    private Fin<Unit> Kept(PaneChange.Opened opened) {
-        AppKitPaneView pane = new(this, opened.Pane);
-        pane.RegisterForDraggedTypes(Transfer.Kinds);
-        int order = toSeq(_panes.Values).Map(static held => held.Order + 1).Max(0);
-        _panes = _panes.Add(opened.Pane, new PaneEntry(pane, opened.Plane, order, None, ++_nextGeneration));
-        return Stacked();
+        IO<Unit> ForTicket(Func<PaneTicket, IO<Unit>> run) => ticket.Traverse(run).As().Map(static _ => unit);
     }
 
-    private Unit Responding(bool reclaim = true) {
-        Option<(AppKitPaneView View, NSWindow Window)> target = from found in (_entering || _focused).Bind(_panes.Find)
-                                                                from window in Optional(found.View.Window)
-                                                                select (found.View, window);
+    private IO<Unit> Windowed(PaneSeat pane) {
+        Key key = pane.Ticket.Pane;
+        return IO.lift(() => Optional(Staging.Window).ToFin(Fault.Of(SkiaReason.Refused, key)))
+            .Bind(parent => IO.lift(static () => new NSPanel(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true))
+                .Transferring(panel => Installed(panel, parent), PanelReleased));
+
+        IO<Unit> Installed(NSPanel panel, NSWindow parent)
+            => IO.lift(() => new AppKitHostView(this)).Transferring(view =>
+                IO.lift(() => {
+                    panel.IsOpaque = false;
+                    panel.BackgroundColor = NSColor.Clear;
+                    panel.HasShadow = false;
+                    panel.ReleaseWhenClosed(value: false);
+                    panel.ContentView = view;
+                    _floated = _floated.Add(key, (panel, view));
+                }).Bind(_ => Kept(pane, IO.lift(() => Ordered(panel, parent)))),
+                view => IO.lift(() => ignore(_floated = _floated.Remove(key)))
+                    .Ensuring(IO.lift(() => ignore(panel.ContentView = null))).Ensuring(IO.lift(view.Dispose)));
+
+        Unit Ordered(NSPanel panel, NSWindow parent) {
+            parent.AddChildWindow(panel, NSWindowOrderingMode.Above);
+            NSPanel? above = (from peer in _panes.Values
+                              where peer.Seat.StackOrder > pane.StackOrder && peer.Seat.Plane == PanePlane.Window
+                              from held in _floated.Find(peer.Seat.Ticket.Pane).ToSeq()
+                              where parent.Equals(held.Panel.ParentWindow)
+                              orderby peer.Seat.StackOrder
+                              select held.Panel).FirstOrDefault();
+            return Optional(above).Iter(window => panel.OrderWindow(NSWindowOrderingMode.Below, window.WindowNumber));
+        }
+    }
+
+    private IO<Unit> Kept(PaneSeat pane, IO<Unit>? attached = null) {
+        Key key = pane.Ticket.Pane;
+        return IO.lift(() => new AppKitPaneView(this, key)).Transferring(view => IO.lift(() => {
+            view.RegisterForDraggedTypes(AppKitTransfer.Kinds);
+            _panes = _panes.Add(key, new PaneEntry(view, pane));
+            return Stacked();
+        }).Bind(_ => attached ?? unitIO), view => IO.lift(() => _panes.Find(key).Filter(held => ReferenceEquals(held.View, view))
+            .Iter(_ => _panes = _panes.Remove(key))).Ensuring(Released(view)));
+    }
+
+    private Unit Responding(HostLedger? next = null, bool reclaim = true) {
+        HostLedger desired = next ?? _changes.Ledger;
+        Option<(AppKitPaneView View, NSWindow Window, bool Editing)> target =
+            from key in desired.KeyboardOwner
+            from seat in desired.Panes.Find(key)
+            where seat.Visible
+            from found in _panes.Find(key)
+            where !found.View.IsHiddenOrHasHiddenAncestor
+            from window in Optional(found.View.Window)
+            select (found.View, window, desired.Entering.Exists(session => session.Pane == key));
         HashMap<NSWindow, Option<NSResponder>> released = _rested.Filter((window, _) => target.ForAll(held => !window.Equals(held.Window)));
         _rested = _rested.RemoveRange(released.Keys);
         released.Iter(static (window, prior) => {
@@ -677,16 +713,17 @@ public sealed class AppKitPaneHost : IPaneHost {
                 ignore(window.MakeFirstResponder(prior.Filter(responder => responder is not NSView view || window.Equals(view.Window)).ValueUnsafe()));
         });
         return target.Iter(held => {
-            if (held.Window.FirstResponder is AppKitPaneView current && current.Equals(held.View)) return;
+            NSResponder? responder = held.Window.FirstResponder;
+            if (Equals(responder, held.View) || (!held.Editing && responder is { } active && held.View.OwnsPlacedResponder(active))) return;
             bool installed = _rested.ContainsKey(held.Window);
             if (!reclaim && installed) return;
-            Option<NSResponder> prior = Optional(held.Window.FirstResponder).Filter(static responder => responder is not AppKitPaneView);
+            Option<NSResponder> prior = Optional(responder).Filter(current => current is not AppKitPaneView && !OwnsPlacedResponder(current));
             if (held.Window.MakeFirstResponder(held.View) && (!installed || prior.IsSome))
                 _rested = _rested.AddOrUpdate(held.Window, prior);
         });
     }
 
-    private Unit Browsed(AppKitPaneView pane, long generation, PaneChange.Browsing asked) {
+    private Unit Browsed(AppKitPaneView pane, PaneTicket ticket, PaneChange.Browsing asked) {
         NSSavePanel panel = asked.Rules.Choice.Switch(
             open: static () => new NSOpenPanel { CanChooseFiles = true, CanChooseDirectories = false },
             save: static () => new NSSavePanel(),
@@ -699,12 +736,8 @@ public sealed class AppKitPaneHost : IPaneHost {
         });
         Unit Picked(Option<string> path)
             => PaneHost.OnMain(() => {
-                using (panel) {
-                    if (_disposed) return;
-                    _panes.Find(asked.Pane)
-                        .Filter(held => held.Generation == generation && ReferenceEquals(held.View, pane))
-                        .Iter(_ => ignore(Sent(new HostSignal.Received(asked.Pane, new InputEvent.Picked(asked.Field, path)))));
-                }
+                using (panel)
+                    _ = _changes.Responded(ticket, () => new InputEvent.Picked(asked.Field, path), Sent, ReportFailure);
             });
 
         return Optional(pane.Window).Match(
@@ -718,7 +751,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             None: () => Picked(None));
     }
 
-    private void StartPrefetch(Key paneKey, PaneEntry entry, Painting painting) {
+    private void StartPrefetch(PaneEntry entry, Painting painting) {
         if (_disposed) return;
         Option<Painter> painter = entry.View.RasterFallback
             ? Some(Painting(new PaintDevice.Raster(), painting.Extended))
@@ -726,11 +759,9 @@ public sealed class AppKitPaneHost : IPaneHost {
         painter.Iter(active => {
             float scale = Scale;
             Action invalidate = () => ignore(PaneHost.PostMain(() => {
-                if (_disposed) return;
-                _panes.Find(paneKey).Filter(held => held.Generation == entry.Generation).Iter(held => {
-                    _ = held.View.InvalidateBacking(releaseSurfaces: false);
-                    _ = SyncPacing();
-                });
+                if (_disposed || !_changes.Ledger.Owns(entry.Seat.Ticket)) return;
+                _ = entry.View.InvalidateBacking(releaseSurfaces: false);
+                _ = SyncPacing();
             }));
             PaneHost.Prefetch(active, painting, scale, invalidate, ReportFailure, _prefetching.Token);
         });
@@ -747,14 +778,14 @@ public sealed class AppKitPaneHost : IPaneHost {
         });
         if (gpu.IsEmpty) return;
 
-        Fin<Unit> result = GraphiteDevice.Shared.Match<Fin<Unit>>(
+        Fin<Unit> result = GraphiteDevice.Shared.Match(
             Succ: device => {
                 PaintDevice.Graphite graphite = new(device.Recorder);
                 return device.Present(gpu.Choose(candidate => candidate.Entry.View.PrepareGpuFrame(
                     device,
                     candidate.Drawable,
                     extended => Painting(graphite, extended),
-                    frame => candidate.Entry.Region.Bind(key => _underlay(key, frame, device))).IfFail(error => {
+                    frame => candidate.Entry.Seat.Region.Bind(key => _underlay(key, frame, device))).IfFail(error => {
                         Fallback(candidate.Entry.View, error);
                         return None;
                     })).Strict());
@@ -794,45 +825,56 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     // --- [RELEASE]
 
+    private static IO<Unit> Released(AppKitPaneView view)
+        => PaneChanges.Releasing([
+            IO.lift(view.Close),
+            view.Released,
+            IO.lift(view.Root.RemoveFromSuperview),
+            IO.lift(view.Relinquish),
+        ]);
+
+    private static IO<Unit> Retired((NSPanel Panel, AppKitHostView View) floated)
+        => PanelDetached(floated.Panel)
+            .Ensuring(IO.lift(() => ignore(floated.Panel.ContentView = null)))
+            .Ensuring(IO.lift(floated.View.Dispose))
+            .Ensuring(IO.lift(floated.Panel.Dispose));
+
+    private static IO<Unit> PanelDetached(NSPanel panel)
+        => IO.lift(() => Optional(panel.ParentWindow).Iter(parent => parent.RemoveChildWindow(panel)))
+            .Ensuring(IO.lift(panel.Close));
+
+    private static IO<Unit> PanelReleased(NSPanel panel)
+        => PanelDetached(panel).Ensuring(IO.lift(panel.Dispose));
+
     public void Dispose()
-        => ignore(PaneHost.OnMain(() => when(!_disposed, IO.lift(() => {
+        => ignore(PaneHost.OnMain(() => {
+            if (_disposed) return unit;
             _disposed = true;
             _answer = static _ => IO.pure(value: false);
-            _prefetching.Cancel();
-            _prefetching.Dispose();
-        }).Bind(_ => toSeq(_panes.Values).Traverse(static held => held.View.Released).As().Map(static _ => unit)).Ensuring(IO.lift(() => {
-            ignore(SyncPacing());
-            (_focused, _entering, _scrolling, _lastStage) = (None, None, None, None);
-            ignore(Responding());
-            NSEvent.RemoveMonitor(_monitored);
-            _monitored.Dispose();
-            _observing.Dispose();
-            _appearing.Dispose();
-            _overlays.Iter(static held => {
-                held.Watched.Dispose();
-                held.View.RemoveFromSuperview();
-                held.View.Dispose();
-            });
-            _panes.Iter(static (_, held) => {
-                ignore(held.View.Close());
-                held.View.Relinquish();
-            });
-            _chorded = [];
-            _passed = None;
-            _floated.Iter(static (_, held) => {
-                Optional(held.Panel.ParentWindow).Iter(parent => parent.RemoveChildWindow(held.Panel));
-                held.Panel.Close();
-                held.View.Dispose();
-                held.Panel.Dispose();
-            });
-            (_panes, _floated, _views, _overlays, _origin) = ([], [], [], [], None);
-            _painters.Iter(static (_, painter) => painter.Dispose());
-            _painters = [];
-            Transfer.Dispose();
-            Shaping.Dispose();
-            Docked.Dispose();
-            _docked.Dispose();
-        }))).As().RunSafe()));
+            Seq<PaneEntry> panes = toSeq(_panes.Values).Strict();
+            Seq<(NSPanel Panel, AppKitHostView View)> windows = toSeq(_floated.Values).Strict();
+            Seq<Overlay> overlays = _overlays;
+            Seq<Painter> painters = toSeq(_painters.Values).Strict();
+            _changes.Clear();
+            (_scrolling, _lastStage, _passed) = (None, None, None);
+            (_panes, _floated, _views, _overlays, _origin, _painters, _chorded) = ([], [], [], [], None, [], []);
+
+            return PaneHost.Observed(PaneChanges.Releasing(Seq(
+                IO.lift(_prefetching.Cancel),
+                IO.lift(_prefetching.Dispose),
+                IO.lift(SyncPacing),
+                IO.lift(() => Responding()),
+                IO.lift(() => NSEvent.RemoveMonitor(_monitored)),
+                IO.lift(_monitored.Dispose),
+                IO.lift(_observing.Dispose),
+                IO.lift(_appearing.Dispose))
+                + panes.Map(static held => Released(held.View))
+                + windows.Map(Retired)
+                + overlays.Bind(static held => Seq(IO.lift(held.Watched.Dispose), IO.lift(held.View.RemoveFromSuperview), IO.lift(held.View.Dispose)))
+                + painters.Map(static painter => IO.lift(painter.Dispose))
+                + Seq(IO.lift(Transfer.Dispose), IO.lift(Shaping.Dispose), IO.lift(Docked.Dispose), IO.lift(_docked.Dispose)))
+                .RunSafe(), nameof(Dispose), Some(ReportFailure));
+        }));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

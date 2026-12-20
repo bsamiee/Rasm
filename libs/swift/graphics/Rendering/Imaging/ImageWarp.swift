@@ -1,6 +1,8 @@
+internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -130,5 +132,104 @@ public struct ImageWarp: Sendable {
     public static func fittedEdges(of lens: ProjectionParameters, on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
         let edges = try ImageGPU.texture(on: device, width: Int(max(lens.width, lens.height)) + 1, height: 4, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
         return (edges, ImageGPU.kernel("fitted_edges", into: edges, buffers: [.value(FittedProjectionEdges(lens: lens))]))
+    }
+}
+
+extension LensDistortionParameters {
+    public init(k1: Float, k2: Float, p1: Float, p2: Float, k3: Float) {
+        let a = 7 * Double(k3)
+        let b = 5 * Double(k2)
+        let c = 3 * Double(k1)
+        func roots() -> [Double] {
+            switch (a, b) {
+            case (0, 0): return c < 0 ? [-1 / c] : []
+            case (0, _):
+                let discriminant = (-4 * b).addingProduct(c, c)
+                let q = -0.5 * (c + copysign(discriminant.squareRoot(), c))
+                return discriminant >= 0 ? [q / b, 1 / q] : []
+            default:
+                let shift = b / (3 * a)
+                let p = (c / (3 * a)).addingProduct(-shift, shift)
+                let q = (0.5 / a).addingProduct(shift, shift * shift - 0.5 * c / a)
+                let cube = p * p * p
+                let discriminant = cube.addingProduct(q, q)
+                let tolerance = cube.ulp + (q * q).ulp
+                switch discriminant {
+                case let value where value > tolerance:
+                    let u = cbrt(-q - copysign(value.squareRoot(), q))
+                    return [u - p / u - shift]
+                case let value where value < -tolerance:
+                    let radius = (-p).squareRoot()
+                    let angle = acos(min(max(-q / (-cube).squareRoot(), -1), 1)) / 3
+                    return (0..<3).map { 2 * radius * cos(angle - 2 * .pi * Double($0) / 3) - shift }
+                default:
+                    let u = cbrt(-q)
+                    return [2 * u - shift, -u - shift]
+                }
+            }
+        }
+        func positive(_ x: Double) -> Bool { x.isFinite && x > 0 }
+        func refined(_ x: Double) -> Double {
+            let value = 1.0.addingProduct(x, c.addingProduct(x, b.addingProduct(a, x)))
+            let derivative = c.addingProduct(x, (2 * b).addingProduct(3 * a, x))
+            let next = x - value / derivative
+            return positive(next) && abs(value) > Double.ulpOfOne ? next : x
+        }
+        let fold = roots().lazy.filter(positive).map { refined(refined($0)) }.min().map(Float.init) ?? .infinity
+        self.init(k1: k1, k2: k2, p1: p1, p2: p2, k3: k3, fold: fold)
+    }
+
+    public func distorted(_ point: SIMD2<Float>) -> SIMD2<Float>? {
+        let squared = simd_length_squared(point)
+        let mapped = mapping(point, squared: squared).point
+        return squared <= fold && mapped.x.isFinite && mapped.y.isFinite ? mapped : nil
+    }
+
+    public func undistorted(_ point: SIMD2<Float>) -> SIMD2<Float>? {
+        let reach = simd_length(point)
+        let tolerance = 2 * Float.ulpOfOne * max(1, reach)
+        switch (p1, p2, fold.isFinite) {
+        case (0, 0, true) where reach > mapping(SIMD2(fold.squareRoot(), 0), squared: fold).point.x + tolerance: return nil
+        default: break
+        }
+
+        func evaluate(_ guess: SIMD2<Float>) -> (point: SIMD2<Float>, step: SIMD2<Float>, error: Float)? {
+            let squared = simd_length_squared(guess)
+            let mapped = mapping(guess, squared: squared)
+            let determinant = (-mapped.mixed * mapped.mixed).addingProduct(mapped.diagonal.x, mapped.diagonal.y)
+            let residual = mapped.point - point
+            switch squared <= fold && mapped.diagonal.x > 0 && determinant > 0 {
+            case true:
+                let step = (SIMD2(mapped.diagonal.y, mapped.diagonal.x) * residual - mapped.mixed * SIMD2(residual.y, residual.x)) / determinant
+                return (guess, step, simd_length(residual))
+            case false: return nil
+            }
+        }
+
+        let squared = simd_length_squared(point)
+        let fraction: Float = squared > fold ? (fold / squared).squareRoot() * (1 - Float.ulpOfOne) : 1
+        let start = evaluate(point * fraction).flatMap { $0.error < reach ? $0 : nil } ?? (.zero, -point, reach)
+        let precision = Float.significandBitCount + 1
+        let estimates = sequence(first: start) { held in
+            switch held.error > tolerance && held.step != .zero && held.step.x.isFinite && held.step.y.isFinite {
+            case true:
+                (0..<precision).lazy.compactMap { index in
+                    let fraction = Float(sign: .plus, exponent: -index, significand: 1)
+                    return evaluate(held.point - held.step * fraction)
+                }.first { $0.error < held.error }
+            case false: nil
+            }
+        }
+        return reach.isFinite ? estimates.prefix(2 * precision + 1).first { $0.error <= tolerance }?.point : nil
+    }
+
+    private func mapping(_ point: SIMD2<Float>, squared: Float) -> (point: SIMD2<Float>, diagonal: SIMD2<Float>, mixed: Float) {
+        let tangential = SIMD2(p2, p1)
+        let radial = k1.addingProduct(squared, k2.addingProduct(squared, k3))
+        let slope = k1.addingProduct(squared, (2 * k2).addingProduct(squared, 3 * k3))
+        let scale = (1 + 2 * simd_dot(point, tangential)).addingProduct(radial, squared)
+        let diagonal = scale + point * (2 * slope * point + 4 * tangential)
+        let mixed = 2 * (slope * point.x * point.y + simd_dot(point, SIMD2(p1, p2)))
+        return (point * scale + squared * tangential, diagonal, mixed)
     }
 }

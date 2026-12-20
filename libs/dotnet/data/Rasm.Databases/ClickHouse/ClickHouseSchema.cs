@@ -1,3 +1,5 @@
+using ClickHouse.Driver;
+using ClickHouse.Driver.Tcp;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
@@ -16,6 +18,9 @@ file sealed record SystemTable(
     [property: Column("name")] string Name,
     [property: Column("uuid")] Guid Uuid,
     [property: Column("engine_full")] string EngineFull) {
+    internal static IQueryable<SystemTable> Find(DataConnection db, string[] catalogs, string[] names)
+        => db.GetTable<SystemTable>().Where(row => Enumerable.Contains(catalogs, row.Database) && Enumerable.Contains(names, row.Name));
+
     internal bool Declares(string clauses, params Seq<string> following)
         => string.Equals(EngineFull, clauses, StringComparison.Ordinal) || following.Exists(clause => EngineFull.StartsWith($"{clauses} {clause} ", StringComparison.Ordinal));
 }
@@ -45,20 +50,14 @@ file sealed record ColumnShape(string Name, string Type, Option<(string Kind, st
 
     internal Seq<SchemaStep> Changes(string catalog, string table, ColumnShape live) {
         string modify = $"ALTER TABLE {ClickHouseTypes.Qualified(catalog, table)} MODIFY COLUMN {ClickHouseTypes.Quoted(Name)}";
-        return Seq<(bool Differs, SchemaStep Step)>(
-                (
-                    Differs: !string.Equals(Type, live.Type, StringComparison.Ordinal),
-                    Step: new SchemaStep.Rebuild(table, [$"{modify} {Type}"])),
-                (
-                    Differs: Default != live.Default,
-                    Step: new SchemaStep.Alter(table, Default.Match(
-                        Some: clause => $"{modify} {clause.Kind} {clause.Expression}",
-                        None: () => live.Default.Match(Some: clause => $"{modify} REMOVE {clause.Kind}", None: () => modify)))),
-                (
-                    Differs: Codec != live.Codec,
-                    Step: new SchemaStep.Alter(table, Codec.Match(Some: codec => $"{modify} {codec}", None: () => $"{modify} REMOVE CODEC"))))
-            .Filter(static change => change.Differs)
-            .Map(static change => change.Step);
+        return string.Equals(Type, live.Type, StringComparison.Ordinal)
+            ? Seq(
+                Default != live.Default ? Some<SchemaStep>(new SchemaStep.Alter(table, Default.Match(
+                    Some: clause => $"{modify} {clause.Kind} {clause.Expression}",
+                    None: () => $"{modify} REMOVE {live.Default.Map(static clause => clause.Kind).IfNone("")}"))) : None,
+                Codec != live.Codec ? Some<SchemaStep>(new SchemaStep.Alter(table, Codec.Match(
+                    Some: codec => $"{modify} {codec}", None: () => $"{modify} REMOVE CODEC"))) : None).Somes()
+            : [new SchemaStep.Rebuild(table, [$"{modify} {Definition}"])];
     }
 }
 
@@ -71,50 +70,89 @@ internal sealed record TableReplacement(string Catalog, string Name, Guid Origin
 
     internal SchemaStep.Rebuild Step => new(Name, [Create, Copy, Exchange, Drop]);
 
-    internal IO<Unit> Apply(DataConnection db) {
-        IO<(Option<Guid> Target, Option<Guid> Stage)> Inspect()
-            => IO.liftAsync(env => db.GetTable<SystemTable>()
-                    .Where(row => string.Equals(row.Database, Catalog, StringComparison.Ordinal)
-                        && (string.Equals(row.Name, Name, StringComparison.Ordinal) || string.Equals(row.Name, StageName, StringComparison.Ordinal)))
-                    .Select(static row => new { row.Name, row.Uuid })
-                    .ToArrayAsync(env.Token))
+    internal IO<Unit> Apply(ClickHouseDatabase database, DataConnection db) {
+        string[] catalogs = [Catalog];
+        string[] names = [Name, StageName];
+        string exchangeId = $"{Staged:N}-{nameof(Exchange)}";
+
+        IO<(Option<Guid> Target, Option<Guid> Stage)> Inspect(DataConnection connection)
+            => IO.liftAsync(env => SystemTable.Find(connection, catalogs, names)
+                    .Select(static row => new { row.Name, row.Uuid }).ToArrayAsync(env.Token))
                 .Map(rows => (
                     Target: Optional(rows.SingleOrDefault(row => string.Equals(row.Name, Name, StringComparison.Ordinal))?.Uuid),
                     Stage: Optional(rows.SingleOrDefault(row => string.Equals(row.Name, StageName, StringComparison.Ordinal))?.Uuid)));
 
-        IO<Unit> Execute(string sql) => IO.liftAsync(env => db.ExecuteAsync(sql, env.Token)).Map(static _ => unit);
+        IO<Unit> Execute(string sql, string queryId)
+            => database.RowsWith(Some(queryId)).Using(connection => IO.liftAsync(env => connection.ExecuteAsync(sql, env.Token))).Map(static _ => unit);
 
-        IO<Unit> BeforeExchange()
-            => (from before in Inspect()
-                from available in IO.lift(Fault.Unless(Original != Guid.Empty && before == (Some(Original), Option<Guid>.None),
-                    StorageReason.SchemaBlocked, (Target, Stage, before)))
-                from created in Execute(Create)
-                from copied in Execute(Copy)
-                select unit)
-                .Ensuring(result => result.IsSucc ? unitIO : Inspect().Bind(state =>
-                    state == (Some(Original), Some(Staged)) ? Execute(Drop) : unitIO));
+        IO<Fin<(Option<Guid> Target, Option<Guid> Stage)>> Observe()
+            => database.Rows.Using(Inspect).Try().runFin.As();
 
-        IO<Unit> Finalized((Option<Guid> Target, Option<Guid> Stage) state)
-            => state == (Some(Staged), Some(Original))
-                ? Execute(Drop)
-                : state.Target == Some(Staged) && state.Stage.IsNone
-                    ? unitIO
-                    : IO.fail<Unit>(Fault.Of(StorageReason.SchemaBlocked, (Target, Stage, Original, Staged, Observed: state)));
+        Error Failed(Error cause, WriteDisposition disposition, string phase, string queryId, Option<(Option<Guid> Target, Option<Guid> Stage)> observed = default)
+            => new StorageFailure(disposition, (Target, Stage, Original, Staged, Phase: phase, QueryId: queryId, Observed: observed),
+                ClickHouseInterpreter.Faulted((Target, Phase: phase), cause));
 
-        IO<Unit> ExchangeAcknowledged()
-            => Execute(Exchange).Bind(_ => Inspect().Bind(Finalized)).IfFail(cause => Inspect().Uninterrupted
-                .Try().runFin.As()
-                .Bind(observed => observed.Match(
-                    Succ: state => state.Target == Some(Staged) && (state.Stage == Some(Original) || state.Stage.IsNone)
-                        ? Finalized(state).Uninterrupted
-                        : Rejected(cause, state),
-                    Fail: error => Rejected(Error.Many(Seq(cause, error)), None))));
+        IO<Unit> Clean(
+            (Option<Guid> Target, Option<Guid> Stage) observed, WriteDisposition disposition, Guid expectedStage)
+            => observed.Stage == Some(expectedStage)
+                ? Execute(Drop, $"{Staged:N}-{nameof(Drop)}")
+                    .MapFail(error => Failed(error, disposition, nameof(Drop), $"{Staged:N}-{nameof(Drop)}", observed))
+                : unitIO;
 
-        IO<Unit> Rejected(Error cause, Option<(Option<Guid> Target, Option<Guid> Stage)> observed)
-            => IO.fail<Unit>(Error.Many(Seq(cause, Fault.Of(StorageReason.Unavailable, (Target, Stage, Original, Staged, Observed: observed)))));
+        IO<Unit> Finish(Fin<Unit> exchanged)
+            => Observe().Bind(observed => observed.Match(
+                Succ: state => (state.Target == Some(Staged), state.Stage) switch {
+                    (true, var stage) when stage == Some(Original) || stage.IsNone => Clean(state, WriteDisposition.Committed, Original),
+                    _ => exchanged.Match(
+                        Succ: _ => IO.fail<Unit>(Failed(Fault.Of(StorageReason.Unavailable, Target), WriteDisposition.Committed, nameof(Exchange), exchangeId, state)),
+                        Fail: cause => Refused(cause) && state == (Some(Original), Some(Staged))
+                            ? IO.fail<Unit>(Failed(cause, WriteDisposition.NotStarted, nameof(Exchange), exchangeId, state))
+                                .Ensuring(Clean(state, WriteDisposition.NotStarted, Staged))
+                            : IO.fail<Unit>(Failed(cause, WriteDisposition.Unknown, nameof(Exchange), exchangeId, state))),
+                },
+                Fail: error => IO.fail<Unit>(Failed(exchanged.Match(Succ: _ => error, Fail: cause => cause + error),
+                    exchanged.IsSucc ? WriteDisposition.Committed : WriteDisposition.Unknown, nameof(Exchange), exchangeId))));
 
-        return BeforeExchange().Bind(_ => ExchangeAcknowledged());
+        IO<Unit> BeforeFailure(Error cause, string phase, string queryId, bool terminal)
+            => Observe().Bind(observed => observed.Match(
+                Succ: state => terminal && state == (Some(Original), Some(Staged))
+                    ? IO.fail<Unit>(Failed(cause, WriteDisposition.NotStarted, phase, queryId, state))
+                        .Ensuring(Clean(state, WriteDisposition.NotStarted, Staged))
+                    : IO.fail<Unit>(Failed(cause, terminal ? WriteDisposition.NotStarted : WriteDisposition.Unknown, phase, queryId, state)),
+                Fail: error => IO.fail<Unit>(Failed(cause + error, WriteDisposition.Unknown, phase, queryId))));
+
+        IO<Unit> Replace(EnvIO caller) {
+            IO<Fin<Unit>> Attempt(string sql, string id)
+                => IO.liftVAsync(() => Execute(sql, id).RunAsync(caller)).Try().runFin.As();
+
+            string createId = $"{Staged:N}-{nameof(Create)}";
+            string copyId = $"{Staged:N}-{nameof(Copy)}";
+            return Attempt(Create, createId).Bind(created => created.Match(
+                Succ: _ => caller.Token.IsCancellationRequested
+                    ? BeforeFailure(Errors.Cancelled, nameof(Copy), copyId, terminal: true)
+                    : Attempt(Copy, copyId).Bind(copied => copied.Match(
+                        Succ: _ => caller.Token.IsCancellationRequested
+                            ? BeforeFailure(Errors.Cancelled, nameof(Exchange), exchangeId, terminal: true)
+                            : Execute(Exchange, exchangeId).Try().runFin.As().Bind(Finish),
+                        Fail: cause => BeforeFailure(cause, nameof(Copy), copyId, Refused(cause)))),
+                Fail: cause => BeforeFailure(cause, nameof(Create), createId, Refused(cause))));
+        }
+
+        return from before in Inspect(db)
+               from engine in IO.liftAsync(env => db.ExecuteAsync<string>(
+                   "SELECT engine FROM system.databases WHERE name = @catalog", DataParameter.VarChar("catalog", Catalog), env.Token))
+               from available in IO.lift(Fault.Unless((engine is "Atomic" or "Shared") && Original != Guid.Empty && before == (Some(Original), Option<Guid>.None),
+                   StorageReason.SchemaBlocked, (Target, Stage, Engine: engine, Observed: before)))
+               from replaced in IO.liftVAsync(env => Replace(env).Uninterrupted.RunAsync(env))
+               select unit;
     }
+
+    private static bool Refused(Error cause)
+        => cause.Exception.Exists(static thrown => thrown is ClickHouseServerException {
+            ErrorCode: (int)ClickHouseErrorCode.UnknownTable or (int)ClickHouseErrorCode.UnknownDatabase or (int)ClickHouseErrorCode.AccessDenied
+                or (int)ClickHouseErrorCode.ReadOnly or (int)ClickHouseErrorCode.NotImplemented or (int)ClickHouseErrorCode.TableAlreadyExists,
+        });
+
 }
 
 internal sealed record TableChange(SchemaStep Step, Option<TableReplacement> Replacement = default);
@@ -136,12 +174,16 @@ file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> co
         return conflict.IsSome ? None : named || former;
     }
 
-    internal bool NeedsNormalization(Seq<ColumnShape> liveColumns) {
-        HashSet<string> existing = toHashSet(liveColumns.Map(static column => column.Name));
+    private (Seq<(string From, string To)> Renames, ILookup<string, string> Targets, ILookup<string, ColumnShape> Present) Matched(Seq<ColumnShape> live) {
+        HashSet<string> existing = toHashSet(live.Map(static column => column.Name));
         Seq<(string From, string To)> renames = renamedColumns.Filter(pair => existing.Contains(pair.From) && !existing.Contains(pair.To)).Strict();
         ILookup<string, string> targets = renames.ToLookup(static pair => pair.From, static pair => pair.To, StringComparer.Ordinal);
-        ILookup<string, ColumnShape> present = liveColumns.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal);
-        return columns.Exists(declared => toSeq(present[declared.Name]).Exists(live => declared != live));
+        return (renames, targets, live.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal));
+    }
+
+    internal bool NeedsNormalization(Seq<ColumnShape> live) {
+        ILookup<string, ColumnShape> present = Matched(live).Present;
+        return columns.Exists(declared => present[declared.Name].Any(column => declared != column));
     }
 
     internal IO<(string Structure, string Clauses)> CanonicalClauses(DataConnection connection) {
@@ -183,10 +225,7 @@ file sealed class DeclaredTable(string catalog, string name, Seq<ColumnShape> co
         string table = ClickHouseTypes.Qualified(catalog, name);
         SchemaStep Alter(string change) => new SchemaStep.Alter(name, $"ALTER TABLE {table} {change}");
 
-        HashSet<string> existing = toHashSet(current.Map(static column => column.Name));
-        Seq<(string From, string To)> renames = renamedColumns.Filter(pair => existing.Contains(pair.From) && !existing.Contains(pair.To)).Strict();
-        ILookup<string, string> targets = renames.ToLookup(static pair => pair.From, static pair => pair.To, StringComparer.Ordinal);
-        ILookup<string, ColumnShape> present = current.ToLookup(column => targets[column.Name].FirstOrDefault() ?? column.Name, StringComparer.Ordinal);
+        (Seq<(string From, string To)> renames, ILookup<string, string> targets, ILookup<string, ColumnShape> present) = Matched(current);
         HashSet<string> declared = toHashSet(wanted.Map(static column => column.Name));
         Seq<(ColumnShape Declared, ColumnShape Live)> shared = wanted
             .Bind(column => toSeq(present[column.Name]).Map(held => (Declared: column, Live: held)))
@@ -328,35 +367,38 @@ internal static class ClickHouseSchema {
         return mapping;
     }
 
-    internal static IO<Seq<SchemaStep>> Reconcile(ClickHouseDatabase database, SchemaMode mode, Option<Func<IO<Unit>, IO<Unit>>> withWritesPaused) {
+    internal static IO<Seq<SchemaStep>> Reconcile(ClickHouseDatabase database, SchemaMode mode, Option<Func<IO<Seq<SchemaStep>>, IO<Seq<SchemaStep>>>> withWritesPaused) {
         static IO<Unit> Execute(DataConnection connection, string statement) => IO.liftAsync(env => connection.ExecuteAsync(statement, env.Token)).Map(static _ => unit);
 
-        static IO<Unit> Apply(DataConnection connection, TableChange change)
+        IO<Unit> Apply(DataConnection connection, TableChange change)
             => change.Step switch {
                 SchemaStep.Create create => Execute(connection, create.Sql),
                 SchemaStep.Alter alter => Execute(connection, alter.Sql),
-                SchemaStep.Rebuild => change.Replacement.Match(Some: plan => plan.Apply(connection),
-                    None: () => IO.fail<Unit>(Fault.Of(StorageReason.SchemaBlocked, change.Step))),
+                SchemaStep.Rebuild rebuild => change.Replacement.Match(
+                    Some: plan => plan.Apply(database, connection),
+                    None: () => rebuild.Sql.IterM(sql => Execute(connection, sql))),
                 SchemaStep.Hazard => IO.fail<Unit>(Fault.Of(StorageReason.SchemaBlocked, change.Step)),
             };
 
-        return database.Rows.Using(connection =>
+        IO<Seq<SchemaStep>> work = database.Rows.Using(connection =>
             from current in IO.liftAsync(env => connection.ExecuteAsync<string>("SELECT currentDatabase()", env.Token))
-            from steps in Planned(database, connection, current)
-            from gated in IO.lift(StoreSchema.Gate(mode, steps.Map(static change => change.Step)))
-            from applied in mode is SchemaMode.PlanOnly ? unitIO : ApplyChanges(connection, steps)
-            select gated);
+            from changes in Planned(database, connection, current, mode)
+            from steps in IO.lift(StoreSchema.Gate(mode, changes.Map(static change => change.Step)))
+            from applied in mode is SchemaMode.PlanOnly ? unitIO : ApplyChanges(connection, changes)
+            select steps);
 
-        IO<Unit> ApplyChanges(DataConnection connection, Seq<TableChange> steps) {
-            IO<Unit> work = steps.IterM(step => Apply(connection, step));
-            Seq<string> replacements = steps.Filter(static change => change.Replacement.IsSome).Map(static change => change.Step.ObjectName).Strict();
-            return replacements.IsEmpty ? work : withWritesPaused.Match(
-                Some: paused => IO.lift(() => paused(work)).Flatten(),
-                None: () => IO.fail<Unit>(Fault.Of(StorageReason.SchemaBlocked, (Tables: replacements, Operation: nameof(ClickHouseAddress.ReconcileWithWritesPaused)))));
+        return withWritesPaused.Fold(work, (run, paused) => IO.lift(() => paused(run)).Flatten());
+
+        IO<Unit> ApplyChanges(DataConnection connection, Seq<TableChange> changes) {
+            Seq<string> replacements = changes.Choose(static change => change.Replacement.Map(static plan => plan.Name)).Strict();
+            return withWritesPaused.IsNone && !replacements.IsEmpty
+                ? IO.fail<Unit>(Fault.Of(StorageReason.SchemaBlocked, (Tables: replacements, Operation: nameof(ClickHouseAddress.ReconcileWithWritesPaused))))
+                : changes.FoldM(Seq<object>(), (applied, change) => Apply(connection, change).Map(_ => applied.Add(change.Step))
+                    .MapFail(error => StorageFailure.After(applied, error))).Map(static _ => unit);
         }
     }
 
-    private static IO<Seq<TableChange>> Planned(ClickHouseDatabase database, DataConnection connection, string current) {
+    private static IO<Seq<TableChange>> Planned(ClickHouseDatabase database, DataConnection connection, string current, SchemaMode mode) {
         ISqlBuilder types = connection.DataProvider.CreateSqlBuilder(connection.MappingSchema, connection.Options);
         Seq<Either<Seq<SchemaStep>, DeclaredTable>> entities = database.Schema.Entities(new TableReader(database, current, types)).Strict();
         Seq<DeclaredTable> declared = entities.Choose(static entity => entity.ToOption()).Strict();
@@ -368,9 +410,7 @@ internal static class ClickHouseSchema {
         return targets.IsEmpty ? IO.pure(hazards) : Compared();
 
         IO<Seq<TableChange>> Compared()
-            => from tables in IO.liftAsync(env => connection.GetTable<SystemTable>()
-                   .Where(table => Enumerable.Contains(databases, table.Database) && Enumerable.Contains(names, table.Name))
-                   .ToArrayAsync(env.Token))
+            => from tables in IO.liftAsync(env => SystemTable.Find(connection, databases, names).ToArrayAsync(env.Token))
                from liveColumns in IO.liftAsync(env => connection.GetTable<SystemColumn>()
                    .Where(column => Enumerable.Contains(databases, column.Database) && Enumerable.Contains(names, column.Table))
                    .ToArrayAsync(env.Token))
@@ -387,7 +427,7 @@ internal static class ClickHouseSchema {
                    .MapM(item => item.Table.CanonicalClauses(connection).Map(target => (item.Table, Target: target)))
                let canonicalByTable = toHashMap(canonical)
                let unresolved = classified.Filter(static item => item.Normalize).Map(static item => item.Table).Strict()
-               from normalized in !unresolved.IsEmpty && database.Writable
+               from normalized in !unresolved.IsEmpty && database.Writable && mode is not SchemaMode.PlanOnly
                    ? Normalized(database.Reconciliation, unresolved)
                    : IO.pure(HashMap<DeclaredTable, Seq<ColumnShape>>())
                from tableSteps in classified.MapM(item => IO.lift(static () => Guid.CreateVersion7()).Map(token =>

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -17,136 +16,198 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets.Pictures;
 
 [SupportedOSPlatform("macos")]
 internal sealed class CameraPresentation(
     Atom<Seq<CameraPicture>> pictures,
-    Atom<HashMap<CameraPicture.FrameKey, bool>> ready,
+    Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> ready,
     RhinoDoc document,
-    Atom<HashMap<uint, CameraSample>> samples,
+    Ref<HashMap<uint, CameraSample>> samples,
     Tolerances tolerances,
     EnvIO scope,
     Func<CameraPresentation.SlotKey, IO<Unit>, IO<Unit>> progressed) {
     private static readonly ColorMetadata s_srgb = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
 
-    internal readonly record struct SlotKey(uint View, Guid Viewport, NativeHandle Device, CameraPicture.Slot Slot, int Ordinal);
+    internal readonly record struct SlotKey(uint View, Guid Viewport, NativeHandle Device, CameraPicture.Slot Slot);
 
-    private sealed record Request(Seq<CameraPicture.FrameKey> Content, Size Size, NativeHandle Device) {
-        internal bool Coordinated => Content[0].Track.Group.IsSome;
-        internal Option<IO<Option<TextureLease>>> Depth => Content[0].Track.Projection is PictureProjection.Worn worn ? Some(worn.Depth) : None;
+    private readonly record struct VisibleFrame(CameraPicture.FrameKey Source, CameraFrame Frame);
+    private readonly record struct Submitted(VisibleFrame Visible, Option<CameraAperture> Aperture);
+    private readonly record struct CropKey(SlotKey Page, CameraPicture.Track Track,
+        Option<(object Identity, int Primitive)> Site, Option<DisplayIdentity.Site> Occurrence, Option<object> Instance = default) {
+        internal static CropKey Of(SlotKey page, CameraPicture picture)
+            => new(page, picture.Frame.Track, picture.Site, picture.Occurrence.Map(static at => DisplayIdentity.Site.Of(at.Part)));
     }
 
-    private sealed record Frame(Option<CameraFrame> Fallback, Option<Fin<CameraFrame>> Result) {
+    private sealed record Request(CameraPicture.Slot Slot, HashSet<CameraPicture.FrameKey> Content, Size Size, NativeHandle Device) {
+        internal Option<IO<Option<TextureLease>>> Depth => Slot.Projection is PictureProjection.Worn worn ? Some(worn.Depth) : None;
+    }
+
+    private sealed record Frame(Option<VisibleFrame> Fallback, Option<Fin<CameraFrame>> Result) {
         internal static Frame Pending { get; } = new(None, None);
         internal Option<CameraFrame> Exact => Result.Bind(static found => found.ToOption());
-        internal Option<CameraFrame> Shown(bool complete = true) => Fallback || Exact.Filter(_ => complete);
-        internal Seq<CameraFrame> Leases => Fallback.ToSeq() + Exact.ToSeq();
+        internal Seq<CameraFrame> Leases => Fallback.Map(static held => held.Frame).ToSeq() + Exact.ToSeq();
     }
 
-    private sealed record Resident(Request Request, Resources Resources, Option<TextureLease> Depth) {
+    private sealed record Resident(Request Request, Resources Resources) {
         internal Ref<HashMap<CameraPicture.FrameKey, Frame>> Frames { get; } = Ref(toHashMap(Request.Content.Map(static key => (key, Frame.Pending))));
+        internal Ref<Option<TextureLease>> Depth { get; } = Ref(Option<TextureLease>.None);
 
-        private static IEnumerable<CameraFrame> Leases(HashMap<CameraPicture.FrameKey, Frame> frames) => frames.Values.SelectMany(static held => held.Leases);
+        internal Ref<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> Availability { get; } = Ref(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>());
+
+        private static Seq<CameraFrame> Leases(HashMap<CameraPicture.FrameKey, Frame> frames) => toSeq(frames.Values).Bind(static held => held.Leases);
 
         internal IO<Unit> Changed(Func<HashMap<CameraPicture.FrameKey, Frame>, HashMap<CameraPicture.FrameKey, Frame>> next)
             => atomicIO(() => (Prior: Frames.Value, Next: Frames.Swap(next))).Bind(change =>
-                IO.lift(() => toSeq(Leases(change.Prior).Except<CameraFrame>(Leases(change.Next), ReferenceEqualityComparer.Instance)).Iter(static frame => frame.Dispose())));
+                IO.lift(() => toSeq(Leases(change.Prior).Except<CameraFrame>(Leases(change.Next), System.Collections.Generic.ReferenceEqualityComparer.Instance))
+                    .Iter(static frame => frame.Dispose()))).Uninterrupted;
 
-        internal void DisposeFrames() => toSeq(Leases(Frames.Value)).Iter(static frame => frame.Dispose());
+        internal void DisposeFrames() => Leases(Frames.Value).Iter(static frame => frame.Dispose());
 
-        internal HashMap<CameraPicture.FrameKey, Frame> Reused(Request next, bool standIns) {
+        internal HashMap<CameraPicture.FrameKey, VisibleFrame> Shown(HashMap<CameraPicture.FrameKey, Frame> frames) {
+            bool waiting = Request.Slot.Grouped && frames.Values.Any(static frame => frame.Exact.IsNone);
+            bool fallback = waiting && frames.Values.All(static frame => frame.Fallback.IsSome);
+            return waiting && !fallback && frames.Values.Any(static frame => frame.Result.IsNone) ? []
+                : toHashMap(toSeq(frames.AsIterable()).Choose(row => (fallback ? row.Value.Fallback
+                    : row.Value.Exact.Map(frame => new VisibleFrame(row.Key, frame)) | row.Value.Fallback.Filter(_ => !Request.Slot.Grouped))
+                    .Map(frame => (row.Key, frame))));
+        }
+
+        internal HashMap<CameraPicture.FrameKey, Frame> Reused(Request next, HashSet<CameraPicture.FrameKey> visible) {
             HashMap<CameraPicture.FrameKey, Frame> prior = Frames.Value;
             bool sameSize = Request.Size == next.Size;
-            var candidates = next.Content.Map(key => (Key: key, Exact: prior.Find(key).Filter(_ => sameSize).Bind(static row => row.Exact),
-                Fallback: standIns ? Fallback(key) : None)).Strict();
-            bool completeFallback = next.Coordinated && candidates.Exists(static row => row.Exact.IsNone) && candidates.ForAll(static row => row.Fallback.IsSome);
+            HashMap<CameraPicture.FrameKey, VisibleFrame> shown = Shown(prior.Filter((key, _) => visible.Any(key.CanStandInFor)));
+            HashSet<CameraPicture.Track> unique = toHashSet(toSeq(next.Content).AsEnumerable().CountBy(static key => key.Track)
+                .Where(static row => row.Value is 1).Select(static row => row.Key));
+            HashMap<CameraPicture.Track, VisibleFrame> standInByTrack = toHashMap(toSeq(shown.Values.GroupBy(static frame => frame.Source.Track))
+                .Choose(group => unique.Contains(group.Key) && toSeq(group) is [var only] ? Some((group.Key, only)) : None));
+            Seq<(CameraPicture.FrameKey Key, Option<CameraFrame> Exact)> candidates = toSeq(next.Content).Map(key => (Key: key,
+                Exact: prior.Find(key).Filter(_ => sameSize).Bind(static row => row.Exact).Bind(static held => held.Retain()))).Strict();
+            bool keepGroup = next.Slot.Grouped && candidates.Exists(static row => row.Exact.IsNone);
             return toHashMap(candidates.Map(row => (row.Key, new Frame(
-                row.Fallback.Filter(_ => completeFallback || (!next.Coordinated && row.Exact.IsNone)).Bind(static held => held.Retain()),
-                row.Exact.Bind(static held => held.Retain()).Map<Fin<CameraFrame>>(static held => held)))));
-
-            Option<CameraFrame> Fallback(CameraPicture.FrameKey key)
-                => prior.Find(key).Bind(static row => row.Shown()) || (!next.Coordinated
-                    ? Request.Content.Filter(other => other.Track == key.Track).Choose(other => prior.Find(other).Bind(static row => row.Shown())).Head : None);
+                keepGroup || row.Exact.IsNone ? (shown.Find(row.Key).Filter(held => held.Source == row.Key) | standInByTrack.Find(row.Key.Track))
+                    .Filter(held => held.Source.CanStandInFor(row.Key)).Bind(static held => held.Frame.Retain().Map(frame => held with { Frame = frame }))
+                    : None, row.Exact.Map<Fin<CameraFrame>>(static held => held)))));
         }
     }
 
     private sealed record Page(Owned<Resident> Resident, Owned<Unit> Loading);
 
+    private sealed record Layer(CameraPicture.Placement Placement, Resident Resident, HashMap<CameraPicture.FrameKey, VisibleFrame> Frames);
+
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
+    private readonly Ref<HashMap<CameraPicture.ReadinessKey, uint>> _outside = Ref(HashMap<CameraPicture.ReadinessKey, uint>());
     private readonly Atom<HashMap<NativeHandle, ViewportPresenter>> _presenters = Atom(HashMap<NativeHandle, ViewportPresenter>());
-    private readonly Atom<HashMap<(uint View, CameraPicture.Track Track), Morph<UnitRect>>> _clips = Atom(HashMap<(uint, CameraPicture.Track), Morph<UnitRect>>());
-    private readonly Atom<HashMap<(uint View, FrameStage Stage), CameraSample>> _sampled = Atom(HashMap<(uint, FrameStage), CameraSample>());
+    private readonly Atom<HashMap<CropKey, (TimeProvider Clock, TimingCurve Curve, Morph<UnitRect> Motion, NodaTime.Duration Viewed)>> _clips
+        = Atom(HashMap<CropKey, (TimeProvider, TimingCurve, Morph<UnitRect>, NodaTime.Duration)>());
 
     internal IO<Unit> Enabled
-        => new ViewConduit(Seq(FrameStage.Overlay, FrameStage.AfterObjects, FrameStage.Foreground)
+        => Scopes.Released((_pages.Exchange(static _ => []).Map(unit) >> Observations(static (_, _) => true)).OnMainThread)
+            >> new ViewConduit(Seq(FrameStage.Overlay, FrameStage.AfterObjects, FrameStage.Foreground)
                 .Map<ConduitChannel>(stage => new ConduitChannel.Drawn(stage, args => Draw(args, stage)))).Enable(new Redraw.Overlays())
             >> HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(Trimmed).OnMainThread)
             >> HostEvent.Of<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h)
-                .Within(args => Trim(key => key.View == args.View.RuntimeSerialNumber, pictures.Value).OnMainThread);
+                .Within(args => Trim(key => key.View == args.View.RuntimeSerialNumber, pictures.Value, Some(args.View.RuntimeSerialNumber)).OnMainThread);
+
+    private static CameraPicture.Slot Batch(CameraPicture picture)
+        => picture.FrameGroup.IsSome ? picture.Batch : picture.Batch with { Id = (picture.Identity, picture.SnapCropToPixels, picture.MaximumPixels) };
 
     private IO<Unit> Trimmed(Seq<CameraPicture> current) {
-        HashSet<CameraPicture.Slot> slots = toHashSet(current.Map(static picture => picture.Batch));
-        return Trim(key => !slots.Contains(key.Slot), current);
+        ILookup<CameraPicture.Slot, CameraPicture> slots = current.ToLookup(Batch);
+        return Trim(key => !slots[key.Slot].Any(picture => picture.ActiveIn(Some(key.Viewport))), current);
     }
 
-    private IO<Unit> Trim(Func<SlotKey, bool> removed, Seq<CameraPicture> current)
+    private IO<Unit> Trim(Func<SlotKey, bool> removed, Seq<CameraPicture> current, Option<uint> closing = default)
         => from prior in _pages.Exchange(held => held.Filter((key, _) => !removed(key)))
            from retired in Retire(toSeq(prior.Filter((key, _) => removed(key)).Values))
-           let alive = toHashSet(toSeq(_pages.Value.Keys).Map(static key => key.View))
-           let tracks = toHashSet(current.Map(static picture => picture.Frame.Track))
-           let keys = toHashSet(current.Map(static picture => picture.Frame))
-           from eased in _clips.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View) && tracks.Contains(key.Track)))
-           from forgotten in ready.SwapIO(held => held.Filter((key, _) => tracks.Contains(key.Track)))
-           from pruned in _sampled.SwapIO(held => held.Filter((key, sample) => alive.Contains(key.View) && keys.Contains(sample.Source)))
-           from trimmed in samples.SwapIO(held => held.Filter((key, sample) => alive.Contains(key) && keys.Contains(sample.Source)))
+           let alive = toHashSet(toSeq(_pages.Value.Keys).Map(static key => (key.View, key.Viewport, key.Slot)))
+           let moving = current.Filter(static picture => picture.Transition.Exists(static transition => transition.Curve.Animates)).ToLookup(Batch)
+           from eased in _clips.SwapIO(held => held.Filter((key, _) => !removed(key.Page) && moving[key.Page.Slot].Any(picture =>
+               CropKey.Of(key.Page, picture) == (key with { Instance = None })
+               && key.Instance.ForAll(instance => picture.Occurrence.Exists(at => ReferenceEquals(instance, at.Part.Identity))))))
+           from forgotten in Status(closing: closing)
+           from pruned in Observations((view, sample) => !current.Exists(picture => sample.Source.CanStandInFor(picture.Frame)
+               && picture is { Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true } && alive.Contains((view, sample.Viewport, Batch(picture)))))
            select unit;
 
+    private IO<Unit> Observations(Func<uint, CameraSample, bool> removed, Option<(uint View, CameraSample Sample)> offered = default)
+        => (from retained in IO.lift(() => offered.Map(static row => (row.View, Sample: row.Sample.Retained())))
+            from retired in atomicIO(() => {
+                HashMap<uint, CameraSample> prior = samples.Value;
+                if (retained.Exists(row => prior.Find(row.View).Exists(row.Sample.SamePresentation))) return retained.Map(static row => row.Sample).ToSeq();
+                HashMap<uint, CameraSample> dropped = prior.Filter(removed);
+                if (retained.IsSome || !dropped.IsEmpty)
+                    _ = samples.Swap(held => retained.Match(row => held.AddOrUpdate(row.View, row.Sample), () => held.RemoveRange(dropped.Keys)));
+                return toSeq(dropped.Values);
+            })
+            from released in IO.lift(() => retired.Iter(static sample => sample.Dispose()))
+            select unit).Uninterrupted;
+
     private void Draw(DrawEventArgs args, FrameStage stage) {
-        RhinoView? view = args.Viewport.ParentView;
-        bool complete = FrameStage.Completes(args.Display);
+        if (args.Viewport is not { } viewport) return;
+        RhinoView? view = viewport.ParentView;
+        DisplayPipeline pipeline = args.Display;
+        bool complete = FrameStage.Completes(pipeline);
         if (stage == (complete ? FrameStage.Overlay : FrameStage.Foreground) || (!complete && view is null)
             || (args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber != document.RuntimeSerialNumber) return;
-        IO<Unit> absent = complete ? unitIO : Sampled(args.Viewport, view, stage, None);
-        LengthUnit unit = Viewports.Units(document, args.Viewport);
-        _ = Session.Run((args.Display.Technology is DisplayTechnology.Metal ? Visible(args.Viewport, view, unit, stage) : []) switch {
+        Seq<CameraPicture> adopted = pictures.Value;
+        LengthUnit unit = Viewports.Units(document, viewport);
+        bool metal = pipeline.Technology is DisplayTechnology.Metal;
+        Seq<CameraPicture> active = metal ? Visible(adopted, pipeline, viewport, view, unit, stage, complete) : [];
+        IO<Unit> absent = complete || view is null ? unitIO
+            : MetalFrame.Read(pipeline, tolerances.Absolute).Bind(facts => facts.Viewport != viewport.Id || facts.Auxiliary || facts.ViewCapture || facts.Printing || facts.RequiresCompleteDraw
+                ? unitIO : Outdated(view.RuntimeSerialNumber, viewport.Id, stage) >> Sampled(viewport, view, stage, None)
+                    >> Apertures(adopted, pipeline, stage, [])
+                    >> (metal && active.IsEmpty ? Status(Some((view.RuntimeSerialNumber, viewport.Id, stage, pipeline))) : unitIO));
+        _ = Session.Run(active switch {
             [] => absent,
-            var active => MetalFrame.Read(args.Display, tolerances.Absolute).Bind(frame => Paint(args, frame, view, unit, active, stage, absent)).Bracket(),
+            _ => IO.lift(environment => DrawState.Within(
+                    stage == FrameStage.AfterObjects ? [new DrawState.Depth(DepthMode.Neutral)] : [],
+                    _ => MetalFrame.Draw(args, tolerances.Absolute,
+                        frame => Paint(pipeline, viewport, frame, view, unit, active, stage).Bracket().RunSafe(environment)))(pipeline))
+                | @catch(static error => error.Only(RhinoReason.Unsupported) || error.Only(RhinoReason.Missing), _ => absent),
         });
     }
 
-    private Seq<CameraPicture> Visible(RhinoViewport viewport, RhinoView? view, LengthUnit unit, FrameStage stage) {
+    private Seq<CameraPicture> Visible(Seq<CameraPicture> adopted, DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit unit, FrameStage stage, bool complete) {
         Guid id = viewport.Id;
         uint? window = view?.RuntimeSerialNumber;
-        Seq<CameraPicture> active = pictures.Value.Filter(picture => picture.Opacity > 0f && picture.Projection switch {
-            PictureProjection.Matched matched => stage != FrameStage.AfterObjects && matched.Viewport.ForAll(target => target == id),
-            PictureProjection.Screen screen => stage == FrameStage.Overlay && window == screen.View && view?.MainViewport.Id == id,
-            PictureProjection.Standing or PictureProjection.Worn => stage == FrameStage.AfterObjects,
-        }).Strict();
+        Seq<CameraPicture> active = adopted.Filter(picture => picture.Opacity > 0f && (!complete || picture.Output)
+            && picture.Occurrence.Bind(static at => at.Part.Viewport).ForAll(target => target == id)
+            && picture.Serves?.Invoke(pipeline) is not false && picture.Projection switch {
+                PictureProjection.Matched matched => stage != FrameStage.AfterObjects && matched.Viewport.ForAll(target => target == id),
+                PictureProjection.Screen screen => stage != FrameStage.AfterObjects && window == screen.View && view?.MainViewport.Id == id,
+                PictureProjection.Standing or PictureProjection.Worn => stage == FrameStage.AfterObjects,
+            }).Strict();
         Option<CameraPose> matched = active.Exists(static picture => picture.Projection is PictureProjection.Matched) ? Viewed(viewport) : None;
         return active.Filter(picture => picture.Projection is not PictureProjection.Matched || matched.Exists(current => picture.Camera.In(unit).Pose.Matches(current, tolerances)))
             .Strict();
     }
 
-    private IO<Unit> Paint(DrawEventArgs args, MetalFrame frame, RhinoView? view, LengthUnit unit, Seq<CameraPicture> active, FrameStage stage, IO<Unit> absent)
-        => stage == FrameStage.Foreground && frame.Print.IsNone && !args.Display.IsInViewCapture ? unitIO
-            : (from encoder in frame.Encoder
-               from device in frame.Device
-               from queue in frame.Queue
-               let handle = device.Handle
-               select Presenter(handle).Bind(presenter => Passed(args, view, unit, active, stage, new Pass(frame, encoder, queue, presenter, handle))))
-                .IfFail(_ => absent);
+    private static IO<Unit> Apertures(Seq<CameraPicture> adopted, DisplayPipeline pipeline, FrameStage stage,
+        Seq<(Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>> Publish, CameraAperture Aperture)> drawn)
+        => adopted.Filter(picture => picture.Projection.Flat == (stage == FrameStage.Overlay))
+            .Choose(static picture => Optional(picture.Published)).Distinct()
+            .IterM(publish => publish(pipeline, stage, drawn.Filter(row => row.Publish == publish).Map(static row => row.Aperture).Strict()));
 
-    private IO<ViewportPresenter> Presenter(NativeHandle handle)
-        => _presenters.Value.Find(handle).Match(Some: IO.pure, None: () => Presenting(handle));
+    private IO<Unit> Paint(DisplayPipeline pipeline, RhinoViewport viewport, MetalFrame frame, RhinoView? view, LengthUnit unit, Seq<CameraPicture> active, FrameStage stage) {
+        MetalFrameInfo facts = frame.Facts;
+        IMTLRenderCommandEncoder encoder = frame.Encoder;
+        NativeHandle device = frame.Device.Handle;
+        PresentTarget target = new(facts.ColorFormats.First, facts.ColorFormats.Second, facts.DepthFormat, facts.StencilFormat, facts.SampleCount, Blend: true);
+        return facts.Viewport != viewport.Id || facts.Auxiliary ? unitIO
+            : _presenters.Value.Find(device).Match(Some: IO.pure, None: () => Presenting(device))
+                .Bind(presenter => Passed(pipeline, viewport, view, unit, active, stage, new Pass(encoder, presenter, device, target, facts)));
+    }
 
     private IO<ViewportPresenter> Presenting(NativeHandle handle)
         => Scopes.Owned(Scopes.Acquired(Calls.Of(() => Runtime.GetINativeObject<IMTLDevice>(handle, owns: false)))
@@ -155,142 +216,197 @@ internal sealed class CameraPresentation(
             .Bind(held => _presenters.SwapIO(cache => cache.TryAdd(handle, held.Value))
                 .Bind(cache => ReferenceEquals(cache[handle], held.Value) ? IO.pure(held.Value) : held.Release.Map(_ => cache[handle])));
 
-    private IO<Unit> Passed(DrawEventArgs args, RhinoView? view, LengthUnit unit, Seq<CameraPicture> active, FrameStage stage, Pass pass) {
-        RhinoViewport viewport = args.Viewport;
-        Option<RhinoView> live = Optional(view).Filter(_ => !FrameStage.Completes(args.Display));
-        Rectangle local = viewport.Bounds;
-        Size client = live.Map(static held => held.MainViewport.Bounds.Size).IfNone(local.Size);
-        System.Drawing.Point origin = live.Exists(held => held.MainViewport.Id != viewport.Id) ? local.Location : System.Drawing.Point.Empty;
-        Size pixels = args.Display.FrameSize;
-        return toSeq(active.GroupAdjacent(static picture => (picture.Batch, picture.Camera))
-                .ScanBy(static group => group.Key.Batch, static _ => (Batch: Seq<CameraPicture>(), Ordinal: -1),
-                    static (prior, _, group) => (Batch: toSeq(group).Strict(), Ordinal: prior.Ordinal + 1))
-                .Select(static row => row.Item2))
-            .MapM(row => (live.Map(window => row.Batch.MapM(picture => Eased(window, picture))).IfNone(() => IO.pure(row.Batch)))
-                .Bind(drawn => drawn[0].Framed(viewport, unit, client, origin, pixels)
-                    .Traverse(placement => Placed(viewport, unit, view, live, drawn, row.Ordinal, pass, placement, active.Count is 1)).As()
-                    .Map(static sample => sample.Flatten())))
-            .Bind(shown => live.Map(window => Sampled(viewport, window, stage, shown.Somes().Last)).IfNone(unitIO));
+    private IO<Unit> Passed(DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit length, Seq<CameraPicture> active, FrameStage stage, Pass pass) {
+        Option<RhinoView> live = Optional(view).Filter(_ => !pass.Facts.RequiresCompleteDraw && !pass.Facts.Printing && !pass.Facts.ViewCapture);
+        Rectangle logical = viewport.Bounds;
+        Guid id = pass.Facts.Viewport;
+        return from retired in live.Map(window => Outdated(window.RuntimeSerialNumber, id, stage, Some(pass.Device), active)).IfNone(unitIO)
+               from animated in live.Map(window => Animated(window.RuntimeSerialNumber, id, pass.Device, active))
+                   .IfNone(() => IO.pure((Pictures: active, Moving: false)))
+               from layers in animated.Pictures.AsEnumerable().Index().GroupBy(static row => Batch(row.Item)).MapM(Located)
+               let members = toSeq(layers.Flatten().OrderBy(static row => row.Order)).Strict()
+               from painted in members.MapM(row => Painting(length, pass, row.Layer, row.Picture, row.Frame, row.Mask))
+               from saved in live.Map(window => Current(
+                   Apertures(active, pipeline, stage, members.Zip(painted).Choose(row =>
+                       from publish in Optional(row.First.Picture.Published)
+                       from submitted in row.Second
+                       from aperture in submitted.Aperture
+                       select (publish, aperture)).Strict())
+                   >> Current(Sampled(viewport, window, stage, members is [var member]
+                       ? Sample(id, animated.Pictures, member.Layer.Placement, painted.Head.Flatten().Map(static result => result.Visible)) : None))
+                       >> Status(Some((window.RuntimeSerialNumber, id, stage, pipeline)))
+                   >> when(animated.Moving, MainLoop.Post(RedrawFor(window.RuntimeSerialNumber, active[0].Projection))).As())).IfNone(unitIO)
+               select unit;
+
+        IO<Unit> Current(IO<Unit> work)
+            => IO.lift(() => active[0].Serves?.Invoke(pipeline) is not false).Bind(current => when(current, work).As());
+
+        IO<Seq<(int Order, CameraPicture Picture, Layer Layer, VisibleFrame Frame, (UnitRect Clip, Seq<UnitPoint> Coverage) Mask)>> Located(
+            IGrouping<CameraPicture.Slot, (int Index, CameraPicture Item)> group) {
+            Seq<CameraPicture> batch = toSeq(group.Select(static row => row.Item)).Strict();
+            Option<CameraPicture.Placement> framed = batch[0].Framed(pass.Facts, length, logical, batch);
+            Seq<(int Index, CameraPicture Item, (UnitRect Clip, Seq<UnitPoint> Coverage) Mask)> visible = toSeq(group).Choose(row => framed.Bind(placement => placement.ClipFor(row.Item))
+                .Map(mask => (row.Index, row.Item, Mask: mask))).Strict();
+            return framed.Filter(_ => !visible.IsEmpty).Map(placement =>
+                Placed(id, view, live, live.IsSome ? batch : visible.Map(static row => row.Item), visible.Map(static row => row.Item), pass.Device, placement)
+                    .Map(layer => visible.Choose(row => layer.Frames.Find(row.Item.Frame).Map(frame => (row.Index, row.Item, layer, frame, row.Mask))).Strict()))
+                .IfNone(() => live.Bind(window => _pages.Value.Find(new SlotKey(window.RuntimeSerialNumber, id, pass.Device, group.Key)))
+                    .Map(static page => page.Resident.Value.Availability.Exchange(static _ => []).Map(unit)).IfNone(unitIO)
+                    .Map(_ => Seq<(int, CameraPicture, Layer, VisibleFrame, (UnitRect, Seq<UnitPoint>))>()));
+        }
+    }
+
+    private IO<Unit> Outdated(uint view, Guid viewport, FrameStage stage, Option<NativeHandle> device = default, Seq<CameraPicture> active = default) {
+        HashSet<CameraPicture.Slot> wanted = toHashSet(active.Map(Batch));
+        return when(_pages.Value.Keys.Any(OutdatedKey) || _clips.Value.Keys.Any(key => OutdatedKey(key.Page)), Trim(OutdatedKey, pictures.Value)).As();
+
+        bool OutdatedKey(SlotKey key) => key.View == view && key.Viewport == viewport
+            && stage == (key.Slot.Projection.Flat ? FrameStage.Overlay : FrameStage.AfterObjects)
+            && (device != Some(key.Device) || !wanted.Contains(key.Slot));
     }
 
     private IO<Unit> Sampled(RhinoViewport viewport, RhinoView? view, FrameStage stage, Option<CameraSample> sample)
-        => view is not null && view.ActiveViewportID == viewport.Id && stage != FrameStage.Foreground
-            ? Publish(view.RuntimeSerialNumber, stage, sample)
+        => view is not null && view.ActiveViewportID == viewport.Id && stage == FrameStage.Overlay
+            ? Observations((serial, _) => serial == view.RuntimeSerialNumber, sample.Map(found => (view.RuntimeSerialNumber, found)))
             : unitIO;
 
-    private IO<Unit> Publish(uint serial, FrameStage stage, Option<CameraSample> sample)
-        => from current in _sampled.SwapIO(held => sample.Match(
-               Some: value => held.AddOrUpdate((serial, stage), value),
-               None: () => held.Remove((serial, stage))))
-           let top = current.Find((serial, FrameStage.Overlay)) | current.Find((serial, FrameStage.AfterObjects))
-           from published in samples.SwapMaybeIO(held => Conversions.Present(held.Find(serial) != top, top.Match(
-               Some: value => held.AddOrUpdate(serial, value),
-               None: () => held.Remove(serial))))
-           select unit;
+    private IO<(Seq<CameraPicture> Pictures, bool Moving)> Animated(uint view, Guid viewport, NativeHandle device, Seq<CameraPicture> active) {
+        Seq<CameraPicture> timed = active.Filter(static picture => picture.Transition.Exists(static transition => transition.Curve.Animates)).Strict();
+        if (timed.IsEmpty) return IO.pure((active, false));
+        if (AppKit.NSWorkspace.SharedWorkspace.AccessibilityDisplayShouldReduceMotion)
+            return _clips.SwapIO(static _ => []).Map(_ => (active, false));
 
-    private IO<CameraPicture> Eased(RhinoView view, CameraPicture picture)
-        => picture.Transition.Map(transition =>
-            from now in IO.lift(() => NodaTime.Duration.FromTimeSpan(transition.Clock.GetElapsedTime(0L)))
-            let key = (view.RuntimeSerialNumber, picture.Frame.Track)
-            let target = picture.Clip.IfNone(CameraPicture.FullFrame)
-            from morph in _clips.SwapIO(held => held.AddOrUpdate(key, held.Find(key)
-                .Map(prior => prior.Retargeted(target, now, transition.Curve)).IfNone(() => new Morph<UnitRect>(target, target, now, transition.Curve)))).Map(held => held[key])
-            from requested in unless(morph.Settled(now), MainLoop.Post(RedrawFor(view, picture.Projection))).As()
-            select picture with { Clip = Some(morph.At(now)) }).IfNone(() => IO.pure(picture));
+        HashMap<TimeProvider, NodaTime.Duration> clocks = toHashMap(timed.Choose(static picture => picture.Transition.Map(static transition => transition.Clock))
+            .Distinct().Map(static clock => (clock, NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(0L)))));
+        HashSet<CropKey> repeated = toHashSet(timed.AsEnumerable().CountBy(Site).Where(static row => row.Value > 1).Select(static row => row.Key));
+        CropKey Site(CameraPicture picture) => CropKey.Of(new SlotKey(view, viewport, device, Batch(picture)), picture);
+        CropKey Key(CameraPicture picture) {
+            CropKey key = Site(picture);
+            return repeated.Contains(key) ? key with { Instance = picture.Occurrence.Map(static at => at.Part.Identity) } : key;
+        }
 
-    private IO<Option<CameraSample>> Placed(RhinoViewport viewport, LengthUnit unit, RhinoView? view, Option<RhinoView> live,
-        Seq<CameraPicture> drawn, int ordinal, Pass pass, CameraPicture.Placement placement, bool single) {
-        CameraPicture lead = drawn[0];
-        Request request = new(drawn.Map(static picture => picture.Frame).Distinct().Strict(), placement.Size, pass.Device);
-        Option<SlotKey> slot = Optional(view).Map(held => new SlotKey(held.RuntimeSerialNumber, viewport.Id, pass.Device, lead.Batch, ordinal));
-        Option<Resident> prior = slot.Bind(_pages.Value.Find).Map(static page => page.Resident.Value);
-        IO<Resident> resident = (from window in live from key in slot select (window, key)).Match(
-            Some: target => prior.Filter(held => held.Request == request).Map(IO.pure)
-                .IfNone(() => Begin(target.key, drawn, request, target.window)),
-            None: () => from opened in Opened(request)
-                        from carried in Carry(opened, prior, standIns: false)
-                        from loaded in Pending(drawn, opened).MapM(picture => Load(picture, opened, unitIO))
-                        select opened);
-        return resident.Bind(held => Painted(viewport, unit, live.IsSome, drawn, pass, placement, single, held));
+        HashSet<CropKey> unique = toHashSet(timed.AsEnumerable().CountBy(Key).Where(static row => row.Value is 1).Select(static row => row.Key));
+        return from pruned in _clips.SwapMaybeIO(held => repeated.IsEmpty ? None
+                   : Some(held.Filter((key, _) => !repeated.Contains(key with { Instance = None }) || unique.Contains(key))))
+               from rows in active.MapM(Eased)
+               select (rows.Map(static row => row.Picture).Strict(), rows.Exists(static row => row.Moving));
+
+        IO<(CameraPicture Picture, bool Moving)> Eased(CameraPicture picture)
+            => (from transition in picture.Transition
+                where transition.Curve.Animates
+                let key = Key(picture)
+                where unique.Contains(key)
+                let now = clocks[transition.Clock]
+                let target = picture.Clip.IfNone(UnitRect.Unit)
+                select _clips.SwapIO(held => held.AddOrUpdate(key, (transition.Clock, transition.Curve, held.Find(key)
+                    .Map(prior => ReferenceEquals(prior.Clock, transition.Clock)
+                        ? prior.Motion.Retargeted(target, now, transition.Curve, retime: prior.Curve != transition.Curve)
+                        : prior.Motion.Retargeted(target, prior.Viewed, transition.Curve, retime: true) with { Start = now })
+                    .IfNone(() => new Morph<UnitRect>(target, target, now, transition.Curve)), now)))
+                    .Map(held => held[key].Motion).Map(motion => !motion.Settled(now)
+                        ? (picture with { Clip = Some(motion.At(now)) }, true) : (picture, false)))
+                .IfNone(() => IO.pure((picture, false)));
     }
 
-    private IO<Resident> Begin(SlotKey key, Seq<CameraPicture> drawn, Request request, RhinoView view)
+    private IO<Layer> Placed(Guid viewport, RhinoView? view, Option<RhinoView> live, Seq<CameraPicture> drawn, Seq<CameraPicture> visible, NativeHandle device,
+        CameraPicture.Placement placement) {
+        CameraPicture lead = drawn[0];
+        Request request = new(Batch(lead), toHashSet(drawn.Map(static picture => picture.Frame)), placement.Size, device);
+        HashSet<CameraPicture.FrameKey> needed = toHashSet(visible.Map(static picture => picture.Frame));
+        Option<SlotKey> slot = Optional(view).Map(held => new SlotKey(held.RuntimeSerialNumber, viewport, device, request.Slot));
+        Option<Resident> prior = slot.Bind(_pages.Value.Find).Map(static page => page.Resident.Value);
+        IO<Resident> resident = slot.Filter(_ => live.IsSome).Match(
+            Some: key => prior.Filter(held => held.Request == request).Map(IO.pure)
+                .IfNone(() => Begin(key, drawn, needed, request)),
+            None: () => from opened in Opened(request)
+                        from carried in Carry(opened, prior, [])
+                        from depth in ReadDepth(opened)
+                        from loaded in Pending(drawn, opened).IterM(picture => Load(picture, opened, unitIO))
+                        select opened);
+        return from held in resident
+               let frames = held.Frames.Value.Filter((key, _) => needed.Contains(key))
+               let shown = held.Shown(frames)
+               from pending in held.Availability.Exchange(_ => toHashMap(visible.Map(picture => (picture.ReadinessAt(Some(viewport)),
+                   !shown.ContainsKey(picture.Frame) && frames[picture.Frame].Result.Exists(static result => result.IsFail)
+                       ? CameraPicture.Availability.Failed : CameraPicture.Availability.Loading))))
+               select new Layer(placement, held, shown);
+    }
+
+    private IO<Resident> Begin(SlotKey key, Seq<CameraPicture> drawn, HashSet<CameraPicture.FrameKey> needed, Request request)
         => (from resident in Scopes.Owned(Opened(request))
             from attempt in Scopes.Owned(unitIO)
             let page = new Page(resident, attempt)
             from prior in _pages.Exchange(held => held.AddOrUpdate(key, page))
-            from carried in Carry(resident.Value, prior.Find(key).Map(static held => held.Resident.Value), standIns: true)
+            from carried in Carry(resident.Value, prior.Find(key).Map(static held => held.Resident.Value), needed)
             from retired in Retire(prior.Find(key).ToSeq())
-            from status in Status(drawn, resident.Value)
-            from loading in Scopes.Forked(Loading(key, drawn, page, RedrawFor(view, drawn[0].Projection))
+            from loading in Scopes.Forked(Loading(key, drawn, page, RedrawFor(key.View, key.Slot.Projection))
                 | @catch(static error => !error.IsCancellation,
                     static error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))))).Scoped(Some(attempt.Scope))
             select resident.Value).Scoped(Some(scope));
 
     private IO<Unit> Loading(SlotKey key, Seq<CameraPicture> batch, Page page, IO<Unit> redraw) {
         Resident resident = page.Resident.Value;
-        IO<Unit> publish = Current(key, page, Status(batch, resident) >> redraw);
-        IO<Unit> Progress(CameraPicture.FrameKey frame) => IO.lift(() => resident.Frames.Value.Find(frame).Exists(static held => held.Fallback.IsSome))
-            .Bind(standing => unless(standing, progressed(key, publish)).As());
-        return Pending(batch, resident).MapM(picture => Scopes.Forked(Load(picture, resident, resident.Request.Coordinated ? unitIO : Progress(picture.Frame))))
-            .Bind(static forks => forks.MapM(static fork => fork.Await))
-            .Bind(_ => MainLoop.Post(Current(key, page, resident.Changed(static frames => frames.Map(static frame => frame with { Fallback = None }))
-                >> Status(batch, resident) >> redraw)));
+        IO<Unit> publish = Current(key, page, redraw);
+        return (resident.Request.Depth.Map(_ => ReadDepth(resident) >> MainLoop.Post(publish)).ToSeq()
+            + Pending(batch, resident).Map(picture => Load(picture, resident, progressed(key, publish))))
+            .MapM(static work => Scopes.Forked(work))
+            .Bind(static forks => forks.IterM(static fork => fork.Await))
+            .Bind(_ => MainLoop.Post(Current(key, page, resident.Changed(frames => !resident.Request.Slot.Grouped || frames.Values.All(static frame => frame.Exact.IsSome)
+                ? frames.Map(static frame => frame with { Fallback = None }) : frames)
+                >> redraw)));
     }
 
     private IO<Unit> Current(SlotKey key, Page page, IO<Unit> work)
         => IO.lift(() => _pages.Value.Find(key).Exists(held => ReferenceEquals(held, page))).Bind(current => when(current, work).As());
 
-    private IO<Option<CameraSample>> Painted(RhinoViewport viewport, LengthUnit unit, bool live, Seq<CameraPicture> drawn, Pass pass, CameraPicture.Placement placement, bool single, Resident resident)
-        => from frames in IO.lift(() => resident.Frames.Value)
-           let coordinated = resident.Request.Coordinated
-           let complete = !coordinated || frames.Values.All(static held => held.Result.IsSome)
-           let adopted = !live || !coordinated || drawn.ForAll(static picture => !picture.AwaitingAdoption)
-           from painted in drawn.Choose(picture => frames.Find(picture.Frame).Filter(_ => adopted && (!live || !picture.AwaitingAdoption))
-               .Bind(held => held.Shown(complete)).Map(frame => (Picture: picture, Frame: frame)))
-               .MapM(row => Painting(viewport, unit, pass, placement, resident, row.Picture, row.Frame))
-           from refused in when(live && painted.Exists(static row => row.IsNone), Status(drawn, resident)).As()
-           select Sample(viewport.Id, drawn, placement, single, painted.Somes().Head);
+    private static IO<Option<Submitted>> Painting(LengthUnit unit, Pass pass, Layer layer, CameraPicture picture, VisibleFrame shown,
+        (UnitRect Clip, Seq<UnitPoint> Coverage) mask)
+        => from borrowed in Scopes.Acquired(IO.lift(shown.Frame.Retain))
+           from result in borrowed.Traverse(frame => IO.lift(() => Presented(picture, unit, pass, layer.Placement, frame, layer.Resident.Depth.Value, mask.Clip))
+               .Map(plane => new Submitted(shown with { Frame = frame },
+                   layer.Placement.Aperture(picture, shown.Source, mask.Coverage, unit, pass.Facts.WorldToClip, pass.Facts.ClippingPlanes, plane)))).As()
+               | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))).Map(_ => Option<Submitted>.None))
+           let key = picture.ReadinessAt(Some(pass.Facts.Viewport))
+           from published in layer.Resident.Availability.Exchange(held => held.AddOrUpdate(key,
+               result.IsSome && !held.Find(key).Exists(static status => status is CameraPicture.Availability.Failed)
+                   ? CameraPicture.Availability.Ready : CameraPicture.Availability.Failed))
+           select result;
 
-    private static IO<Option<CameraFrame>> Painting(RhinoViewport viewport, LengthUnit unit, Pass pass, CameraPicture.Placement placement,
-        Resident resident, CameraPicture picture, CameraFrame frame)
-        => IO.lift<Fin<bool>>(() => Try.lift<bool>(() => frame.Retain().Match(Some: borrowed => {
-            using CameraFrame owned = borrowed;
-            return Presented(picture, viewport, unit, pass, placement, owned, resident.Depth).Map(static _ => true);
-        }, None: static () => Fin.Succ(false))).Run()).Bind(result => result.Match(
-            Succ: drawn => IO.pure(Conversions.Present(drawn, frame)),
-            Fail: error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))) >> resident.Changed(frames => {
-                CameraPicture.FrameKey key = picture.Frame;
-                Frame held = frames[key];
-                return frames.AddOrUpdate(key, held.Fallback.IsSome ? held with { Fallback = None } : held with { Result = Some(Fin.Fail<CameraFrame>(error)) });
-            }) >> IO.pure(Option<CameraFrame>.None)));
-
-    private static Option<CameraSample> Sample(Guid viewport, Seq<CameraPicture> drawn, CameraPicture.Placement placement, bool single, Option<CameraFrame> shown)
-        => from frame in shown
-           where single && drawn.Count is 1 && drawn[0] is { Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }
-           let sample = new CameraSample(viewport, drawn[0].Frame, frame.Tones.Map(field => field with { Bounds = placement.Located })) {
-               Surface = frame.ColorSpace.Map(colors => (frame.Texture, colors, placement.Surface)),
+    private static Option<CameraSample> Sample(Guid viewport, Seq<CameraPicture> drawn, CameraPicture.Placement placement, Option<VisibleFrame> shown)
+        => from visible in shown
+           where placement.Support == UnitRect.Unit
+               && drawn is [{ Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }]
+           let frame = visible.Frame
+           let sample = new CameraSample(viewport, visible.Source, frame.Tones.Map(field => field with { Bounds = placement.Located })) {
+               Surface = frame.ColorSpace.Filter(space => frame.Color.ForAll(mapping => space.IsSrgb && mapping.Source == s_srgb && mapping.Destination == s_srgb))
+                   .Map(colors => (frame.Texture, colors, placement.Surface)),
            }
            where sample.Tones.IsSome || sample.Surface.IsSome
            select sample;
 
-    private IO<Unit> Status(Seq<CameraPicture> batch, Resident resident)
-        => ready.SwapMaybeIO(prior => {
-            HashMap<CameraPicture.FrameKey, Frame> frames = resident.Frames.Value;
-            return resident.Request.Coordinated && frames.Values.Any(static held => held.Result.IsNone) ? None : Readiness(prior, batch, frames);
-        }).Map(unit);
+    private IO<Unit> Status(Option<(uint Window, Guid Viewport, FrameStage Stage, DisplayPipeline Pipeline)> pass = default, Option<uint> closing = default)
+        => from current in pictures.ValueIO
+           let slots = current.ToLookup(Batch)
+           let submitted = toHashMap(toSeq(_pages.Value.AsIterable()).Bind(page => {
+               Option<Guid> viewport = Some(page.Key.Viewport);
+               HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability> statuses = page.Value.Resident.Value.Availability.Value;
+               return toSeq(slots[page.Key.Slot]).Filter(picture => picture.ActiveIn(viewport))
+                   .Map(picture => picture.ReadinessAt(viewport)).Choose(key => statuses.Find(key).Map(status => (key, status)));
+           }))
+           let skipped = pass.ToSeq().Bind(draw => current
+               .Filter(picture => picture.Projection.Flat == (draw.Stage == FrameStage.Overlay)
+                   && picture.ActiveIn(Some(draw.Viewport)) && picture.Serves?.Invoke(draw.Pipeline) is not false)
+               .Map(picture => picture.ReadinessAt(Some(draw.Viewport))).Filter(key => !submitted.ContainsKey(key))
+               .Map(key => (key, draw.Window))).Strict()
+           from outside in atomicIO(() => _outside.Swap(held => held.Filter((key, window) => closing != Some(window) && !submitted.ContainsKey(key)
+               && current.Exists(picture => picture.ReadinessAt(key.Viewport) == key && picture.ActiveIn(key.Viewport))).AddOrUpdateRange(skipped)))
+           let next = submitted.AddOrUpdateRange(outside.Map(static _ => CameraPicture.Availability.Outside).AsIterable())
+           from published in ready.SwapMaybeIO(prior => Conversions.Present(next != prior, next))
+           select unit;
 
-    private static Option<HashMap<CameraPicture.FrameKey, bool>> Readiness(HashMap<CameraPicture.FrameKey, bool> prior, Seq<CameraPicture> batch,
-        HashMap<CameraPicture.FrameKey, Frame> frames) {
-        var results = batch.Choose(picture => picture.Unavailable.Bind(_ => frames.Find(picture.Frame).Bind(static held => held.Result)).Map(result =>
-            (Key: picture.Frame, Ready: result.IsSucc))).Strict();
-        HashSet<CameraPicture.Track> tracks = toHashSet(results.Map(static row => row.Key.Track));
-        HashMap<CameraPicture.FrameKey, bool> next = prior.Filter((key, _) => !tracks.Contains(key.Track) || frames.ContainsKey(key)).AddOrUpdateRange(results);
-        return Conversions.Present(next != prior, next);
-    }
-
-    private static IO<Unit> RedrawFor(RhinoView view, PictureProjection projection)
-        => projection.Flat ? IO.lift(view.RedrawOverlays) : IO.lift(view.Redraw);
+    private IO<Unit> RedrawFor(uint serial, PictureProjection projection)
+        => IO.lift(() => Viewports.Served(document, serial)).Bind(current => current.Map(view =>
+            projection.Flat ? IO.lift(() => view.RedrawOverlays()).Map(unit) : IO.lift(view.Redraw)).IfNone(unitIO));
 
     private static IO<Unit> Retire(Seq<Page> pages)
         => IO.lift(() => pages.Iter(static page => ignore(Session.StartAsync(page.Loading.Release.Ensuring(page.Resident.Release), nameof(CameraPicture)))));
@@ -300,20 +416,26 @@ internal sealed class CameraPresentation(
         return CameraPose.Of(current).ToOption();
     }
 
-    private sealed record Pass(MetalFrame Frame, IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, NativeHandle Device) {
-        internal PresentTarget Target => new(Frame.ColorFormats.First, Frame.ColorFormats.Second, Frame.DepthFormat, Frame.StencilFormat, Frame.SampleCount, Blend: true);
-    }
+    private sealed record Pass(IMTLRenderCommandEncoder Encoder, ViewportPresenter Presenter, NativeHandle Device, PresentTarget Target, MetalFrameInfo Facts);
 
     private static IO<Resident> Opened(Request request)
-        => (from environment in IO.env
-            from depth in request.Depth.Traverse(static read => Scopes.Acquired(read
-                | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<TextureLease>.None)))).As()
-            select new Resident(request, environment.Resources, depth.Flatten()))
-            .Bind(static resident => Scopes.Acquired(IO.pure(resident), static held => IO.lift(held.DisposeFrames)));
+        => IO.env.Bind(environment => Scopes.Acquired(IO.lift(() => new Resident(request, environment.Resources)), static held => IO.lift(held.DisposeFrames)));
 
-    private static IO<Unit> Carry(Resident resident, Option<Resident> prior, bool standIns)
-        => prior.Map(held => IO.lift(() => held.Reused(resident.Request, standIns))
-            .Bind(offered => resident.Changed(_ => offered)).Uninterrupted).IfNone(unitIO);
+    private static IO<Unit> ReadDepth(Resident resident)
+        => resident.Request.Depth.Filter(_ => resident.Depth.Value.IsNone).Map(read =>
+            (from offered in Scopes.Acquired(read | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<TextureLease>.None)))
+             let compatible = offered.Filter(texture => texture.Texture.Supports(resident.Request.Device, MTLTextureUsage.ShaderRead))
+             from declined in IO.lift(() => offered.Filter(_ => compatible.IsNone).Iter(static texture => texture.Dispose()))
+             from stored in resident.Depth.Exchange(_ => compatible)
+             select unit).Scoped(resident.Resources)).IfNone(unitIO);
+
+    private static IO<Unit> Carry(Resident resident, Option<Resident> prior, HashSet<CameraPicture.FrameKey> visible)
+        => prior.Map(held =>
+            (from offered in IO.lift(() => held.Reused(resident.Request, visible))
+             from frames in resident.Changed(_ => offered)
+             from depth in Scopes.Acquired(IO.lift(() => held.Depth.Value.Bind(static texture => texture.Retain())))
+             from stored in resident.Depth.Exchange(_ => depth)
+             select unit).Scoped(resident.Resources).Uninterrupted).IfNone(unitIO);
 
     private static Seq<CameraPicture> Pending(Seq<CameraPicture> batch, Resident resident)
         => toSeq(batch.DistinctBy(static picture => picture.Frame)).Filter(picture => !resident.Frames.Value[picture.Frame].Result.IsSome).Strict();
@@ -329,15 +451,13 @@ internal sealed class CameraPresentation(
             from drawable in IO.lift(Fault.Unless(frame.Texture.Texture.Supports(request.Device, MTLTextureUsage.ShaderRead), RhinoReason.Unsupported, frame.Texture.Shape))
             select frame).BracketFail();
 
-    private static Option<UnitRect> Snapped(Option<UnitRect> clip, Vector2 grid)
-        => clip.Map(crop => new UnitRect(
-            UnitPoint.Clamped(Vector2.Round(crop.Low.Vector * grid) / grid),
-            UnitPoint.Clamped(Vector2.Round(crop.High.Vector * grid) / grid)));
-
-    private static Fin<Unit> Presented(CameraPicture picture, RhinoViewport viewport, LengthUnit unit, Pass pass, CameraPicture.Placement placement, CameraFrame frame, Option<TextureLease> depth) {
-        IMTLTexture source = frame.Texture.Reading(pass.Queue);
-        Option<IMTLTexture> under = depth.Map(held => held.Reading(pass.Queue));
-        Option<(ColorMetadata Source, ColorMetadata Destination)> mapping = frame.ColorSpace.Filter(static space => space.IsSrgb).Map(static _ => (s_srgb, s_srgb));
+    private static Fin<bool> Presented(CameraPicture picture, LengthUnit unit, Pass pass, CameraPicture.Placement placement, CameraFrame frame,
+        Option<TextureLease> depth, UnitRect clip) {
+        using TextureLease? retained = depth.Bind(static held => held.Retain()).ValueUnsafe();
+        IMTLTexture source = frame.Texture.Reading();
+        Option<IMTLTexture> under = picture.Projection is PictureProjection.Worn ? Optional(retained?.Reading()) : None;
+        Option<(ColorMetadata Source, ColorMetadata Destination)> mapping = frame.Color || frame.ColorSpace.Filter(static space => space.IsSrgb)
+            .Map(static _ => (Source: s_srgb, Destination: s_srgb));
         Option<HalfPlane> cut = picture.Side.Map(static edge => new HalfPlane(edge, LineSide.Left));
         return picture.Projection switch {
             PictureProjection.Matched or PictureProjection.Screen => Flat(),
@@ -345,28 +465,26 @@ internal sealed class CameraPresentation(
             PictureProjection.Worn worn => Projected(Some(worn)),
         };
 
-        Fin<Unit> Flat() {
-            pass.Encoder.SetViewport(placement.Picture);
-            try {
-                return pass.Presenter.Draw(pass.Encoder, pass.Target, source, picture.Opacity, halfPlane: cut,
-                    clip: picture.FrameGroup.IsSome ? picture.Clip : Snapped(picture.Clip, new Vector2((float)placement.Picture.Width, (float)placement.Picture.Height)), color: mapping);
-            } finally {
-                pass.Encoder.SetViewport(placement.Region);
-            }
-        }
+        Fin<bool> Flat()
+            => pass.Presenter.Draw(pass.Encoder, pass.Target, source, picture.Opacity,
+                halfPlane: cut, clip: clip, color: mapping, destinationClip: Some(placement.Destination)).Map(static _ => true);
 
-        Fin<Unit> Projected(Option<PictureProjection.Worn> worn)
+        Fin<bool> Projected(Option<PictureProjection.Worn> worn)
             => from camera in picture.Camera.Imaging
-               let metersPerUnit = LengthUnit.Scale(unit, in LengthUnit.Meters)
-               let worldToClip = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Clip) * Transform.Scale(Point3d.Origin, 1d / metersPerUnit)
-               let metal = Transform.Identity with { M22 = -0.5d, M23 = 0.5d }
+               from world in pass.Facts.WorldToClip.ToFin(Fault.Of(RhinoReason.Missing, pass.Facts.Viewport))
+               from sections in pass.Facts.MetalClipping
+               let metersPerUnit = LengthUnit.Scale(in unit, in LengthUnit.Meters)
+               let worldToClip = world * Transform.Scale(Point3d.Origin, 1d / metersPerUnit)
+               let metal = FrameScreenPort.RhinoToMetalClip
                let grid = worn.Map(static held => (Columns: held.GridWidth, Rows: held.GridHeight, Jump: held.JumpThreshold, Fallback: held.FallbackOpacity))
                    .IfNone((1, 1, 0f, 1f))
                from drawn in pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, under,
                    new ProjectedFrame(MemoryMarshal.Cast<float, Matrix4x4>((metal * worldToClip).ToFloatArray(rowDominant: false))[0],
-                       camera, (float)(picture.Camera.TargetDepth * LengthUnit.Scale(picture.Camera.Unit, in LengthUnit.Meters)), grid.Columns, grid.Rows, grid.Jump),
+                       camera, (float)(picture.Camera.TargetDepth * LengthUnit.Scale(picture.Camera.Unit, in LengthUnit.Meters)), grid.Columns, grid.Rows, grid.Jump) {
+                       ClipPlanes = sections,
+                   },
                    picture.Opacity * (under.IsNone ? grid.Fallback : 1f), halfPlane: cut,
-                   clip: Snapped(picture.Clip, new Vector2(picture.Camera.Pixels.Width, picture.Camera.Pixels.Height)), color: mapping)
-               select drawn;
+                   clip: clip, color: mapping)
+               select under.IsNone && grid.Fallback > 0f;
     }
 }

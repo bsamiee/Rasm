@@ -28,11 +28,12 @@ public sealed class AnalysisMeshCache : IDisposable {
             cache._bytes += bytes;
         }
 
-        internal void Retain(AnalysisField field) {
-            _requests++;
-            cache._bytes += field.Bytes;
-            cache._entries.AddOrUpdate(field.Key, new Entry(field, this));
-        }
+        internal void Retain(AnalysisField field)
+            => _ = cache._entries.GetOrAdd(field.Key, _ => {
+                _requests++;
+                cache._bytes += field.Bytes;
+                return new Entry(field, this);
+            });
 
         internal AnalysisDrawLease? Acquire(AnalysisField field, AnalysisPalette palette)
             => _painted is { } held && ReferenceEquals(held.Field, field) && held.Palette == palette ? new(held.Storage.CreateLifetime()) : null;
@@ -50,6 +51,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                 _painted = null;
                 image.Storage.Dispose();
             }
+
             if (--_requests is 0) {
                 _ = cache._groups.Remove((field.Key.Geometry, field.Key.Meshing));
                 cache._bytes -= MeshBytes;
@@ -125,53 +127,57 @@ public sealed class AnalysisMeshCache : IDisposable {
                 return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
             revision = _revision;
         }
+
         return Try.lift(Fin<T> () => build(revision)).Run();
     }
 
     private Fin<AnalysisPrepared> Prepare(long revision, AnalysisMeshKey key, Func<Fin<Mesh[]>> make, Func<Mesh, int, Fin<AnalysisSamples>> sample, bool own, Mesh[]? expected = null) {
         (GeometryRevision, MeshingSignature) shape = (key.Geometry, key.Meshing);
-        AnalysisPrepared? Cached(Entry? entry) => entry is not null && (!own || entry.Group.HasTopology) && (expected is null || entry.Field.Matches(expected))
-            ? new AnalysisPrepared(entry.Field, own ? entry.Group.Pin() : null) : null;
+        Entry? Current() => _entries.TryGet(key, out Entry? entry) ? entry : null;
+        bool Usable(Entry entry) => expected is null || entry.Field.Matches(expected);
+        Fin<AnalysisPrepared> Cached(Entry entry) => new AnalysisPrepared(entry.Field, own ? entry.Group.Pin() : null);
+
         Entry? prior;
         Lifetime<AnalysisTopology>? pin;
         lock (_gate) {
             if (_disposed)
                 return Fault.Of(RhinoReason.Unavailable, key);
-            _ = _entries.TryGet(key, out prior);
-            if (Cached(prior) is { } ready)
-                return ready;
+            prior = Current();
+            if (prior is not null && Usable(prior) && (!own || prior.Group.HasTopology))
+                return Cached(prior);
+
             pin = own ? _groups.GetValueOrDefault(shape)?.Pin() : null;
         }
 
         Scoped<AnalysisTopology>? fresh = null;
         try {
-            return pin is null ? make().Bind(Measure) : Measure(pin.Value.Meshes);
-        } finally {
-            pin?.Dispose();
-            fresh?.Dispose();
-        }
+            Fin<Mesh[]> acquired = pin is null ? make() : pin.Value.Meshes;
+            if (acquired.IsFail)
+                return (Error)acquired;
 
-        Fin<AnalysisPrepared> Measure(Mesh[] meshes) {
+            Mesh[] meshes = (Mesh[])acquired;
             if (own && pin is null) {
                 fresh = new(new AnalysisTopology(meshes));
                 pin = fresh.CreateLifetime();
             }
-            long bytes = fresh is null ? 0L : pin?.Value.Bytes ?? 0L;
-            return prior is not null && prior.Field.Matches(meshes)
-                ? Publish(prior.Field, bytes)
-                : AnalysisField.Measure(key, meshes, sample).Bind(field => Publish(field, bytes));
-        }
 
-        Fin<AnalysisPrepared> Publish(AnalysisField field, long bytes) {
+            long bytes = fresh is null ? 0L : pin?.Value.Bytes ?? 0L;
+            Fin<AnalysisField> measured = prior?.Field.Matches(meshes) is true ? prior.Field : AnalysisField.Measure(key, meshes, sample);
+            if (measured.IsFail)
+                return (Error)measured;
+
+            AnalysisField field = (AnalysisField)measured;
             lock (_gate) {
                 if (_disposed)
                     return Fault.Of(RhinoReason.Unavailable, key);
-                _ = _entries.TryGet(key, out Entry? held);
-                if (Cached(held) is { } ready)
-                    return ready;
+
+                Entry? held = Current();
+                if (held is not null && Usable(held) && (!own || held.Group.HasTopology))
+                    return Cached(held);
+
                 Group? group = _groups.GetValueOrDefault(shape);
                 if (revision != _revision || long.Max(bytes, group?.MeshBytes ?? 0L) + field.Bytes > _budget
-                    || (own && fresh is null && group is not { HasTopology: true }) || (held is not null && expected is not null && !held.Field.Matches(expected)))
+                    || (own && fresh is null && group is not { HasTopology: true }) || (held is not null && !Usable(held)))
                     return new AnalysisPrepared(field, Interlocked.Exchange(ref pin, value: null));
                 if (group is null)
                     _groups.Add(shape, group = new Group(this));
@@ -179,12 +185,17 @@ public sealed class AnalysisMeshCache : IDisposable {
                     group.Attach(fresh, bytes);
                     fresh = null;
                 }
+
                 if (held is null)
                     group.Retain(field);
+
                 AnalysisPrepared prepared = new(held?.Field ?? field, own ? group.Pin() : null);
                 Trim();
                 return prepared;
             }
+        } finally {
+            pin?.Dispose();
+            fresh?.Dispose();
         }
     }
 
@@ -233,6 +244,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                         group.Remember(field, image, scope);
                         Trim();
                     }
+
                     return lease;
                 }
             });

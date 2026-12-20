@@ -153,7 +153,8 @@ private:
                 };
                 const auto observe = [&] -> Result {
                     const auto observed = boost::scope::make_scope_success(
-                        [&] { std::ranges::for_each(held->live.load(std::memory_order_acquire) ? values::borrowed(held.get()) : std::nullopt, dispatch); }, flagged(&Pipeline::observed));
+                        [&] { values::contain([&] { return values::require(held->live.load(std::memory_order_acquire), values::Rhino_error::missing).and_then([&] { return dispatch(*held); }); }); },
+                        flagged(&Pipeline::observed));
                     return std::invoke(base);
                 };
                 return flagged(&Pipeline::replaced) ? static_cast<Result>(dispatch(*held).has_value()) : observe();
@@ -216,7 +217,7 @@ auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> b
             };
             return registration.ask(frame) && fill.set && live.load(std::memory_order_acquire) && m_pChannelAttrs == &*channel ? std::optional{fill} : std::nullopt;
         };
-        const auto viewport = channel && live.load(std::memory_order_acquire) ? values::borrowed(pipeline.GetRhinoVP()) : std::nullopt;
+        const auto viewport = channel && live.load(std::memory_order_acquire) ? active_viewport_of(pipeline) : std::nullopt;
         std::ranges::for_each(viewport.and_then(fill_of), [&channel](const rhino_frame_fill& fill) {
             channel->m_eFrameBufferFillMode = FBFM_GRADIENT_4_COLOR;
             channel->m_GradTopLeft = values::color_of(fill.top_left);

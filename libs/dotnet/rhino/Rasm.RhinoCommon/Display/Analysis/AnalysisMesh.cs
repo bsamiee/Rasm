@@ -35,18 +35,15 @@ public readonly record struct GeometryRevision(
         };
 
     public static GeometryRevision Of(GeometryBase geometry, LengthUnit units = default) {
-        (int parts, int vertices, int faces) = Counts(geometry);
-        return new(None, geometry.ObjectType, geometry.DataCRC(0u), parts, vertices, faces, units);
-    }
-
-    private static (int Parts, int Vertices, int Faces) Counts(GeometryBase geometry)
-        => geometry switch {
+        (int parts, int vertices, int faces) = geometry switch {
             Mesh mesh => (1, mesh.Vertices.Count, mesh.Faces.Count),
             Brep brep => (brep.Faces.Count, brep.Vertices.Count, brep.Faces.Count),
             SubD subd => (1, subd.Vertices.Count, subd.Faces.Count),
             Surface or Extrusion => (1, 0, 1),
             _ => (0, 0, 0),
         };
+        return new(None, geometry.ObjectType, geometry.DataCRC(0u), parts, vertices, faces, units);
+    }
 }
 
 public sealed record AnalysisMeshKey(GeometryRevision Geometry, MeshingSignature Meshing, string Request);
@@ -149,7 +146,7 @@ internal sealed record AnalysisField(
         => Try.lift(Fin<AnalysisField> () =>
             from parts in Calls.Each(toSeq(meshes), (mesh, index) => {
                 using GeometryBase? snapshot = mesh?.DuplicateShallow();
-                return snapshot is Mesh copy ? Values(copy, index, sample, key.Geometry.Units) : Fin.Fail<double[]>(Fault.Of(RhinoReason.Missing, index));
+                return snapshot is Mesh copy ? Values(copy, index, sample, key.Geometry.Units) : Fault.Of(RhinoReason.Missing, index);
             })
             let scalars = parts.ToImmutableArray()
             let bounds = meshes.Aggregate(BoundingBox.Empty, static (box, mesh) => BoundingBox.Union(box, mesh.GetBoundingBox(accurate: false)))
@@ -193,7 +190,7 @@ internal sealed record AnalysisField(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class AnalysisMesh {
-    internal static long Estimate(IEnumerable<Mesh> meshes) => meshes.Sum(static mesh => checked((long)mesh.MemoryEstimate()));
+    internal static long Estimate(IEnumerable<Mesh> meshes) => meshes.Sum(static mesh => mesh.MemoryEstimate());
 
     internal static Fin<T> Copies<T>(IReadOnlyList<Mesh> meshes, object subject, Func<Mesh[], Fin<T>> use) {
         Mesh[] copies = new Mesh[meshes.Count];

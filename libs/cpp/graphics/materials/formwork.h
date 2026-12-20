@@ -9,48 +9,51 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Formwork {
-    const shader_concrete& record;
+    shader_concrete record;
 
-    auto recessed(const float tint) const -> float4 { return metal::mix(premultiply(record.base), premultiply(record.recess), tint); }
+    static auto recessed(const shader_concrete pattern, const float tint) -> float4 { return metal::mix(premultiply(pattern.base), premultiply(pattern.recess), tint); }
 
     auto ties(const Material_field field, const Surface_location at, const float depth) const -> Surface_moments {
         const auto evaluated = [&] {
             const float2 pitch = record.panel / record.ties;
-            const auto footprint = chart_footprint(at) / pitch;
-            const float reach = chart_footprint(at).reach();
+            const auto chart = chart_footprint(at);
+            const auto footprint = chart / pitch;
+            const float reach = chart.reach();
             const float mouth = metal::min(record.tie_radius, 0.39F * metal::min(pitch.x, pitch.y));
             const float seat = metal::clamp(record.tie_seat_radius > 0.0F ? record.tie_seat_radius : 0.55F * mouth, 0.12F * mouth, 0.93F * mouth);
             const float fill = metal::saturate(record.tie_fill);
             const float fill_level = record.tie_depth * (1.0F - fill);
-            const float shoulder = record.tie_depth - metal::min(0.22F * record.tie_depth, 0.23F * seat);
+            const float sleeve_depth = metal::min(0.22F * record.tie_depth, 0.23F * seat);
+            const float shoulder = record.tie_depth - sleeve_depth;
+            const float bottom = metal::max(depth, fill_level);
             const float susceptibility = 0.13F + 0.35F * metal::saturate(record.fracture);
             const auto tie = [&](const float2 point, const float4 mark, const bool mean) -> Surface_moments {
                 const auto disk = [&](const float r, const float2 offset = float2(0.0F)) -> Disc_moments {
                     const float area = M_PI_F * r * r / (pitch.x * pitch.y);
                     return mean ? Disc_moments{area, float2(0.0F), float2(0.25F * area * r * r)} : disc_moments(point - offset, at.dx.xy, at.dy.xy, r);
                 };
-                const auto cone = [&](const float2 radii, const float bottom, const float top) {
+                const auto cone = [&](const float2 radii, const float height, const float top) {
                     const float2 square = radii * radii;
-                    const float2 transition = metal::saturate((float2(depth, metal::max(depth, fill_level)) - top) / (bottom - top));
+                    const float2 transition = metal::saturate((float2(depth, bottom) - top) / height);
                     const float2 edges = metal::mix(float2(square.x), float2(square.y), transition);
                     const Disc_moments open = disk(metal::sqrt(edges.x));
                     const Disc_moments floor = edges.x == edges.y ? open : disk(metal::sqrt(edges.y));
-                    const float lift = (bottom - top) / (square.x - square.y);
+                    const float lift = safe_div(height, square.x - square.y);
                     const float2 slope = 2.0F * lift * (open.first - floor.first);
                     const float second = metal::fdim(open.radial_second(), floor.radial_second());
                     const float energy = 4.0F * lift * lift * second;
-                    const float height = -lift * metal::max(0.0F, (edges.x - edges.y) * floor.area + metal::fma(edges.x, open.area - floor.area, -second));
-                    return Surface_moments{float4(0.0F), float3(open.area, floor.area, 0.0F), slope, height, energy};
+                    const float cavity = -lift * metal::max(0.0F, (edges.x - edges.y) * floor.area + metal::fma(edges.x, open.area - floor.area, -second));
+                    return Surface_moments{float4(0.0F), float3(open.area, floor.area, 0.0F), slope, cavity, energy};
                 };
-                const Surface_moments taper = cone(float2(mouth, seat), shoulder, 0.0F);
-                const Surface_moments sleeve = cone(seat * float2(0.69F, 0.51F), record.tie_depth, shoulder);
                 const bool cone_open = depth <= shoulder;
-                const bool floor_in_cone = metal::max(depth, fill_level) <= shoulder;
+                const bool floor_in_cone = bottom <= shoulder;
+                const Surface_moments taper = cone_open ? cone(float2(mouth, seat), shoulder, 0.0F) : Surface_moments{};
+                const Surface_moments sleeve = !floor_in_cone ? cone(seat * float2(0.69F, 0.51F), sleeve_depth, shoulder) : Surface_moments{};
                 const float coverage = metal::select(sleeve.coverage.x, taper.coverage.x, cone_open);
                 const float floor = metal::select(sleeve.coverage.y, taper.coverage.y, floor_in_cone);
                 const float shelf = float(cone_open && !floor_in_cone) * metal::fdim(taper.coverage.y, sleeve.coverage.x);
-                const float4 wall_color = recessed(0.19F + 0.18F * mark.x);
-                const float4 floor_color = recessed(metal::mix(0.72F, 0.44F, fill) + 0.18F * mark.x);
+                const float4 wall_color = recessed(record, 0.19F + 0.18F * mark.x);
+                const float4 floor_color = recessed(record, metal::mix(0.72F, 0.44F, fill) + 0.18F * mark.x);
                 const float4 color = coverage * wall_color + (floor + 0.55F * shelf) * (floor_color - wall_color);
                 const Surface_moments construction{color, float3(coverage, floor, 0.0F), taper.slope + sleeve.slope, taper.height + sleeve.height, taper.energy + sleeve.energy};
                 const auto chipped = [&]() -> Surface_moments {
@@ -59,7 +62,7 @@ struct Formwork {
                     const auto open = [&] {
                         const float opening = radius * metal::sqrt(1.0F - depth / cap);
                         const float2 center = (mouth + 0.26F * radius) * bearing(math_tau * mark.w);
-                        return Surface_moments::depression(disk(opening, center), opening, cap / (radius * radius), recessed(0.23F + 0.13F * mark.y));
+                        return Surface_moments::depression(disk(opening, center), opening, cap / (radius * radius), recessed(record, 0.23F + 0.13F * mark.y));
                     };
                     return depth < cap ? open() : Surface_moments{};
                 };
@@ -82,18 +85,7 @@ struct Formwork {
             const float height = gradient * (radius.x - radius.y);
             return float4(2.0F * radius.x, height * (radius.x + radius.y), 0.0F, 2.0F * gradient * height) / width;
         };
-        const auto walls = [&] {
-#pragma METAL fp math_mode(safe)
-            const float side = metal::select(1.0F, -1.0F, distance < 0.0F && metal::any(span > 0.0F));
-            const auto at = [&](const float edge) { return box_positive(edge - side * distance, steps).xy; };
-            const float2 outer = at(radius.x);
-            const float2 opposite = at(-radius.x);
-            const float2 right = outer - at(radius.y);
-            const float2 left = at(-radius.y) - opposite;
-            const float coverage = metal::saturate(outer.x - opposite.x);
-            const float height = metal::clamp(right.y - left.y, 0.0F, coverage * (radius.x - radius.y));
-            return float4(coverage, gradient * height, side * gradient * (left.x - right.x), gradient * gradient * (left.x + right.x));
-        };
+        const auto walls = [&] { return linear_band(distance, steps, radius) * float4(1.0F, gradient, gradient, gradient * gradient); };
         const auto sampled = [&] { return 2.0F * (metal::abs(distance) + radius.x) <= metal::abs(span.x - span.y) ? mean(metal::max(span.x, span.y)) : walls(); };
         return period > 0.0F ? crossfade(detail_weight((span.x + span.y) / period), sampled, [&] { return mean(period); }) : sampled();
     }

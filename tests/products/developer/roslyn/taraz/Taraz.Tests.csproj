@@ -55,7 +55,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Registration">
-        <None Include="$(TarazRoot)*/buildTransitive/*.txt;$(TarazRoot)*/rules/*.md" Link="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '%(FullPath)'))" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="$(TarazRoot)*/buildTransitive/*.txt;$(TarazRoot)*/rules/**/*.md" Link="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '%(FullPath)'))" CopyToOutputDirectory="PreserveNewest" />
         <AssemblyMetadata Include="TarazRoot" Value="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(TarazRoot)'))" />
         <AssemblyMetadata Include="TargetFramework" Value="$(TargetFramework)" />
         <_FixturePack Include="Microsoft.NETCore.App.Ref" NuGetPackageId="%(Identity)" NuGetPackageVersion="$(DotNetRuntimeVersion)" Folder="ref/$(ToolTargetFramework)" Group="Runtime" />

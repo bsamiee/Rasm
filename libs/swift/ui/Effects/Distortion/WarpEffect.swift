@@ -445,8 +445,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
                 ? Self.drawn(.displacement, record, reach: simd_max(SIMD2(repeating: radius), simd_abs(amount)), image: map?.picture?.image) : .unchanged
         case .lensWarp(let k1, let k2, let p1, let p2, let k3, let zoom, let fit, let direction):
-            let fold = Self.lensFold(k1: Double(k1), k2: Double(k2), k3: Double(k3))
-            let lens = LensDistortionParameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3), fold: fold)
+            let lens = LensDistortionParameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3))
             let window = Self.lensWindow(extent: extent, lens: lens, direction: direction, zoom: Float(max(0.01, zoom)), fit: Float(min(max(0, fit), 1)))
             let record = LensWarpRecord(lens: lens, center: window.center, scale: window.scale, inverse: direction == .correct ? 1 : 0)
             return Self.drawn(.lens, record, reach: extent)
@@ -503,136 +502,30 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
 
     // --- [LENS]
 
-    private static func lensFold(k1: Double, k2: Double, k3: Double) -> Float {
-        let a = 7 * k3
-        let b = 5 * k2
-        let c = 3 * k1
-        func roots() -> [Double] {
-            switch (a, b) {
-            case (0, 0): return c < 0 ? [-1 / c] : []
-            case (0, _):
-                let discriminant = (-4 * b).addingProduct(c, c)
-                let q = -0.5 * (c + copysign(discriminant.squareRoot(), c))
-                return discriminant >= 0 ? [q / b, 1 / q] : []
-            default:
-                let shift = b / (3 * a)
-                let p = (c / (3 * a)).addingProduct(-shift, shift)
-                let q = (0.5 / a).addingProduct(shift, shift * shift - 0.5 * c / a)
-                let cube = p * p * p
-                let discriminant = cube.addingProduct(q, q)
-                let tolerance = cube.ulp + (q * q).ulp
-                switch discriminant {
-                case let value where value > tolerance:
-                    let u = cbrt(-q - copysign(value.squareRoot(), q))
-                    return [u - p / u - shift]
-                case let value where value < -tolerance:
-                    let radius = (-p).squareRoot()
-                    let angle = acos(min(max(-q / (-cube).squareRoot(), -1), 1)) / 3
-                    return (0..<3).map { 2 * radius * cos(angle - 2 * .pi * Double($0) / 3) - shift }
-                default:
-                    let u = cbrt(-q)
-                    return [2 * u - shift, -u - shift]
-                }
-            }
-        }
-        func positive(_ x: Double) -> Bool { x.isFinite && x > 0 }
-        func refined(_ x: Double) -> Double {
-            let value = 1.0.addingProduct(x, c.addingProduct(x, b.addingProduct(a, x)))
-            let derivative = c.addingProduct(x, (2 * b).addingProduct(3 * a, x))
-            let next = x - value / derivative
-            return positive(next) && abs(value) > Double.ulpOfOne ? next : x
-        }
-        return roots().lazy.filter(positive).map { refined(refined($0)) }.min().map(Float.init) ?? .infinity
-    }
-
-    private static func distortPoint(_ point: SIMD2<Double>, lens: LensDistortionParameters) -> SIMD2<Double>? {
-        let squared = simd_length_squared(point)
-        let scale = 1 + squared * (Double(lens.k1) + squared * (Double(lens.k2) + squared * Double(lens.k3)))
-        let tangential = SIMD2(Double(lens.p2), Double(lens.p1))
-        let moved = point * (scale + 2 * simd_dot(point, tangential)) + squared * tangential
-        return squared <= Double(lens.fold) && moved.x.isFinite && moved.y.isFinite ? moved : nil
-    }
-
-    private static func undistortPoint(_ point: SIMD2<Double>, lens: LensDistortionParameters) -> SIMD2<Double>? {
-        let tangential = SIMD2(Double(lens.p2), Double(lens.p1))
-        let reach = simd_length(point)
-        let tolerance = 1e-9 * max(1, reach)
-        let radial: (Double) -> (scale: Double, slope: Double) = { squared in
-            let inner = Double(lens.k1) + squared * (Double(lens.k2) + squared * Double(lens.k3))
-            let slope = Double(lens.k1) + squared * (2 * Double(lens.k2) + 3 * squared * Double(lens.k3))
-            return (1 + squared * inner, slope)
-        }
-        let radialError: (Double) -> (excess: Double, rate: Double) = { radius in
-            let squared = radius * radius
-            let pair = radial(squared)
-            return (radius * pair.scale - reach, pair.scale + 2 * squared * pair.slope)
-        }
-        let bounded = lens.fold.isFinite
-        let solve: () -> SIMD2<Double>? = {
-            let initialUpper = bounded ? Double(lens.fold).squareRoot() : max(reach, .leastNormalMagnitude)
-            let upper = bounded ? initialUpper : (0..<63).reduce(initialUpper) { current, _ in radialError(current).excess < 0 ? current * 2 : current }
-            let converged: () -> SIMD2<Double>? = {
-                let radius = (0..<63).reduce((value: min(reach, upper), low: 0.0, high: upper)) { state, _ in
-                    let (excess, rate) = radialError(state.value)
-                    let low = excess < 0 ? state.value : state.low
-                    let high = excess > 0 ? state.value : state.high
-                    let middle = 0.5 * (low + high)
-                    let newton = rate > 0 ? state.value - excess / rate : middle
-                    let next = newton >= low && newton <= high ? newton : middle
-                    return abs(excess) <= tolerance ? state : (next, low, high)
-                }.value
-                let seed = reach > 0 ? point * (radius / reach) : .zero
-                let solveTangential: () -> SIMD2<Double>? = {
-                    let solved = (0..<32).reduce(seed) { guess, _ in
-                        let squared = simd_length_squared(guess)
-                        let (scale, slope) = radial(squared)
-                        let residual = guess * (scale + 2 * simd_dot(guess, tangential)) + squared * tangential - point
-                        let diagonal = scale + 2 * simd_dot(guess, tangential) + guess * (2 * slope * guess + 4 * tangential)
-                        let mixed = 2 * (slope * guess.x * guess.y + guess.x * tangential.y + guess.y * tangential.x)
-                        let determinant = diagonal.x * diagonal.y - mixed * mixed
-                        let next = guess - (SIMD2(diagonal.y, diagonal.x) * residual - mixed * SIMD2(residual.y, residual.x)) / determinant
-                        return simd_length(residual) > tolerance && determinant != 0 && determinant.isFinite && next.x.isFinite && next.y.isFinite ? next : guess
-                    }
-                    return distortPoint(solved, lens: lens).flatMap { check in simd_distance(check, point) <= 1e-4 * max(1, reach) ? solved : nil }
-                }
-                return tangential == .zero ? (abs(radialError(radius).excess) <= 1e-5 * max(1, reach) ? seed : nil) : solveTangential()
-            }
-            return radialError(upper).excess >= 0 ? converged() : nil
-        }
-        return reach.isFinite ? solve() : nil
-    }
-
     private static func lensWindow(extent: SIMD2<Float>, lens: LensDistortionParameters, direction: LensDirection, zoom: Float, fit: Float) -> (center: SIMD2<Float>, scale: SIMD2<Float>) {
         let baseScale = SIMD2<Float>(repeating: 1 / zoom)
-        let validInput = fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0
-        let fitted: () -> (center: SIMD2<Float>, scale: SIMD2<Float>) = {
-            let diagonal = Double(simd_length(extent))
-            let ax = Double(extent.x) / diagonal
-            let ay = Double(extent.y) / diagonal
-            let samples = 32
-            let fractions = (0...samples).map { index in 2 * Double(index) / Double(samples) - 1 }
-            let map: (SIMD2<Double>) -> SIMD2<Double>? = direction == .distort ? { undistortPoint($0, lens: lens) } : { distortPoint($0, lens: lens) }
-            let left = fractions.compactMap { t in map(SIMD2(-ax, t * ay))?.x }
-            let right = fractions.compactMap { t in map(SIMD2(ax, t * ay))?.x }
-            let top = fractions.compactMap { t in map(SIMD2(t * ax, -ay))?.y }
-            let bottom = fractions.compactMap { t in map(SIMD2(t * ax, ay))?.y }
-            let count = samples + 1
-            let complete = left.count == count && right.count == count && top.count == count && bottom.count == count
-            return switch (complete, left.max(), right.min(), top.max(), bottom.min()) {
-            case (true, let lowX?, let highX?, let lowY?, let highY?) where highX > lowX && highY > lowY:
-                {
-                    let fittedCenter = SIMD2(0.5 * (lowX + highX), 0.5 * (lowY + highY))
-                    let fittedScale = min((highX - lowX) / (2 * ax), (highY - lowY) / (2 * ay))
-                    let corners = [SIMD2(-ax, -ay), SIMD2(ax, -ay), SIMD2(ax, ay), SIMD2(-ax, ay)]
-                    let validCorners = direction == .correct || corners.allSatisfy { corner in simd_length_squared(fittedCenter + corner * fittedScale) <= Double(lens.fold) }
-                    let center = SIMD2<Float>(Float(fittedCenter.x), Float(fittedCenter.y)) * fit
-                    let scale = (1 + (Float(fittedScale) - 1) * fit) / zoom
-                    return fittedScale.isFinite && fittedScale > 0 && validCorners ? (center, SIMD2(repeating: scale)) : (.zero, baseScale)
-                }()
-            default: (.zero, baseScale)
+        switch fit > 0 && extent.x.isFinite && extent.y.isFinite && extent.x > 0 && extent.y > 0 {
+        case false: return (.zero, baseScale)
+        case true:
+            let aspect = extent / simd_length(extent)
+            let steps = 32
+            let offsets = (0...steps).map { 2 * Float($0) / Float(steps) - 1 }
+            let map = direction == .distort ? lens.undistorted : lens.distorted
+            func edge(_ normal: SIMD2<Float>) -> Float? {
+                let tangent = SIMD2(normal.y, normal.x)
+                let samples = offsets.compactMap { offset in map((normal + offset * tangent) * aspect).map { simd_dot($0, normal) } }
+                return samples.count == offsets.count ? samples.min() : nil
+            }
+            switch (edge(SIMD2(-1, 0)), edge(SIMD2(1, 0)), edge(SIMD2(0, -1)), edge(SIMD2(0, 1))) {
+            case let (left?, right?, top?, bottom?) where left + right > 0 && top + bottom > 0:
+                let center = 0.5 * SIMD2(right - left, bottom - top)
+                let scale = min((left + right) / (2 * aspect.x), (top + bottom) / (2 * aspect.y))
+                let corners = [SIMD2(-aspect.x, -aspect.y), SIMD2(aspect.x, -aspect.y), SIMD2(aspect.x, aspect.y), SIMD2(-aspect.x, aspect.y)]
+                let usable = direction == .correct || corners.allSatisfy { simd_length_squared(center + $0 * scale) <= lens.fold }
+                return scale.isFinite && usable ? (center * fit, SIMD2(repeating: (1 + (scale - 1) * fit) / zoom)) : (.zero, baseScale)
+            default: return (.zero, baseScale)
             }
         }
-        return validInput ? fitted() : (.zero, baseScale)
     }
 
     // --- [COORDINATES]

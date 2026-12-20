@@ -11,6 +11,7 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
@@ -22,37 +23,23 @@ public enum UngroupReach { Content, Descendants, Unused }
 
 public closed record ContentSource {
     public sealed record Existing(Guid Id) : ContentSource;
-
     public sealed record Named(string Name) : ContentSource;
-
     public sealed record Indexed(int Index) : ContentSource;
-
     public sealed record Type(Guid TypeId) : ContentSource;
-
     public sealed record Library(FilePath File) : ContentSource;
-
     public sealed record Xml([StringSyntax(StringSyntaxAttribute.Xml)] string Text) : ContentSource;
-
     public sealed record Copy(RenderContent Content) : ContentSource;
-
     public sealed record Instance(RenderContent Content) : ContentSource;
-
     public sealed record Basic(Material Material) : ContentSource;
-
     public sealed record Physical(RenderMaterial Material, RenderTexture.TextureGeneration Textures = RenderTexture.TextureGeneration.Allow) : ContentSource;
-
     public sealed record Image(FilePath File) : ContentSource;
-
     public sealed record Raster(System.Drawing.Bitmap Pixels) : ContentSource;
-
     public sealed record Environment(SimulatedEnvironment Simulation) : ContentSource;
-
     public sealed record Sky(bool DocumentSun, double Intensity) : ContentSource;
 }
 
 public closed record ContentReplacement {
     public sealed record With(RenderContent Content) : ContentReplacement;
-
     public sealed record OfType(Guid TypeId, bool KeepParameters = true) : ContentReplacement;
 }
 
@@ -64,9 +51,7 @@ public closed record ContentTarget {
     }
 
     public sealed record Layers(Seq<ComponentRef<Layer>> Rows) : ContentTarget;
-
     public sealed record Ground : ContentTarget;
-
     public sealed record Surroundings(RenderSettings.EnvironmentUsage Usage, bool Overrides = true) : ContentTarget;
 }
 
@@ -114,6 +99,10 @@ public static class Contents {
     private static Fin<ContentTable> Table(RenderContent content) => s_tables.Find(table => table.Holds(content)).ToFin(Fault.Of(RhinoReason.Mismatched, (content.Id, content.GetType())));
 
     private static Seq<RenderContent> Listed(RhinoDoc doc, RenderContentKind kinds) => s_tables.Filter(table => kinds.HasFlag(table.Kind)).Bind(table => toSeq(table.Rows(doc)));
+
+    public static Seq<RenderContent> Tree(RenderContent root)
+        => toSeq(SuperEnumerable.TraverseDepthFirst(root, static item => LanguageExt.List.unfold(Optional(item.FirstChild),
+            static child => child.Map(static held => (held, Optional(held.NextSibling)))))).Strict();
 
     private static IO<T> Changing<T>(RhinoDoc doc, IO<T> body)
         => (Scopes.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> body).Bracket();
@@ -172,7 +161,7 @@ public static class Contents {
                 ? from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
                   let slot = environment.TextureChildSlotName
                   from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
-                  from sky in IO.lift(() => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
+                  from sky in IO.lift(Fin<RenderContent> () => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
                   from gain in Gain(sky)
                   from lit in Edit(sky, RenderContent.ChangeContexts.Program,
                       Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write("use-document-sun", sun)),

@@ -47,6 +47,7 @@ namespace {
 
 using test::metal::Commit_mode;
 using test::metal::Commit_timing;
+using test::metal::Compiled_command;
 using test::metal::Compute_harness;
 using test::metal::Overloaded;
 using test::metal::Pass_timing;
@@ -79,12 +80,27 @@ constexpr std::array gpu_metrics{
 class Gpu_session {
 public:
     Gpu_session(const Compute_harness& harness [[clang::lifetimebound]],
-        const std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>>>& frames [[clang::lifetimebound]],
+        std::vector<std::vector<Compiled_command>> frames,
         std::span<const std::uint64_t> expected,
         const std::function<std::chrono::steady_clock::time_point()>& clock [[clang::lifetimebound]],
         test::metal::Residency_scope residency,
         const Gpu_workload& workload [[clang::lifetimebound]])
-        : harness_{harness}, frames_{frames}, expected_{expected}, clock_{clock}, residency_{std::move(residency)}, workload_{workload} {}
+        : harness_{harness},
+          expected_{expected},
+          clock_{clock},
+          residency_{std::move(residency)},
+          workload_{workload},
+          offsets_{[&frames] {
+              std::vector<std::size_t> offsets(frames.size() + 1U);
+              std::transform_inclusive_scan(frames.begin(), frames.end(), offsets.begin() + 1, std::plus<>{}, std::ranges::size, 0UZ);
+              return offsets;
+          }()},
+          commands_{[&] {
+              std::vector<Compiled_command> commands;
+              commands.reserve(offsets_.back());
+              commands.append_range(frames | std::views::join | std::views::as_rvalue);
+              return commands;
+          }()} {}
 
     Gpu_session(Gpu_session&&) = delete;
     auto operator=(Gpu_session&&) -> Gpu_session& = delete;
@@ -107,27 +123,26 @@ private:
         std::map<std::string, double, std::less<>> spans{};
     };
 
-    auto schedule(std::size_t repeats) -> void {
-        repeats_ = repeats;
-        const auto ordered = std::views::indices(repeats + frames_.size() - 1U) | std::views::transform([this](std::size_t at) -> const auto& { return frames_[at % frames_.size()]; });
-        offsets_.resize(ordered.size() + 1U);
-        std::transform_inclusive_scan(ordered.begin(), ordered.end(), offsets_.begin() + 1, std::plus<>{}, std::ranges::size, 0UZ);
-        commands_.reserve(offsets_.back());
-        commands_.assign_range(ordered | std::views::join);
-    }
-
-    auto batch_at(std::size_t start) const noexcept { return std::span{commands_}.subspan(offsets_[start], offsets_[start + repeats_] - offsets_[start]); }
-
-    auto last_frame(const Submission& submission) const noexcept -> std::size_t { return (submission.first + submission.frames - 1U) % frames_.size(); }
+    auto last_frame(const Submission& submission) const noexcept -> std::size_t { return (submission.first + submission.frames - 1U) % expected_.size(); }
 
     auto submit() -> std::expected<Submission, std::string> {
         const auto first = next_;
-        return harness_.commit(batch_at(first), residency_, workload_.mode, clock_)
-            .transform_error([first](const auto& error) { return std::format("Could not submit GPU batch starting at frame {}. {}", first, described(error)); })
-            .transform([this, first](test::metal::Gpu_commit made) {
-                next_ = (first + repeats_) % frames_.size();
-                return Submission{.commit = std::move(made), .first = first, .frames = repeats_};
-            });
+        const auto remaining = expected_.size() - first;
+        const auto partial = repeats_ % expected_.size();
+        const auto start = offsets_[first];
+        const auto tail = partial < remaining ? offsets_[first + partial] - start : commands_.size() - start + offsets_[partial - remaining];
+        std::size_t count{};
+        const auto commit = [&] {
+            return harness_.commit(commands_, start, count, residency_, workload_.mode, clock_)
+                .transform_error([first](const auto& error) { return std::format("Could not submit GPU batch starting at frame {}. {}", first, described(error)); })
+                .transform([this, first](test::metal::Gpu_commit made) {
+                    next_ = (first + repeats_) % expected_.size();
+                    return Submission{.commit = std::move(made), .first = first, .frames = repeats_};
+                });
+        };
+        return !ckd_mul(&count, repeats_ / expected_.size(), commands_.size()) && !ckd_add(&count, count, tail)
+                   ? commit()
+                   : std::expected<Submission, std::string>{std::unexpect, "GPU batch command count exceeds host capacity"};
     }
 
     auto finish(const Submission& submission) -> std::expected<double, std::string> {
@@ -168,6 +183,10 @@ private:
         return pending ? finish(*pending).transform([&](double) { return last_frame(*pending); }) : std::expected<std::size_t, std::string>{std::unexpect, "No GPU commit ran before the oracle"};
     }
 
+    static auto with_pending_failure(std::string failure, const std::expected<std::size_t, std::string>& drained) -> std::string {
+        return drained ? std::move(failure) : std::format("{} (waiting for the pending GPU commit also failed with {})", failure, drained.error());
+    }
+
     auto check_output(std::size_t frame) const -> std::expected<void, std::string>;
 
     auto record_counters(benchmark::State& state, const Totals& totals, const Pipeline_metrics& pipeline, NSUInteger gpu_allocated_bytes) const -> void {
@@ -178,7 +197,7 @@ private:
         state.counters["cpu_wait_ns"] = benchmark::Counter{totals.cpu_wait_ns / frames_divisor};
         state.counters["gpu_stall_ns"] = benchmark::Counter{totals.gpu_stall_ns / submissions_divisor};
         state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(gpu_allocated_bytes)};
-        state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(offsets_[frames_.size()]) / static_cast<double>(frames_.size())};
+        state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(commands_.size()) / static_cast<double>(expected_.size())};
         state.counters["pipeline_allocated_bytes"] = benchmark::Counter{static_cast<double>(pipeline.allocated_bytes)};
         state.counters["residency_member_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.resource_bytes)};
         state.counters["residency_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.residency_bytes)};
@@ -200,15 +219,14 @@ private:
     }
 
     const test::metal::Compute_harness& harness_;
-    const std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>>>& frames_;
     std::span<const std::uint64_t> expected_;
     const std::function<std::chrono::steady_clock::time_point()>& clock_;
     test::metal::Residency_scope residency_;
     const Gpu_workload& workload_;
-    std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>> commands_{};
-    std::vector<std::size_t> offsets_{};
+    const std::vector<std::size_t> offsets_;
+    const std::vector<Compiled_command> commands_;
     std::optional<Submission> pending_{};
-    std::size_t repeats_{};
+    std::size_t repeats_{1U};
     std::size_t next_{};
     double previous_end_{};
     std::optional<Totals> recorded_{};
@@ -218,25 +236,23 @@ auto Gpu_session::measure(benchmark::State& state, test::metal::Pipeline_inspect
     const auto sample = [this] { return step(); };
     const NSUInteger frequency_hz = [harness_.device() queryTimestampFrequency];
     const auto warm = [&](double frequency) {
-        schedule(1U);
         return settle(sample).and_then([&](double seconds) -> std::expected<double, std::string> {
             const auto ticks = frequency * seconds;
             const auto minimum = std::isfinite(ticks) && ticks >= 0.5 ? std::optional{static_cast<std::size_t>(std::ceil(timed_ticks / ticks))} : std::nullopt;
             return !minimum         ? std::expected<double, std::string>{std::unexpect, "GPU timestamp interval is too short to size timed submissions"}
                    : *minimum == 1U ? std::expected<double, std::string>{seconds}
                                     : drain().and_then([&](std::size_t) {
-                                          const auto candidates = std::views::iota(*minimum, *minimum + frames_.size());
-                                          const auto coprime = std::ranges::find_if(candidates, [size = frames_.size()](std::size_t count) { return std::gcd(count, size) == 1U; });
-                                          schedule(*coprime);
+                                          const auto candidates = std::views::iota(*minimum, *minimum + expected_.size());
+                                          repeats_ = *std::ranges::find_if(candidates, [size = expected_.size()](std::size_t count) { return std::gcd(count, size) == 1U; });
                                           return settle(sample);
                                       });
         });
     };
     const auto warmed = frequency_hz != 0U ? warm(static_cast<double>(frequency_hz)) : std::unexpected{std::string{"Metal did not report a GPU timestamp frequency"}};
     return warmed
-        .transform_error([this](const std::string& failure) {
+        .transform_error([this](std::string failure) {
             const auto drained = pending_ ? drain() : std::expected<std::size_t, std::string>{0UZ};
-            return drained ? failure : std::format("{} (waiting for the pending GPU commit also failed with {})", failure, drained.error());
+            return with_pending_failure(std::move(failure), drained);
         })
         .and_then([&](double) {
             const NSUInteger allocated_before = harness_.device().currentAllocatedSize;
@@ -246,14 +262,14 @@ auto Gpu_session::measure(benchmark::State& state, test::metal::Pipeline_inspect
             const auto drained = drain();
             const NSUInteger allocated_after = harness_.device().currentAllocatedSize;
             const auto replay = [&] { return submit().and_then([&](const Submission& made) { return finish(made).and_then([&](double) { return check_output(last_frame(made)); }); }); };
-            return measured.and_then([&] { return drained; })
+            return measured.transform_error([&](std::string failure) { return with_pending_failure(std::move(failure), drained); })
+                .and_then([&] { return drained; })
                 .and_then([&](std::size_t last) {
-                    return std::ranges::fold_left(std::views::indices(frames_.size() - 1U), check_output(last), [&](auto checked, std::size_t) { return std::move(checked).and_then(replay); });
+                    return std::ranges::fold_left(std::views::indices(expected_.size() - 1U), check_output(last), [&](auto checked, std::size_t) { return std::move(checked).and_then(replay); });
                 })
                 .and_then([&] {
-                    const auto cycle = std::span{commands_}.first(offsets_[frames_.size()]);
                     const auto allocation_growth = allocated_after - std::min(allocated_before, allocated_after);
-                    return inspector.inspect_graph(cycle).transform_error([](test::metal::Compute_error error) { return std::move(error.detail); }).transform([&](const Pipeline_metrics& pipeline) {
+                    return inspector.inspect_graph(commands_).transform_error(described).transform([&](const Pipeline_metrics& pipeline) {
                         record_digest(state, digest(expected_));
                         record_counters(state, *totals, pipeline, allocation_growth);
                     });
@@ -362,11 +378,11 @@ auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_w
         workload.frames.size() >= 2U && std::ranges::none_of(workload.frames, std::ranges::empty), test::metal::Compute_failure::command, "Expected at least two nonempty alternating GPU frames");
     return ready.transform_error(described)
         .and_then([&] {
-            return test::metal::collected(std::views::indices(workload.frames.size()) | std::views::transform([&](std::size_t index) {
+            return test::metal::collected(std::views::indices(workload.frames.size()), [&](std::size_t index) {
                 return harness.compile(workload.frames[index]).transform_error([index](const auto& error) { return std::format("Could not compile GPU frame {}. {}", index, described(error)); });
-            }));
+            });
         })
-        .and_then([&](const auto& compiled) {
+        .and_then([&](std::vector<std::vector<Compiled_command>> compiled) {
             return harness.residency_scope(compiled).transform_error(described).and_then([&](test::metal::Residency_scope residency) {
                 const auto reference = [&](std::size_t index) {
                     const auto& frame = compiled[index];
@@ -381,12 +397,12 @@ auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_w
                     return completed.and_then(
                         [&] { return verified_digest(harness, output).transform_error([&](const std::string& error) { return std::format("GPU reference frame {} failed with {}", index, error); }); });
                 };
-                return test::metal::collected(std::views::indices(compiled.size()) | std::views::transform(reference)).and_then([&](const std::vector<std::uint64_t>& expected) {
+                return test::metal::collected(std::views::indices(compiled.size()), reference).and_then([&](const std::vector<std::uint64_t>& expected) {
                     auto ordered = expected;
                     std::ranges::sort(ordered);
                     const bool distinct = std::ranges::adjacent_find(ordered) == ordered.end();
                     return test::metal::require(distinct, test::metal::Compute_failure::readback, "Alternating frames must produce distinct output digests").transform_error(described).and_then([&] {
-                        return Gpu_session{harness, compiled, expected, context.clock, std::move(residency), workload}.measure(state, context.inspector);
+                        return Gpu_session{harness, std::move(compiled), expected, context.clock, std::move(residency), workload}.measure(state, context.inspector);
                     });
                 });
             });

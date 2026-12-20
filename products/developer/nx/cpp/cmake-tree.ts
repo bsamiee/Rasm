@@ -34,6 +34,8 @@ const ENV_REF = /\$(?<kind>p?env)\{(?<name>\w+)\}/gv;
 const APP_RUNTIME = /\.app\/Contents\/+(?:Frameworks|MacOS)(?:["\/;]|$)/v;
 const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
 const HOST_SYSTEM = '${hostSystemName}';
+const VCPKG_CACHES = ['VCPKG_DEFAULT_BINARY_CACHE', 'VCPKG_DOWNLOADS', 'X_VCPKG_REGISTRIES_CACHE'] as const;
+const TIDY_VARIABLES = ['CMAKE_C_CLANG_TIDY', 'CMAKE_CXX_CLANG_TIDY', 'CMAKE_OBJC_CLANG_TIDY', 'CMAKE_OBJCXX_CLANG_TIDY'] as const;
 const SYSTEMS: Record.ReadonlyRecord<string, typeof NxWorkspace.Platform.Type> = { Darwin: 'darwin', Linux: 'linux', Windows: 'win32' };
 const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
 
@@ -58,11 +60,13 @@ const Condition = Schema.Union([
     Schema.Struct({ type: Schema.Literal('not'), condition: cond }),
 ]);
 
+const CacheValue = Schema.Union([Schema.String, Schema.Boolean]);
 const Preset = Schema.StructWithRest(
     Schema.Struct({
         name: Schema.String,
         ...Struct.Record(['hidden', 'inheritConfigureEnvironment'], optBool),
-        ...Struct.Record(['generator', 'binaryDir', 'configurePreset'], optStr),
+        ...Struct.Record(['generator', 'binaryDir', 'configurePreset', 'toolchainFile'], optStr),
+        cacheVariables: Schema.Record(Schema.String, Schema.NullOr(Schema.Union([CacheValue, Schema.Struct({ value: CacheValue, type: optStr })]))).pipe(Schema.optionalKey),
         jobs: Schema.optionalKey(Schema.Int),
         execution: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ jobs: Schema.optionalKey(Schema.Union([Schema.Int, Schema.Literal('')])) }), [Schema.Record(Schema.String, Schema.Unknown)])),
         inherits: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
@@ -121,7 +125,14 @@ const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema
 const Queries = { 'codemodel-v2': Codemodel, 'cmakeFiles-v1': CMakeFiles, 'toolchains-v1': Toolchains, 'cache-v2': Cache };
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.Struct(Struct.Record(Struct.keys(Queries), Schema.Struct({ jsonFile: Schema.String }))).pipe(Schema.optionalKey) }) }));
 const Overlays = Schema.Struct(Record.map(OVERLAYS, () => Schema.String.pipe(Schema.Array, Schema.optionalKey)));
-const Registries = Schema.fromJsonString(Schema.Struct({ ...Overlays.fields, ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)) }));
+const Dependencies = Schema.Array(Schema.Union([Schema.String, Schema.Struct({ name: Schema.String })])).pipe(Schema.optionalKey);
+const Registries = Schema.fromJsonString(Schema.Struct({
+    ...Overlays.fields,
+    ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)),
+    dependencies: Dependencies,
+    'default-features': Schema.Array(Schema.String).pipe(Schema.optionalKey),
+    features: Schema.Record(Schema.String, Schema.Struct({ dependencies: Dependencies })).pipe(Schema.optionalKey),
+}));
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -222,14 +233,31 @@ const traceTriplets = Effect.fnUntraced(function* (seeds: readonly string[]) {
     return Array.dedupe((yield* Effect.forEach(seeds, (seed) => walk(seed, new Set()), UNBOUNDED)).flat());
 });
 
+const vcpkgLayout = Effect.fnUntraced(function* (manifest: string, cwd: string, variable: (name: string) => Option.Option<string>, environment = (name: string) => process.env[name]) {
+    const manifests = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (name) => {
+        const file = join(manifest, name);
+        return NxWorkspace.decodeOptionalFile(Registries, file).pipe(Effect.map(Option.map((document) => ({ file, document }))));
+    }, UNBOUNDED));
+    const declared = manifests.flatMap(({ document }) => [document.configuration, document['vcpkg-configuration'], document]).filter(Predicate.isNotUndefined);
+    const overlay = Record.map(OVERLAYS, (name, key) =>
+        Array.dedupe([
+            ...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(environment(name) ?? '').split(delimiter)]
+                .filter(String.isNonEmpty).map((at) => resolve(cwd, at)),
+            ...declared.flatMap((held) => (held[key] ?? []).map((at) => resolve(manifest, at))),
+        ]),
+    );
+    return { manifests, overlay };
+});
+
+const overlayPort = (directories: readonly string[], name: string) =>
+    Effect.findFirst(directories.flatMap((directory) => [directory, join(directory, name)]), (directory) =>
+        Effect.map(NxWorkspace.decodeOptionalFile(Port, join(directory, 'vcpkg.json')), Option.exists((port) => port.name === name)),
+    );
+
 const readVcpkg = Effect.fnUntraced(function* (stated: { readonly manifest: string; readonly installed: string; readonly triplet: string }, hostTriplet: Option.Option<string>, cwd: string, source: (at: string) => string, variable: (name: string) => Option.Option<string>) {
     const fs = yield* FileSystem.FileSystem;
     const { manifest, installed, triplet } = stated;
-    const manifests = Array.getSomes(yield* Effect.forEach(['vcpkg.json', 'vcpkg-configuration.json'], (f) => NxWorkspace.decodeOptionalFile(Registries, join(manifest, f)), UNBOUNDED));
-    const declared = manifests.flatMap((e) => [e.configuration, e['vcpkg-configuration'], e]).filter(Predicate.isNotUndefined);
-    const overlay = Record.map(OVERLAYS, (name, key) =>
-        Array.dedupe([...[...Option.toArray(variable(name)).flatMap(String.split(';')), ...(process.env[name] ?? '').split(delimiter)].filter(String.isNonEmpty).map((at) => resolve(cwd, at)), ...declared.flatMap((h) => (h[key] ?? []).map((at) => resolve(manifest, at)))]),
-    );
+    const { overlay } = yield* vcpkgLayout(manifest, cwd, variable);
     const active = Array.dedupe([triplet, ...Option.toArray(hostTriplet)]);
     const seedTriplets = Array.getSomes(
         yield* Effect.forEach(
@@ -265,14 +293,7 @@ const readVcpkg = Effect.fnUntraced(function* (stated: { readonly manifest: stri
         yield* Effect.forEach(
             installedSpecs,
             Effect.fnUntraced(function* (s) {
-                const found = yield* Effect.findFirst(
-                    overlay['overlay-ports'].flatMap((d) => [d, join(d, s.name)]),
-                    (r) =>
-                        Effect.map(
-                            NxWorkspace.decodeOptionalFile(Port, join(r, 'vcpkg.json')),
-                            Option.exists((p) => p.name === s.name),
-                        ),
-                );
+                const found = yield* overlayPort(overlay['overlay-ports'], s.name);
                 return yield* found.pipe(
                     Option.map((root) => Effect.map(NxWorkspace.read(join(installed, 'vcpkg', 'info', `${s.name}_${s.version}_${s.triplet}.list`)), (c) => ({ ...s, root, owns: Option.match(c, { onNone: Array.empty<string>, onSome: (t) => t.split(/\r?\n/v).filter((l) => String.isNonEmpty(l) && !l.endsWith('/')) }) }))),
                     Effect.transposeOption,
@@ -320,7 +341,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     const read = Record.fromEntries([...project, ...(yield* follow(user).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([]))))]);
     const indexKind = (kind: Step) => new Map(Record.toEntries(read).flatMap(([file, doc]) => (doc[`${kind}Presets`] ?? []).map((preset) => [preset.name, { preset, fileDir: join(workspaceRoot, posix.dirname(file)), version: doc.version ?? 1 }] as const)));
     const kinds = { configure: indexKind('configure'), build: indexKind('build'), test: indexKind('test'), package: indexKind('package') };
-    const stated = <K extends 'binaryDir' | 'generator' | 'configurePreset' | 'inheritConfigureEnvironment' | 'jobs'>(kind: Step, name: string, key: K) => Array.findFirst(presetLineage(kinds[kind], name), (entry) => Option.map(Option.fromUndefinedOr(entry.preset[key]), (value) => ({ entry, value })));
+    const stated = <K extends 'binaryDir' | 'generator' | 'configurePreset' | 'inheritConfigureEnvironment' | 'jobs' | 'toolchainFile'>(kind: Step, name: string, key: K) => Array.findFirst(presetLineage(kinds[kind], name), (entry) => Option.map(Option.fromUndefinedOr(entry.preset[key]), (value) => ({ entry, value })));
     const effectiveCondition = (kind: Step, name: string) => (kinds[kind].get(name)?.preset.condition === null ? Option.none() : Array.findFirst(presetLineage(kinds[kind], name), (entry) => Option.map(Option.fromNullishOr(entry.preset.condition), (condition) => ({ entry, condition }))));
     const mergedEnv = (kind: Step, name: string, configureOverride?: string): Record.ReadonlyRecord<string, string | null> => {
         const [self, ...inherited] = presetLineage(kinds[kind], name);
@@ -344,6 +365,41 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         const values = mergedEnv(kind, name);
         return (text: string) => expandMacros(text, macros, values);
     };
+    const cacheVariable = (name: string, key: string) =>
+        Array.findFirst(presetLineage(kinds.configure, name), (entry) =>
+            Option.map(Option.fromUndefinedOr(entry.preset.cacheVariables?.[key]), (value) => ({ entry, value })),
+        ).pipe(
+            Option.flatMap(({ entry, value }) => Option.fromNullishOr(value).pipe(
+                Option.map((held) => Predicate.isObject(held) ? held.value : held),
+                Option.map((held) => Predicate.isBoolean(held) ? (held ? 'TRUE' : 'FALSE') : expandFor('configure', name, entry)(held)),
+            )),
+        );
+    const configuredEnvironment = (name: string, key: string) => {
+        const origin = kinds.configure.get(name);
+        const value = mergedEnv('configure', name)[key];
+        return value === undefined || origin === undefined ? process.env[key] : value === null ? undefined : expandFor('configure', name, origin)(value);
+    };
+    const ports = Effect.fnUntraced(function* (name: string) {
+        const variable = (key: string) => cacheVariable(name, key);
+        const environment = (key: string) => configuredEnvironment(name, key);
+        const directory = Option.getOrElse(variable('VCPKG_MANIFEST_DIR'), () => sourceDir);
+        const { manifests, overlay } = yield* vcpkgLayout(resolve(sourceDir, directory), sourceDir, variable, environment);
+        const features = Option.toArray(variable('VCPKG_MANIFEST_FEATURES')).flatMap(String.split(';'));
+        const defaults = !Option.exists(variable('VCPKG_MANIFEST_NO_DEFAULT_FEATURES'), (held) => /^(?:1|ON|TRUE|YES|Y)$/iv.test(held));
+        const dependencies = Array.dedupe(manifests.flatMap(({ document }) => [
+            ...(document.dependencies ?? []),
+            ...[...features, ...(defaults ? (document['default-features'] ?? []) : [])]
+                .flatMap((feature) => document.features?.[feature]?.dependencies ?? []),
+        ]).map((dependency) => typeof dependency === 'string' ? dependency : dependency.name));
+        const held = yield* Effect.forEach(dependencies, (port) => Effect.map(overlayPort(overlay['overlay-ports'], port), Option.map((folder) => ({
+            name: port,
+            root: NxWorkspace.relativize(workspaceRoot, folder),
+        }))), UNBOUNDED);
+        return {
+            sources: manifests.map(({ file }) => NxWorkspace.relativize(workspaceRoot, file)),
+            members: Array.getSomes(held).filter(({ root }) => NxWorkspace.isWorkspacePath(root)),
+        };
+    });
     const visibleEntries = (kind: Step, configures?: ReadonlySet<string>) =>
         new Map(
             [...kinds[kind].entries()].filter(
@@ -393,6 +449,16 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         lineage: (name: string) => Array.dedupe(presetLineage(kinds.configure, name).map(({ preset }) => preset.name)),
         platforms: (name: string) => effectiveCondition('configure', name).pipe(Option.flatMap(({ condition }) => enabledPlatforms(condition))),
         binaryDir,
+        ports,
+        toolchain: (name: string) => [
+            Option.map(stated('configure', name, 'toolchainFile'), ({ entry, value }) => expandFor('configure', name, entry)(value))
+                .pipe(Option.orElse(() => cacheVariable(name, 'CMAKE_TOOLCHAIN_FILE')), Option.getOrUndefined),
+            Option.getOrUndefined(cacheVariable(name, 'VCPKG_CHAINLOAD_TOOLCHAIN_FILE')),
+            Option.getOrUndefined(cacheVariable(name, 'CMAKE_SYSTEM_NAME')),
+        ],
+        environmentValue: configuredEnvironment,
+        tidy: (name: string) => TIDY_VARIABLES.some((key) => Option.exists(cacheVariable(name, key), String.isNonEmpty)),
+        sanitized: (name: string) => Option.exists(cacheVariable(name, 'TOOLCHAIN_SANITIZERS'), String.isNonEmpty),
         replyFolder: (name: string) => {
             const expected = binaryDir(name);
             return NxWorkspace.decodeOptionalFile(RecordFile, record(name)).pipe(Effect.map(Option.filter(({ folder, presetDirectory }) => (presetDirectory ?? folder) === expected)), Effect.map(Option.match({ onNone: () => expected, onSome: Struct.get('folder') })));
@@ -561,7 +627,11 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string }> {
     static readonly identity = ['CMAKE_SYSTEM_ENVIRONMENT_ID'] as const;
-    static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
+    static readonly PresetStep = Schema.Struct({
+        configure: Schema.String.annotate({ description: 'Configure preset run first' }),
+        refresh: Schema.Literal(true).pipe(Schema.optionalKey).annotate({ description: 'Run the configure preset even when its File API reply is current' }),
+        build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }),
+    });
 
     get records() {
         return NxWorkspace.dataDirectory(this.workspaceRoot, 'cpp', hashArray([join(this.workspaceRoot, this.tree)]));
@@ -637,6 +707,11 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     Effect.repeat({ until: (held) => held }),
                     Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
                 ),
+            );
+            yield* Effect.forEach(
+                VCPKG_CACHES.flatMap((name) => Array.fromNullishOr(configuration.environmentValue(preset, name))).filter(String.isNonEmpty),
+                (directory) => fs.makeDirectory(resolve(cwd, directory), { recursive: true }),
+                { ...UNBOUNDED, discard: true },
             );
             const stamp =
                 words.length === 0

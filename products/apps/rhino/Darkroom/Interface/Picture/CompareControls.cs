@@ -1,9 +1,7 @@
 using System.Globalization;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rhino.Render;
@@ -50,6 +48,7 @@ internal static class CompareControls {
             .IfNone("Compare.LeftRight"));
         string channelLabel = (compare.Against is CompareSide.Channel selectedChannel ? ChannelName(selectedChannel.Source, culture) : None)
             .IfNone(() => DarkroomWords.Write(culture, "Compare.Channels"));
+        Seq<Row<DarkroomState>> looks = room.Looks.Stacks.Map(look => Sided(look.DisplayName(culture), new CompareSide.Look(look.Id)));
         return [
             DarkroomPanes.Said(DarkroomWords.Write(culture, "Pill.Compare")),
             Sided(DarkroomWords.Write(culture, "Pill.Render"), new CompareSide.Plain()),
@@ -63,6 +62,9 @@ internal static class CompareControls {
                 select unit) with {
                     Emphasis = compare.Against is CompareSide.Model ? Emphasis.Primary : Emphasis.Standard,
                 }).ToSeq(),
+            .. looks.IsEmpty ? [] : Seq<Row<DarkroomState>>(DarkroomPanes.MenuFor(new Key.Named(nameof(CompareSide.Look)),
+                (compare.Against is CompareSide.Look look ? room.Looks.FindStack(look.Id).Map(held => held.DisplayName(culture)) : None)
+                    .IfNone(() => DarkroomWords.Write(culture, "Strip.Looks")), looks, state)),
             .. channels.IsEmpty ? [] : Seq<Row<DarkroomState>>(DarkroomPanes.MenuFor(new Key.Named(nameof(RenderChannel)), channelLabel, channels, state)),
             DarkroomPanes.MenuFor(new Key.Named(nameof(FrameKey)), method, dividers, state),
             DarkroomPanes.Done(culture),

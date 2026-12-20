@@ -39,11 +39,12 @@ public static class SurfacePoints {
     extension(Surface surface) {
         internal IO<NurbsSurface> Nurbs => surface is NurbsSurface nurbs ? IO.pure(nurbs) : Scopes.Acquired(Calls.Of(surface.ToNurbsSurface));
 
-        public Fin<Point2d> Within(Point2d parameter, Option<int> index = default) {
+        public Fin<Point2d> Within(Point2d parameter, Option<int> index = default, bool coveringSpace = false) {
             return (Coordinate(SurfaceDirection.U, parameter.X), Coordinate(SurfaceDirection.V, parameter.Y)).Apply((_, _) => parameter).As();
 
             Fin<Unit> Coordinate(SurfaceDirection axis, double at)
-                => Fault.Unless(surface.Domain(axis.Index).IncludesParameter(at), RhinoReason.OutOfRange, (axis, at), index);
+                => Fault.Unless(parameter.IsValid && (surface.Domain(axis.Index).IncludesParameter(at) || (coveringSpace && surface.IsClosed(axis.Index))),
+                    RhinoReason.OutOfRange, (axis, at), index);
         }
 
         public Fin<SurfacePoint> At(Point2d parameter, int order = 2)

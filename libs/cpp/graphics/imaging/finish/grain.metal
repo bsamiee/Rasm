@@ -2,8 +2,9 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[stitchable]] auto photon_noise(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    const Photon_noise_parameters parameters = parameters_of<Photon_noise_parameters>(step);
+// --- [PHOTON_STATISTICS]
+
+static inline auto sensor_exposure(const float4 color, const uint2 position, const uint2 extent, const Photon_noise_parameters parameters) -> float4 {
     const float4 straight = unpremultiply_translucent(color);
     const float4 levels = float4(straight.rgb, metal::dot(float3(parameters.luminance), straight.rgb));
     const uint field = seeded(parameters.seed);
@@ -19,7 +20,7 @@
     const float band = parameters.row != 0.0F ? parameters.row * normal_draws(int4(0, row, 0, 1), field).x : 0.0F;
     const float4 authored = float4(parameters.defect_weights);
     const bool configured = metal::any(authored > 0.0F);
-    const float4 frequencies = configured ? authored : float4(1.0F);
+    const float4 frequencies = configured ? metal::max(authored, 0.0F) : float4(1.0F);
     const float3 thresholds(frequencies.x, frequencies.x + frequencies.y, metal::dot(frequencies.xyz, float3(1.0F)));
     const float total = thresholds.z + frequencies.w;
     const float crosstalk = configured ? parameters.defect_crosstalk : 0.1F;
@@ -36,6 +37,13 @@
     const float3 hot = scatter_fold(parameters.hot, offset * pixel, hot_reach, pixel, read, float3(0.0F), hot_site);
     const float3 change = noise.xyz + (noise.w + band) + hot;
     return float4(metal::fma(change, float3(translucency(color.a)), color.rgb), color.a);
+}
+
+// --- [FILM_EFFECTS]
+
+[[stitchable]] auto photon_noise(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
+    const bool exposed = color.a > 0.0F || metal::any(color.rgb != 0.0F);
+    return exposed ? sensor_exposure(color, position, extent, parameters_of<Photon_noise_parameters>(step)) : color;
 }
 
 [[stitchable]] auto grain(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {

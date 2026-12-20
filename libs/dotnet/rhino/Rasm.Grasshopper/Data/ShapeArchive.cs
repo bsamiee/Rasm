@@ -166,7 +166,7 @@ public static class ShapeArchive {
 
     private static Fin<Seq<int>> Indices(IReader node)
         => Field(node, s_count, DataType.Integer32, node.Integer32)
-            .Bind(count => Fault.Unless(count is >= 0 && count <= Array.MaxLength, RhinoReason.OutOfRange, (node.Name, count))
+            .Bind(count => Fault.Unless(count is >= 0 && count <= System.Array.MaxLength, RhinoReason.OutOfRange, (node.Name, count))
                 .Map(_ => toSeq(Enumerable.Range(0, count))));
 
     private sealed record Building(IReader Node) : IShapeReader<Fin<object>> {

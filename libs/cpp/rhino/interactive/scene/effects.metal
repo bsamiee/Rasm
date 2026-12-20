@@ -156,7 +156,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float2 coverage = stroke_coverage(sample, uniforms, gaps);
     const auto shaded = [&] {
         const float position = repeated_position(gradient_coordinate(uniforms.mode, stroke_coord(sample)), uniforms.repeat);
-        return sample_stops(stops, uniforms.stop_count, position) * coverage.x;
+        return (uniforms.stop_count > 0U ? sample_stops(stops, uniforms.stop_count, position) : uniforms.color) * coverage.x;
     };
     return blend_normal_premul(uniforms.halo * coverage.y, coverage.x > 0.0F ? shaded() : float4(0.0F));
 }
@@ -204,7 +204,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
         const auto opaque = [&] {
             const float2 border = metal::saturate(metal::min(uv, 1.0F - uv) * float2(texture_extent(image)) + 0.5F);
             const float alpha = point_sample ? float(metal::all(uv >= 0.0F && uv < 1.0F)) : border.x * border.y;
-            return float4(color.rgb, alpha);
+            return float4(point_sample ? color.rgb * alpha : color.rgb, alpha);
         };
         const float4 picture = uniforms.opaque != 0U ? opaque() : straight && point_sample ? premultiply(color) : color;
         const float4 tinted = blend_normal_premul(picture, uniforms.wash);

@@ -2,6 +2,7 @@
 
 #include "primitives.h"
 #ifdef __METAL_VERSION__
+#include "hash.h"
 #include "sampling.h"
 #endif
 
@@ -91,6 +92,13 @@ static inline auto wedge(const float2 first, const float2 second) -> float { ret
 
 static inline auto segment_side(const float2 point, const float2 start, const float2 end) -> float { return wedge(end - start, point - start); }
 
+static inline auto field_extent(const float2 extent) -> float2 { return float2(extent.x, extent.y > 0.0F && metal::isfinite(extent.y) ? extent.y : extent.x); }
+
+static inline auto field_metric(const float2 normal, const float2 extent) -> float {
+    const float narrow = metal::min(extent.x, extent.y);
+    return safe_div(narrow, metal::length(safe_normalize(normal) * (narrow / extent)), narrow);
+}
+
 static inline auto box_contour(const float2 q, const float radius) -> Field_contour {
     const float2 outside = metal::max(q, 0.0F);
     const float reach = metal::length(outside);
@@ -113,10 +121,9 @@ static inline auto superellipse(const float2 point, const float2 extent, const f
     const float sum = 1.0F + metal::select(0.0F, radial ? bend : ratio * bend, smallest > 0.0F);
     const float root = round ? metal::sqrt(sum) : metal::pow(sum, 1.0F / exponent);
     const float norm = length * (largest * root);
-    const float interior = -metal::min(extent.x, extent.y);
-    const float distance = radial ? length - 1.0F / (largest * root)
-                                  : (norm - 1.0F) * sum / (root * metal::length(metal::select(float2(bend), float2(1.0F), direction == largest) * inverse));
-    return length > 0.0F ? metal::mix(interior, distance, metal::smoothstep(0.0F, 1.0F, norm)) : interior;
+    const float interior = metal::min(extent.x, extent.y);
+    const float unit = radial ? 1.0F / (largest * root) : sum / (root * metal::length(metal::select(float2(bend), float2(1.0F), direction == largest) * inverse));
+    return length > 0.0F ? (norm - 1.0F) * metal::mix(interior, unit, metal::smoothstep(0.0F, 1.0F, norm)) : -interior;
 }
 
 static inline auto smooth_minimum(const float first, const float second, const float smoothing) -> float {
@@ -148,15 +155,24 @@ static inline auto field_box(const float2 point, const float2 extent, const floa
 
 static inline auto field_polygon(const float2 point, const float2 extent, const float sides, const float inset, const float roundness) -> Field_sample {
     const float span = M_PI_F / sides;
-    const float radius = roundness * extent.x;
     const float2 side = bearing(span);
     const float depth = side.x * (1.0F - inset);
-    const float reach = extent.x - radius;
-    const float2 outer = float2(0.0F, reach);
-    const float2 inner = reach * depth * side.yx;
-    const float angle = metal::precise::atan2(point.x, point.y);
-    const float2 folded = metal::length(point) * bearing(metal::abs(angle - 2.0F * span * metal::rint(angle * sides * (0.5F * M_1_PI_F)))).yx;
-    return Field_sample{metal::copysign(metal::length(segment_offset(folded, outer, inner)), segment_side(folded, outer, inner)) - radius, extent.x * (1.0F + depth)};
+    const float2 scale = field_extent(extent);
+    const float2 local = point / scale;
+    const float angle = metal::precise::atan2(local.x, local.y);
+    const float turn = (2.0F * span) * metal::rint(angle * sides * (0.5F * M_1_PI_F));
+    const float phase = angle - turn;
+    const float2 folded = metal::length(local) * bearing(metal::abs(phase)).yx;
+    const float2 outer(0.0F, 1.0F - roundness);
+    const float2 inner = outer.y * depth * side.yx;
+    const float2 offset = segment_offset(folded, outer, inner);
+    const float length = metal::length(offset);
+    const float distance = metal::copysign(length, segment_side(folded, outer, inner)) - roundness;
+    const auto stretched = [&] {
+        const float2 normal = length > 0.0F ? offset : float2(outer.y - inner.y, inner.x);
+        return field_metric(rotation(-turn) * (normal * float2(metal::copysign(1.0F, phase), 1.0F)), scale);
+    };
+    return {distance * (scale.x == scale.y ? scale.x : stretched()), metal::min(scale.x, scale.y) * (1.0F + depth)};
 }
 
 static inline auto field_ring(const float2 point, const float2 extent, const float exponent, const float inset) -> Field_sample {
@@ -170,17 +186,18 @@ static inline auto field_cross(const float2 point, const float2 extent, const fl
 }
 
 static inline auto field_heart(const float2 point, const float2 extent) -> Field_sample {
+#pragma METAL fp math_mode(safe)
     const float2 center = float2(0.25F, 0.75F);
     const float radius = M_SQRT2_F * 0.25F;
-    const float2 scales = extent / (center.x + radius);
-    const float scale = metal::min(scales.x, scales.y);
+    const float2 scales = field_extent(extent) / (center.x + radius);
     const float2 q = float2(metal::abs(point.x), point.y) / scales + float2(0.0F, (center.y + radius) * 0.5F);
-    const auto lobe = [&] { return metal::distance(q, center) - radius; };
-    const auto tip = [&] {
-        const float nearest = metal::min(metal::distance_squared(q, float2(0.0F, 1.0F)), metal::distance_squared(q, float2(0.5F * metal::max(q.x + q.y, 0.0F))));
-        return metal::sqrt(nearest) * metal::sign(q.x - q.y);
-    };
-    return Field_sample{scale * (q.x + q.y > 1.0F ? lobe() : tip()), 2.0F * radius * scale};
+    const bool lobe = q.x + q.y > 1.0F;
+    const float2 tip = q - float2(0.5F * metal::max(q.x + q.y, 0.0F));
+    const float2 notch = q - float2(0.0F, 1.0F);
+    const float2 offset = lobe ? q - center : metal::length_squared(tip) < metal::length_squared(notch) ? tip : notch;
+    const float length = metal::length(offset);
+    const float distance = lobe ? length - radius : length * metal::sign(q.x - q.y);
+    return {distance * (scales.x == scales.y ? scales.x : field_metric(offset, scales)), 2.0F * radius * metal::min(scales.x, scales.y)};
 }
 
 static inline auto field_triangle(const float2 point, const float2 extent, const float apex, const float roundness) -> Field_sample {
@@ -238,7 +255,7 @@ static inline auto field_morph(const Field_sample first, const Field_sample seco
     const float2 a(first.distance, first.width);
     const float2 b(second.distance, second.width);
     const float2 extended = metal::select(b, a, metal::isinf(a));
-    const float2 finite = metal::mix(metal::select(a, float2(0.0F), metal::isinf(a)), metal::select(b, float2(0.0F), metal::isinf(b)), progress);
+    const float2 finite = metal::fma(float2(progress), metal::select(b, float2(0.0F), metal::isinf(b)), (1.0F - progress) * metal::select(a, float2(0.0F), metal::isinf(a)));
     const float2 result = metal::select(finite, extended, metal::isinf(a) || metal::isinf(b));
     return progress == 0.0F ? first : progress == 1.0F ? second : Field_sample{first.width == 0.0F || second.width == 0.0F ? INFINITY : result.x, result.y};
 }
@@ -291,6 +308,7 @@ template <ushort... Slot>
         const device uchar* record;
         metal::array<Field_sample, sizeof...(Slot)> samples;
     };
+
     const auto stepped = [&](const uint, const Stack stack) {
         const auto instruction = parameters_of<metal_field_instruction_parameters>(stack.record);
         const ushort drop = field_arity(instruction.code);
@@ -364,7 +382,8 @@ static inline auto spot_coverage(const metal_spot_function_code spot, const floa
     const auto screened = [&] {
         const float2 at = transform(screen) * float3(point, 1.0F);
         const auto contrast = [&](const float2 step) { return metal::abs(spot_threshold(spot, at + 0.5F * step) - spot_threshold(spot, at - 0.5F * step)); };
-        return metal::mix(tone, field_coverage(spot_threshold(spot, at) - tone, contrast(dx) + contrast(dy)), resolved);
+        const float2 widths(contrast(dx), contrast(dy));
+        return metal::mix(tone, uniform_cdf(tone - spot_threshold(spot, at) + 0.5F * (widths.x + widths.y), widths), resolved);
     };
     return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
 }
@@ -392,10 +411,12 @@ static inline auto jump_flood_step(const metal::texture2d<Label, metal::access::
     const uint2 extent = texture_extent(labels);
     const int2 own = int2(point);
     const metal::vec<Label, 4> center = labels.read(point);
+
     struct Nearest_seeds {
         metal::vec<Label, 4> sites;
         int2 squared;
     };
+
     const auto flooded = [&](const uint tap, const Nearest_seeds held) {
         const int cell = int(tap + tap / 4U);
         const uint2 at = uint2(own + stride * int2(cell % 3 - 1, cell / 3 - 1));
@@ -462,17 +483,8 @@ static inline auto sdf_smin_cubic_blend(const float a, const float b, const floa
 
 static inline auto sdf_aa_fill(const float distance, const float pixel_width) -> float { return field_coverage(distance, metal::max(pixel_width, 1e-4F)); }
 
-static inline auto sdf_aa_stroke(const float distance, const float stroke_width, const float pixel_width) -> float {
-    return field_stroke(distance, stroke_width, metal::max(pixel_width, 1e-4F));
-}
+static inline auto sdf_aa_stroke(const float distance, const float stroke_width, const float pixel_width) -> float { return field_stroke(distance, stroke_width, metal::max(pixel_width, 1e-4F)); }
 
-static inline auto sdf_analytic_shadow(const float distance, const float feather) -> float {
-    constexpr float a = 0.147F;
-    const float x = distance / (M_SQRT2_F * metal::max(feather, 0.5F));
-    const float x2 = x * x;
-    const float window = metal::fast::exp(-x2 * (1.0F + (4.0F * M_1_PI_F - 1.0F) / (1.0F + a * x2)));
-    const float tail = 0.5F * window / (1.0F + metal::sqrt(1.0F - window));
-    return x < 0.0F ? 1.0F - tail : tail;
-}
+static inline auto sdf_analytic_shadow(const float distance, const float feather) -> float { return normal_survival(distance / metal::max(feather, 0.5F)); }
 
 #endif

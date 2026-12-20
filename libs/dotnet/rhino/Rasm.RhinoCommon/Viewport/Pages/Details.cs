@@ -82,7 +82,7 @@ public static class Details {
     public static IO<Guid> Add(RhinoPageView page, string title, Either<BoundingBox, NurbsCurve> frame, DefinedViewportProjection projection,
         Option<DetailState> state = default, Option<CameraFit> fit = default)
         => Calls.Of(() => page.Document).Bind(doc => Commits.Commit(doc, nameof(Add), EditTransaction.Run(transaction =>
-            from area in IO.lift(() => frame.Match(Right: static boundary => boundary.GetBoundingBox(accurate: true), Left: identity))
+            from area in IO.lift(() => frame.IfRight(static boundary => boundary.GetBoundingBox(accurate: true)))
             from valid in IO.lift(Fault.Unless(area.IsValid && area.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, area))
             from detail in transaction.Apply(Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection)),
                 added => Calls.Accepted(() => doc.Objects.Delete(added.Id, quiet: true)))

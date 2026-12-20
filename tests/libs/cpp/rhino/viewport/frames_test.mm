@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <exception>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -49,6 +48,8 @@ struct Buffers {
     static constexpr int width = 4;
     static constexpr int height = 7;
 
+    static constexpr auto index(int row, int column) noexcept -> std::size_t { return static_cast<std::size_t>(row) * std::size_t{width} + static_cast<std::size_t>(column); }
+
     std::array<float, std::size_t{width} * std::size_t{height}> depth = [] static {
         decltype(depth) values{};
         std::ranges::transform(std::views::indices(values.size()), values.begin(), [](std::size_t index) static { return static_cast<float>(index + 1U) / 32.0F; });
@@ -61,7 +62,6 @@ struct Buffers {
 };
 
 struct Depth_failure {
-    std::exception_ptr reason;
     unsigned clears{};
     ON_3dPoint camera{};
     std::optional<ON_3dPoint> light{};
@@ -101,7 +101,7 @@ public:
         const bool fits = out != nullptr && left >= 0 && bottom >= 0 && across > 0 && rows > 0 && std::int64_t{left} + across <= Buffers::width && std::int64_t{bottom} + rows <= Buffers::height;
         const int copied = fits ? std::min(state_.readable_rows.value_or(rows), rows) : 0;
         std::ranges::copy(std::views::indices(copied) | std::views::transform([&](int row) {
-            return state_.buffers.depth | std::views::drop((bottom + row) * Buffers::width + left) | std::views::take(across);
+            return std::span{state_.buffers.depth}.subspan(Buffers::index(bottom + row, left), static_cast<std::size_t>(across));
         }) | std::views::join,
             out);
         return fits && copied == rows;
@@ -124,7 +124,7 @@ public:
             ++failure.clears;
             failure.camera = VP().CameraLocation();
             failure.light = lights_.size() == 1UZ ? std::optional{lights_.front().Location()} : std::nullopt;
-            std::rethrow_exception(failure.reason);
+            throw std::runtime_error{"frame driver failed during depth clear"};
         });
     }
 
@@ -168,13 +168,14 @@ private:
     template <typename Value>
     auto restore(std::vector<Value>& stack, Value& destination) -> bool {
         ++state_.driver_calls;
-        const auto top = stack.empty() ? std::nullopt : std::optional<Value>{stack.back()};
-        underflow_ = underflow_ || !top;
-        std::ranges::for_each(top, [&](const Value& prior) {
-            destination = prior;
+        const bool available = !stack.empty();
+        underflow_ = underflow_ || !available;
+        const auto pop = [&] {
+            destination = stack.back();
             stack.pop_back();
-        });
-        return top.has_value();
+            return true;
+        };
+        return available && pop();
     }
 
     bool underflow_{};
@@ -193,13 +194,7 @@ struct Frame_pipeline final : CRhinoDisplayPipeline {
     }();
 
     explicit Frame_pipeline(CRhinoViewport& viewport)
-        : CRhinoDisplayPipeline{viewport} {
-        driver.SetCamera(viewport.VP());
-        SetFrameSize(Buffers::width, Buffers::height);
-        REQUIRE(driver.state().buffers.color);
-        driver.state().driver_calls = 0U;
-        driver.state().region.reset();
-    }
+        : CRhinoDisplayPipeline{viewport} {}
 
     Frame_pipeline(Frame_pipeline&&) = delete;
     auto operator=(Frame_pipeline&&) -> Frame_pipeline& = delete;
@@ -217,10 +212,26 @@ struct Frame {
         return viewport;
     }()};
     Frame_state& state = pipeline.driver.state();
-    rhino_frame_scope scope{.kind = rhino_frame_scope_kind_projection, .reserved = 0U, .data = {.projection = {}}};
+    rhino_frame_scope scope{
+        .kind = rhino_frame_scope_kind_projection,
+        .reserved = 0U,
+        .data = {
+            .projection = {
+                .projection = nullptr,
+                .lights = nullptr,
+                .clipping = nullptr,
+                .flags = static_cast<rhino_frame_push_flags>(rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write),
+                .reserved = 0U
+            }
+        }
+    };
 
     Frame() {
-        scope.data.projection.flags = static_cast<rhino_frame_push_flags>(rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write);
+        pipeline.driver.SetCamera(viewport.VP());
+        pipeline.SetFrameSize(Buffers::width, Buffers::height);
+        REQUIRE(state.buffers.color);
+        state.driver_calls = 0U;
+        state.region.reset();
     }
 
     auto prior_frame() & [[clang::lifetimebound]] {
@@ -248,7 +259,7 @@ struct Depth_read {
     rhino_status status;
 
     Depth_read(Frame_pipeline& pipeline, int frame_height, rhino_region area, std::size_t count)
-        : guarded(count + 2U, canary), status{rhino_depth_read(&pipeline, frame_height, area, std::span{guarded}.subspan(1U).data(), count, &extrema.front(), &extrema.back())} {}
+        : guarded(count + 2U, canary), status{rhino_depth_read(&pipeline, frame_height, area, std::span{guarded}.subspan(1U, count).data(), count, &extrema.front(), &extrema.back())} {}
 
     auto check_untouched() const -> void {
         CHECK(std::ranges::count(guarded, canary) == std::ssize(guarded));
@@ -265,7 +276,7 @@ TEST_CASE_METHOD(Frame, "A cropped depth read reverses rows and limits extrema t
     const auto area = GENERATE(rhino_region{0, 0, 4, 4}, rhino_region{1, 1, 2, 3}, rhino_region{3, 4, 1, 1});
     const auto expected = std::views::indices(area.width * area.height) | std::views::transform([&](int pixel) {
         const auto row = frame_height - 1 - area.y - pixel / area.width;
-        return state.buffers.depth[static_cast<std::size_t>(row * Buffers::width + area.x + pixel % area.width)];
+        return state.buffers.depth[Buffers::index(row, area.x + pixel % area.width)];
     }) | std::ranges::to<std::vector>();
     const Depth_read read{pipeline, frame_height, area, expected.size()};
     REQUIRE(read.status == rhino_status_done);
@@ -361,7 +372,7 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
     ON_SimpleArray<ON_Geometry*> lights;
     lights.Append(&replacement);
     const auto initial = state.buffers;
-    const auto& failure = state.failure.emplace(std::make_exception_ptr(std::runtime_error{"frame driver failed during depth clear"}));
+    const auto& failure = state.failure.emplace();
     scope.data.projection.projection = &changed;
     scope.data.projection.lights = &lights;
     check_refusal(rhino_status_failed);

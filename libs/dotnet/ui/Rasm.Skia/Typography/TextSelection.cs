@@ -1,5 +1,7 @@
 namespace Rasm.Skia.Typography;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 public enum CaretAffinity {
     Leading,
     Trailing,
@@ -30,32 +32,42 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
 
     internal static int ClampUtf16(string text, int index, bool forward = false) {
         int clamped = int.Clamp(index, 0, text.Length);
-        return clamped > 0 && char.IsSurrogatePair(text, clamped - 1)
+        return clamped > 0 && clamped < text.Length && char.IsSurrogatePair(text[clamped - 1], text[clamped])
             ? forward ? clamped + 1 : clamped - 1
             : clamped;
     }
 
-    internal static (int Start, int End) ClampRange(string text, int first, int second)
-        => (ClampUtf16(text, int.Min(first, second)), ClampUtf16(text, int.Max(first, second), forward: true));
-
-    public string Selected {
-        get {
-            (int start, int end) = Range;
-            return Text[start..end];
-        }
+    internal static (int Start, int End) ClampRange(string text, int first, int second) {
+        int start = ClampUtf16(text, int.Min(first, second));
+        return (start, first == second ? start : ClampUtf16(text, int.Max(first, second), forward: true));
     }
+
+    public string Selected => Text[Range.Start..Range.End];
 
     public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
     public Option<ImeClause> ClauseAt(int offset) => Clauses.Find(clause => offset >= clause.Start && offset < clause.End);
 
-    public TextSelection WithCaret(int offset, CaretAffinity affinity = CaretAffinity.Leading) {
-        int at = ClampUtf16(Text, offset);
-        return new(Text, at, at) { Affinity = affinity };
-    }
+    public TextSelection WithCaret(int offset, CaretAffinity affinity = CaretAffinity.Leading) => WithRange(offset, offset, affinity);
 
     public TextSelection WithRange(int anchor, int focus, CaretAffinity affinity = CaretAffinity.Leading)
         => new(Text, ClampUtf16(Text, anchor), ClampUtf16(Text, focus)) { Affinity = affinity };
+
+    internal TextSelection WithGraphemeRange(int anchor, int focus, Option<CaretAffinity> affinity = default, Option<Typeset> typeset = default) {
+        (int first, int last) = (int.Clamp(int.Min(anchor, focus), 0, Length), int.Clamp(int.Max(anchor, focus), 0, Length));
+        bool reversed = anchor > focus && first < last;
+        (int low, int high) = (first, last);
+        if ((first > 0 && first < Length) || (last > 0 && last < Length)) {
+            Seq<int> boundaries = TextSource.Graphemes(Text, typeset);
+            low = TextSource.GraphemeAt(boundaries, first);
+            high = first == last ? low : TextSource.GraphemeAt(boundaries, last, after: true);
+        }
+
+        int end = reversed ? low : high;
+        return new TextSelection(Text, reversed ? high : low, end) {
+            Affinity = affinity.IfNone(end is 0 || reversed ? CaretAffinity.Leading : CaretAffinity.Trailing),
+        };
+    }
 
     public TextSelection Unmarked() => Marked.IsSome || !Clauses.IsEmpty ? this with { Marked = None, Clauses = [] } : this;
 
@@ -67,19 +79,16 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
         (int start, int end) = (replaced || Marked).Map(range => ClampRange(Text, range.Start, range.End)).IfNone(() => Range);
         int limit = start + inserted.Length;
         bool marked = marking && start < limit;
+        Seq<ImeClause> clauses = !marked ? [] : inserted.Clauses.Choose(clause => {
+            (int low, int high) = ClampRange(inserted.Text, clause.Start, clause.End);
+            return low < high ? Some(new ImeClause(start + low, start + high, clause.Role)) : None;
+        }).Strict();
         return inserted with {
             Text = string.Concat(Text.AsSpan(..start), inserted.Text, Text.AsSpan(end..)),
             Anchor = start + ClampUtf16(inserted.Text, inserted.Anchor),
             Focus = start + ClampUtf16(inserted.Text, inserted.Focus),
             Marked = marked ? Some((start, limit)) : None,
-            Clauses = (marked, inserted.Clauses) switch {
-                (false, _) => [],
-                (true, []) => [new ImeClause(start, limit, ImeClauseRole.Input)],
-                (true, var clauses) => clauses.Choose(clause => {
-                    (int low, int high) = ClampRange(inserted.Text, clause.Start, clause.End);
-                    return low < high ? Some(new ImeClause(start + low, start + high, clause.Role)) : None;
-                }).Strict(),
-            },
+            Clauses = marked && clauses.IsEmpty ? [new ImeClause(start, limit, ImeClauseRole.Input)] : clauses,
         };
     }
 }

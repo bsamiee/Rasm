@@ -20,11 +20,10 @@ inline auto fog_path(constant Fog_layer& fog, const Ray sight, const float dista
     const float slope = metal::dot(height_axis, sight.direction);
     const float steepness = metal::abs(slope);
     const float change = steepness > 0.0F ? steepness * length : 0.0F;
-    const float area = change > metal::sqrt(FLT_EPSILON) ? optical_coverage(change) / steepness : length * metal::fma(-0.5F, change, 1.0F);
-    const float lowest = metal::fma(slope, slope < 0.0F ? distance : fog.start, metal::dot(height_axis, sight.origin));
-    return metal::isinf(length) && slope <= 0.0F
-               ? INFINITY
-               : metal::precise::exp(metal::precise::log(fog.extinction) + metal::precise::log(density) + metal::precise::log(area) - lowest);
+    const float log_area = change > metal::sqrt(FLT_EPSILON) ? metal::precise::log(optical_coverage(change)) - metal::precise::log(steepness)
+                                                             : metal::precise::log(length) + metal::precise::log(metal::fma(-0.5F, change, 1.0F));
+    const float height = metal::fma(slope, slope < 0.0F ? distance : fog.start, metal::dot(height_axis, sight.origin));
+    return metal::precise::exp(metal::precise::log(fog.extinction) + metal::precise::log(density) + log_area - height);
 }
 
 inline auto fog_light(constant Fog_layer& fog, const float3 direction) -> float {
@@ -106,8 +105,7 @@ static inline auto starfield_radiance(constant Starfield_layer& parameters, cons
         const float strength = envelope(parameters.dust_mask, parameters.dust_alignment);
         const auto optical_depth = [&] {
             const float level = cloud(parameters.dust_noise, 4U);
-            const float band =
-                parameters.dust_band.x < parameters.dust_band.y ? metal::smoothstep(parameters.dust_band.x, parameters.dust_band.y, level) : metal::step(parameters.dust_band.x, level);
+            const float band = parameters.dust_band.x < parameters.dust_band.y ? metal::smoothstep(parameters.dust_band.x, parameters.dust_band.y, level) : metal::step(parameters.dust_band.x, level);
             return (parameters.dust * strength * band) * float3(parameters.extinction);
         };
         return strength > 0.0F ? metal::fast::exp(-optical_depth()) : float3(1.0F);

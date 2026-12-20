@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
+using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -32,9 +33,7 @@ public enum RegionOutput {
 
 public closed record Renderer {
     public sealed record Current : Renderer;
-
     public sealed record Installed(Guid PlugIn) : Renderer;
-
     public sealed record Own(RenderEngine Engine) : Renderer;
 
     public static Preference<Guid> Chosen { get; } = Preference.Of(
@@ -53,7 +52,6 @@ public closed record Renderer {
 
 public closed record RenderStart {
     public sealed record Full : RenderStart;
-
     public sealed record Region(ViewportTarget Viewport, RenderRegion Area, RegionOutput Output = RegionOutput.Window) : RenderStart {
         public IO<T> Framed<T>(RhinoDoc doc, Func<ViewportRef, Fin<Rectangle>, IO<T>> body)
             => Framed(doc, doc, (port, crop) => body(port, crop.Map(static held => held.Area)));
@@ -64,8 +62,8 @@ public closed record RenderStart {
                     Size size = port.Viewport.Size;
                     int width = settings.UseViewportSize ? size.Width : settings.ImageSize.Width;
                     return Area.Of(size, frame).Bind(area => {
-                        double height = double.Round(width * (double)area.Height / area.Width);
-                        return Fault.Unless(Output is not RegionOutput.Enlarged || width > 0 && height <= int.MaxValue, RhinoReason.OutOfRange, (width, height))
+                        double height = double.Round(width * (double)area.Height / area.Width, MidpointRounding.ToEven);
+                        return Fault.Unless(Output is not RegionOutput.Enlarged || (width > 0 && height <= int.MaxValue), RhinoReason.OutOfRange, (width, height))
                             .Map(_ => new RenderCrop(port.View, size, area, Output, Output is RegionOutput.Enlarged ? new Size(width, int.Max(1, (int)height)) : area.Size));
                     });
                 }).Bracket()).Bind(crop => body(port, crop))).OnMainThread;
@@ -139,21 +137,13 @@ public sealed unsafe record RenderJob {
     private readonly Option<bool> _closes;
 
     public Renderer Renderer { get; init; } = new Renderer.Current();
-
     public RenderStart Start { get; init; } = new RenderStart.Full();
-
     public RunMode Mode { get; init; } = RunMode.Scripted;
-
     public bool Preview { get; init; }
-
     public Option<RenderView> View { get; init; }
-
     public Option<CameraView> Camera { get; init; }
-
     public Option<RenderSize> Size { get; init; }
-
     [Range(0d, 1d)] public double Overscan { get; init; }
-
     public Seq<Step<RenderSettings>> Settings { get; init; }
 
     public bool Closes {
@@ -162,9 +152,7 @@ public sealed unsafe record RenderJob {
     }
 
     public Option<NodaTime.Duration> Time { get; init; }
-
     public Option<CameraView> PreviousCamera { get; init; }
-
     public Option<MaterialOverride> Material { get; init; }
 
     internal Seq<Step<RenderSettings>> Steps => [.. View.Map(static view => view.Chosen).ToSeq(), .. Size.Map(static size => size.Chosen).ToSeq(), .. Settings];
@@ -187,8 +175,8 @@ public sealed unsafe record RenderJob {
     private Fin<Unit> Framing => Fault.Unless(Overscan is >= 0d and <= 1d && (Overscan is 0d || Start is RenderStart.Full), RhinoReason.OutOfRange, (Start, Overscan));
 
     private Fin<RenderView> Selected(RenderSettings settings)
-        => RenderView.Of(settings).Bind(view => Fault.Unless(Start is RenderStart.Region || Camera.IsNone && Overscan is 0d || view is not RenderView.Snapshot,
-            RhinoReason.Unsupported, (view, Camera, Overscan)).Map(view));
+        => RenderView.Of(settings).Bind(view => Fault.Unless(Start is RenderStart.Region || (Camera.IsNone && Overscan is 0d) || view is not RenderView.Snapshot,
+            RhinoReason.Unsupported, (view, Camera, Overscan)).Map(_ => view));
 
     private IO<(CameraView Camera, Option<Rectangle> Window)> Framed(RhinoDoc doc, RenderView view, IO<Size> extent)
         => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => new CameraSource.Rendered(Some(view)).Read(doc))
@@ -213,27 +201,23 @@ public sealed unsafe record RenderJob {
     public static Option<RenderJob> Running(RhinoDoc doc) => s_running.Value.Find(doc.RuntimeSerialNumber).Map(static held => held.Job);
 
     public static IO<Option<RenderSession>> Current(RhinoDoc doc)
-        => IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber))
-            .Bind(found => found.Traverse(static held => held.Current).As())
-            .Map(static found => found.Flatten());
+        => IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber)).Bind(found => found.Map(static run => run.Current).IfNone(IO.pure(Option<RenderSession>.None)));
 
     internal static IO<Option<(RenderJob Job, RenderSession Session)>> Observed(RhinoDoc doc, RenderSession session)
         => s_running.ValueIO.Map(jobs =>
             from active in jobs.Find(doc.RuntimeSerialNumber)
             from open in active.Open
-            where open.Watch.Resolve(open.Session) == session.Id
-            select (active.Job, open.Watch.Frame(session)));
+            where open.Id == session.Id
+            select (active.Job, open.Frame(session)));
 
     // --- [RUNS]
 
     public static IO<Seq<JobSnapshot>> Jobs
-        => from running in s_running.ValueIO
-           from rows in toSeq(running.AsIterable()).MapM(static row =>
-               from session in row.Value.Current
-               from state in session.Traverse(static held => held.State).As()
-                   | @catch(static error => error.Only(RhinoReason.Declined, RhinoReason.Missing), static _ => IO.pure(Option<RenderSessionState>.None))
-               select Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => new JobSnapshot(document, row.Value.Job, session, state)))
-           select rows.Somes().Strict();
+        => s_running.ValueIO.Bind(static running => running.AsIterable().ChooseM(static row =>
+            from session in row.Value.Current
+            from state in session.Traverse(static held => held.State).As()
+                | @catch(static error => error.Only(RhinoReason.Declined, RhinoReason.Missing), static _ => IO.pure(Option<RenderSessionState>.None))
+            select Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => new JobSnapshot(document, row.Value.Job, session, state))));
 
     public static IO<Option<RenderSessionState>> Control(RhinoDoc doc, SessionControl control)
         => from active in IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)))
@@ -281,15 +265,83 @@ public sealed unsafe record RenderJob {
                 Overscan = Overscan,
             })
             from events in watch.Listen(doc)
-            from value in Started(source, started =>
-                (s_running.SwapIO(jobs => jobs.SetItem(doc.RuntimeSerialNumber, invocation with { Open = Some((started, watch)) }))
-                    >> watch.Follow(started).Bind(finished).Scoped(Some(scope)))
-                .Ensuring(result => watch.Release(started, result.IsFail && scope.Token.IsCancellationRequested, Closes))).Uninterrupted
+            from value in Started(source, started => {
+                RenderWatch active = watch with { Started = started };
+                return (s_running.SwapIO(jobs => jobs.SetItem(doc.RuntimeSerialNumber, invocation with { Open = Some(active) }))
+                    >> active.Follow.Bind(finished).Scoped(Some(scope)))
+                    .Ensuring(result => active.Release(result.IsFail && scope.Token.IsCancellationRequested, Closes));
+            }).Uninterrupted
             select value).Bracket()), (body, material) => material.Within(doc, body));
 
     private sealed record Invocation(RenderJob Job, CancellationTokenSource Scope) {
-        internal Option<(Guid Session, RenderWatch Watch)> Open { get; init; }
-        internal IO<Option<RenderSession>> Current => Open.Match(Some: static run => run.Watch.Read(run.Session), None: static () => IO.pure(Option<RenderSession>.None));
+        internal Option<RenderWatch> Open { get; init; }
+        internal IO<Option<RenderSession>> Current => Open.Map(static watch => watch.Read).IfNone(IO.pure(Option<RenderSession>.None));
+    }
+
+    // --- [SESSIONS]
+
+    private sealed record RenderWatch(Func<RenderSession, RenderSession> Frame) {
+        private readonly Atom<(HashSet<Guid> Failed, HashMap<Guid, Guid> Clones, bool Closed)> _changes = Atom((HashSet<Guid>(), HashMap<Guid, Guid>(), false));
+        private readonly AsyncAutoResetEvent _turns = new();
+
+        internal Guid Started { get; init; }
+
+        internal IO<Unit> Listen(RhinoDoc doc)
+            => from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().WithHeadless().In(doc).Within(ended =>
+                   _changes.SwapIO(held => (ended.Succeeded ? held.Failed.Remove(ended.Session) : held.Failed.TryAdd(ended.Session), held.Clones, held.Closed)).Bind(_ => Changed))
+               from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().WithHeadless().Within(clone =>
+                   _changes.SwapIO(held => Traced(held.Clones, clone.To) == clone.From ? held : (held.Failed, held.Clones.AddOrUpdate(clone.From, clone.To), held.Closed)).Bind(_ => Changed))
+               from closing in DocumentEvents.Closing.WithHeadless().In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
+               select unit;
+
+        private IO<Unit> Changed => IO.lift(_turns.Set);
+
+        internal Guid Id => Traced(_changes.Value.Clones, Started);
+
+        private static Guid Traced(HashMap<Guid, Guid> clones, Guid session) {
+            while (clones.TryGetValue(session, out Guid next))
+                session = next;
+            return session;
+        }
+
+        internal IO<Option<RenderSession>> Read
+            => IO.lift(() => Id).Bind(RenderSession.Find).Map(found => found.Map(Frame));
+
+        internal IO<Unit> Release(bool stop, bool close)
+            => when(stop || close, Read.Bind(found => found.Traverse(held =>
+                when(stop, held.Stop).As().Ensuring(when(close, held.Close))).As().Map(unit))).As();
+
+        internal IO<RenderSession> Follow
+            => (from id in IO.lift(() => Id)
+                from found in RenderSession.Find(id)
+                from done in found.Match(
+                        Some: current => Observe(current),
+                        None: () => IO.fail<Option<RenderSession>>(Fault.Of(RhinoReason.Unavailable, id)))
+                    .Catch(error => error.Only(RhinoReason.Missing, RhinoReason.Unavailable) && Id != id
+                        ? IO.pure(Option<RenderSession>.None) : IO.fail<Option<RenderSession>>(error)).As()
+                select done).RepeatUntil(static found => found.IsSome)
+                .Bind(found => IO.lift(Conversions.Required(found, subject: Started)));
+
+        private IO<Option<RenderSession>> Observe(RenderSession current)
+            => current.Events.Of<RenderWindowEvent.SessionStateChanged>().WithHeadless().Within(_ => Changed)
+                .Bind(_ => (from state in current.State
+                            from held in _changes.ValueIO
+                            from done in state.Status switch {
+                                _ when held.Closed => IO.fail<Option<RenderSession>>(Fault.Of(RhinoReason.Unavailable, current.Id)),
+                                _ when Traced(held.Clones, Started) != current.Id => IO.pure(Option<RenderSession>.None),
+                                _ when state.Canceled || state.Status is RenderStatus.Canceled => IO.fail<Option<RenderSession>>(Errors.Cancelled),
+                                RenderStatus.Completed when !held.Failed.Contains(current.Id) => Completed(Frame(current)).Map(Some),
+                                var status when status.Live && !held.Failed.Contains(current.Id) =>
+                                    Session.Waited(token => _turns.WaitAsync(token).ToUnit()).Map(static _ => Option<RenderSession>.None),
+                                _ => IO.fail<Option<RenderSession>>(Fault.Of(RhinoReason.Unfinished, (current.Id, state.Status))),
+                            }
+                            select done).RepeatUntil(done => done.IsSome || Id != current.Id)).Bracket();
+
+        private static IO<RenderSession> Completed(RenderSession session)
+            => session.Frame.Size.Bind(size => IO.lift(Fault.Unless(RenderRegion.Fits(session.DataWindow, size)
+                    && (session.Overscan is 0d || session.SourceCamera.ForAll(camera => camera.Pixels == size)),
+                    RhinoReason.Mismatched, (size, session.DataWindow, session.Id))
+                .Map(_ => session)));
     }
 
     // --- [STARTS]

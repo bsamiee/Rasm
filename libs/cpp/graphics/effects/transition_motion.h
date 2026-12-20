@@ -49,8 +49,7 @@ static inline auto paired(const shader_displace_crossfade fade, const Pair_locat
     };
     const auto displaced = [&] {
         const float2 requested = rotation(fade.angle) * metal::clamp(vector(), -1.0F, 1.0F) * fade.reach / location.extent;
-        const float2 offset = requested * pair_edge_envelope(uv, requested);
-        return pair_mix(sources, uv + offset * progress, uv - offset * (1.0F - progress), progress);
+        return displaced_pair(sources, uv, requested * pair_edge_envelope(uv, requested), progress, progress);
     };
     return fade.reach > 0.0F ? displaced() : pair_mix(sources, uv, uv, progress);
 }
@@ -64,13 +63,17 @@ static inline auto pair_exposure(const shader_transition_shutter shutter, const 
     const auto integrate = [&] {
         const uint taps = metal::max(shutter.taps, 1U);
         const float phase = unit_draws(pcg(uint3(uint2(metal::floor(location.uv * location.extent)), shutter.seed))).x;
+        const float taper = metal::saturate(shutter.taper);
+        const float edge = 1.0F - taper;
+        const float mass = 1.0F - 0.5F * taper;
         return fold(0U, taps, 1U, float4(0.0F), [&](const uint index, const float4 sum) {
             const float share = (float(index) + phase) / float(taps);
             const auto tapered = [&] {
-                const float edge = metal::sqrt(0.5F * metal::min(share, 1.0F - share));
-                return metal::mix(share, share < 0.5F ? edge : 1.0F - edge, shutter.taper);
+                const float tail = mass * metal::min(share, 1.0F - share);
+                const float time = safe_div(2.0F * tail, edge + metal::sqrt(metal::fma(4.0F * taper, tail, edge * edge)));
+                return share < 0.5F ? time : 1.0F - time;
             };
-            return sum + sample(metal::mix(shutter.interval.x, shutter.interval.y, shutter.taper > 0.0F ? tapered() : share));
+            return sum + sample(metal::mix(shutter.interval.x, shutter.interval.y, taper > 0.0F ? tapered() : share));
         }) / float(taps);
     };
     return shutter.interval.x == shutter.interval.y ? sample(shutter.interval.x) : integrate();
@@ -80,20 +83,22 @@ template <typename Sources>
 static inline auto paired(const shader_cross_zoom zoom, const Pair_location location, const float progress, const Sources sources) -> float4 {
     const float2 delta = location.uv - zoom.center;
     const float2 middle = zoom.center + delta * zoom.scale;
-    return pair_exposure(zoom.shutter, location, progress, sources, [&](const float phase) {
+    const auto path = [&](const float phase) {
         const float2 shift = delta * phase;
         return float4(middle + shift, middle - shift);
-    });
+    };
+    return metal::any(delta != 0.0F) ? pair_exposure(zoom.shutter, location, progress, sources, path) : pair_mix(sources, middle, middle, progress);
 }
 
 template <typename Sources>
 static inline auto paired(const shader_whip_pan pan, const Pair_location location, const float progress, const Sources sources) -> float4 {
     const float2 travel = bearing(pan.angle) * pan.distance / location.extent;
-    return pair_exposure(pan.shutter, location, progress, sources, [&](const float phase) {
+    const auto path = [&](const float phase) {
         const float2 point = location.uv + travel * (progress + phase);
         const float4 uv = float4(point, point - travel);
         return 1.0F - metal::abs(2.0F * metal::fract(uv * 0.5F) - 1.0F);
-    });
+    };
+    return pan.distance != 0.0F ? pair_exposure(pan.shutter, location, progress, sources, path) : pair_mix(sources, location.uv, location.uv, progress);
 }
 
 template <typename Sources>

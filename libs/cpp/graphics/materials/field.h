@@ -9,10 +9,10 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Surface_coat {
+    float3 transmittance = float3(1.0F);
     float weight;
     float roughness;
     float height;
-    float3 transmittance = float3(1.0F);
     float thickness = 0.0F;
 };
 
@@ -29,8 +29,9 @@ struct Surface_material {
     float3 height_gradient;
 
     auto coated(const float coverage, const float layer_roughness, const float layer_height, const float4 transmission) const -> Surface_material {
-        const Surface_coat layer{coat.weight * metal::saturate(coverage), metal::saturate(layer_roughness), layer_height, transmission.rgb, transmission.a};
-        return {color, features, height, orientation, roughness, metalness, sheen, anisotropy_weight, layer, height_gradient};
+        auto result = *this;
+        result.coat = {transmission.rgb, coat.weight * metal::saturate(coverage), metal::saturate(layer_roughness), layer_height, transmission.a};
+        return result;
     }
 
     auto heights() const -> float2 { return float2(height, coat.height); }
@@ -57,7 +58,7 @@ struct Material_field {
         const float conductor_coverage = 0.0F,
         const float3 height_gradient = float3(0.0F)) const -> Surface_material {
         const float metalness = metal::mix(finish.metalness, 1.0F, conductor_coverage);
-        const Surface_coat coat{finish.clear_coat, finish.coat_roughness, height};
+        const Surface_coat coat{float3(1.0F), finish.clear_coat, finish.coat_roughness, height};
         return {color, features, height, orientation, metal::saturate(roughness), metalness, finish.sheen, anisotropy_weight, coat, height_gradient};
     }
 };
@@ -90,14 +91,9 @@ static inline auto filtered_octaves(const Value zero, const float span, const me
         const float visible = detail_weight(span * metal::abs(frequency));
         const Value signal = visible > 0.0F ? visible * sample(frequency) : zero;
         const float total = held.total + amplitude;
-        return Average{metal::mix(held.mean, signal, weight * (amplitude / total)), total};
+        return Average{metal::mix(held.mean, signal, weight * safe_div(amplitude, total)), total};
     };
     return span < 1.0F ? octave_fold(Average{zero, 0.0F}, 1.0F, octaves, layer).mean : zero;
-}
-
-template <typename T>
-static inline auto filtered_fbm(const T point, const float span, const metal_octaves_parameters octaves, const uint seed) -> float {
-    return filtered_octaves(0.0F, span, octaves, [&](const float frequency) { return gradient_noise(point * frequency, seed); });
 }
 
 static inline auto filtered_fbm(const Surface_location at, const metal_octaves_parameters octaves, const uint seed) -> float3 {

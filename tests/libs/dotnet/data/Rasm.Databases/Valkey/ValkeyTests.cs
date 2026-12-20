@@ -29,7 +29,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
             from prior in inner.Run(KeyValue.Get("orders", "total", s_number))
             from pending in inner.Run(KeyValue.Set("orders", "pending", prior.Map(static row => row.Value).IfNone(0), s_number))
             from changed in writer.Run(KeyValue.Set("orders", "total", 11, s_number))
-            from approved in inner.Run(Document.Put("orders", "approved", attempt, s_number))
+            from approved in inner.Run(new DocumentSet<int>("orders", s_number).Put("approved", attempt))
             select approved);
         _ = await Expect.FailReasonAsync(reader.Run(transaction), StorageReason.Contended);
         Assert.Equal(1, attempts.Value);
@@ -85,7 +85,8 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         ValkeyAddress address = server.Durable();
         await using Store store = await address.Open(s_now).RunAsync(token);
         Seq<string> keys = ["a", "b", "ba", "bm", "bz", "c"];
-        _ = await store.Run(keys.Traverse(static key => Document.Put("files", key, 1, s_number)).As().In(new Scope.Batch())).RunAsync(token);
+        DocumentSet<int> files = new("files", s_number);
+        _ = await store.Run(Operation.Traverse(keys, key => files.Put(key, 1)).In(new Scope.Batch())).RunAsync(token);
         await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(address.Configuration);
         IDatabase raw = connection.GetDatabase();
         Assert.True(await raw.Keys.DeleteAsync($"{address.KeyPrefix}doc:{{files}}:bm", cancellationToken: token));
@@ -137,11 +138,11 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         Atom<int> calls = Atom(0);
         TaskCompletionSource<int> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Unit> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Operation<int> read = Cache.GetOrAdd("parts", "cost", () =>
+        Operation<int> read = Cache.Entry("parts", "cost", s_number).GetOrAdd(() =>
             from number in calls.SwapIO(static n => n + 1)
             from signal in IO.lift(() => entered.TrySetResult(number))
             from allowed in IO.liftAsync(env => release.Task.WaitAsync(env.Token))
-            select number, s_number, new CacheEntryPolicy(Tags: ["estimate"]));
+            select number, new CacheEntryPolicy(Tags: ["estimate"]));
 
         await using (Store first = await address.Open(s_now).RunAsync(token))
         await using (Store second = await address.Open(s_now).RunAsync(token)) {
@@ -168,8 +169,8 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         ValkeyAddress longer = shorter with { KeyPrefix = $"{shorter.KeyPrefix}b" };
         await using Store first = await shorter.Open(s_now).RunAsync(token);
         await using Store second = await longer.Open(s_now).RunAsync(token);
-        Assert.Equal(1, await first.Run(Cache.GetOrAdd("bc", "x", static () => IO.pure(1), s_number)).RunAsync(token));
-        Assert.Equal(2, await second.Run(Cache.GetOrAdd("c", "x", static () => IO.pure(2), s_number)).RunAsync(token));
+        Assert.Equal(1, await first.Run(Cache.Entry("bc", "x", s_number).GetOrAdd(static () => IO.pure(1))).RunAsync(token));
+        Assert.Equal(2, await second.Run(Cache.Entry("c", "x", s_number).GetOrAdd(static () => IO.pure(2))).RunAsync(token));
     }
 
     [Fact]
@@ -178,7 +179,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         ValkeyAddress address = server.Evicting() with { Mode = new ValkeyMode.Cache(new CacheEntryPolicy(Tags: ["default"])) };
         ValkeyAddress other = address with { KeyPrefix = server.Evicting().KeyPrefix };
         Atom<int> loads = Atom(0);
-        Operation<int> read = Cache.GetOrAdd("part:one", "cost", () => loads.SwapIO(static n => n + 1), s_number, new CacheEntryPolicy(Tags: ["manual"]));
+        Operation<int> read = Cache.Entry("part:one", "cost", s_number).GetOrAdd(() => loads.SwapIO(static n => n + 1), new CacheEntryPolicy(Tags: ["manual"]));
         await using (Store first = await address.Open(s_now).RunAsync(token))
         await using (Store neighbor = await other.Open(s_now).RunAsync(token)) {
             _ = await first.Run(read).RunAsync(token);

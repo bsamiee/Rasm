@@ -106,7 +106,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Snapshot<Gauge> held = new([new Gauge(3d)], static (_, _) => unitIO) { Refused = HashMap((amount.Key, refusal)) };
         Seq<Option<string>> Shown(Snapshot<Gauge> snapshot)
             => ui.Open(new Form<Gauge>(snapshot, [new Group<Gauge>(new Field<Gauge, double>(amount))]) { Layout = new SessionLayout(amount.Key) }, new SKSize(320f, 200f))
-                .Spoken[Pane].Flattened.Map(static node => node.Spoken.Label).Strict();
+                .Spoken[RasterFixture.Pane].Flattened.Map(static node => node.Spoken.Label).Strict();
         Seq<Option<string>> plain = Shown(held with { Refused = HashMap<Key, Error>() });
         Seq<Option<string>> refused = Shown(held);
 
@@ -121,7 +121,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Form<Gauge> form = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]) {
             Layout = new SessionLayout(amount.Key),
         };
-        Seq<AccessibilityNode> nodes = ui.Open(form, new SKSize(320f, 200f)).Spoken[Pane].Flattened;
+        Seq<AccessibilityNode> nodes = ui.Open(form, new SKSize(320f, 200f)).Spoken[RasterFixture.Pane].Flattened;
         AccessibilityNode control = Assert.Single(nodes, static node => node.Spoken.LabelledBy.IsSome);
         AccessibilityNode caption = Assert.Single(nodes, node => Some(node.Key) == control.Spoken.LabelledBy);
 
@@ -141,7 +141,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Contains("Exposure", declared.ToString(), StringComparison.Ordinal);
     }
 
-    private static readonly Fault<SkiaReason> s_refusal = Fault.Of(SkiaReason.Missing, Pane);
+    private static readonly Fault<SkiaReason> s_refusal = Fault.Of(SkiaReason.Missing, RasterFixture.Pane);
 
     public static TheoryData<Command<int>, int[]> RefusedCommands
         => new() {
@@ -181,7 +181,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Group<Switched> section = new(new Field<Switched, bool>(on)) { Name = "Display" };
         Menu<Switched> menu = new([section], new Snapshot<Switched>([new Switched(On: true)], static (_, _) => unitIO));
 
-        Seq<AccessibilityNode> nodes = ui.Open(menu, new SKSize(240f, 160f)).Spoken[Pane].Flattened;
+        Seq<AccessibilityNode> nodes = ui.Open(menu, new SKSize(240f, 160f)).Spoken[RasterFixture.Pane].Flattened;
         AccessibilityNode heading = Assert.Single(nodes, static node => node.Role == AccessRole.Heading);
         AccessibilityNode box = Assert.Single(nodes, static node => node.Role == AccessRole.CheckBox);
         Assert.True(box.Phase.Has(StyleState.Chosen));
@@ -196,7 +196,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Key active = items[2];
         Tabs tabs = new(items, static key => new Item<Key>(key.Identifier), new Bound<Key>(new Key.Named("tabs"), "Tabs", Some(active), static _ => unitIO));
 
-        Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Spoken[Pane].Flattened;
+        Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Spoken[RasterFixture.Pane].Flattened;
         Assert.Contains(shown, node => Shows(node, active));
         Assert.True(items.Exists(item => !shown.Exists(node => Shows(node, item))));
         Assert.Contains(shown, static node => node.Role == AccessRole.PopUpButton);
@@ -212,7 +212,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             new Step(last, "Finish", new View.Layers()),
         ], new Bound<Key>(s_current, "Current", Some(last), static _ => unitIO), Observe(finished)(unit));
         Mount shown = ui.Open(flow, new SKSize(360f, 180f));
-        AccessibilityNode done = Assert.Single(shown.Spoken[Pane].Flattened,
+        AccessibilityNode done = Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened,
             static node => node.Role == AccessRole.Button && node.Phase.Has(StyleState.Primary));
 
         _ = Dispatch(shown, (new InputEvent.Perform(Act.Confirm, new Target.Element(done.Key)), 1, None));
@@ -258,7 +258,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         };
 
         Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
-        SKRect header = Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, colA) && node.Spoken.Label == Some(Title)).Frame;
+        SKRect header = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, colA) && node.Spoken.Label == Some(Title)).Frame;
         SKPoint center = new(header.MidX, header.MidY);
 
         _ = Dispatch(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)),
@@ -410,7 +410,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Key placed = new Key.Named("placed");
         Key free = new Key.Named("free");
         NodeGraph graph = new([new(placed, placed.Identifier), new(free, free.Identifier)], new Vector2(80f, 24f),
-            new Part.Navigate(new Bound<PlotPlane>(Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
+            new Part.Navigate(new Bound<PlotPlane>(RasterFixture.Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
             Positions = new Bound<HashMap<Key, Vector2>>(new Key.Named("positions"), "Positions", Some(HashMap((placed, Vector2.Zero))), static _ => unitIO) { Settable = true },
         };
 
@@ -458,9 +458,9 @@ public sealed class ControlsTests(RasterFixture ui) {
     [InlineData(3, 3)]
     public void AClosedMeasurementLabelsEachDistinctEdgeOnce(int vertices, int edges) {
         Seq<Vector2> points = Seq(Vector2.Zero, Vector2.UnitX, Vector2.UnitY).Take(vertices);
-        Part.Navigate navigation = new(new Bound<PlotPlane>(Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO));
+        Part.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO));
         SeriesViewer<Key> viewer = new(navigation, [], identity) {
-            Tool = new ViewerTool.Measure(new Bound<Seq<Vector2>>(Pane, "Measure", Some(points), static _ => unitIO)) { Closed = true },
+            Tool = new ViewerTool.Measure(new Bound<Seq<Vector2>>(RasterFixture.Pane, "Measure", Some(points), static _ => unitIO)) { Closed = true },
         };
 
         Assert.Equal(edges, Flattened(viewer, ui.Context).OfType<View.Mark>().Count(static mark => mark.Figure is Figure.Label));
@@ -569,7 +569,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Atom<Seq<Edit<Scaled>>> edits = Atom(Seq<Edit<Scaled>>());
         Property<Scaled, Extent> scale = Property.Of<Scaled, Extent>(static model => model.Scale);
         Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(new Field<Scaled, Extent>(scale))) {
-            Layout = new SessionLayout(Pane) { Linked = [scale.Key] },
+            Layout = new SessionLayout(RasterFixture.Pane) { Linked = [scale.Key] },
         };
 
         Seq<View> drawn = Flattened(form.Drawn(context), context);
@@ -606,7 +606,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Field<Exposed, string> field = new(note) { Control = byRule ? ControlForm.Entry : ControlForm.Secret };
         Snapshot<Exposed> state = new([new Exposed(0d, Secret, "full")], static (_, _) => unitIO);
         Search filter = Search.Of(Secret);
-        Form<Exposed> form = new(state, new Group<Exposed>(field)) { Layout = new SessionLayout(Pane), Filter = filter };
+        Form<Exposed> form = new(state, new Group<Exposed>(field)) { Layout = new SessionLayout(RasterFixture.Pane), Filter = filter };
         Table<Exposed> table = new(new Content<Seq<Exposed>>.Ready(state.Targets), static _ => s_current, [new Column<Exposed>(field)]) { Find = filter };
 
         Assert.Empty(Flattened(form, ui.Context).OfType<TextField>());
@@ -618,7 +618,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             View drawn = entry.Drawn(ui.Context);
             Assert.True(drawn.Behavior.Lift.IsNone);
             Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].Face.Replacement.IsSome);
-            Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Spoken[Pane].Flattened,
+            Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Spoken[RasterFixture.Pane].Flattened,
                 static node => node.Spoken.Label == Some(Secret) || node.Spoken.Value.IsSome);
         });
     }
@@ -645,9 +645,9 @@ public sealed class ControlsTests(RasterFixture ui) {
             Face = static (_, stop) => new Item<double>(stop switch { < 0d => "Dark", > 0d => "Bright", _ => "Neutral" }),
             Arrangement = Some<Arrangement>(new Arrangement.Frames()),
         };
-        Form<Exposed> form = new(new Snapshot<Exposed>([original], (_, edit) => Observe(log)(edit)), new Group<Exposed>(stops)) { Layout = new SessionLayout(Pane) };
+        Form<Exposed> form = new(new Snapshot<Exposed>([original], (_, edit) => Observe(log)(edit)), new Group<Exposed>(stops)) { Layout = new SessionLayout(RasterFixture.Pane) };
         Mount start = ui.Open(form, new SKSize(560f, 280f));
-        SKRect bright = Assert.Single(start.Spoken[Pane].Flattened, static node => node.Spoken.Label == Some("Bright")).Frame;
+        SKRect bright = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, static node => node.Spoken.Label == Some("Bright")).Frame;
         _ = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(bright.MidX, bright.MidY))), 5, None),
             (new InputEvent.Hover(Some(new SKPoint(bright.MidX + 1f, bright.MidY))), 10, None),
             (new InputEvent.Hover(None), 20, None));
@@ -668,7 +668,7 @@ public sealed class ControlsTests(RasterFixture ui) {
                 Some<ItemPicture>(new ItemPicture.Drawn(new View.Mark(new Figure.Points([new Vector2((float)item.Exposure, 0f)])))))),
         };
         Form<Exposed> form = new(new Snapshot<Exposed>([initial], (_, edit) => Observe(writes)(edit)), new Group<Exposed>(field)) {
-            Layout = new SessionLayout(Pane),
+            Layout = new SessionLayout(RasterFixture.Pane),
         };
         Bar<double> slider = Assert.Single(Flattened(form, ui.Context).OfType<Bar<double>>());
         float[] patches = [.. slider.Behind.Bind(view => Flattened(view, ui.Context)).OfType<View.Mark>()
@@ -702,7 +702,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void TabbedItemsOfferReorderingAndDismissalEachOnlyWhereAllowed(bool ordered, bool removable) {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b")];
         Atom<Seq<Edit<Seq<Key>>>> edits = Atom(Seq<Edit<Seq<Key>>>());
-        CollectionView<Key> tabs = new(new Bound<Seq<Key>>(Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
+        CollectionView<Key> tabs = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
             key => new Item<Key>(key.Identifier) { Pinned = key == keys[0] }, identity) {
             Arrangement = new Arrangement.Tabs(),
             Chosen = new Bound<Selection>(new Key.Named("chosen"), "Chosen", Some<Selection>(new Selection.One(keys.Head)), static _ => unitIO) { Settable = true },
@@ -724,7 +724,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void DismissingTheSecondEqualTokenKeepsTheFirstAndAnyLaterAdditions() {
         Atom<Seq<Edit<Seq<string>>>> edits = Atom(Seq<Edit<Seq<string>>>());
         Seq<string> names = ["oak", "ash", "oak"];
-        Tokens<string> tokens = new(new Bound<Seq<string>>(Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
+        Tokens<string> tokens = new(new Bound<Seq<string>>(RasterFixture.Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
         View dismiss = Flattened(tokens, ui.Context).Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))[2];
 
         _ = Assert.IsType<Part.Press>(Assert.Single(dismiss.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
@@ -742,7 +742,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Find = Search.Of("MIST"),
             Arrangement = new Arrangement.Gallery(),
         };
-        Seq<AccessibilityNode> nodes = ui.Open(gallery, new SKSize(480f, 320f)).Spoken[Pane].Flattened;
+        Seq<AccessibilityNode> nodes = ui.Open(gallery, new SKSize(480f, 320f)).Spoken[RasterFixture.Pane].Flattened;
 
         Assert.Equal(Some(wanted.Name), Assert.Single(nodes, node => Shows(node, new Key.Named(wanted.Code))).Spoken.Label);
         Assert.DoesNotContain(nodes, node => Shows(node, new Key.Named(other.Code)));
@@ -761,8 +761,8 @@ public sealed class ControlsTests(RasterFixture ui) {
             };
         Seq<SKRect> Heights(Seq<Key> keys, Arrangement.List arrangement) {
             Mount shown = ui.Open(List(keys, arrangement), new SKSize(280f, 480f));
-            return keys.Map(key => Assert.Single(shown.Spoken[Pane].Flattened, node => Shows(node, key)).Frame)
-                .Add(Assert.Single(shown.Spoken[Pane].Flattened, static node => node.Role == AccessRole.List).Frame).Strict();
+            return keys.Map(key => Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame)
+                .Add(Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.List).Frame).Strict();
         }
 
         Seq<SKRect> few = Heights(Keys(2), rows);
@@ -788,17 +788,17 @@ public sealed class ControlsTests(RasterFixture ui) {
             static key => new Item<Key>(key.Identifier), identity) { Arrangement = rows, Chosen = Some(selection) };
         SKSize size = new(280f, 480f);
         Mount ordinary = ui.Open(list, size);
-        float natural = Assert.Single(ordinary.Spoken[Pane].Flattened, node => Shows(node, keys[0])).Frame.Height;
+        float natural = Assert.Single(ordinary.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height;
         CollectionView<Key> compact = list with { Arrangement = rows with { Compact = true } };
         Mount initial = ui.Open(compact, size);
         CollectionView<Key> moved = compact with { Chosen = Some(selection with { Value = Some<Selection>(new Selection.One(Some(keys[27]))) }) };
         Mount settled = Show(initial, moved, NodaTime.Duration.FromMilliseconds(10)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
-        SKRect row = Assert.Single(settled.Spoken[Pane].Flattened, node => Shows(node, keys[27])).Frame;
-        SKRect viewport = Assert.Single(settled.Spoken[Pane].Flattened, static node => node.Role == AccessRole.List).VisibleFrame.IfNone(SKRect.Empty);
+        SKRect row = Assert.Single(settled.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[27])).Frame;
+        SKRect viewport = Assert.Single(settled.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.List).VisibleFrame.IfNone(SKRect.Empty);
 
         Assert.Equal(72f, viewport.Height, 0.5f);
         Assert.True(row.Height > 0f && row.Height < natural);
-        Assert.Equal(Assert.Single(initial.Spoken[Pane].Flattened, node => Shows(node, keys[0])).Frame.Height, row.Height, 0.5f);
+        Assert.Equal(Assert.Single(initial.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height, row.Height, 0.5f);
         Assert.InRange(row.Top, viewport.Top, viewport.Bottom);
         Assert.InRange(row.Bottom, row.Top, viewport.Bottom);
     }
@@ -811,10 +811,10 @@ public sealed class ControlsTests(RasterFixture ui) {
         CollectionView<Tagged> sheets = new(new Bound<Seq<Tagged>>(s_current, "Sheets", Some(rows), static _ => unitIO),
             item => new Item<Tagged>(item.Name) { Body = [detail] }, static item => new Key.Named(item.Code)) {
             Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new Metric.Points(120f), Factor.Unit, Limits.Open),
-            Layout = Some(new SessionLayout(Pane)),
+            Layout = Some(new SessionLayout(RasterFixture.Pane)),
             Chosen = Some(new Bound<Selection>(new Key.Named(nameof(selection)), "Open", Some<Selection>(selection), static _ => unitIO) { Settable = true }),
         };
-        Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Spoken[Pane].Flattened;
+        Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Spoken[RasterFixture.Pane].Flattened;
         SKRect first = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[0].Code))).Frame;
         SKRect middle = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
         SKRect last = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[2].Code))).Frame;
@@ -837,7 +837,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Template = Some($"{{{nameof(Exposed.Opacity)}}}, {{{nameof(Exposed.Exposure)}}}, {{{nameof(Exposed.Note)}}}."),
             Arrangement = Some<Arrangement>(new Arrangement.Sentence { Separator = ", ", End = "." }),
         };
-        Form<Exposed> form = new(new Snapshot<Exposed>([new Exposed(exposure, "sky", "clear")], static (_, _) => unitIO), phrase) { Layout = new SessionLayout(Pane) };
+        Form<Exposed> form = new(new Snapshot<Exposed>([new Exposed(exposure, "sky", "clear")], static (_, _) => unitIO), phrase) { Layout = new SessionLayout(RasterFixture.Pane) };
 
         Assert.Equal(expected, string.Concat(Texts(Flattened(form, ui.Context))));
     }
@@ -845,7 +845,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public static TheoryData<View> ZeroWidthCards
         => [
             new Board<Key>([new Key.Ordinal(0), new Key.Ordinal(1)], static key => new Item<Key>(key.Identifier), identity, new Metric.Points(0f)),
-            new CollectionView<Key>(new Bound<Seq<Key>>(Pane, "Tiles", Some<Seq<Key>>([new Key.Ordinal(0), new Key.Ordinal(1)]), static _ => unitIO),
+            new CollectionView<Key>(new Bound<Seq<Key>>(RasterFixture.Pane, "Tiles", Some<Seq<Key>>([new Key.Ordinal(0), new Key.Ordinal(1)]), static _ => unitIO),
                 static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(0f)) } },
         ];
 
@@ -860,12 +860,12 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void ZeroHeightFramesFallBackToSquareCards() {
         Key card = new Key.Ordinal(0u);
-        CollectionView<Key> film = new(new Bound<Seq<Key>>(Pane, "Frames", Some(Seq(card)), static _ => unitIO),
+        CollectionView<Key> film = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Frames", Some(Seq(card)), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = new Arrangement.Frames { Height = new Sizing.Fixed(new Metric.Points(0f)), Rest = new Sizing.Fixed(new Metric.Points(80f)) },
         };
 
-        SKRect frame = Assert.Single(ui.Open(film, new SKSize(240f, 160f)).Spoken[Pane].Flattened, node => Shows(node, card)).Frame;
+        SKRect frame = Assert.Single(ui.Open(film, new SKSize(240f, 160f)).Spoken[RasterFixture.Pane].Flattened, node => Shows(node, card)).Frame;
         Assert.True(frame.Width > 0f);
         Assert.Equal(frame.Width, frame.Height, 0.5f);
     }
@@ -878,7 +878,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(96f)) },
         };
         Mount mount = ui.Open(gallery, new SKSize(250f, 640f));
-        Seq<SKRect> tiles = keys.Map(key => Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, key)).Frame).Strict();
+        Seq<SKRect> tiles = keys.Map(key => Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame).Strict();
 
         Assert.Equal(tiles[1].Left, tiles[0].Left, 0.5f);
         Assert.Equal(tiles[2].Right, tiles[0].Right, 0.5f);
@@ -897,7 +897,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Selected = Some<Field<Catalogued>>(new Field<Catalogued, Seq<Key>>(Property.Of(static (Catalogued state) => state.Chosen))),
             Arrangement = new Arrangement.Frames(),
         };
-        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames)) { Layout = new SessionLayout(Pane) };
+        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames)) { Layout = new SessionLayout(RasterFixture.Pane) };
         CollectionView<Tagged> strip = Assert.Single(Flattened(form, context).OfType<CollectionView<Tagged>>());
         Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
         Selection current = Assert.Single(selection.Value.ToSeq());
@@ -944,9 +944,9 @@ public sealed class ControlsTests(RasterFixture ui) {
             Weight = Some<Func<Catalogued, Tagged, float>>(static (row, item) => item == row.Rows[0] ? 1f : item == row.Rows[1] ? -2f : 3f),
         };
         Form<Catalogued> form = new(new Snapshot<Catalogued>([state], static (_, _) => unitIO), new Group<Catalogued>(items)) {
-            Layout = new SessionLayout(Pane),
+            Layout = new SessionLayout(RasterFixture.Pane),
         };
-        Seq<AccessibilityNode> nodes = ui.Open(form, new SKSize(520f, 240f)).Spoken[Pane].Flattened;
+        Seq<AccessibilityNode> nodes = ui.Open(form, new SKSize(520f, 240f)).Spoken[RasterFixture.Pane].Flattened;
         SKRect first = Assert.Single(nodes, node => Shows(node, new Key.Named(state.Rows[0].Code))).Frame;
         SKRect last = Assert.Single(nodes, node => Shows(node, new Key.Named(state.Rows[2].Code))).Frame;
 
@@ -965,12 +965,12 @@ public sealed class ControlsTests(RasterFixture ui) {
             Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(80f)) },
         };
         Mount start = ui.Open(frames, new SKSize(440f, 280f));
-        SKRect frame = Assert.Single(start.Spoken[Pane].Flattened, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
+        SKRect frame = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
         SKPoint at = new(frame.MidX, frame.MidY);
         Mount cancelled = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Cancel, at), 2, None));
         Mount opened = Dispatch(cancelled, (new InputEvent.Perform(Act.ShowMenu, new Target.At(at)), 3, None));
         Assert.Empty(activated.Value);
-        MountedPane menu = Assert.Single(opened.Panes, static pane => pane.Pane != Pane);
+        MountedPane menu = Assert.Single(opened.Panes, static pane => !pane.Pane.Equals(RasterFixture.Pane));
         Seq<AccessibilityNode> commands = opened.Spoken[menu.Pane].Flattened;
         Assert.DoesNotContain(commands, node => node.Spoken.Label == Some(rows[0].Code));
         AccessibilityNode command = Assert.Single(commands, node => node.Spoken.Label == Some(rows[1].Code));
@@ -992,15 +992,15 @@ public sealed class ControlsTests(RasterFixture ui) {
             Chosen = Some(new Bound<Selection>(s_current, "Selected", Some<Selection>(new Selection.One(Some(keys[1]))), static _ => unitIO) { Settable = true }),
         };
         Mount start = ui.Open(strip, new SKSize(440f, 160f));
-        SKRect Frame(Mount mount, int index) => Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, keys[index])).Frame;
+        SKRect Frame(Mount mount, int index) => Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[index])).Frame;
         SKRect first = Frame(start, 0);
-        Mount over = start.Receive(Pane, new InputEvent.Hover(Some(new SKPoint(first.MidX, first.MidY))), NodaTime.Duration.FromMilliseconds(10)).Next;
+        Mount over = start.Receive(RasterFixture.Pane, new InputEvent.Hover(Some(new SKPoint(first.MidX, first.MidY))), NodaTime.Duration.FromMilliseconds(10)).Next;
         Mount settled = over.Advance(NodaTime.Duration.FromSeconds(1)).Next;
 
         Assert.Equal(first.Width + 32f, Frame(settled, 0).Width, 0.5f);
         Assert.Equal(Frame(start, 1).Width, Frame(settled, 1).Width, 0.5f);
         Assert.Equal(Frame(start, 2).Left + 32f, Frame(settled, 2).Left, 0.5f);
-        Mount left = settled.Receive(Pane, new InputEvent.Hover(None), NodaTime.Duration.FromMilliseconds(1010)).Next;
+        Mount left = settled.Receive(RasterFixture.Pane, new InputEvent.Hover(None), NodaTime.Duration.FromMilliseconds(1010)).Next;
         Mount restored = left.Advance(NodaTime.Duration.FromSeconds(2)).Next;
         Assert.Equal(first, Frame(restored, 0));
         Assert.Equal(Frame(start, 1), Frame(restored, 1));
@@ -1015,10 +1015,10 @@ public sealed class ControlsTests(RasterFixture ui) {
             Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(rest) { Limits = new Limits(Some(rest), None) } },
         };
         Mount start = ui.Open(strip, new SKSize(280f, 120f));
-        SKRect frame = Assert.Single(start.Spoken[Pane].Flattened, node => Shows(node, keys[1])).Frame;
+        SKRect frame = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[1])).Frame;
         InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(frame.MidX, frame.MidY), new Vector2(0f, -29f)) { Precise = true };
-        Mount moved = start.Receive(Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
-        SKRect scrolled = Assert.Single(moved.Spoken[Pane].Flattened, node => Shows(node, keys[1])).Frame;
+        Mount moved = start.Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
+        SKRect scrolled = Assert.Single(moved.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[1])).Frame;
 
         Assert.Equal(frame.Left - 29f, scrolled.Left, 0.5f);
         Assert.Equal(frame.Top, scrolled.Top);
@@ -1122,7 +1122,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Atom<Seq<Edit<Weighted>>> edits = Atom(Seq<Edit<Weighted>>());
         Property<Weighted, Strength> amount = Property.Of(static (Weighted model) => model.Amount);
         Form<Weighted> form = new(new Snapshot<Weighted>([sample], (_, edit) => Observe(edits)(edit)), new Group<Weighted>(new Field<Weighted, Strength>(amount))) {
-            Layout = new SessionLayout(Pane),
+            Layout = new SessionLayout(RasterFixture.Pane),
         };
         Bar<(double Low, double High)> control = Assert.Single(Flattened(form.Drawn(context), context)
             .OfType<Bar<(double Low, double High)>>().DistinctBy(static bar => bar.Value.Key));
@@ -1137,7 +1137,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Weighted model = new(new Strength(-8d, 0.25f, Some<Key>(new Key.Ordinal(0u))));
         Property<Weighted, Strength> amount = Property.Of(static (Weighted value) => value.Amount);
         Form<Weighted> form = new(new Snapshot<Weighted>([model], static (_, _) => unitIO),
-            new Group<Weighted>(new Field<Weighted, Strength>(amount))) { Layout = new SessionLayout(Pane) };
+            new Group<Weighted>(new Field<Weighted, Strength>(amount))) { Layout = new SessionLayout(RasterFixture.Pane) };
 
         Bar<(double Low, double High)> bar = Assert.Single(Flattened(form, ui.Context)
             .OfType<Bar<(double Low, double High)>>().DistinctBy(static control => control.Value.Key));

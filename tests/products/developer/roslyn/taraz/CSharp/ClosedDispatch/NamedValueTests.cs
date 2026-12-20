@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
@@ -22,9 +22,9 @@ public sealed class NamedValueTests : CSharpRuleTest<NamedValueRule> {
         => VerifyCodeFixAsync(
             """
         internal static class Labels {
-            internal static string Trimmed(string text) => {|TRZ3045:text switch { var held => held.Trim() }|};
-            internal static int Next(int count, int step) => {|TRZ3045:(count + step) switch { var total => total * 2 }|};
-            internal static int Ignored(int count) => {|TRZ3045:count switch { _ => 1 }|};
+            internal static string Trimmed(string text) => {|TNET0110:text switch { var held => held.Trim() }|};
+            internal static int Next(int count, int step) => {|TNET0110:(count + step) switch { var total => total * 2 }|};
+            internal static int Ignored(int count) => {|TNET0110:count switch { _ => 1 }|};
         }
         """,
             """

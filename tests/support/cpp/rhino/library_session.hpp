@@ -74,12 +74,15 @@ public:
 
     auto releases() const noexcept -> unsigned { return receipt_->releases.load(std::memory_order::relaxed); }
 
-    auto await_release(CFTimeInterval timeout = 5.0) const noexcept -> unsigned {
-        const auto pump = [timeout](const auto& count) noexcept {
-            const auto start = std::chrono::steady_clock::now();
+    template <typename ReadTime = std::constant_wrapper<std::chrono::steady_clock::now>>
+        requires std::is_nothrow_invocable_r_v<std::chrono::steady_clock::time_point, const ReadTime&>
+    auto await_release(CFTimeInterval timeout = 5.0, const ReadTime& read_time = {}) const noexcept -> unsigned {
+        const auto pump = [timeout, &read_time](const auto& count) noexcept {
+            const auto start = std::invoke_r<std::chrono::steady_clock::time_point>(read_time);
             auto left = timeout;
             while (count() == 0U && left >= 0.0 && CFRunLoopRunInMode(kCFRunLoopDefaultMode, left, Boolean{1U}) == kCFRunLoopRunHandledSource) {
-                left = timeout - std::chrono::duration<CFTimeInterval>{std::chrono::steady_clock::now() - start}.count();
+                const auto now = std::invoke_r<std::chrono::steady_clock::time_point>(read_time);
+                left = timeout - std::chrono::duration<CFTimeInterval>{now - start}.count();
             }
             return count();
         };

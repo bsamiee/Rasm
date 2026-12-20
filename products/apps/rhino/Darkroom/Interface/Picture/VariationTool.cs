@@ -7,7 +7,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
@@ -72,18 +71,19 @@ internal static class VariationTool {
     }
 
     internal static Widget Drawn(WidgetState<DarkroomState> room, GradedFrame frame, Key setting, Effect effect)
-        => EffectVariation.Layers(effect, setting).Head.Map(layer => layer.Source switch {
-            CoverageSource.Ramp ramp => Ramp(room, frame.Camera.Sheet, effect, setting, ramp),
-            CoverageSource.Distance range when MaskTool.Available(room.Value, PartBy.Distance) => CoverageControls.FloorLines(frame, room.Of(VaryingSource<CoverageSource.Distance, (UnitsNet.Length Near, UnitsNet.Length Far)>(
-                effect.Id, setting, new Key.Named(nameof(CoverageSource.Distance)), nameof(CoverageSource.Distance), CoverageControls.DistanceScale, range,
-                static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => CoverageControls.DistanceEnded(current, pair))),
-                (at, first) => DarkroomWords.Write(LocalText.Culture, "Vary.AtDistance", ("value",
-                    EndText(room.Value, effect, setting, first)), ("distance", MaskTool.Distance(room.Value, at)))),
-            CoverageSource.Light light => Lights(room, frame.Camera.Sheet, effect.Id, setting, light),
-            CoverageSource.Clouds clouds => Patches(room, frame.Camera.Sheet, effect.Id, setting, clouds),
-            CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Elevation or CoverageSource.Distance
-                or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
-        }).IfNone(Widget.Empty);
+        => EffectVariation.Of(effect, setting).Filter(slots => slots.Mode(effect) != VaryBy.Frames && slots.Mode(effect) != VaryBy.Unlike)
+            .Bind(slots => slots.Layers(effect).Head).Map(layer => layer.Source switch {
+                CoverageSource.Ramp ramp => Ramp(room, frame.Camera.Sheet, effect, setting, ramp),
+                CoverageSource.Distance range when MaskTool.Available(room.Value, PartBy.Distance) => CoverageControls.FloorLines(frame, room.Of(VaryingSource<CoverageSource.Distance, (UnitsNet.Length Near, UnitsNet.Length Far)>(
+                    effect.Id, setting, new Key.Named(nameof(CoverageSource.Distance)), nameof(CoverageSource.Distance), CoverageControls.DistanceScale, range,
+                    static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => CoverageControls.DistanceEnded(current, pair))),
+                    (at, first) => DarkroomWords.Write(LocalText.Culture, "Vary.AtDistance", ("value",
+                        EndText(room.Value, effect, setting, first)), ("distance", MaskTool.Distance(room.Value, at)))),
+                CoverageSource.Light light => Lights(room, frame.Camera.Sheet, effect.Id, setting, light),
+                CoverageSource.Clouds clouds => Patches(room, frame.Camera.Sheet, effect.Id, setting, clouds),
+                CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Elevation or CoverageSource.Distance
+                    or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
+            }).IfNone(Widget.Empty);
 
     private static Widget Ramp(WidgetState<DarkroomState> room, Rectangle3d sheet, Effect effect, Key setting, CoverageSource.Ramp initial) {
         Bound<UnitLine> line = room.Of(VaryingSource<CoverageSource.Ramp, UnitLine>(effect.Id, setting, new Key.Named(nameof(CoverageSource.Ramp.Along)),
@@ -190,9 +190,10 @@ internal static class VariationTool {
             effect => ReadSource(EffectVariation.Layers(effect, setting), initial, read),
             (effect, value) => from slots in EffectVariation.Of(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
                                let layers = slots.Layers(effect)
-                               let current = Selected(layers, initial)
+                               from current in layers.Head.Bind(static layer => layer.Source is TSource source ? Some((Layer: layer, Source: source)) : None)
+                                   .ToFin(Fault.Of(SkiaReason.Unfit, setting))
                                from next in write(current.Layer, current.Source, value)
-                               from written in slots.Put(effect, new Coverage(layers).Edited(static candidate => candidate.Source is TSource, _ => Some(next)))
+                               from written in slots.Put(effect, new Coverage(next.Cons(layers.Skip(1))))
                                select written);
 
     private static Option<TValue> ReadSource<TSource, TValue>(Seq<CoverageLayer> layers, TSource initial, Func<CoverageLayer, TSource, Option<TValue>> read)
@@ -202,6 +203,6 @@ internal static class VariationTool {
     }
 
     private static (CoverageLayer Layer, TSource Source) Selected<TSource>(Seq<CoverageLayer> layers, TSource initial) where TSource : CoverageSource
-        => layers.Choose(static layer => layer.Source is TSource source ? Some((layer, source)) : None)
-            .Head.IfNone(() => (new CoverageLayer(initial), initial));
+        => layers.Head.Bind(static layer => layer.Source is TSource source ? Some((layer, source)) : None)
+            .IfNone(() => (new CoverageLayer(initial), initial));
 }

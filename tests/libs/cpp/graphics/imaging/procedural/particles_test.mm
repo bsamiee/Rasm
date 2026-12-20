@@ -29,19 +29,19 @@ TEST_CASE("Particle layers walk a sorted mote row as wide as a texture to its la
         layer.radiance = 1.0F;
         layer.band = band;
         layer.colors_count = 1U;
-        const auto settings = image.uniform(layer);
-        const auto origin = image.uniform(metal_grid_origin{});
         const auto colors = image.solid({1.0F, 0.75F, 0.5F, 1.0F});
         const auto rule = image.solid({0.5F, 1.0F, 0.0F, 0.0F});
         const auto quadrature = image.solid({0.0F, 2.0F, 0.0F, 0.0F});
-        const NSUInteger bands = 1U + ((image.extent.height - 1U) / band);
+        const auto settings = image.uniform(layer);
+        const auto origin = image.uniform(metal_grid_origin{});
+        const NSUInteger bands = 1U + ((image.extent.height - 1U) / layer.band);
         constexpr std::array<std::array<float, 4>, 5> lit{{{}, {0.5F, 0.5F, 0.5F, 0.5F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 3.0F, 1.0F}, {-1.0F, 9.0F, 1.0F, 3.0F}}};
         const auto drawn = [&](NSUInteger count) {
             const auto motes = image.plane(count, bands, [count](NSUInteger x, NSUInteger) {
                 return x + 1U == count ? std::array{1.0F, -1.0F, 9.0F, static_cast<float>(x)} : std::array{1.0F, -100.0F, -90.0F, static_cast<float>(x)};
             });
             const auto field = image.plane(count, bands * lit.size(), [&](NSUInteger x, NSUInteger y) { return x + 1U == count ? lit[y / bands] : std::array<float, 4>{}; });
-            return image.pass("particle_layer", {motes, colors, field, rule, quadrature}, {settings, origin});
+            return image.pass("particle_layer", {motes, colors, field, rule, quadrature}, {settings, origin}, {}, image.extent);
         };
         const auto alone = drawn(1U);
         REQUIRE(std::ranges::any_of(alone, [](const auto& texel) static { return texel[0] > 0.0F; }));

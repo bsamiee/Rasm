@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.PlugIns;
 using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -56,12 +57,10 @@ internal static class LookStorage {
     private static readonly Atom<long> s_fileChanges = Atom(0L);
     private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
     private static readonly Atom<HashMap<PresetTier.Stored, Seq<FileLook>>> s_seen = Atom(HashMap<PresetTier.Stored, Seq<FileLook>>());
-    private static readonly Ref<HashMap<PresetTier.Stored, Owned<TierWatch>>> s_watch =
-        Ref(HashMap<PresetTier.Stored, Owned<TierWatch>>());
+    private static readonly Ref<HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>> s_watch =
+        Ref(HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>());
     private static readonly Ref<Claims> s_writing = Ref(new Claims([], []));
     private static readonly Atom<HashMap<(uint Document, Guid Look), PendingMove>> s_moving = Atom(HashMap<(uint Document, Guid Look), PendingMove>());
-
-    private sealed record TierWatch(LiveSnapshot<StoredLook> Snapshot, Atom<bool> Active);
 
     private sealed record FileLook(string Key, Revision Revision, Look Look);
     private sealed record TierLooks(LookPlace Place, PresetTier.Stored Tier, Seq<FileLook> Files) {
@@ -96,15 +95,19 @@ internal static class LookStorage {
                Some: tier => Seq((LookPlace.Library, user), (LookPlace.Studio, tier)),
                None: () => Seq((LookPlace.Library, user)));
 
-    internal static IO<LookLibrary> Collected(Seq<Look> documented)
-        => from tiers in Tiers
-           from observed in IO.lift(static () => s_watch.Value)
-           from cache in s_seen.ValueIO
-           from files in tiers.MapM(row => (observed.Find(row.Tier).Exists(static watch => watch.Value.Active.Value)
-                   ? cache.Find(row.Tier) : None)
-               .Map(static rows => IO.pure(rows)).IfNone(() => AvailableFiles(
-                   Serialized(Filed(row.Place, row.Tier).Bind(rows => Retained(row.Tier, rows))), cache, row.Tier)))
-           select Collected(tiers, documented, files.Flatten().Map(static row => row.Look));
+    internal static IO<LookLibrary> Collected(Seq<Look> documented) {
+        return from tiers in Tiers
+               from files in tiers.MapM(Files)
+               select Collected(tiers, documented, files.Flatten().Map(static row => row.Look));
+
+        static IO<Seq<FileLook>> Files((LookPlace Place, PresetTier.Stored Tier) row) {
+            IO<Seq<FileLook>> refresh = Serialized(Filed(row.Place, row.Tier).Bind(items => Retained(row.Tier, items)));
+            return from observed in Active(row.Tier)
+                   from cache in s_seen.ValueIO
+                   from rows in observed.Bind(_ => cache.Find(row.Tier)).Match(Some: IO.pure, None: () => AvailableFiles(refresh, cache, row.Tier))
+                   select rows;
+        }
+    }
 
     private static LookLibrary Collected(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Seq<Look> documented, Seq<Look> filed)
         => new(toSeq((StandardLooks.All + documented + filed).DistinctBy(static look => look.Id)).Strict(),
@@ -122,16 +125,23 @@ internal static class LookStorage {
         => RenderSettingsSource.Dictionary(source).Load(s_document)
             .Bind(static stored => IO.lift(stored.IfNone([]).Traverse(static row => row.Placed(LookPlace.Document)).As()));
 
+    private static IO<Option<LiveSnapshot<StoredLook>>> Active(PresetTier.Stored tier)
+        => IO.lift(() => s_watch.Value.Find(tier)).Bind(found => found.Match(
+            Some: static watch => watch.Value.State.Map(state => Conversions.Present(state is not LiveState.Disposed, watch.Value)),
+            None: static () => IO.pure(Option<LiveSnapshot<StoredLook>>.None)));
+
     private static IO<Seq<FileLook>> Filed(LookPlace place, PresetTier.Stored tier)
-        => IO.lift(() => s_watch.Value.Find(tier).Filter(static watch => watch.Value.Active.Value))
-            .Bind(watched => watched.Match(
-                Some: held => held.Value.Snapshot.Refresh().Map(static snap => snap.Entries)
+        => Active(tier).Bind(watched => watched.Match(
+                Some: held => held.Refresh().Map(static snap => snap.Entries)
                     | @catch(static error => error.Is(Errors.Closed), _ => ReadEntries(tier)),
                 None: () => ReadEntries(tier)))
             .Bind(entries => Accepted(place, entries));
 
     private static IO<Seq<DocumentEntry<StoredLook>>> ReadEntries(PresetTier.Stored tier)
-        => tier.Address.Use(Now, store => store.Run(Document.ListValues(tier.Collection, s_file, maxSchemaVersion: Some(FileSchemaVersion))));
+        => tier.Address.Use(Now, store => store.Run(FileRecords(tier).ListValues()));
+
+    private static DocumentSet<StoredLook> FileRecords(PresetTier.Stored tier)
+        => new(tier.Collection, s_file, new SchemaRange(Maximum: FileSchemaVersion), WriteVersion: FileSchemaVersion);
 
     private static IO<Seq<FileLook>> Accepted(LookPlace place, Seq<DocumentEntry<StoredLook>> entries) {
         (Seq<FileLook> looks, Seq<Error> errors) = entries.Fold((Looks: Seq<FileLook>(), Errors: Seq<Error>()), (state, entry) => entry switch {
@@ -195,7 +205,7 @@ internal static class LookStorage {
                     from applied in Publish(toSeq((planned.Somes() + retired.ToSeq()).OrderBy(static row => row.After.IsNone)))
                     select applied)
                 .Bind(staged => WriteDocument(doc, serial, name, kept, change, baseline)
-                    | @catch(error => Serialized(Revert(staged, error)).Bind(IO.fail<bool>)))
+                    | @catch(StorageFailure.CanReplay, error => Serialized(Revert(staged, error)).Bind(IO.fail<bool>)))
                 .Ensuring(when(!affected.IsEmpty, Refreshed(affected, change.Id)).As())
             from changed in Changed(serial)
             from echoed in when(written, IO.lift(() => RhinoApp.WriteLine(name)).OnMainThread).As()
@@ -218,7 +228,7 @@ internal static class LookStorage {
            from unique in Fault.Unless(held.Count <= 1, DarkroomReason.Duplicate, change.Id)
            from permitted in Fault.Unless(before.IsNone || placed.Before.IsSome ||
                pending.Exists(move => move.Tier == tier.Tier && Some(move.Source.Revision) == before.Map(static file => file.Revision)), StorageReason.Conflict, change.Id)
-           from named in placed.After.Traverse(look => Fault.Unless(!tier.Files.Exists(file => file.Look.Id != look.Id && file.Look.Name == look.Name),
+           from named in placed.After.Traverse(look => Fault.Unless(!tier.Files.Exists(file => file.Look.Id != look.Id && string.Equals(file.Look.Name, look.Name, StringComparison.Ordinal)),
                DarkroomReason.Duplicate, (look.Place, look.Name))).As()
            select Conversions.Present(placed.After.IsSome || (before.IsSome && change.AfterAt(LookPlace.Document).IsNone),
                new FileChange(tier.Tier, before.Map(static file => file.Key).IfNone(() => change.Id.ToString("N", CultureInfo.InvariantCulture)), before, placed.After));
@@ -229,7 +239,7 @@ internal static class LookStorage {
         => latest.Find(row => row.Tier == move.Tier).Map(row => row.Find(move.Source.Look.Id))
             .IfNone([]) switch {
                 [] => Option<FileChange>.None,
-                [var row] when row.Revision == move.Source.Revision && row.Key == move.Source.Key =>
+                [var row] when row.Revision == move.Source.Revision && string.Equals(row.Key, move.Source.Key, StringComparison.Ordinal) =>
                     Some(new FileChange(move.Tier, move.Source.Key, Some(row), None)),
                 _ => Fault.Of(StorageReason.Conflict, move.Source.Look.Id),
             };
@@ -237,10 +247,11 @@ internal static class LookStorage {
     private static IO<Seq<IO<Unit>>> Publish(Seq<FileChange> changes)
         => changes.FoldM(Seq<IO<Unit>>(), static (undo, change) => ApplyFile(change)
             .Map(reverse => reverse.Cons(undo))
-            | @catch(error => Revert(undo, error).Bind(IO.fail<Seq<IO<Unit>>>))).As();
+            | @catch(StorageFailure.CanReplay, error => Revert(undo, error).Bind(IO.fail<Seq<IO<Unit>>>)));
 
     private static IO<Error> Revert(Seq<IO<Unit>> undo, Error cause)
-        => Calls.Each(undo).Map(_ => cause).IfFail(failure => IO.pure(Error.Many(Seq(cause, failure))));
+        => undo.IterM(static reverse => reverse).Map(_ => cause).IfFail(failure =>
+            IO.pure<Error>(new StorageFailure(WriteDisposition.Partial, Evidence: null, Error.Many(Seq(cause, failure)))));
 
     private static IO<IO<Unit>> ApplyFile(FileChange change)
         => Amend(change.Tier, change.Key, change.Before.Map(static prior => prior.Revision), change.After)
@@ -254,8 +265,7 @@ internal static class LookStorage {
                 .Map(static _ => Option<Revision>.None));
 
     private static IO<Revision> Put(PresetTier.Stored tier, string key, Look look, Precondition condition)
-        => IO.lift(StoredLook.From(look)).Bind(stored => tier.Address.Use(Now,
-            store => store.Run(Document.Put(tier.Collection, key, stored, s_file, Some(condition), schemaVersion: Some(FileSchemaVersion)))));
+        => IO.lift(StoredLook.From(look)).Bind(stored => tier.Address.Use(Now, store => store.Run(FileRecords(tier).Put(key, stored, condition))));
 
     private static IO<Unit> Delete(PresetTier.Stored tier, string key, Revision revision)
         => tier.Address.Use(Now, store => store.Run(Document.Delete(tier.Collection, key, Some<Precondition>(new Precondition.Matching(revision)))))
@@ -377,29 +387,29 @@ internal static class LookStorage {
            let current = s_watch.Value
            let wanted = toHashSet(tiers.Map(static row => row.Tier))
            let retired = toSeq(current.Keys).Filter(tier => !wanted.Contains(tier))
-           let starting = tiers.Filter(row => !current.Find(row.Tier).Exists(static watch => watch.Value.Active.Value))
+           from starting in tiers.FilterM(static row => Active(row.Tier).Map(static watch => watch.IsNone))
            from changed in when(!retired.IsEmpty || !starting.IsEmpty, Calls.Each(retired.Map(static tier => Scopes.Clear(s_watch, tier))
                + starting.Map(static row => Scopes.Replace(s_watch, row.Tier, WatchingTier(row.Place, row.Tier)).Map(unit)
                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), SessionFailure))).Map(unit)
                >> Serialized(s_seen.SwapIO(cache => cache.Filter((tier, _) => wanted.Contains(tier)))).Map(unit) >> FolderChanged).As()
            select unit;
 
-    private static IO<TierWatch> WatchingTier(LookPlace place, PresetTier.Stored tier)
-        => (from store in Scopes.Acquired(tier.Address.Open(Now), static store => IO.liftVAsync(() => store.DisposeAsync().ToUnit()))
-            from snapshot in Scopes.Acquired(ChangeNotice.Snapshot(store, tier.Collection, s_file, maxSchemaVersion: Some(FileSchemaVersion)),
-                static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()))
-            from active in atomIO(value: true)
-            from watched in Scopes.Forked(snapshot.Changed.ReduceIO(unit, (_, next) => (next.State switch {
-                LiveState.Live => Serialized(Reconciled(tier, Accepted(place, next.Entries)))
-                    .Bind(notices => when(!notices.IsEmpty, MainLoop.Post(
-                        IO.lift(() => WriteNotices(LocalText.Culture, place, notices)) >> FolderChanged)).As())
-                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), SessionFailure),
-                LiveState.Reconnecting { Cause: var cause } or LiveState.Failed { Cause: var cause } => SessionFailure(cause),
-                LiveState.Disposed => unitIO,
-            }).Map(static _ => Reduced.Continue(unit)))
-                .Ensuring(active.SwapIO(static _ => false).Map(unit)))
-            from started in Serialized(snapshot.Read.Bind(initial => Accepted(place, initial.Entries)).Bind(files => Retained(tier, files)))
-            select new TierWatch(snapshot, active)).BracketFail();
+    private static IO<LiveSnapshot<StoredLook>> WatchingTier(LookPlace place, PresetTier.Stored tier)
+        => Scopes.Started<LiveSnapshot<StoredLook>>(publish => tier.Address.Use(Now, store =>
+            ChangeNotice.Snapshot(store, FileRecords(tier)).Using(snapshot =>
+                from changes in snapshot.Subscribe()
+                from started in Serialized(snapshot.Read.Bind(initial => Accepted(place, initial.Entries)).Bind(files => Retained(tier, files)))
+                from ready in publish(snapshot)
+                from watched in changes.ReduceIO(unit, (_, next) => (next.State switch {
+                    LiveState.Live => Serialized(Reconciled(tier, snapshot.Read.Bind(latest => Accepted(place, latest.Entries))))
+                        .Bind(notices => when(!notices.IsEmpty, MainLoop.Post(
+                            IO.lift(() => WriteNotices(LocalText.Culture, place, notices)) >> FolderChanged)).As())
+                        | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), SessionFailure),
+                    LiveState.Reconnecting { Cause: var reconnecting } => SessionFailure(reconnecting),
+                    LiveState.Failed { Cause: var failure } => SessionFailure(failure),
+                    LiveState.Disposed => unitIO,
+                }).Map(static _ => Reduced.Continue(unit)))
+                select unit)));
 
     private static IO<Unit> Refreshed(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Guid settled)
         => Serialized(tiers.MapM(tier => Reconciled(tier.Tier, Filed(tier.Place, tier.Tier), Some(settled))
@@ -427,8 +437,8 @@ internal static class LookStorage {
         HashSet<Guid> after = toHashSet(current.Map(static row => row.Look.Id));
         return (prior.Filter(row => !after.Contains(row.Look.Id)).Map(static row => ("Notice.Look.ExternalRem", row.Look.Name))
             + current.Choose(row => before.Find(row.Look.Id).Match(
-                Some: old => Conversions.Present(old.Key != row.Key || old.Revision != row.Revision,
-                    (old.Key != row.Key || old.Look.Name != row.Look.Name
+                Some: old => Conversions.Present(!string.Equals(old.Key, row.Key, StringComparison.Ordinal) || old.Revision != row.Revision,
+                    (!string.Equals(old.Key, row.Key, StringComparison.Ordinal) || !string.Equals(old.Look.Name, row.Look.Name, StringComparison.Ordinal)
                         ? "Notice.Look.ExternalRen" : "Notice.Look.ExternalUpd", row.Look.Name)),
                 None: () => Some(("Notice.Look.ExternalAdd", row.Look.Name))))).Strict();
     }
@@ -441,14 +451,16 @@ internal static class LookStorage {
             .Using(_ => work, static permit => IO.lift(static () => ignore(s_gate.Reader.TryRead(out _))));
     // --- [WIRE_FORMAT]
 
-    private sealed record StoredLook(Guid Id, string Name, bool Single, EffectChain Effects) {
+    private sealed record StoredLook(Guid Id, string Name, bool Single, EffectChain Effects, Option<LookBasis> Basis = default) {
         public bool Matches(StoredLook other)
-            => Id == other.Id && Single == other.Single && Name == other.Name
-                && Look.SameGrade(Effects, other.Effects);
+            => Id == other.Id && Single == other.Single && string.Equals(Name, other.Name, StringComparison.Ordinal)
+                && Look.SameGrade(Effects, other.Effects)
+                && Basis.Map(static basis => basis.Look) == other.Basis.Map(static basis => basis.Look)
+                && Basis.ForAll(basis => other.Basis.Exists(held => Look.SameGrade(basis.Effects, held.Effects)));
 
         public static Fin<StoredLook> From(Look look)
             => look switch {
-                Look.Stack stack => new StoredLook(look.Id, look.Name, Single: false, stack.Effects),
+                Look.Stack stack => new StoredLook(look.Id, look.Name, Single: false, stack.Effects, stack.Basis),
                 Look.Single single => EffectChain.Validated([single.Effect]).Map(chain => new StoredLook(look.Id, look.Name, Single: true, chain)),
             };
 
@@ -457,7 +469,7 @@ internal static class LookStorage {
                 true when Effects is { Effects: [var effect], Unread.IsEmpty: true } => new Look.Single(Id, Name, place, effect),
                 true when Effects.Effects.IsEmpty => Fault.Of(DarkroomReason.Missing, Id),
                 true => Fault.Of(StorageReason.Invalid, Id),
-                false => new Look.Stack(Id, Name, place, Effects),
+                false => new Look.Stack(Id, Name, place, Effects) { Basis = Basis },
             };
     }
 }

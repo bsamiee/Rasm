@@ -4,6 +4,7 @@
 
 #include "graphics/materials/aggregate.h"
 #include "graphics/materials/profiles.h"
+#include "graphics/shading/voronoi.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,8 +20,8 @@ struct Stone {
         const auto frame = orientation(record.cut_angles);
         const bool paired = record.bookmatched != 0U;
         const float reflection = metal::select(1.0F, -1.0F, paired && metal::fract(0.5F * cut) > 0.0F);
-        const float edge = metal::fma(-cut, record.slab.x, at.point.x);
-        const float crosscut = reflection > 0.0F ? edge : record.slab.x - edge;
+        const float across_slab = metal::fma(-cut, record.slab.x, at.point.x);
+        const float crosscut = reflection > 0.0F ? across_slab : record.slab.x - across_slab;
         const float3 block(metal::select(at.point.x, crosscut, paired), at.point.y, metal::fma(cut, record.cut_spacing, at.point.z));
         const metal::float3x3 cut_frame(frame[0] * reflection, frame[1], frame[2]);
         const Surface_location stock{frame * block, cut_frame * at.dx, cut_frame * at.dy};
@@ -32,7 +33,7 @@ struct Stone {
         const auto bedding = [&](const metal::float3x3 axes) { return metal::transpose(axes) * stock * float3(1.0F / pitch); };
         const auto country = bedding(orientation(record.vein_angles + float2(-0.56F, 0.24F))) * float3(0.38F, 0.61F, 0.27F);
         const float cloud = filtered_gradient(country.point, country.footprint(), branch(seed, 1U));
-        const float4 band = Band_profile::primitive(2.0F, 0.0F);
+        const float4 band = Band_profile::primitive(2.0F);
         const float sharpness = safe_div(record.sharpness, 1.0F + record.sharpness);
         const auto direction = [](const float2 across) { return -axial_moment(safe_normalize(across)); };
 
@@ -126,32 +127,15 @@ struct Stone {
         const auto crystal = [&] {
             constexpr float jitter = 0.82F;
             const uint lattice_seed = branch(seed, 4U);
-            const auto pair = cell_ranked(grains.point, 2.0F, jitter, lattice_seed, [](const Noise_sample a, const Noise_sample b) { return Ranked_sites{a, b}; });
-            const float4 first = pair.first.site;
-            const auto lattice = lattice_split(first);
-            const float3 local = grains.point - first.xyz;
-            const float reach = metal::length(local);
-            const auto plane = [&](const float4 step) {
-                const float4 site = cell_site(lattice.cell, step, 3, jitter, lattice_seed);
-                const float3 delta = site.xyz - lattice.local.xyz;
-                return Noise_sample{metal::dot(0.5F * delta - local, safe_normalize(delta)), site};
-            };
-            const auto bisect = [&](const Noise_sample held, const float4 step) {
-                const float3 nearest = metal::clamp(lattice.local.xyz - step.xyz, 0.0F, jitter);
-                const float limit = 2.0F * (held.value + reach);
-                const auto candidate = [&] {
-                    const auto found = plane(step);
-                    return found.value < held.value ? found : held;
-                };
-                const bool reachable = metal::any(step.xyz != 0.0F) && metal::length_squared(step.xyz + nearest - lattice.local.xyz) <= limit * limit;
-                return reachable ? candidate() : held;
-            };
-            const auto wall = lattice_fold<5>(plane(metal::floor(pair.second.site) - lattice.origin), 3, bisect, [](const Noise_sample value) { return value; });
-            const float3 normal = safe_normalize(wall.site.xyz - lattice.local.xyz);
+            const Cell_lattice lattice{grains.point, jitter, lattice_seed};
+            const Voronoi_site first = voronoi_nearest(lattice, 2.0F);
+            const auto [wall, neighbor] = voronoi_edge(lattice, first);
+            const float3 normal = wall.normal.xyz;
             const float2 steps = grains.differential(-normal);
-            const float4 edge = Band_profile{boundary}.isolated(wall.value, steps);
-            const auto tone = [&](const float4 grain) { return 2.0F * white(grain, branch(seed, 5U)).w - 1.0F; };
-            const float mark = metal::mix(tone(first), tone(lattice.origin + wall.site), box_positive(-wall.value, steps).x);
+            const float4 edge = Band_profile{boundary}.isolated(wall.distance, steps);
+            const uint tone_seed = branch(seed, 5U);
+            const auto tone = [&](const int4 grain) { return 2.0F * unit_draws(grain, tone_seed).w - 1.0F; };
+            const float mark = metal::mix(tone(first.cell), tone(neighbor), box_positive(-wall.distance, steps).x);
             const float tangent = metal::length_squared((to_chart * normal).xy);
             const float variance = 0.5F * tangent * metal::max(0.0F, metal::fma(-edge.z, edge.z, edge.w)) / (boundary * boundary);
             const float tint = mark * (1.0F - edge.y);
@@ -178,24 +162,45 @@ struct Stone {
         const float cut = metal::floor(footprint.center.x);
         const float reach = 0.5F * footprint.span().x;
         const float local = footprint.center.x - cut;
-        const bool crossed = (record.bookmatched != 0U || record.cut_spacing != 0.0F) && (local < reach || local + reach > 1.0F);
+        const bool paired = record.bookmatched != 0U;
+        const bool crossed = (paired || record.cut_spacing != 0.0F) && (local < reach || local + reach > 1.0F);
+        const auto stock = [&](const Surface_location site, const float index) {
+            const auto material = section(field, site, at, index);
+            return metal::float3x4(premultiply(material.color), material.features, float4(material.height, roughness_variance(material.roughness), material.orientation));
+        };
         const auto sampled = [&] {
             const float first = metal::floor(local - reach);
             const uint count = uint(metal::ceil(local + reach) - first);
             const Chart_footprint phase{float2(local, 0.0F), footprint.dx, footprint.dy};
             const auto sample = [&](const uint index, const metal::float3x4 sum) {
                 const float lower = first + float(index);
-                const auto portion = phase.clipped(at, float2(pitch, 1.0F), float2(lower, -FLT_MAX), float2(lower + 1.0F, FLT_MAX));
-                const auto blend = [&] {
-                    const auto stone = section(field, portion.at, at, cut + lower);
-                    return portion.area * metal::float3x4(premultiply(stone.color), stone.features, float4(stone.height, roughness_variance(stone.roughness), stone.orientation));
-                };
-                return portion.area > 0.0F ? sum + blend() : sum;
+                const auto portion = phase.clipped(at, float2(lower, -FLT_MAX), float2(lower + 1.0F, FLT_MAX));
+                return portion.area > 0.0F ? sum + portion.area * stock(portion.at, cut + lower) : sum;
             };
-            const auto moments = fold(0U, count, 1U, metal::float3x4(0.0F), sample);
+            return fold(0U, count, 1U, metal::float3x4(0.0F), sample);
+        };
+        const auto averaged = [&] {
+            const float compact = paired ? metal::min(1.0F, safe_div(0.5F, reach, 1.0F)) : 1.0F;
+            const float3 gradient(compact - 1.0F, 0.0F, record.cut_spacing / pitch);
+            const Surface_location bulk{at.point, at.dx + gradient * at.dx.x, at.dy + gradient * at.dy.x};
+            const auto opened = [&] {
+                const float2 steps(footprint.dx.x, footprint.dy.x);
+                const float phase = 0.5F * (footprint.center.x - 0.5F);
+                const float share = Band_profile{0.25F}(phase, 0.5F * steps).x;
+                const float even = 2.0F * metal::floor(0.5F * cut);
+                const auto leaf = [&](const float index) {
+                    const float shift = (index - cut + 0.5F - local) * pitch;
+                    return stock({bulk.point + float3(shift, 0.0F, 0.0F), bulk.dx, bulk.dy}, index);
+                };
+                return crossfade(share, [&] { return leaf(even); }, [&] { return leaf(even + 1.0F); });
+            };
+            return paired ? opened() : stock(bulk, cut);
+        };
+        const auto filtered = [&] {
+            const auto moments = crossfade(detail_weight(0.5F * reach), sampled, averaged);
             return field.built(unpremultiply(moments[0]), moments[2].x, variance_roughness(moments[2].y), moments[1], moments[2].zw);
         };
-        return crossed && reach <= 1.0F ? sampled() : section(field, at, at, cut);
+        return crossed ? filtered() : section(field, at, at, cut);
     }
 };
 
@@ -225,8 +230,9 @@ struct Terrazzo {
             return Aggregate_stock::graded(float2(radii[index + 1U], radii[index]), intensity * shares[index], FLT_MAX, angularity, -INFINITY, float2(0.0F), branch(field.finish.seed, index + 5U), 0U);
         };
         const metal::array<Aggregate_stock, 3> stocks{stock(0U), stock(1U), stock(2U)};
-        const auto average = [&](const uint) {
-            return fold(0U, record.chips, 1U, float4(0.0F), [&](const uint index, const float4 sum) { return sum + premultiply(palette[index]); }) / float(record.chips);
+        const auto average = [&] {
+            const float4 mean = fold(0U, record.chips, 1U, float4(0.0F), [&](const uint index, const float4 sum) { return sum + premultiply(palette[index]); }) / float(record.chips);
+            return metal::array<float4, 3>{mean, mean, mean};
         };
         const auto color = [&](const uint index, const float4 mark, const float3 point, const float width, const float) {
             const uint chip = metal::min(uint(mark.x * float(record.chips)), record.chips - 1U);

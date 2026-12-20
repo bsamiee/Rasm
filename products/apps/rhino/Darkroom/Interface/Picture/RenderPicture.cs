@@ -2,7 +2,6 @@ using Rasm.RhinoCommon.Widgets.Pictures;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
-using Darkroom.Interface.Grading;
 using Darkroom.Looks;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
@@ -23,9 +22,7 @@ using Rasm.RhinoCommon.Viewport.Output;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
-using Rasm.Traversals;
 using Rhino.Display;
-using Rhino;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -60,6 +57,7 @@ internal static class RenderPicture {
                 frame.Run(graph => Contours(graph, stops), grade, extent, crop: crop)).Map(static ran => ran.Picture),
             PictureKind.Keyed keyed => IO.lift(AvailableGrade(frame, keyed.Stack)).Bind(grade => frame.Run(grade, extent, keyed.Key, keyed.Against switch {
                 CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
+                CompareSide.Look look => Some<FramePicture>(ComparisonGrade(room, look.Id)),
                 CompareSide.Prior => room.Picture.RegisteredPrevious.Map<FramePicture>(static prior => prior),
                 CompareSide.Channel channel => Some<FramePicture>(channel.Source),
                 CompareSide.Model => None,
@@ -67,7 +65,7 @@ internal static class RenderPicture {
             PictureKind.Isolated isolated => IO.lift(AvailableGrade(frame, isolated.Stack)).Bind(grade =>
                 frame.Run(graph => Isolated(graph, isolated), grade, extent, crop: crop, needs: isolated.Mask.Needs)).Map(static ran => ran.Picture),
             PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
-                static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))),
+                static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled)), crop.Map(area => Normalized(frame.Extent, area))),
             PictureKind.Channel channel => frame.Shown(channel.Source, extent, output: Some(ColorEncoding.Srgb), crop: crop),
             PictureKind.ModelCapture model => Model(cache, room, room.Picture.SourceId, model, extent),
         };
@@ -75,6 +73,7 @@ internal static class RenderPicture {
     internal static Func<Size, IO<CameraFrame>> Compared(PictureCache cache, DarkroomState room, GradedFrame frame, CompareSide side)
         => side switch {
             CompareSide.Plain => Shown(cache, room, frame, new PictureKind.Plain()),
+            CompareSide.Look look => Shown(cache, room, frame, new PictureKind.Graded(ComparisonGrade(room, look.Id))),
             CompareSide.Prior => room.Picture.RegisteredPrevious.Match(
                 Some: prior => Shown(cache, room, prior, new PictureKind.Plain()),
                 None: () => _ => IO.fail<CameraFrame>(Fault.Of(DarkroomReason.Missing, nameof(PictureReading.RegisteredPrevious)))),
@@ -82,6 +81,9 @@ internal static class RenderPicture {
             CompareSide.Model model => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(bound =>
                 Captured(room, new ViewportCapture(new ViewportTarget.Id(model.Viewport), frame.Camera, model.Mode), frame.Extent.Fitted(bound))),
         };
+
+    internal static EffectChain ComparisonGrade(DarkroomState room, Guid look)
+        => room.Looks.Resolve(Some(look), room.Stack).IfFail(EffectChain.Empty);
 
     internal static IO<CameraFrame> Slice(DarkroomState room, GradedFrame frame, EffectChain stack, ComparisonPage page, Size size)
         => from bound in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -98,17 +100,19 @@ internal static class RenderPicture {
         => IO.lift((PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
                 .Apply(static (source, bound) => source.Fitted(bound)).As())
             .Bind(extent => Captured(room, new ViewportCapture(comparison.Target, camera, choice.Id), extent,
-                choice.Style.Map(style => (comparison.Owner, style)), comparison.Comparison, comparison.Appearance(choice)));
+                choice.Style.Map(style => (comparison.Owner, style.Mode)), comparison.Comparison, comparison.Appearance(choice)));
 
     private static IO<CameraFrame> Captured(DarkroomState room, ViewportCapture request, PixelExtent extent,
-        Option<(Guid Owner, DisplayModeDefinition Style)> draft = default, Option<ComparisonPage> page = default, long appearance = default)
+        Option<(Guid Owner, DisplayModeDefinition Style)> draft = default, Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default)
         => from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
            let capture = request with { Camera = request.Camera with { Pixels = new Size(extent.Width, extent.Height) } }
            from texture in PictureCache.Of(room.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
+               from registration in CaptureRegistration.Open(room.Document, capture.Target, capture.Camera)
+               let registered = new ViewportCapture(registration, capture.Mode)
                from encoder in PassEncoder.Default
                from pixels in draft.Match(
-                   Some: held => capture.Read(room.Document, held.Owner, held.Style, view => view.Upload(encoder.Textures)),
-                   None: () => capture.Read(room.Document, view => view.Upload(encoder.Textures)))
+                   Some: held => registered.Read(room.Document, held.Owner, held.Style, view => view.Upload(encoder.Textures)),
+                   None: () => registered.Read(room.Document, view => view.Upload(encoder.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)
            select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
@@ -129,9 +133,11 @@ internal static class RenderPicture {
         Option<PixelExtent> analysis = default)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from chain in IO.lift(stack)
-           from place in effect.Runs && effect.Kind.Scale == EffectScale.Broad
-               ? Differenced(cache, room.Picture, frame,
-                   new PictureKind.Film(chain, effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false), frame.Extent.Fitted(analysis.IfNone(s_proxy)),
+           from available in IO.lift(AvailableGrade(frame, chain))
+           from place in effect.Kind.Scale == EffectScale.Broad && available.Find(effect.Id).Exists(static ready => ready.Runs)
+               ? Differenced(cache, room.Picture, frame, new PictureKind.Film(chain, effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false) {
+                   Analysis = analysis,
+               }, frame.Extent.Fitted(s_proxy),
                    (_, reach) => IO.pure(reach.Peak > 0f ? reach.Place : room.View.Spot))
                : IO.pure(room.View.Spot)
            from picture in Patch(cache, room, chain, effect.Kind.Scale, place, size)
@@ -144,9 +150,10 @@ internal static class RenderPicture {
     public static IO<Rasm.Skia.Media.ImageSource> Frame(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)
         => Printed(cache, room.Picture, stack, size, EffectScale.Broad, _ => crop);
 
-    internal static ItemPicture.Live Thumbnail(DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop = default, Option<SKSizeI> pixels = default)
-        => new((room.Picture.Frame, room.Picture.Revision, stack, crop, pixels),
-            size => Frame(PictureCache.Of(room.Document), room, stack, crop, pixels.IfNone(size)));
+    internal static ItemPicture.Live Thumbnail(DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop = default, Option<SKSizeI> pixels = default,
+        EffectScale? scale = null)
+        => new((room.Picture.Frame, room.Picture.Revision, stack, crop, pixels, scale),
+            size => Printed(PictureCache.Of(room.Document), room.Picture, stack, pixels.IfNone(size), scale ?? EffectScale.Broad, _ => crop));
 
     private static IO<Rasm.Skia.Media.ImageSource> Printed(PictureCache cache, PictureReading picture, Fin<EffectChain> stack, SKSizeI size,
         EffectScale scale, Func<GradedFrame, Option<UnitRect>> selectCrop)
@@ -187,25 +194,30 @@ internal static class RenderPicture {
     // --- [RENDERING]
 
     private static IO<T> Differenced<T>(PictureCache cache, PictureReading picture, GradedFrame frame, PictureKind.Film film, PixelExtent extent,
-        Func<TextureLease, MeasuredValue.Reach, IO<T>> read) {
-        PictureKey key = new(picture.SourceId, picture.Revision, film, s_whole, extent);
+        Func<TextureLease, MeasuredValue.Reach, IO<T>> read, Option<UnitRect> crop = default) {
+        PictureKey key = new(picture.SourceId, picture.Revision, film, crop.IfNone(s_whole), extent);
         return cache.Film(key, () => IO.lift(AvailableGrade(frame, film.Stack))
-                .Bind(grade => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film), grade, extent)))
+                .Bind(grade => frame.Proxy(ProxySide, proxy => proxy.Run(graph => Difference(graph, film, proxy.Extent), grade, extent,
+                    crop: (crop || (extent == proxy.Extent ? None : Some(s_whole))).Map(area => Pixels(proxy.Extent, area)))))
                 .Bind(ran => Scopes.Transfer(IO.pure(ran.Picture), lease =>
                     IO.lift(ran.Measured.Find(ran.Value).Bind(static value => value is MeasuredValue.Reach reach ? Some(reach) : None)
                         .ToFin(Fault.Of(RhinoReason.Missing, ran.Value.Measurement)).Map(reach => (lease, reach))))), read);
     }
 
-    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, PixelPass.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film)
+    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, PixelPass.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
         => graph.Without(film.Effect).Map(bypassed => {
             PixelPass after = Display(graph);
             PixelPass before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
-            Measurement.Reach reach = film.Gain switch {
-                DifferenceGain.Fixed => new(before, ReachQuantile),
+            DifferenceGain gain = film.Gain switch {
+                DifferenceGain.Fixed fixedGain => fixedGain,
+                DifferenceGain.Scaled scaled => scaled with { Analysis = Some(extent.Fitted((film.Analysis || scaled.Analysis).IfNone(extent))) },
+            };
+            Measurement.Reach reach = gain switch {
+                DifferenceGain.Fixed => new(before, ReachQuantile, Analysis: Some(extent.Fitted(film.Analysis.IfNone(extent)))),
                 DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),
             };
             PixelPass.Measured measured = new(after, reach);
-            return ((PixelPass)new PixelPass.Positional(after, new PositionalOperation.Difference(before, film.Gain,
+            return ((PixelPass)new PixelPass.Positional(after, new PositionalOperation.Difference(before, gain,
                 (film.LightTheme ? 150f : 112f) / byte.MaxValue, Some(s_filmAlpha))), Seq(measured), measured);
 
             static PixelPass Display(EffectGraph picture) => new PixelPass.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
@@ -238,9 +250,9 @@ internal static class RenderPicture {
 
     internal static Fin<EffectChain> AvailableGrade(GradedFrame frame, EffectChain stack) {
         HashSet<RenderChannel> channels = toHashSet(frame.Channels);
-        Option<GuideRole> missing = stack.Needs.Guides.Find(guide => !channels.Contains(guide.Channel));
-        return missing.IsNone ? stack : stack.Applied(stack.Effects.Filter(effect => effect.Needs.Guides.Exists(guide => !channels.Contains(guide.Channel)))
-            .Map<EffectEdit>(static effect => new EffectEdit.Replace(effect with { On = false })));
+        Seq<EffectEdit> unsupported = stack.Effects.Filter(effect => effect.Runs && effect.Needs.Guides.Exists(guide => !channels.Contains(guide.Channel)))
+            .Map<EffectEdit>(static effect => new EffectEdit.Replace(effect with { On = false })).Strict();
+        return unsupported.IsEmpty ? stack : stack.Applied(unsupported);
     }
 
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, Option<UnitRect> crop, PixelExtent extent)
@@ -278,13 +290,25 @@ internal static class RenderPicture {
         return Window(source, spot, width, width * size.Height / size.Width);
     }
 
+    internal static UnitRect StrengthArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size) {
+        PixelExtent source = scale == EffectScale.Fine ? extent : extent.Fitted(s_proxy);
+        float width = source.Width * 0.62f;
+        return Window(source, spot, width, width * size.Height / size.Width);
+    }
+
     private static UnitRect Window(PixelExtent extent, UnitPoint center, float width, float height) {
-        int across = int.Clamp((int)float.Round(width, MidpointRounding.AwayFromZero), 1, extent.Width);
-        int down = int.Clamp((int)float.Round(height, MidpointRounding.AwayFromZero), 1, extent.Height);
+        float fit = float.Min(1f, float.Min(extent.Width / width, extent.Height / height));
+        int across = int.Clamp((int)float.Round(width * fit, MidpointRounding.AwayFromZero), 1, extent.Width);
+        int down = int.Clamp((int)float.Round(height * fit, MidpointRounding.AwayFromZero), 1, extent.Height);
         int left = int.Clamp((int)((float)center.X * extent.Width) - across / 2, 0, extent.Width - across);
         int top = int.Clamp((int)((float)center.Y * extent.Height) - down / 2, 0, extent.Height - down);
         Vector2 whole = new(extent.Width, extent.Height);
         return new(UnitPoint.Clamped(new Vector2(left, top) / whole), UnitPoint.Clamped(new Vector2(left + across, top + down) / whole));
+    }
+
+    private static UnitRect Normalized(PixelExtent extent, Rectangle area) {
+        Vector2 whole = new(extent.Width, extent.Height);
+        return new(UnitPoint.Clamped(new Vector2(area.Left, area.Top) / whole), UnitPoint.Clamped(new Vector2(area.Right, area.Bottom) / whole));
     }
 
     private static Rectangle Pixels(PixelExtent extent, UnitRect area) {

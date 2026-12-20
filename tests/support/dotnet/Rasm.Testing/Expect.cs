@@ -11,7 +11,7 @@ namespace Rasm.Testing;
 public static class Expect {
     public static Fault<TReason> FailedReason<TReason, T>(Fin<T> result, TReason expected) where TReason : IFaultReason
         => (result is Fin<T>.Fail { Error: var failure }
-                ? FailureLeaves<Fault<TReason>>(failure).FirstOrDefault(fault => fault.Reason == Some(expected))
+                ? FailureLeaves<Fault<TReason>>(failure, fault => fault.Reason == Some(expected)).FirstOrDefault()
                 : null)
             ?? throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, the result gave {result}");
 
@@ -95,6 +95,10 @@ public static class Expect {
                 ? matches : throw FailException.ForFailure($"expected {typeof(TError).Name}, the failure gave {failure}");
     }
 
-    private static Seq<TError> FailureLeaves<TError>(Error failure) where TError : Error
-        => failure.FoldM(static error => error is TError { IsEmpty: false } matched ? Seq(matched) : Seq<TError>()).As();
+    private static Seq<TError> FailureLeaves<TError>(Error failure, Func<TError, bool>? accepts = null) where TError : Error {
+        bool Matches(TError candidate) => !candidate.IsEmpty && (accepts?.Invoke(candidate) ?? true);
+
+        Seq<TError> direct = failure.FoldM(error => error is TError matched && Matches(matched) ? Seq(matched) : Seq<TError>()).As();
+        return direct.IsEmpty ? toSeq(failure.CausalChain().OfType<TError>().Where(Matches)) : direct;
+    }
 }

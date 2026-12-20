@@ -1,4 +1,5 @@
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
@@ -39,17 +40,17 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
 
             internal static int Renamed(int value) => Halved(value);
 
-            private int {|TRZ3001:Area|} => width * height;
+            private int {|TNET0101:Area|} => width * height;
 
-            private int {|TRZ3001:Moved|}(int value) => value + offset;
+            private int {|TNET0101:Moved|}(int value) => value + offset;
 
-            private static int {|TRZ3001:Doubled|}(int value) => value * 2;
+            private static int {|TNET0101:Doubled|}(int value) => value * 2;
 
-            private static int {|TRZ3001:Difference|}(int left, int right) => left - right;
+            private static int {|TNET0101:Difference|}(int left, int right) => left - right;
 
-            private static int {|TRZ3001:Raised|}(int _) => _ + 1;
+            private static int {|TNET0101:Raised|}(int _) => _ + 1;
 
-            private static int {|TRZ3001:Halved|}(int value) => value / 2;
+            private static int {|TNET0101:Halved|}(int value) => value / 2;
         }
         """,
             """
@@ -121,9 +122,9 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
         using System;
 
         internal static class Joined {
-            private static readonly Type {|TRZ3001:s_first|} = typeof(string);
+            private static readonly Type {|TNET0101:s_first|} = typeof(string);
 
-            private static readonly Type {|TRZ3001:s_second|} = typeof(int);
+            private static readonly Type {|TNET0101:s_second|} = typeof(int);
 
             internal static string Read() => s_first.Name + s_second.Name;
         }
@@ -185,8 +186,8 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
             private static unsafe int Pointed(nint address) => *(int*)address;
         }
         """,
-            Diagnostic("TRZ3001").WithLocation(0).WithArguments("First", "Copied"),
-            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Outer", "Read"));
+            Diagnostic("TNET0101").WithLocation(0).WithArguments("First", "Copied"),
+            Diagnostic("TNET0101").WithLocation(1).WithArguments("Outer", "Read"));
 
     [Fact]
     public Task KeepsAMemberTakingTheAddressOfAParameterItsReaderWouldCapture()
@@ -244,7 +245,7 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
 
             internal int Compare(Scaled other) => other.Doubled();
 
-            private int {|TRZ3001:Doubled|}() => _width * 2;
+            private int {|TNET0101:Doubled|}() => _width * 2;
         }
         """,
             """
@@ -264,7 +265,7 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
         internal static class Budgets {
             internal static string Typed() => Described<int>();
 
-            private static string {|TRZ3001:Described|}<T>() => typeof(T).Name;
+            private static string {|TNET0101:Described|}<T>() => typeof(T).Name;
         }
         """,
             """
@@ -386,10 +387,10 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
         using System.Linq;
 
         public static class ContainedSets {
-            private static readonly string[] {|TRZ3001:Known|} = ["png", "jpg"];
-            private static readonly FrozenSet<char> {|TRZ3001:Separators|} = new[] { ',', ';' }.ToFrozenSet();
+            private static readonly string[] {|TNET0101:Known|} = ["png", "jpg"];
+            private static readonly FrozenSet<char> {|TNET0101:Separators|} = new[] { ',', ';' }.ToFrozenSet();
             private static readonly long[] Counts = [1L, 2L];
-            private static readonly HashSet<string> {|TRZ3001:Kinds|} = new() { "a", "b" };
+            private static readonly HashSet<string> {|TNET0101:Kinds|} = new() { "a", "b" };
             private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
             private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
             private static readonly CustomSet Custom = new() { "a" };
@@ -488,7 +489,7 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
 
                 private static int Count(int remaining) => remaining > 0 ? Step(remaining) : 0;
 
-                private static int {|TRZ3001:Step|}(int remaining) => Count(remaining - 1);
+                private static int {|TNET0101:Step|}(int remaining) => Count(remaining - 1);
 
                 private static int Even(int n) => n == 0 ? 1 : Odd(n - 1);
 
@@ -516,11 +517,11 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
 
             private const int ReadValue = 1;
 
-            private static int {|TRZ3001:ReadRead|}() => Read();
+            private static int {|TNET0101:ReadRead|}() => Read();
 
-            private static int {|TRZ3001:Read|}() => ReadReadRead();
+            private static int {|TNET0101:Read|}() => ReadReadRead();
 
-            private static int {|TRZ3001:ReadReadRead|}() => ReadValue;
+            private static int {|TNET0101:ReadReadRead|}() => ReadValue;
         }
         """,
             """
@@ -543,14 +544,14 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
                 internal static class First {
                     internal static int Value => Read(1);
 
-                    private static int {|TRZ3001:Read|}(int read) => read;
+                    private static int {|TNET0101:Read|}(int read) => read;
                 }
                 """),
                     ("/Second.cs", """
                 internal static class Second {
                     internal static int Value => Read(2);
 
-                    private static int {|TRZ3001:Read|}(int read) => read + 1;
+                    private static int {|TNET0101:Read|}(int read) => read + 1;
                 }
                 """),
                 },
@@ -561,7 +562,7 @@ public sealed class SingleReaderTests : CSharpRuleTest<SingleReaderRule> {
                         internal static class First {
                             internal static int Value => Read(3);
 
-                            private static int {|TRZ3001:Read|}(int read) => read * 2;
+                            private static int {|TNET0101:Read|}(int read) => read * 2;
                         }
                         """),
                         },

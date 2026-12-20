@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.QueryExpression;
@@ -13,12 +13,12 @@ public sealed class QueryBindTests : CSharpRuleTest<QueryBindRule> {
 
         internal static class Steps {
             internal static IO<int> Read(IO<int> source, Func<int, IO<int>> body)
-                => ({|TRZ3121:from item in source
+                => ({|TNET0212:from item in source
                     from value in body(item)
                     select value|}).Bracket();
 
             internal static IO<int> Next(IO<int> source)
-                => {|TRZ3121:from item in source
+                => {|TNET0212:from item in source
                    from value in IO.pure(item + 1)
                    select value|};
         }
@@ -47,7 +47,7 @@ public sealed class QueryBindTests : CSharpRuleTest<QueryBindRule> {
             private static readonly int[] _ = [8, 13];
 
             internal static IEnumerable<int> Expand(string[] source) =>
-                {|TRZ3121:from item in source
+                {|TNET0212:from item in source
                  from found in _
                  select found|};
         }

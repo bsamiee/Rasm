@@ -60,7 +60,7 @@ public sealed record ArchiveViewSummary(
 
 public sealed record ArchiveSnapshotSummary(Guid Id, string Name, int Order);
 
-public sealed record ArchiveDiff(HashSet<ComponentIdentity> Added, HashSet<ComponentIdentity> Removed, HashSet<ComponentRelation> Linked, HashSet<ComponentRelation> Unlinked);
+public sealed record ArchiveDiff(FrozenSet<ComponentIdentity> Added, FrozenSet<ComponentIdentity> Removed, FrozenSet<ComponentRelation> Linked, FrozenSet<ComponentRelation> Unlinked);
 
 public sealed record ArchiveGraph {
     private static readonly FrozenSet<ModelComponentType> s_targets = RelationKind.Items.Select(static kind => kind.Target).ToFrozenSet();
@@ -92,7 +92,7 @@ public sealed record ArchiveGraph {
             components.ToArrayBidirectionalGraph(),
             components.Vertices.ToFrozenSet(),
             components.Edges.ToFrozenSet(),
-            FrozenSet<ComponentIdentity>.Empty,
+            [],
             dangling.Strict(),
             sources,
             [],
@@ -137,7 +137,7 @@ public sealed record ArchiveGraph {
     public ArchiveDiff Since(ArchiveGraph earlier)
         => new(Delta(_vertices, earlier._vertices), Delta(earlier._vertices, _vertices), Delta(_edges, earlier._edges), Delta(earlier._edges, _edges));
 
-    private static HashSet<T> Delta<T>(FrozenSet<T> source, FrozenSet<T> excluded) => toHashSet(source.Where(item => !excluded.Contains(item)));
+    private static FrozenSet<T> Delta<T>(FrozenSet<T> source, FrozenSet<T> excluded) => source.Where(item => !excluded.Contains(item)).ToFrozenSet(source.Comparer);
 
     // --- [READS]
 
@@ -153,7 +153,7 @@ public sealed record ArchiveGraph {
         Seq<(ComponentIdentity Identity, ModelComponent Row)> rows =
             (toSeq(tables.SelectMany(static table => Conversions.Rows(table))).Map(static row => (Identity: ComponentIdentity.Of(row), Row: row))
                 + Conversions.Rows(lights).Map(static row => (Identity: new ComponentIdentity(row.Id, ModelComponentType.RenderLight), Row: row)))
-            .Filter(static item => !item.Row.IsDeleted && (!item.Row.IsSystemComponent || item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type))).Strict();
+            .Filter(static item => !item.Row.IsDeleted && (!item.Row.IsSystemComponent || (item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type)))).Strict();
         Seq<(ComponentIdentity Identity, ModelComponent Row)> active = rows.Filter(static item => !item.Row.IsSystemComponent).Strict();
         FrozenSet<ComponentIdentity> vertices = rows.Select(static item => item.Identity).ToFrozenSet();
         FrozenSet<ComponentIdentity> activeIds = active.Select(static item => item.Identity).ToFrozenSet();
@@ -248,14 +248,14 @@ public sealed record ArchiveGraph {
                     (RelationKind.UsesMaterial, held.MaterialSource is ObjectMaterialSource.MaterialFromObject ? held.MaterialIndex : -1),
                     (RelationKind.UsesLinetype, held.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject && line is null ? held.LinetypeIndex : -1))
                 + styled + Conversions.Rows(held.GetGroupList()).Bind(group => Links((RelationKind.InGroup, group))) + decals
-                + (shape switch {
+                + shape switch {
                     Hatch hatch => Links((RelationKind.UsesHatchPattern, hatch.PatternIndex)),
                     AnnotationBase annotation => Links((RelationKind.UsesDimensionStyle, annotation.DimensionStyleId)),
                     InstanceReferenceGeometry placed => Links((RelationKind.InstanceOf, placed.ParentIdefId)),
                     ClippingPlaneSurface clipper => Links((RelationKind.UsesDimensionStyle, clipper.DimensionStyleId))
                         + (clipper.ParticipationListsEnabled ? Clipping(clipper) : []),
                     _ => [],
-                });
+                };
         }
 
         Seq<DanglingLink> Clipping(ClippingPlaneSurface clipper) {

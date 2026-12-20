@@ -1,5 +1,5 @@
 using Microsoft.CodeAnalysis.CSharp;
-using Taraz.CSharp;
+using Taraz.CSharp.Numerics;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
@@ -33,8 +33,8 @@ public sealed class SaturatingConversionTests : CSharpRuleTest<SaturatingConvers
             using System;
 
             internal static class Conversion {
-                internal static {{narrow}} Bounded({{wide}} value) => {|TRZ3127:({{narrow}})Math.Clamp(value, {{narrow}}.MinValue, {{narrow}}.MaxValue)|};
-                internal static {{narrow}} Numeric({{wide}} value) => {|TRZ3127:({{narrow}}){{wide}}.Clamp(value, {{narrow}}.MinValue, {{narrow}}.MaxValue)|};
+                internal static {{narrow}} Bounded({{wide}} value) => {|TNET0608:({{narrow}})Math.Clamp(max: {{narrow}}.MaxValue, value: value, min: {{narrow}}.MinValue)|};
+                internal static {{narrow}} Numeric({{wide}} value) => {|TNET0608:({{narrow}}){{wide}}.Clamp(value, {{narrow}}.MinValue, {{narrow}}.MaxValue)|};
                 internal static {{narrow}} Reserved({{wide}} value) => ({{narrow}})Math.Clamp(value, {{narrow}}.MinValue, ({{narrow}})({{narrow}}.MaxValue - 1));
                 internal static {{narrow}} Raised({{wide}} value) => ({{narrow}}){{wide}}.Clamp(value, ({{narrow}})({{narrow}}.MinValue + 1), {{narrow}}.MaxValue);
             }

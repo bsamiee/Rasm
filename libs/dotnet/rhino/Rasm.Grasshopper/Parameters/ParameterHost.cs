@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Eto.Forms;
-using Grasshopper2;
 using Grasshopper2.Bake;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -13,7 +12,6 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
-using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
@@ -34,7 +32,7 @@ internal interface IDefaultPin<out T> where T : notnull {
 
 internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IDeclaredParameter, IBakeAware
     where TMarker : IDefined<ObjectDefinition> where T : notnull {
-    private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)TMarker.Definition;
+    private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)ObjectDeclaration<TMarker>.Definition;
     private static readonly FrozenSet<string> s_modifierKeys = s_definition.Modifiers
         .Map(static modifier => modifier.Key.ToString())
         .ToFrozenSet(StringComparer.InvariantCultureIgnoreCase);
@@ -53,7 +51,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     }
 
     private void AttachDefinition() {
-        _ = Conversions.Present(!s_modifierKeys.IsEmpty, CustomValues).Iter(values => {
+        _ = Conversions.Present(s_modifierKeys.Count > 0, CustomValues).Iter(values => {
             values.ValueChanged += ModifierChanged;
             values.ValueDeleted += ModifierChanged;
         });
@@ -114,9 +112,9 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
                     from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
                     from edited in GripTool.Edit(model, this)
                     select edited).Map(unit).IfFail(static error => error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error))) {
-                CloseOnActivate = true,
-                Enabled = CanDrag,
-            }).ToSeq();
+            CloseOnActivate = true,
+            Enabled = CanDrag,
+        }).ToSeq();
         _ = s_definition.Panelled(this, panel, rows);
     }
 
@@ -129,12 +127,10 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         _ = Conversions.Present(!s_definition.Modifiers.IsEmpty, s_definition.Modifiers).Iter(modifiers => {
             using IDisposable category = panel.BeginCategory(nameof(Modifiers));
             _ = panel.AddBar(drawCategoryLabels: false, [.. modifiers.Map<BarItem>(modifier =>
-                new RadioToggle(modifier.Icon, modifier.Nomen, On(modifier), on => _ = On(modifier) == on ? unit : fun(() => {
-                    string key = modifier.Key.ToString();
-                    AddUndoRecord(new VerbNoun("Toggle", modifier.Nomen.Name), new CustomValueAction(this, key, Effects.ExpireSolution | Effects.ExpireLayout));
-                    CustomValues.Set(key, on);
-                    Solutions.Schedule(this);
-                })()) {
+                new RadioToggle(modifier.Icon, modifier.Nomen, On(modifier), on => _ = On(modifier) == on ? unit : ignore(Session.Run(
+                    new ObjectChange.Stored(modifier.Key.ToString(), values => values.Set(modifier.Key.ToString(), on)) {
+                        Response = Effects.ExpireSolution | Effects.ExpireLayout,
+                    }.Commit(this, ("Toggle", modifier.Nomen.Name))))) {
                     Optional = true,
                     OnColour = modifier.Colour.ToNullable(),
                 })]);
@@ -201,7 +197,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 }
 
 internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, IDefaultPin<T> where TMarker : IDefined<ObjectDefinition> where T : notnull {
-    private static readonly PinDefinition<T> s_definition = (PinDefinition<T>)TMarker.Definition;
+    private static readonly PinDefinition<T> s_definition = (PinDefinition<T>)ObjectDeclaration<TMarker>.Definition;
 
     private static readonly StoredForm<T> s_storage = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(ShapeArchive.Stored<T>);
 
@@ -215,8 +211,8 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 
     public PinHost(GrasshopperIO.IReader reader) : base(reader) {
         _ = Optional(PersistentData).Filter(static tree => tree.ItemCount is 0).Iter(_ =>
-            LoadNewPersistentData(reader.HasItemOrNode(nameof(Value))
-                ? s_storage.Read(reader, nameof(Value)).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
+            LoadNewPersistentData(reader.HasItemOrNode(nameof(PersistentData))
+                ? s_storage.Read(reader, nameof(PersistentData)).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
                 : s_definition.Fallback));
         _ = s_definition.Bind(this);
     }
@@ -247,13 +243,13 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     public override void Store(GrasshopperIO.IWriter writer) {
         _ = Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsReadWrite).Match(
             Some: static _ => unit,
-            None: () => s_storage.Write(writer, nameof(Value), toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback)).IfFail(static error => Session.Failed(error)));
+            None: () => s_storage.Write(writer, nameof(PersistentData), toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback)).IfFail(static error => Session.Failed(error)));
         base.Store(writer);
     }
 }
 
 internal sealed class TypeParameter<TMarker, T> : IDefined<ObjectDefinition> where TMarker : IDefined<TypeDefinition> where T : notnull {
-    private static readonly TypeDefinition<T> s_type = (TypeDefinition<T>)TMarker.Definition;
+    private static readonly TypeDefinition<T> s_type = (TypeDefinition<T>)TypeDefinition.Binding<TMarker>.Definition;
 
     internal static ParameterDefinition<T> Definition { get; } = s_type.Parameter(new ParameterDefinition<T>(s_type.Id));
 

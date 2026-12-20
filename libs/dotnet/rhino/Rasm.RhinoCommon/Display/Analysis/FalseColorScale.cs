@@ -39,7 +39,7 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
            from curve in Fault.Unless(Mapping switch {
                ScaleCurve.Linear => true,
                ScaleCurve.Power power => power.Exponent is > 0d and < double.PositiveInfinity,
-               ScaleCurve.Log log => log.Base is > 1d and < double.PositiveInfinity && Range.Min > 0d,
+               ScaleCurve.Log log => log.Base is > 1d and < double.PositiveInfinity && Range.Min is > 0d,
                ScaleCurve.SymmetricLog log => log.Threshold is > 0d and < double.PositiveInfinity,
                ScaleCurve.Periodic periodic => periodic.Period == double.Abs(Range.Length),
            }, RhinoReason.OutOfRange, Mapping)
@@ -58,7 +58,7 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
            from table in toSeq(Enumerable.Range(0, Samples)).TraverseM(sample => Ramp.At(Fraction.Clamped(sample / (float)(Samples - 1)))
                .Bind(static color => color.Literal).Map(RhinoTheme.ToColor)
                .ToFin(Fault.Of(RhinoReason.Unsupported, (Ramp, Sample: sample)))).As()
-           select Lookup(table.ToArray(), domain, factor);
+           select Lookup([.. table], domain, factor);
 
     private ColorLookup Lookup(Color[] colors, (double Start, double Span) domain, double factor) {
         (Color below, Color above) = OutOfRange switch {
@@ -70,8 +70,8 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
         return new ColorLookup(Missing, raw => (raw * factor) switch {
             var value when !RhinoMath.IsValidDouble(value) => Missing,
             var value when Mapping is ScaleCurve.Periodic => At(scale.Nearest(value)),
-            var value when value < Range.Min => below,
-            var value when value > Range.Max => above,
+            var value when value < scale.Low.At => below,
+            var value when value > scale.High.At => above,
             var value => At(value),
         });
 
@@ -146,7 +146,7 @@ public sealed class ColorLookup {
     public Color Missing { get; }
     public Color Map(double value) => RhinoMath.IsValidDouble(value) ? _lookup(value) : Missing;
     public Color Map(Option<double> value) => Map(value.IfNone(double.NaN));
-    public Color MapCode(int code) => Map((double)code);
+    public Color MapCode(int code) => Map(code);
 
     public Fin<Unit> Paint(ReadOnlySpan<double> values, Span<Color> destination) => Paint(values, destination, Map);
     public Fin<Unit> Paint(ReadOnlySpan<Option<double>> values, Span<Color> destination) => Paint(values, destination, Map);

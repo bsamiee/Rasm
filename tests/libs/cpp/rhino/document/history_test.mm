@@ -1,3 +1,4 @@
+#include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -21,14 +22,18 @@
 
 TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down to the requested floor and never below it", "[rhino][document]") {
     REQUIRE(ready());
-    document()->EnableUndoRecording(true);
-    std::ranges::for_each(std::views::indices(3), [&](int index) {
-        const auto record = document()->BeginUndoRecordEx(L"Add point");
+    auto& doc = *document();
+    doc.EnableUndoRecording(true);
+    std::ranges::for_each(std::views::indices(3), [&doc](int index) {
+        const auto record = doc.BeginUndoRecordEx(L"Add point");
         REQUIRE(record != 0U);
-        REQUIRE(document()->AddPointObject(ON_3dPoint{static_cast<double>(index), 0.0, 0.0}) != nullptr);
-        REQUIRE(document()->EndUndoRecord(record));
+        const auto end = [&doc, record] { return doc.EndUndoRecord(record); };
+        auto close = boost::scope::make_scope_exit(end);
+        REQUIRE(doc.AddPointObject(ON_3dPoint{static_cast<double>(index), 0.0, 0.0}) != nullptr);
+        close.set_active(false);
+        REQUIRE(end());
     });
-    const auto before = document()->UndoRecordCount();
+    const auto before = doc.UndoRecordCount();
     REQUIRE(before >= 3);
     constexpr auto widest = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
     rhino_undo_result result{.remaining_bytes = 1U, .records_removed = 1, .reserved = 0U};
@@ -37,9 +42,9 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down t
         CAPTURE(floor);
         const auto remaining = kept.value_or(before);
         REQUIRE(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_done);
-        CHECK(document()->UndoRecordCount() == remaining);
+        CHECK(doc.UndoRecordCount() == remaining);
         CHECK(result.records_removed == before - remaining);
-        CHECK(result.remaining_bytes == document()->UndoRecordMemorySize());
+        CHECK(result.remaining_bytes == doc.UndoRecordMemorySize());
     }
     SECTION("A floor that would narrow to a negative number cannot discard any history") {
         const auto floor = GENERATE_COPY(widest + 1U, std::numeric_limits<std::uint32_t>::max());
@@ -47,7 +52,7 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down t
         CHECK(rhino_undo_cull(serial(), floor, 1U, &result) == rhino_status_out_of_range);
         CHECK(result.records_removed == 0);
         CHECK(result.remaining_bytes == 0U);
-        CHECK(document()->UndoRecordCount() == before);
+        CHECK(doc.UndoRecordCount() == before);
     }
 }
 

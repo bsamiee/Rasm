@@ -40,6 +40,8 @@ public sealed record SectionDrawingShapes(Seq<DrawingSection> Sections) : Shapes
 public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionDrawingShapes> {
     public bool Caps { get; init; }
 
+    public bool ClipCuts { get; init; } = true;
+
     public Func<int, Option<SectionHatch>> Hatches { get; init; } = static _ => None;
 
     public Seq<SectionView> Background { get; init; }
@@ -86,10 +88,12 @@ public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<Drawing
              from complete in work is 0 ? conditions.Report(1d, token) : token.Active
              select new SectionDrawingShapes(drawings)).BracketFail());
 
-    private static SectionSubject SectionOf(DrawingSubject subject)
-        => subject.Geometry is PointCloud cloud
-            ? new SectionSubject.Cloud(cloud) { Form = new CloudSection.Points(), Xform = subject.Xform }
-            : new SectionSubject.Shape(subject.Geometry) { Xform = subject.Xform };
+    private SectionSubject SectionOf(DrawingSubject subject) {
+        SectionSubject source = subject.Geometry is PointCloud cloud
+            ? new SectionSubject.Cloud(cloud) { Form = new CloudSection.Points() }
+            : new SectionSubject.Shape(subject.Geometry);
+        return source with { Xform = subject.Xform, Clips = ClipCuts ? subject.Clips : [] };
+    }
 
     private IO<SectionProfile> Profile(Plane plane, int source, Seq<Curve> curves, Seq<Point3d> points, Option<SectionHatch> hatch, double tolerance, CancellationToken token) {
         Seq<Curve> loops = Caps || hatch.IsSome ? curves.Filter(static curve => curve.IsClosed).Strict() : [];

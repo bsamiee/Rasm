@@ -54,7 +54,7 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
            }).OnMainThread
            select unit;
 
-    internal static IO<Mounted> Stacked(Seq<Child> children, RowScope scope)
+    internal static IO<Mounted> Stacked(Seq<Func<RowScope, IO<Mounted>>> children, RowScope scope)
         => children.MapM(child => child(scope)).Bind(static parts => parts switch {
             [{ Fills: true } single] => IO.pure(single),
             _ => from stack in use(static () => new RhinoNestedStackLayout(RhinoLayout.SpacingType.Panel) { HorizontalContentAlignment = HorizontalAlignment.Stretch })

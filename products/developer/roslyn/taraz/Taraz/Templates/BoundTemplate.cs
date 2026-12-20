@@ -34,19 +34,8 @@ internal sealed record Bindings(
     internal ISymbol SubjectLocal(ISymbol symbol) => Locals.TryGetValue(symbol, out ISymbol? local) ? local : symbol;
 
     internal ITypeSymbol Substitute(ITypeSymbol type, IMethodSymbol owner, Compilation? compilation)
-        => type switch {
-            ITypeParameterSymbol { Ordinal: var ordinal } when IsSame(type.ContainingSymbol, owner) && Types.TryGetValue(ordinal, out ITypeSymbol? argument) => argument,
-            INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: > 0 } named => Construct(named, owner, compilation),
-            IArrayTypeSymbol array when compilation is not null && Substitute(array.ElementType, owner, compilation) is var element
-                && !SymbolEqualityComparer.Default.Equals(element, array.ElementType)
-                => compilation.CreateArrayTypeSymbol(element, array.Rank),
-            _ => type,
-        };
-
-    private INamedTypeSymbol Construct(INamedTypeSymbol named, IMethodSymbol owner, Compilation? compilation) {
-        ImmutableArray<ITypeSymbol> arguments = [.. named.TypeArguments.Select(argument => Substitute(argument, owner, compilation))];
-        return arguments.SequenceEqual<ITypeSymbol>(named.TypeArguments, SymbolEqualityComparer.Default) ? named : named.ConstructedFrom.Construct([.. arguments]);
-    }
+        => compilation is null || Types.IsEmpty ? type
+            : MetadataNames.Substitute(compilation, type, parameter => IsSame(parameter.ContainingSymbol, owner) ? Types.GetValueOrDefault(parameter.Ordinal) : null);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -83,8 +72,8 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
         => rule.Equals(descriptor) && _statement.Pattern.IsDefault && Matches(Root, subject, Bindings.s_empty).Any(KeepsEvaluation);
 
     internal Diagnostic? Find(IOperation subject, CompilationStart host, CancellationToken token)
-        => subject.SemanticModel is { } model && (_statement.Pattern.IsDefault ? FindExpression(subject, model) : FindStatements(subject, model, token)) is { } match
-            && !IsCapturedAsSyntax(subject, host)
+        => subject.SemanticModel is { } model && !IsCapturedAsSyntax(subject, host)
+            && (_statement.Pattern.IsDefault ? FindExpression(subject, model) : FindStatements(subject, model, token)) is { } match
             ? rule.With(
                 Location.Create(subject.Syntax.SyntaxTree, TextSpan.FromBounds(match.Sites[0].SpanStart, match.Sites[^1].Span.End)), model,
                 [match.Rendered.Edit, .. match.Sites.Skip(1).Select(site => Edits.Remove(site, token))], token,
@@ -115,20 +104,19 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
         ISymbol? result = _statement.Returned is null ? null : match.SubjectLocal(_statement.Returned);
         if (_statement.Returned is not null && IsSame(result, _statement.Returned)) return null;
 
-        bool ReferencesOutside(int stop, Func<ISymbol, bool> leaked)
-            => siblings.Where((_, index) => index < start || index >= stop).SelectMany(static sibling => sibling.DescendantsAndSelf())
-                .Any(operation => Variable(operation) is { } variable && leaked(variable));
-        if (ReferencesOutside(end, variable => !IsSame(variable, result) && match.Locals.Values.Contains(variable, SymbolEqualityComparer.Default))) return null;
-
+        IReturnOperation? exit = end < siblings.Length && siblings[end] is IReturnOperation { ReturnedValue: { } returnedValue } returning
+            && SkipConversions(returnedValue) is ILocalReferenceOperation { Local: var local } && IsSame(local, result) ? returning : null;
+        ImmutableHashSet<ISymbol> outside = [with(SymbolEqualityComparer.Default), .. siblings.Where((sibling, index) => (index < start || index >= end) && sibling != exit)
+            .SelectMany(static sibling => sibling.DescendantsAndSelf()).Select(Variable).OfType<ISymbol>()];
+        if (match.Locals.Values.Any(symbol => !IsSame(symbol, result) && outside.Contains(symbol))) return null;
         ImmutableArray<SyntaxNode> sites = [.. window.Select(static matched => matched.Syntax)];
-        return end < siblings.Length && siblings[end] is IReturnOperation { ReturnedValue: { } returnedValue } exit
-            && SkipConversions(returnedValue) is ILocalReferenceOperation { Local: var local } && IsSame(local, result)
-            && !ReferencesOutside(end + 1, variable => IsSame(variable, result))
-                ? (sites.Add(exit.Syntax), replacement.Render(sites[0], model, match, prefix: "return ", suffix: ";"))
-            : result is ILocalSymbol { DeclaringSyntaxReferences: [var reference, ..] }
-                && reference.GetSyntax(token).Parent is VariableDeclarationSyntax { Type: var type }
-                ? (sites, replacement.Render(sites[0], model, match, prefix: $" {Rewrite.Identifier(result)} = ", declaredType: type, suffix: ";"))
-                : (sites, replacement.Render(sites[0], model, match, prefix: _statement.Returns ? "return " : "", suffix: ";"));
+        (string prefix, SyntaxNode? declaredType, ImmutableArray<SyntaxNode> replaced) = (exit, result) switch {
+            ( { } returned, { } symbol) when !outside.Contains(symbol) => ("return ", null, sites.Add(returned.Syntax)),
+            (_, ILocalSymbol { DeclaringSyntaxReferences: [var reference, ..] } symbol) when reference.GetSyntax(token).Parent is VariableDeclarationSyntax { Type: var type }
+                => ($" {Rewrite.Identifier(symbol)} = ", type, sites),
+            _ => (_statement.Returns ? "return " : "", null, sites),
+        };
+        return (replaced, replacement.Render(sites[0], model, match, prefix, declaredType, suffix: ";"));
     }
 
     private bool KeepsEvaluation(Bindings match) {
@@ -267,14 +255,18 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
 
     private Bindings? Unify(ISymbol? pattern, ISymbol? subject, Bindings bindings)
         => pattern is ITypeSymbol type ? Unify(type, subject as ITypeSymbol, bindings)
-            : pattern is null || subject is null || OverriddenMembersAndSelf(subject).FirstOrDefault(member => IsSame(pattern, member)) is not { } declaration
-                || Unify(pattern.ContainingType?.TypeArguments ?? [], declaration.ContainingType?.TypeArguments ?? [], bindings) is not { } outer ? null
-            : (pattern, subject) is (IMethodSymbol left, IMethodSymbol right) ? Unify(left.TypeArguments, right.TypeArguments, outer)
-            : outer;
+            : pattern is null || subject is null ? null
+            : (from declaration in OverriddenOrImplementedMembers(subject)
+               where IsSame(pattern, declaration)
+               let owner = Unify(pattern.ContainingType, declaration.ContainingType, bindings)
+               where owner is not null
+               select (pattern, declaration) is (IMethodSymbol left, IMethodSymbol right) ? Unify(left.TypeArguments, right.TypeArguments, owner) : owner)
+                .FirstOrDefault(static match => match is not null);
 
     private Bindings? Unify(ImmutableArray<ITypeSymbol> pattern, ImmutableArray<ITypeSymbol> subject, Bindings bindings)
         => pattern.Length == subject.Length
-            ? Enumerable.Range(0, pattern.Length).Aggregate((Bindings?)bindings, (match, index) => match is null ? null : Unify(pattern[index], subject[index], match))
+            ? pattern.Zip(subject, static (left, right) => (left, right))
+                .Aggregate((Bindings?)bindings, (match, pair) => match is null ? null : Unify(pair.left, pair.right, match))
             : null;
 
     private Bindings? Unify(ITypeSymbol? pattern, ITypeSymbol? subject, Bindings bindings)
@@ -287,7 +279,14 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IAnonymousFunctio
                     : null,
             (INamedTypeSymbol { IsGenericType: true } left, INamedTypeSymbol right)
                 => IsSame(left, right) && Unify(left.ContainingType, right.ContainingType, bindings) is { } outer ? Unify(left.TypeArguments, right.TypeArguments, outer) : null,
-            (IArrayTypeSymbol left, IArrayTypeSymbol right) => left.Rank == right.Rank ? Unify(left.ElementType, right.ElementType, bindings) : null,
+            (IArrayTypeSymbol left, IArrayTypeSymbol right) when left.Rank == right.Rank && left.IsSZArray == right.IsSZArray => Unify(left.ElementType, right.ElementType, bindings),
+            (IPointerTypeSymbol left, IPointerTypeSymbol right) => Unify(left.PointedAtType, right.PointedAtType, bindings),
+            (IFunctionPointerTypeSymbol { Signature: var left }, IFunctionPointerTypeSymbol { Signature: var right })
+                when left.RefKind == right.RefKind && left.CallingConvention == right.CallingConvention
+                    && left.UnmanagedCallingConventionTypes.SequenceEqual<INamedTypeSymbol>(right.UnmanagedCallingConventionTypes, SymbolEqualityComparer.Default)
+                    && left.Parameters.Select(static parameter => parameter.RefKind).SequenceEqual(right.Parameters.Select(static parameter => parameter.RefKind))
+                    && Unify(left.ReturnType, right.ReturnType, bindings) is { } result
+                => Unify([.. left.Parameters.Select(static parameter => parameter.Type)], [.. right.Parameters.Select(static parameter => parameter.Type)], result),
             _ => SymbolEqualityComparer.Default.Equals(pattern, subject) ? bindings : null,
         };
 

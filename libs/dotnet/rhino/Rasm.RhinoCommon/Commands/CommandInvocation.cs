@@ -66,24 +66,32 @@ public static class CommandInvocation {
                     uint serial = open.RuntimeSerialNumber;
                     Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true));
                     IO<bool> submit = IO.lift(() => Submit(open, macro, call.Text, display, echo));
-                    AdmissionLimit? queued = macro switch {
-                        { FromMenu: true } => AdmissionLimit.MenuScriptQueued,
-                        { Then.IsSome: true } => AdmissionLimit.ChainedMacro,
-                        _ when macro.Steps.Exists(static step => step is MacroStep.Pause) => AdmissionLimit.InteractivePause,
-                        _ when target.IsNone => AdmissionLimit.UnresolvedCommand,
-                        _ when !Command.InScriptRunnerCommand() => AdmissionLimit.QueuedOutsideScriptRunner,
-                        _ => null,
-                    };
-                    return (call.Mode, target.ToNullable(), queued) switch {
-                        (InvocationMode.Correlate, Guid id, _) when macro.Steps.IsEmpty && macro.Then.IsNone && !macro.FromMenu && macro.Entry != MacroEntry.Nested
-                            && display.IsNone && !echo && (!Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
-                            => RunDirect(open, macro.Command, macro.Scripted).Map<InvocationOutcome>(result => new InvocationOutcome.Completed(id, serial, result)),
-                        (InvocationMode.Correlate, Guid id, null) => Observed(open, id, macro.Command, submit),
-                        _ => submit.Bind(accepted => IO.lift(Fault.Unless(accepted, RhinoReason.Declined, macro.Command)))
-                            .Map<InvocationOutcome>(_ => new InvocationOutcome.Admitted(target, serial, queued ?? AdmissionLimit.AdmissionOnly)),
+                    IO<InvocationOutcome> Admitted(AdmissionLimit limit)
+                        => submit.Bind(accepted => IO.lift(Fault.Unless(accepted, RhinoReason.Declined, macro.Command)))
+                            .Map<InvocationOutcome>(_ => new InvocationOutcome.Admitted(target, serial, limit));
+                    return call.Mode switch {
+                        InvocationMode.Admit => Admitted(AdmissionLimit.AdmissionOnly),
+                        InvocationMode.Correlate => (target.ToNullable(), macro switch {
+                            { FromMenu: true } => AdmissionLimit.MenuScriptQueued,
+                            { Then.IsSome: true } => AdmissionLimit.ChainedMacro,
+                            _ when macro.Steps.Exists(static step => step is MacroStep.Pause) => AdmissionLimit.InteractivePause,
+                            _ when target.IsNone => AdmissionLimit.UnresolvedCommand,
+                            _ when !Command.InScriptRunnerCommand() => AdmissionLimit.QueuedOutsideScriptRunner,
+                            _ => (AdmissionLimit?)null,
+                        }) switch {
+                            (Guid id, _) when macro.Steps.IsEmpty && macro.Then.IsNone && !macro.FromMenu && macro.Entry != MacroEntry.Nested
+                                && display.IsNone && !echo && (!Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
+                                => RunDirect(open, macro.Command, macro.Scripted).Map<InvocationOutcome>(result => new InvocationOutcome.Completed(id, serial, result)),
+                            (Guid id, null) => Observed(open, id, macro.Command, submit),
+                            (_, AdmissionLimit limit) => Admitted(limit),
+                            (null, null) => Admitted(AdmissionLimit.UnresolvedCommand),
+                        },
                     };
                 });
-                return call.Mode is InvocationMode.Admit ? run.OnMainThread : Serialized(run);
+                return call.Mode switch {
+                    InvocationMode.Admit => run.OnMainThread,
+                    InvocationMode.Correlate => Serialized(run),
+                };
             });
 
     private static IO<InvocationOutcome> Observed(RhinoDoc open, Guid id, string name, IO<bool> submit)
@@ -95,14 +103,16 @@ public static class CommandInvocation {
                     (Correlation.Tracking { Depth: var depth }, CommandPhase.Begun) => new Correlation.Tracking(depth + 1),
                     (Correlation.Tracking { Depth: 1 }, CommandPhase.Ended) => new Correlation.Finished(notice.Result.IfNone(Result.Failure)),
                     (Correlation.Tracking { Depth: > 1 and var depth }, CommandPhase.Ended) => new Correlation.Tracking(depth - 1),
-                    _ => held,
+                    (Correlation.Tracking { Depth: <= 0 }, CommandPhase.Ended) => held,
+                    (Correlation.Finished or Correlation.Closed, CommandPhase.Begun or CommandPhase.Ended) => held,
                 })))
             from submitted in submit
-            from result in IO.lift<InvocationOutcome>(state.Value switch {
-                Correlation.Closed => Fault.Of(RhinoReason.Unavailable, serial),
-                _ when !submitted => Fault.Of(RhinoReason.Declined, name),
-                Correlation.Finished { Result: var ended } => new InvocationOutcome.Completed(id, serial, ended),
-                Correlation.Tracking { Depth: var depth } => new InvocationOutcome.Admitted(Some(id), serial, depth > 0 ? AdmissionLimit.RemainedActive : AdmissionLimit.NoBeginObserved),
+            from result in IO.lift<InvocationOutcome>((state.Value, submitted) switch {
+                (Correlation.Closed, _) => Fault.Of(RhinoReason.Unavailable, serial),
+                (Correlation.Tracking or Correlation.Finished, false) => Fault.Of(RhinoReason.Declined, name),
+                (Correlation.Finished { Result: var ended }, true) => new InvocationOutcome.Completed(id, serial, ended),
+                (Correlation.Tracking { Depth: var depth }, true) => new InvocationOutcome.Admitted(
+                    Some(id), serial, depth > 0 ? AdmissionLimit.RemainedActive : AdmissionLimit.NoBeginObserved),
             })
             select result).Bracket();
 
@@ -117,7 +127,8 @@ public static class CommandInvocation {
     internal static IO<RhinoDoc> OpenDocument(RhinoDoc doc, bool includeHeadless = false)
         => IO.lift(() => {
             uint serial = doc.RuntimeSerialNumber;
-            return from open in Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)
+            return from open in Conversions.Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)))
+                       .ToFin(Fault.Of(RhinoReason.Missing, serial))
                    from live in Fault.Unless(!open.IsClosing, RhinoReason.Unavailable, serial)
                    from interactive in Fault.Unless(includeHeadless || !open.IsHeadless, RhinoReason.Unsupported, serial)
                    select open;

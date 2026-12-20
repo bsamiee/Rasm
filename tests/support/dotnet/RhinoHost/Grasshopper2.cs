@@ -1,9 +1,6 @@
-using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
-using Grasshopper2.Parameters;
 using Rasm.Grasshopper;
-using Rasm.Grasshopper.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
@@ -49,16 +46,4 @@ public static class GrasshopperHost {
             { IsExpected: true, Inner: { IsSome: true } inner } => new InvalidOperationException(error.Message, StartupException(inner.ValueUnsafe())),
             _ => error.ToException(),
         };
-
-    public static Fin<Tree<T>> Output<T>(IParameter output, CancellationToken token) where T : notnull
-        => token.IsCancellationRequested ? Errors.Cancelled
-            : output.State.Data.Tree() switch {
-                Tree<T> typed => typed,
-                null => Fault.Of(RhinoReason.Missing, output.InstanceId),
-                var tree => Try.lift(() => tree.MapPears((site, pear) => pear switch {
-                    Pear<T> native => Fin.Succ(native),
-                    { Item: T item } => Fin.Succ(Garden.Pear(item, pear.Meta)),
-                    _ => Fault.Of(RhinoReason.Mismatched, (output.InstanceId, site, pear.Type, typeof(T))),
-                }, token)).Run(),
-            };
 }

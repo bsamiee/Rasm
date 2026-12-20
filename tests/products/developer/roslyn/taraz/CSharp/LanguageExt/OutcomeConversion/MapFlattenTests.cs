@@ -14,9 +14,9 @@ public sealed class MapFlattenTests : CSharpRuleTest<MapFlattenRule> {
         using static LanguageExt.Prelude;
 
         internal static class Flattened {
-            internal static Fin<int> Qualified(Fin<string> text) => {|TRZ1012:FinExtensions.Flatten(text.Map(Parse))|};
-            internal static Seq<int> Expanded(Seq<int> counts) => {|TRZ1012:counts.Map(static count => Seq(count, count)).Flatten()|};
-            internal static Option<int> Found(Option<string> key) => {|TRZ1012:key.Map(static held => Find(held)).Flatten()|};
+            internal static Fin<int> Qualified(Fin<string> text) => {|TNET0808:FinExtensions.Flatten(text.Map(Parse))|};
+            internal static Seq<int> Expanded(Seq<int> counts) => {|TNET0808:counts.Map(static count => Seq(count, count)).Flatten()|};
+            internal static Option<int> Found(Option<string> key) => {|TNET0808:key.Map(static held => Find(held)).Flatten()|};
             internal static Seq<int> Indexed(Seq<int> counts) => counts.Map(static (count, index) => Seq(count, index)).Flatten();
             internal static Option<int> Boxed(Box<string> box) => box.Map(static held => Find(held)).Flatten();
 

@@ -30,8 +30,6 @@ static_assert(__builtin_offsetof(metal_flow_parameters, shutter) == 0U && __buil
 #endif
 
 #ifdef __METAL_VERSION__
-#include <metal_stdlib>
-
 #include "color.h"
 #include "geometry.h"
 #include "hash.h"
@@ -102,7 +100,7 @@ static inline auto flow_camera_maximum(const metal::texture2d<float, metal::acce
     return fold(lane, record.tile * record.tile, lanes, float4(0.0F), [&](const uint step, const float4 held) __attribute__((always_inline)) {
         const uint2 at = flow_tile_position(id, step, record.tile);
         const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
-        return metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
+        return candidate.z > 0.0F && metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
     });
 }
 
@@ -136,26 +134,26 @@ static inline auto flow_camera_blur(const metal::texture2d<float> source,
         const float center_depth = flow_distance(depth, at);
         const auto tolerance = [&](const float other) {
             const float near = metal::min(center_depth, other);
-            return depth.metric() && metal::isfinite(near) ? metal::max(depth.range.discontinuity, 0.08F * near) : depth.range.discontinuity;
+            return metal::max(depth.range.discontinuity, depth.metric() && metal::isfinite(near) ? 0.08F * near : 0.0F);
         };
         const auto separation = [&](const float other) { return depth.metric() && !metal::isfinite(center_depth) && !metal::isfinite(other) ? 0.0F : (other - center_depth) * depth.range.direction; };
         const float2 last_tile = float2(texture_extent(maximum) - 1U);
         const float reach = record.reach * (0.5F + 0.25F * float(HALF_EPSILON)) + reconstruction.y;
-        const auto tile_at = [&](const float2 p) { return uint2(metal::clamp(metal::floor(p / float(record.tile)), 0.0F, last_tile)); };
+        const auto tile_at = [&](const float2 p) { return uint2(metal::clamp(metal::floor(p / float(record.tile)), float2(0.0F), last_tile)); };
         const uint2 first = tile_at(at - reach);
         const uint2 window = tile_at(at + reach) - first + 1U;
         const float2 strongest = fold(0U, window.x * window.y, 1U, center.xy, [&](const uint index, const float2 held) {
             const uint2 tile = first + uint2(index % window.x, index / window.x);
             const float4 candidate = maximum.read(tile);
-            const float speed = metal::length_squared(candidate.xy);
             const float2 low = float2(tile * record.tile);
             const float2 high = metal::min(low + float(record.tile), float2(extent));
-            const float limit = 0.5F * metal::sqrt(speed) + reconstruction.y;
-            const bool reaches = metal::distance_squared(at, metal::clamp(at, low, high)) <= limit * limit;
-            return candidate.w > 0.0F && speed > metal::length_squared(held) && reaches && separation(candidate.z) <= tolerance(candidate.z) ? candidate.xy : held;
+            const float2 support = 0.5F * metal::abs(candidate.xy) + reconstruction.y;
+            const bool overlaps = metal::all(metal::abs(at - metal::clamp(at, low, high)) <= support);
+            return candidate.w > 0.0F && overlaps && metal::length_squared(candidate.xy) > metal::length_squared(held) && separation(candidate.z) <= tolerance(candidate.z) ? candidate.xy : held;
         });
-        const float divergence = metal::saturate(metal::length(strongest - center.xy) / metal::max(metal::length(strongest), FLT_MIN));
-        const float2 streak = metal::mix(strongest, center.xy, divergence * metal::smoothstep(0.25F, 1.5F, metal::length(center.xy)));
+        const float2 aligned = metal::dot(strongest, center.xy) < 0.0F ? -strongest : strongest;
+        const float divergence = metal::saturate(metal::length(aligned - center.xy) / metal::max(metal::length(strongest), FLT_MIN));
+        const float2 streak = metal::mix(aligned, center.xy, divergence * metal::smoothstep(reconstruction.x * 0.5F, reconstruction.y, metal::length(center.xy)));
         const float length = metal::length(streak);
         const float desired = depth.metric() ? metal::max(8.0F, 2.0F * metal::ceil(length)) : 1.0F + metal::ceil(length);
         const uint count = desired < float(record.taps) ? uint(desired) : record.taps;
@@ -165,15 +163,18 @@ static inline auto flow_camera_blur(const metal::texture2d<float> source,
             const float other = flow_distance(depth, p);
             const float gap = separation(other);
             const float limit = tolerance(other);
-            const float occlusion = 1.0F - metal::smoothstep(0.25F * limit, limit, metal::max(gap, 0.0F));
-            const float supported = 1.0F - metal::smoothstep(reconstruction.x, reconstruction.y, metal::abs(t - 0.5F) * length - metal::length(sampled.xy) * 0.5F);
+            const float occlusion = gap <= 0.0F ? 1.0F : limit > 0.0F ? 1.0F - metal::smoothstep(0.25F * limit, limit, gap) : 0.0F;
+            const float2 half_path = 0.5F * sampled.xy;
+            const float supported = 1.0F - metal::smoothstep(reconstruction.x, reconstruction.y, metal::length(segment_offset(at - p, -half_path, half_path)));
             const float coverage = gap < 0.0F ? supported : metal::max(supported, 1.0F - divergence);
             return sampled.z * occlusion * coverage * (1.0F - metal::abs(2.0F * t - 1.0F) * (depth.metric() ? 0.35F : 0.5F));
         };
         const float center_weight = depth.metric() ? 1.0F / metal::max(length, 1.0F) : 1.0F;
         const auto accumulated = [&] {
             const auto sum = fold(0U, count, 1U, metal::float2x4(original * center_weight, float4(center_weight)), [&](const uint step, const metal::float2x4 held) {
-                const float t = (float(step) + jitter) / float(count);
+                const uint opposite = count - 1U - step;
+                const float offset = step < opposite ? jitter : step > opposite ? 1.0F - jitter : 0.5F;
+                const float t = (float(step) + offset) / float(count);
                 const float2 p = at + (t - 0.5F) * streak;
                 const float weight = inside_extent(p, extent) ? tap(p, t) : 0.0F;
                 return weight > 0.0F ? metal::float2x4(held[0] + source.sample(flow_linear, p) * weight, held[1] + weight) : held;

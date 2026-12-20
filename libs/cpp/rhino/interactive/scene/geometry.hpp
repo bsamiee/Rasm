@@ -1,10 +1,12 @@
 #pragma once
 
 #include <concepts>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -28,7 +30,16 @@ struct Geometry : std::variant<std::shared_ptr<const ON_Curve>,
                       std::shared_ptr<const ON_TextDot>,
                       std::shared_ptr<const ON_Light>,
                       std::shared_ptr<const ON_NurbsCage>> {
-    using variant::variant;
+    template <std::derived_from<ON_Geometry> Shape>
+    explicit Geometry(std::shared_ptr<const Shape> shape)
+        : variant{shape}, content_{content_of(*shape)} {}
+
+    static auto content_of(const ON_Geometry& shape) -> std::uint64_t { return (static_cast<std::uint64_t>(shape.ObjectType()) << 32U) | shape.DataCRC(0U); }
+
+    auto content() const noexcept -> std::uint64_t { return content_; }
+
+private:
+    std::uint64_t content_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -34,27 +34,29 @@ public static partial class FilePublication {
             .Using(writer => codec.Write(value, writer), static writer => IO.liftVAsync(() => writer.CompleteAsync().ToUnit())), mode, durability);
 
     public static IO<Unit> WritePath(FilePath path, Func<FilePath, IO<Unit>> encode, FileWriteMode mode = FileWriteMode.Overwrite,
-        Durability durability = Durability.ContentAndDirectory, Option<FileExtension> suffix = default) {
-        FileExtension extension = (suffix | path.Extension).IfNone(Temporary);
-        return Answered(path,
-            OffUi(IO.lift(() => Directory.CreateDirectory(path.Folder)))
-                .Bind(_ => ReserveScratchDir(path.Folder).Using(
-                    scratchDir =>
-                        from staged in IO.lift(FilePath.From(Path.Join(scratchDir.To(), Path.ChangeExtension(Path.GetRandomFileName(), extension.To()))))
-                        from encoded in encode(staged)
-                        from verified in RegularFile(staged)
-                        from synced in Flushed(staged, durability)
-                        from moved in OffUi(Claimed(staged, path, mode, None)).Bind(static claim => OffUi(claim.Clear)).Uninterrupted
-                        select unit,
-                    (scratchDir, outcome) => RemoveScratchDir(scratchDir)
-                        .Ensuring(when(outcome.IsSucc, Flushed(path.Folder, durability)).As()))));
+        Durability durability = Durability.ContentAndDirectory, Option<FileExtension> suffix = default)
+        => CapturePath(path.Folder, (suffix | path.Extension).IfNone(Temporary), durability, encode,
+            staged => PublishReady(staged, path, mode, durability), _ => path);
 
-        static IO<Unit> RegularFile(FilePath staged)
-            => OffUi(Identity(staged, follow: false).Bind(found => found.IsSome
-                ? unitIO
-                : IO.lift(Fin<Unit> () => Fault.Of(
-                    File.Exists(staged) || Directory.Exists(staged) || new FileInfo(staged).LinkTarget is not null ? StorageReason.Invalid : StorageReason.NotFound, staged))));
-    }
+    internal static IO<T> CapturePath<T>(FolderPath folder, FileExtension extension, Durability durability, Func<FilePath, IO<Unit>> encode,
+        Func<FilePath, IO<T>> publish, Func<T, object>? receipt = null)
+        => Answered(folder,
+            OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
+                .Bind(_ => ReserveScratchDir(folder).Using(
+                    scratch =>
+                        from staged in IO.lift(FilePath.From(Path.Join(scratch.To(), Path.ChangeExtension(Path.GetRandomFileName(), extension.To()))))
+                        from encoded in encode(staged)
+                        from file in OffUi(Identity(staged))
+                        from regular in IO.lift(file.Match<Fin<Unit>>(
+                            Some: static _ => unit,
+                            None: () => Fault.Of(File.Exists(staged) || Directory.Exists(staged) || new FileInfo(staged).LinkTarget is not null
+                                ? StorageReason.Invalid : StorageReason.NotFound, staged)))
+                        from synced in Flushed(staged, durability)
+                        from result in publish(staged)
+                        select result,
+                    (scratch, result) => result.Match(
+                        Succ: value => AfterClaim(RemoveScratchDir(scratch).Ensuring(Flushed(folder, durability)), receipt?.Invoke(value) ?? folder),
+                        Fail: _ => RemoveScratchDir(scratch)))));
 
     public static IO<Unit> Publish(FilePath staged, FilePath target, FileWriteMode mode = FileWriteMode.Overwrite, Durability durability = Durability.ContentAndDirectory)
         => Flushed(staged, durability).Bind(_ => PublishReady(staged, target, mode, durability));
@@ -62,10 +64,9 @@ public static partial class FilePublication {
     public static IO<Unit> PublishDirectory(FolderPath staged, FolderPath target, Durability durability = Durability.ContentAndDirectory)
         => (from parents in IO.lift((FolderPath.From(Path.GetDirectoryName(staged.To()) ?? staged.To()),
                 FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To())).Apply(static (source, destination) => (Source: source, Destination: destination)).As())
-            from same in OffUi(Answered(target, IO.lift(() => SameVolume(staged.To(), parents.Destination.To(), (Staged: staged, Target: target)))))
             from ready in Flushed(staged, durability)
-            from moved in OffUi(Answered(target, IO.lift(() => Directory.Move(staged.To(), target.To()))))
-            from durable in Flushed(Seq(parents.Source, parents.Destination), durability)
+            from moved in OffUi(Moved(staged, target, FileWriteMode.CreateNew))
+            from durable in AfterClaim(Flushed(Seq(parents.Source, parents.Destination), durability), target)
             select unit).Uninterrupted;
 
     public static IO<T> Serialized<T>(FolderPath folder, NamePart purpose, IO<T> body) {
@@ -76,11 +77,17 @@ public static partial class FilePublication {
                select value;
     }
 
-    internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability, Option<IO<Unit>> refused = default)
+    internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability, Option<IO<Unit>> refused = default,
+        Option<IO<Unit>> accepted = default, object? evidence = null)
         => refused.Fold(Answered(target, OffUi(Claimed(staged, target, mode, None))),
                 static (move, restore) => move.Ensuring(outcome => when(outcome.IsFail, restore).As()))
-            .Bind(claim => Answered(target, OffUi(claim.Clear).Ensuring(Flushed(Seq(staged.Folder, target.Folder), durability))))
+            .Bind(claim => AfterClaim(
+                OffUi(claim.Clear).Ensuring(Flushed(Seq(staged.Folder, target.Folder), durability)).Bind(_ => accepted.IfNone(unitIO)),
+                evidence ?? target))
             .Uninterrupted;
+
+    internal static IO<T> AfterClaim<T>(IO<T> remaining, object evidence)
+        => remaining.MapFail(error => new StorageFailure(WriteDisposition.Committed, evidence, error));
 
     public static IO<Unit> Together(Seq<(FilePath Staged, FilePath Target)> files, FileWriteMode mode = FileWriteMode.CreateNew,
         Durability durability = Durability.ContentAndDirectory)
@@ -91,9 +98,19 @@ public static partial class FilePublication {
             from stagedKeys in OffUi(IO.lift(() => files.Traverse(static file => CanonicalKey(file.Staged)).As()))
             from distinct in DistinctDestinations(files.Map(static file => file.Target), Some(toHashSet(stagedKeys)), Some(staged))
             from claims in files.FoldM(Seq<(IO<Unit> Undo, IO<Unit> Clear)>(), (held, file) => Claim(held, file, staged, mode, durability))
-            from cleared in Completed(claims.Map(static claim => OffUi(claim.Clear)))
-                .Ensuring(Flushed(files.Bind(static file => Seq(file.Staged.Folder, file.Target.Folder)), durability))
+            from cleared in AfterClaim(Completed(claims.Map(static claim => OffUi(claim.Clear)))
+                .Ensuring(Flushed(files.Bind(static file => Seq(file.Staged.Folder, file.Target.Folder)), durability)), files.Map(static file => file.Target))
             select unit).Uninterrupted;
+
+    public static IO<Unit> Together(Seq<(FilePath Target, BlobSource Source)> files, FileWriteMode mode = FileWriteMode.CreateNew,
+        Durability durability = Durability.ContentAndDirectory) {
+        Func<Seq<(FilePath Staged, FilePath Target)>, IO<Unit>> publish = held => Together(held, mode, durability);
+        return files.AsEnumerable().Reverse().Aggregate(publish, (next, file) => held => file.Source is BlobSource.PathWriter native
+            ? CapturePath(file.Target.Folder, (native.Suffix | file.Target.Extension).IfNone(Temporary), Durability.Atomic, native.Write,
+                staged => next(held.Add((staged, file.Target))))
+            : IO.lift(file.Source.Encoder).Bind(encode =>
+                Staged(file.Target.Folder, Durability.Atomic, encode, (staged, _) => next(held.Add((staged, file.Target))))))([]);
+    }
 
     private static IO<Seq<(IO<Unit> Undo, IO<Unit> Clear)>> Claim(Seq<(IO<Unit> Undo, IO<Unit> Clear)> held, (FilePath Staged, FilePath Target) file,
         HashSet<(ulong VolumeId, ulong FileId)> staged, FileWriteMode mode, Durability durability)
@@ -108,7 +125,7 @@ public static partial class FilePublication {
                 from claim in OffUi(Claimed(file.Staged, file.Target, mode, backup))
                 select held.Add(claim))
             .IfFail(error => Completed(held.Rev().Map(static claim => OffUi(claim.Undo)))
-                .MapFail(rollback => error + rollback)
+                .MapFail(rollback => new StorageFailure(WriteDisposition.Partial, file.Target, error + rollback))
                 .Bind(_ => IO.fail<Seq<(IO<Unit> Undo, IO<Unit> Clear)>>(error)));
 
     private static IO<Unit> Completed(Seq<IO<Unit>> steps)
@@ -224,26 +241,15 @@ public static partial class FilePublication {
 
     internal static bool Missing(Error error) => StorageReason.NotFound.IsCauseOf(error) || error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
 
-    internal static bool Contended(Exception thrown)
-        => thrown is IOException failure && (OperatingSystem.IsWindows()
-            ? failure.HResult is Native.WinHResultSharingViolation or Native.WinHResultLockViolation
-            : failure.HResult is Native.Busy or Native.TextFileBusy
-                || failure.HResult == (OperatingSystem.IsMacOS() ? Native.DarwinWouldBlock : Native.LinuxWouldBlock));
-
     internal static IO<T> Answered<T>(object subject, IO<T> access)
-        => access.MapFail(error => error.Exception
-            .Bind(static exception => exception switch {
-                FileNotFoundException or DirectoryNotFoundException => Some(StorageReason.NotFound),
-                IOException failure when Contended(failure) => Some(StorageReason.Contended),
-                IOException { HResult: Native.WinHResultFileExists or Native.WinHResultAlreadyExists or Native.Exists } => Some(StorageReason.Taken),
-                IOException { HResult: Native.WinHResultNotSameDevice or Native.CrossDevice } => Some(StorageReason.Invalid),
-                IOException { HResult: Native.WinHResultInvalidFunction or Native.WinHResultNotSupported or Native.ReadOnlyFs } => Some(StorageReason.Unsupported),
-                IOException { HResult: Native.DarwinNotSupported or Native.DarwinOpNotSupported } when OperatingSystem.IsMacOS() => Some(StorageReason.Unsupported),
-                IOException { HResult: Native.LinuxOpNotSupported or Native.LinuxNoSys } when !OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows() => Some(StorageReason.Unsupported),
-                UnauthorizedAccessException => Some(StorageReason.AccessDenied),
-                IOException => Some(StorageReason.Unavailable),
-                _ => Option<StorageReason>.None,
-            })
+        => access.MapFail(error => error.Exception.Bind(static exception => exception switch {
+            FileNotFoundException or DirectoryNotFoundException => Some(StorageReason.NotFound),
+            UnauthorizedAccessException => Some(StorageReason.AccessDenied),
+            IOException failure => Some(OperatingSystem.IsWindows()
+                ? WindowsReason(failure.HResult & ushort.MaxValue)
+                : UnixReason(failure.HResult, durability: false)),
+            _ => Option<StorageReason>.None,
+        })
             .Map<Error>(reason => Fault.Of(reason, subject, inner: error))
             .IfNone(error));
 
@@ -251,7 +257,7 @@ public static partial class FilePublication {
         => OperatingSystem.IsWindows()
             ? Native.FlushFileBuffers(handle)
                 ? unit
-                : WindowsRefusal(Marshal.GetLastPInvokeError(), subject, durability: true)
+                : WindowsRefusal(Marshal.GetLastPInvokeError(), subject)
             : (OperatingSystem.IsMacOS() ? Retried(() => Native.Fcntl(handle, Native.DarwinFullFsync)) : (-1, Native.InvalidArgument)) switch {
                 (-1, Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.InvalidArgument or Native.NotTty) => Retried(() => Native.Fsync(handle)),
                 var first => first,
@@ -260,57 +266,59 @@ public static partial class FilePublication {
                 _ => unit,
             };
 
-    private static Fin<Unit> SameVolume(string source, string destination, object subject)
-        => OperatingSystem.IsWindows()
-            ? Fault.Unless(string.Equals(Path.GetPathRoot(source), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase), StorageReason.Invalid, subject)
-            : from left in Device(source)
-              from right in Device(destination)
-              from same in Fault.Unless(left == right, StorageReason.Invalid, subject)
-              select same;
-
-    private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Claimed(FilePath staged, FilePath target, FileWriteMode mode, Option<FilePath> backup)
-        => IO.lift(() => SameVolume(staged.To(), target.Folder.To(), (Staged: staged, Target: target)))
-            .Bind(_ => mode switch {
-                FileWriteMode.CreateNew => Created(staged, target),
-                FileWriteMode.Overwrite => backup.Match(
-                    Some: kept => Replaced(staged, target, kept),
-                    None: () => IO.lift(() => File.Move(staged, target, overwrite: true)).Map(static _ => (Undo: IO.pure(unit), Clear: IO.pure(unit)))),
+    private static IO<Unit> Moved(string staged, string target, FileWriteMode mode)
+        => IO.lift(Fin<Unit> () => OperatingSystem.IsWindows()
+            ? Native.MoveFile(Extended(staged), Extended(target), mode switch {
+                FileWriteMode.CreateNew => 0u,
+                FileWriteMode.Overwrite => Native.WinReplaceExisting,
+            }) ? unit : WindowsRefusal(Marshal.GetLastPInvokeError(), target)
+            : mode switch {
+                FileWriteMode.CreateNew => Exclusive(staged, target),
+                FileWriteMode.Overwrite => Retried(() => Native.Rename(staged, target)),
+            } switch {
+                (0, _) => unit,
+                (_, var code) => Refusal(code, target),
             });
 
-    private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Created(FilePath staged, FilePath target)
-        => OperatingSystem.IsWindows()
-            ? IO.lift(() => File.Move(staged, target)).Map(_ => (Undo: Answered(target, IO.lift(() => File.Move(target, staged))), Clear: IO.pure(unit)))
-            : IO.lift(Fin<Option<(IO<Unit> Undo, IO<Unit> Clear)>> () => (OperatingSystem.IsMacOS()
-                        ? Retried(() => Native.DarwinRenameAtX(Native.DarwinAtFdCwd, staged, Native.DarwinAtFdCwd, target, Native.DarwinRenameExcl))
-                        : Retried(() => Native.LinuxRenameAt2(Native.LinuxAtFdCwd, staged, Native.LinuxAtFdCwd, target, Native.LinuxRenameNoReplace))) switch {
-                            (0, _) => Some((Undo: Answered(target, IO.lift(() => File.Move(target, staged))), Clear: IO.pure(unit))),
-                            (_, Native.Exists) => Refusal(Native.Exists, target),
-                            (_, Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.InvalidArgument) when OperatingSystem.IsMacOS()
-                                => Option<(IO<Unit> Undo, IO<Unit> Clear)>.None,
-                            (_, Native.LinuxNoSys or Native.LinuxOpNotSupported or Native.InvalidArgument) when !OperatingSystem.IsMacOS()
-                                => Option<(IO<Unit> Undo, IO<Unit> Clear)>.None,
-                            (_, var code) => Refusal(code, (Staged: staged, Target: target)),
-                        })
-                .Bind(renamed => renamed.Match(
-                    Some: IO.pure,
-                    None: () => Linked(staged, target)
-                        .Map(_ => (Undo: Answered(target, IO.lift(() => File.Delete(target))), Clear: Answered(staged, IO.lift(() => File.Delete(staged)))))));
+    private static string Extended(string path)
+        => path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)
+            ? path
+            : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+
+    private static (int Result, int Error) Exclusive(string staged, string target)
+        => OperatingSystem.IsMacOS()
+            ? Retried(() => Native.DarwinRenameAtX(Native.DarwinAtFdCwd, staged, Native.DarwinAtFdCwd, target, Native.DarwinRenameExcl))
+            : Retried(() => Native.LinuxRenameAt2(Native.LinuxAtFdCwd, staged, Native.LinuxAtFdCwd, target, Native.LinuxRenameNoReplace));
+
+    private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Claimed(FilePath staged, FilePath target, FileWriteMode mode, Option<FilePath> rollback)
+        => mode switch {
+            FileWriteMode.CreateNew => Created(staged, target),
+            FileWriteMode.Overwrite => rollback.Match(
+                Some: kept => Replaced(staged, target, kept),
+                None: () => Moved(staged, target, FileWriteMode.Overwrite).Map(static _ => (Undo: unitIO, Clear: unitIO))),
+        };
+
+    private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Created(FilePath staged, FilePath target) {
+        (IO<Unit> Undo, IO<Unit> Clear) moved = (Moved(target, staged, FileWriteMode.CreateNew), unitIO);
+        return OperatingSystem.IsWindows()
+            ? Moved(staged, target, FileWriteMode.CreateNew).Map(_ => moved)
+            : IO.lift(Fin<bool> () => Exclusive(staged, target) switch {
+                (0, _) => true,
+                (_, Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.InvalidArgument) when OperatingSystem.IsMacOS() => false,
+                (_, Native.LinuxNoSys or Native.LinuxOpNotSupported or Native.InvalidArgument) when !OperatingSystem.IsMacOS() => false,
+                (_, var code) => Refusal(code, (Staged: staged, Target: target)),
+            })
+                .Bind(renamed => renamed
+                    ? IO.pure(moved)
+                    : Linked(staged, target).Map(_ => (Undo: Answered(target, IO.lift(() => File.Delete(target))),
+                        Clear: Answered(staged, IO.lift(() => File.Delete(staged))))));
+    }
 
     private static IO<Unit> Linked(FilePath staged, FilePath target)
-#if NET11_0_OR_GREATER
-        => IO.lift(() => File.CreateHardLink(target, staged))
-            .Map(static _ => unit)
-            .MapFail(error => error.Exception.Map(thrown => thrown switch {
-                UnauthorizedAccessException { InnerException: IOException { HResult: Native.PermDenied } } => Refusal(Native.PermDenied, target),
-                IOException { HResult: Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.LinuxOpNotSupported } failure => Refusal(failure.HResult, target),
-                _ => error,
-            }).IfNone(error));
-#else
         => IO.lift(Fin<Unit> () => Retried(() => Native.Link(staged, target)) switch {
-            (not -1, _) => unit,
+            (0, _) => unit,
             (_, var code) => Refusal(code, (Staged: staged, Target: target)),
         });
-#endif
 
     private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Replaced(FilePath staged, FilePath target, FilePath backup)
         => IO.lift(() => File.Replace(staged, target, backup))
@@ -352,44 +360,38 @@ public static partial class FilePublication {
             .First(static attempt => attempt.Result is not -1 || attempt.Error is not Native.Interrupted);
 
     private static Fault<StorageReason> Refusal(int code, object subject, bool durability = false)
-        => Fault.Of(
-            code switch {
-                Native.PermDenied => StorageReason.Unsupported,
-                Native.NoEntry or Native.NotDirectory => StorageReason.NotFound,
-                Native.AccessDenied => StorageReason.AccessDenied,
-                Native.Busy or Native.TextFileBusy => StorageReason.Contended,
-                Native.DarwinWouldBlock when OperatingSystem.IsMacOS() => StorageReason.Contended,
-                Native.LinuxWouldBlock when !OperatingSystem.IsMacOS() => StorageReason.Contended,
-                Native.Exists => StorageReason.Taken,
-                Native.CrossDevice => StorageReason.Invalid,
-                Native.NoSpace => StorageReason.Unavailable,
-                Native.DarwinQuota when OperatingSystem.IsMacOS() => StorageReason.Unavailable,
-                Native.LinuxQuota when !OperatingSystem.IsMacOS() => StorageReason.Unavailable,
-                Native.ReadOnlyFs => StorageReason.Unsupported,
-                Native.InvalidArgument or Native.NotTty when durability => StorageReason.Unsupported,
-                Native.InvalidArgument => StorageReason.Invalid,
-                Native.DarwinNotSupported or Native.DarwinOpNotSupported when OperatingSystem.IsMacOS() => StorageReason.Unsupported,
-                Native.LinuxOpNotSupported or Native.LinuxNoSys when !OperatingSystem.IsMacOS() => StorageReason.Unsupported,
-                _ => StorageReason.Unavailable,
-            },
-            subject,
-            inner: Error.New(code, Marshal.GetPInvokeErrorMessage(code)));
+        => Fault.Of(UnixReason(code, durability), subject, inner: Error.New(code, Marshal.GetPInvokeErrorMessage(code)));
 
-    private static Fault<StorageReason> WindowsRefusal(int code, object subject, bool durability = false)
-        => Fault.Of(
-            code switch {
-                Native.WinFileNotFound or Native.WinPathNotFound => StorageReason.NotFound,
-                Native.WinAccessDenied => StorageReason.AccessDenied,
-                Native.WinSharingViolation or Native.WinLockViolation => StorageReason.Contended,
-                Native.WinFileExists or Native.WinAlreadyExists => StorageReason.Taken,
-                Native.WinNotSameDevice => StorageReason.Invalid,
-                Native.WinHandleDiskFull or Native.WinDiskFull => StorageReason.Unavailable,
-                Native.WinInvalidFunction or Native.WinNotSupported when durability => StorageReason.Unsupported,
-                Native.WinNotSupported => StorageReason.Unsupported,
-                _ => StorageReason.Unavailable,
-            },
-            subject,
-            inner: Error.New(code, Marshal.GetPInvokeErrorMessage(code)));
+    private static StorageReason UnixReason(int code, bool durability)
+        => code switch {
+            Native.PermDenied or Native.ReadOnlyFs => StorageReason.Unsupported,
+            Native.NoEntry or Native.NotDirectory => StorageReason.NotFound,
+            Native.AccessDenied => StorageReason.AccessDenied,
+            Native.Busy or Native.TextFileBusy => StorageReason.Contended,
+            Native.DarwinWouldBlock when OperatingSystem.IsMacOS() => StorageReason.Contended,
+            Native.LinuxWouldBlock when !OperatingSystem.IsMacOS() => StorageReason.Contended,
+            Native.Exists => StorageReason.Taken,
+            Native.CrossDevice => StorageReason.Invalid,
+            Native.InvalidArgument or Native.NotTty when durability => StorageReason.Unsupported,
+            Native.InvalidArgument => StorageReason.Invalid,
+            Native.DarwinNotSupported or Native.DarwinOpNotSupported when OperatingSystem.IsMacOS() => StorageReason.Unsupported,
+            Native.LinuxOpNotSupported or Native.LinuxNoSys when !OperatingSystem.IsMacOS() => StorageReason.Unsupported,
+            _ => StorageReason.Unavailable,
+        };
+
+    private static Fault<StorageReason> WindowsRefusal(int code, object subject)
+        => Fault.Of(WindowsReason(code), subject, inner: Error.New(code, Marshal.GetPInvokeErrorMessage(code)));
+
+    private static StorageReason WindowsReason(int code)
+        => code switch {
+            Native.WinFileNotFound or Native.WinPathNotFound => StorageReason.NotFound,
+            Native.WinAccessDenied => StorageReason.AccessDenied,
+            Native.WinSharingViolation or Native.WinLockViolation => StorageReason.Contended,
+            Native.WinFileExists or Native.WinAlreadyExists => StorageReason.Taken,
+            Native.WinNotSameDevice => StorageReason.Invalid,
+            Native.WinInvalidFunction or Native.WinNotSupported => StorageReason.Unsupported,
+            _ => StorageReason.Unavailable,
+        };
 
     private static string Mounted(string folder)
         => (Directory.Exists(folder), Path.GetDirectoryName(folder)) switch {

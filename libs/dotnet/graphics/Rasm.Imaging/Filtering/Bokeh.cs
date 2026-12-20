@@ -29,9 +29,12 @@ public sealed partial class Iris {
         }
     }
 
-    public double Reach => Support(0d);
+    public double Reach => Circumradius / double.Min(Squeeze, 1d);
 
-    internal double Support(double softness) => (Circumradius + softness / 2d) / double.Min(Squeeze, 1d);
+    internal (double Across, double Down) Footprint(double radius, double transition) {
+        double reach = radius * Circumradius + transition / 2d;
+        return (reach / Squeeze, reach);
+    }
 
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref int blades, ref double rotation, ref double roundness, ref double obstruction, ref double squeeze)
@@ -56,7 +59,7 @@ public static class Bokeh {
     public static Fin<PixelPass> Uniform(
         PixelPass input, PixelExtent extent, Iris iris, double fringe, VaryingNumber radius, WrapMode border,
         Option<Vector4> channels = default, float catEye = 0f, float swirl = 0f, float highlights = 0f)
-        => radius.Coverage.Match<Fin<PixelPass>>(
+        => radius.Coverage.Match(
                 Some: coverage => Varied(coverage, extent, radius.Least, radius.Value),
                 None: () => PixelPass.Table([new Vector4(new Vector3(radius.Value), 1f)])
                     .Map(PixelPass (plane) => new PixelPass.Filtered(plane, new ImageFilter.Scale(extent, Sampling.Linear))))

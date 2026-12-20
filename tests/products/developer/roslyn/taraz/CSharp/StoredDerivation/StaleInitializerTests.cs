@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.State;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.StoredDerivation;
@@ -9,11 +9,11 @@ public sealed class StaleInitializerTests : CSharpRuleTest<StaleInitializerRule>
         => VerifyCodeFixAsync(
             """
         public sealed record Segment(double Start, double End) {
-            public double {|TRZ3038:Width|} { get; } = End - Start;
+            public double {|TNET0302:Width|} { get; } = End - Start;
         }
 
         internal sealed record Job(string Folder, string Stem) {
-            internal string {|TRZ3038:Path|} { get; } = Folder + "/" + Stem;
+            internal string {|TNET0302:Path|} { get; } = Folder + "/" + Stem;
 
             internal Job Renamed(string stem) => this with { Stem = stem };
         }
@@ -39,18 +39,18 @@ public sealed class StaleInitializerTests : CSharpRuleTest<StaleInitializerRule>
         using System.Linq;
 
         public sealed record Catalog(IReadOnlyList<string> Names) {
-            private readonly Lazy<int> {|TRZ3038:_total|} = new(() => Names.Count);
+            private readonly Lazy<int> {|TNET0302:_total|} = new(() => Names.Count);
 
             public int Total => _total.Value;
-            public IReadOnlyList<string> {|TRZ3038:Sorted|} { get; } = [.. Names.Order()];
+            public IReadOnlyList<string> {|TNET0302:Sorted|} { get; } = [.. Names.Order()];
             public Guid Id { get; } = Guid.NewGuid();
             public int Count => Names.Count;
         }
 
         public sealed record Invoice(int Count) {
-            public int {|TRZ3038:Cost|} { get; init; } = Count * 2;
-            public int {|TRZ3038:Magnitude|} { get; } = Math.Abs(Count);
-            public int {|TRZ3038:Signed|} { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] get; } = -Count;
+            public int {|TNET0302:Cost|} { get; init; } = Count * 2;
+            public int {|TNET0302:Magnitude|} { get; } = Math.Abs(Count);
+            public int {|TNET0302:Signed|} { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] get; } = -Count;
         }
 
         public sealed record Palette(IReadOnlyList<string> Names) {

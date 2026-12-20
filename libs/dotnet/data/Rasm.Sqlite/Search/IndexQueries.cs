@@ -5,29 +5,23 @@ using LinqToDB.Data;
 using LinqToDB.DataProvider.SQLite;
 using Rasm.Sqlite.Schema;
 using Rasm.Storage.Records;
-using Rasm.Traversals;
 
 namespace Rasm.Sqlite.Search;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class IndexQueries {
-    internal static IO<Unit> Rebuild(DataConnection db, SqliteTable table) {
-        return from words in table.Lexical.Traverse(Reindex).As()
-               from vectors in table.Vector.ToSeq().Bind(vector => vector.Refill(table.Descriptor.Name.Name, table.RowId)).MapM(db.Executed)
-               select unit;
-
-        IO<Unit> Reindex(SqliteLexical lexical) => IO.liftAsync(env => db.FTS5RebuildAsync(lexical.Rows(db), env.Token).ToUnit());
-    }
+    private const int MaximumNeighbors = 4096;
 
     // --- [LEXICAL]
 
     internal static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Worded<TRow>(SqliteTable table, Expression<Func<TRow, long>> rowId,
         Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => from index in table.Lexical.ToFin(Fault.Of(StorageReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Lexical))))
-           let match = string.Join(' ', lexemes
-               .OrderBy(static lexeme => lexeme.IsExcluded)
-               .Select(static lexeme => lexeme.IsExcluded ? $"NOT {lexeme.Text.Quoted()}" : lexeme.Text.Quoted()))
+           let words = lexemes.Partition(static lexeme => lexeme.IsExcluded)
+           from positive in Fault.Unless(!words.Second.IsEmpty, StorageReason.Unsupported, lexemes)
+           let match = string.Join(' ', words.Second.Map(static term => term.Text.Quoted()))
+               + (words.First.IsEmpty ? "" : $" NOT ({string.Join(" OR ", words.First.Map(static term => term.Text.Quoted()))})")
            select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
                .liftAsync(env => predicate
                    .Map(test => db.GetTable<TRow>().Where(test).Select(rowId))
@@ -52,7 +46,7 @@ internal static class IndexQueries {
            let vector = index.Column.Value<TRow, byte[]>()
            let present = index.Column.IsNotNull<TRow>()
            let distance = $"vec_distance_{index.Distance}({{0}}, {{1}})"
-           let scan = searchMode is VectorSearchMode.Exact || predicate.IsSome || depth > 4096
+           let scan = searchMode is VectorSearchMode.Exact || predicate.IsSome || depth > MaximumNeighbors
            select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
                .liftAsync(env => (scan
                        ? predicate
@@ -67,5 +61,6 @@ internal static class IndexQueries {
                            .OrderBy(static row => row.Distance)
                            .Select(static row => new { row.RowId, row.Distance }))
                    .ToArrayAsync(env.Token))
-               .Map(found => toSeq(found).Map(hit => (hit.RowId, SearchIndex.Similarity(index.Metric, hit.Distance)))));
+               .Map(found => toSeq(found.OrderBy(static hit => hit.Distance).ThenBy(static hit => hit.RowId)
+                   .Select(hit => (hit.RowId, SearchIndex.Similarity(index.Metric, hit.Distance))))));
 }

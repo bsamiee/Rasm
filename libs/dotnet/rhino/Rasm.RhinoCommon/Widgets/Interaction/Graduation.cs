@@ -1,7 +1,6 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Editing.Quantities;
 using Rhino;
 using Rhino.UI;
@@ -18,68 +17,92 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
 
     // --- [MARKS]
 
-    public Seq<Scalar> Marks { get; init; }
+    public Seq<Drawing.Scalar> Marks { get; init; }
 
     // --- [SERIES]
 
     private static readonly Seq<int> s_mantissas = [1, 2, 5];
+    private static readonly int s_greatest = (int)double.Floor(double.Log10(double.MaxValue));
+    private static readonly int s_decades = (int)double.Floor(-double.Log10(double.BitIncrement(1d) - 1d));
+    private static readonly ConcurrentDictionary<(int First, QuantityValue Unit), Seq<double>> s_numbers = [];
 
-    private static readonly int s_greatest = (int)Math.Floor(Math.Log10(double.MaxValue));
+    private static QuantityValue UnitSize(ReadoutFormat format)
+        => format is ReadoutFormat.Measured { Notation: Notation.Physical or Notation.Angle } measured
+            ? measured.Notation.UnitInfo.Map(static unit => unit.ConversionToBase switch {
+                { Exponent: 1, NestedFunction: null, Coefficient: var slope } => QuantityValue.Abs(slope),
+                _ => QuantityValue.One,
+            }).IfNone(QuantityValue.One)
+            : QuantityValue.One;
 
-    private static readonly int s_decades = (int)Math.Floor(-Math.Log10(double.BitIncrement(1d) - 1d));
+    private static Seq<double> Decades(int first, QuantityValue unit)
+        => s_numbers.GetOrAdd((first, unit), static key => toSeq(Enumerable.Sequence(key.First, key.First + s_decades, 1))
+            .Bind(power => s_mantissas.Map(mantissa => (QuantityValue.FromPowerOfTen(mantissa, power) * key.Unit).ToDouble()))
+            .TakeWhile(double.IsFinite).Filter(static step => step > 0d).Strict());
 
-    private static IEnumerable<QuantityValue> Decades(QuantityValue least) {
-        int first = (int)Math.Floor(Math.Log10(least.ToDouble()));
-        return SuperEnumerable.Sequence(first, int.Min(first + s_decades, s_greatest))
-            .SelectMany(static power => s_mantissas.Select(mantissa => QuantityValue.FromPowerOfTen(mantissa, power)))
-            .SkipWhile(count => count < least);
-    }
-
-    private static Seq<Graduation> Series(IEnumerable<QuantityValue> rows, Func<QuantityValue, double> value, ReadoutFormat format)
-        => toSeq(rows.Select(count => new Graduation(value(count), format)).TakeWhile(static row => double.IsFinite(row.Step)));
+    private static Seq<Graduation> Series(Seq<double> steps, ReadoutFormat format)
+        => steps.Map(step => new Graduation(step, format));
 
     // --- [NUMBERS]
 
-    private static readonly ConcurrentDictionary<int, Seq<double>> s_numbers = [];
-
     public static Seq<Graduation> Number(int decimals, ReadoutFormat format)
-        => s_numbers.GetOrAdd(int.Clamp(decimals, -s_greatest, s_greatest), static precision =>
-            toSeq(Decades(QuantityValue.FromPowerOfTen(1, -precision)).Select(static step => step.ToDouble()).TakeWhile(double.IsFinite)).Strict())
-            .Map(step => new Graduation(step, format));
+        => Series(Decades(-int.Clamp(decimals, -s_greatest, s_greatest), UnitSize(format)), format);
 
-    public static Seq<Graduation> Stations(DocumentUnits units, double interval)
-        => Number(units.Resolution.Precision(DistanceDisplayMode.Decimal, units.Length), new ReadoutFormat.Split(new SplitPiece(interval, "+")));
+    public static Seq<Graduation> AtLeast(double minimum, ReadoutFormat format) {
+        QuantityValue unit = UnitSize(format);
+        return minimum is > 0d and < double.PositiveInfinity && unit.ToDouble() is > 0d and < double.PositiveInfinity and var size
+            ? Series(Decades((int)double.Floor(double.Log10(minimum) - double.Log10(size)), unit).Filter(step => step >= minimum), format)
+            : [];
+    }
+
+    public static Seq<Graduation> Dyadic(double start, int from, int to, ReadoutFormat format) {
+        return start is > 0d and < double.PositiveInfinity ? Series(Powers(double.ILogB(start)), format) : [];
+
+        Seq<double> Powers(int exponent) {
+            int first = int.Max(from, double.ILogB(double.Epsilon) - exponent);
+            int last = int.Min(to, double.ILogB(double.MaxValue) - exponent);
+            return first <= last ? toSeq(Enumerable.Sequence(first, last, 1)).Map(power => double.ScaleB(start, power)) : [];
+        }
+    }
+
+    // --- [SPACING]
+
+    internal static Option<double> Fitted(Seq<Graduation> graduations, double at, double spacing, Func<double, Option<Point2d>> project)
+        => project(at).Bind(origin => graduations.Filter(static tick => tick.Marks.IsEmpty && tick.Step is > 0d and < double.PositiveInfinity)
+            .Map(static tick => tick.Step).Find(step => {
+                Seq<Point2d> neighbors = Seq(at + step, at - step).Filter(double.IsFinite).Choose(project);
+                return !neighbors.IsEmpty && neighbors.ForAll(point => point.DistanceTo(origin) >= spacing);
+            }));
 
     // --- [LENGTHS]
 
     private static readonly ReadoutFormat s_lengths = new Notation.Spatial();
 
-    private static readonly QuantityValue s_foot = UnitsNet.Length.FromFeet(1).Inches;
+    private static readonly Seq<double> s_inches = Seq(1d, 3d, 6d) + Decades(0, UnitsNet.Length.FromFeet(1).Inches);
 
-    private static readonly Seq<QuantityValue> s_inches = [1, 3, 6, s_foot];
+    public static Seq<Graduation> Linear(DocumentUnits units) => Linear(units, s_lengths);
 
-    private static readonly ConcurrentDictionary<DocumentUnits, Seq<Graduation>> s_fractional = [];
+    public static Seq<Graduation> Linear(DocumentUnits units, ReadoutFormat format) {
+        Seq<Graduation> Fractional(double whole, Seq<double> multiples)
+            => Dyadic(whole, -units.Precision, -1, format) + Series(multiples.Map(count => count * whole), format);
 
-    public static Seq<Graduation> Linear(DocumentUnits units)
-        => units.Display switch {
-            DistanceDisplayMode.Decimal => Number(units.Precision, s_lengths),
-            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => s_fractional.GetOrAdd(units, static units =>
-                toSeq(Enumerable.Range(1, units.Precision).Reverse().Select(halving => new Graduation(
-                    Quantities.As(Resolution.Of(units.Display, halving, units.Length).Length, units.Length), s_lengths)))
-                + (units.Display is DistanceDisplayMode.FeetInches
-                    ? Series(s_inches.AsEnumerable().Concat(Decades(1).Skip(1).Select(static count => count * s_foot)),
-                        count => Quantities.As(UnitsNet.Length.FromInches(count), units.Length), s_lengths)
-                    : Number(0, s_lengths))),
+        return units.Display switch {
+            DistanceDisplayMode.Decimal => Series(Decades(-units.Precision, QuantityValue.One), format),
+            DistanceDisplayMode.Fractional => Fractional(1d, Decades(0, QuantityValue.One)),
+            DistanceDisplayMode.FeetInches => Fractional(Rhino.LengthUnit.Scale(in Rhino.LengthUnit.Inches, units.Length), s_inches),
         };
+    }
+
+    public static Seq<Graduation> Stations(DocumentUnits units, double interval)
+        => Linear(units, new ReadoutFormat.Split(new SplitPiece(interval, "+")));
 
     public static Graduation Linear(DocumentUnits units, double minimum)
         => Linear(units).Find(tick => tick.Step >= minimum).IfNone(() => new Graduation(minimum, s_lengths));
 
     // --- [ANGLES]
 
-    private static readonly Angle s_second = Angle.FromArcseconds(1);
-
-    private static readonly Seq<QuantityValue> s_degrees = [1, 2, 5, 10, 15, 30, 45, 90, 180, 360];
+    private static readonly ReadoutFormat s_angle = new Notation.Angle();
+    private static readonly Seq<Graduation> s_degrees = Series(Seq(1, 2, 5, 10, 15, 30, 45, 90, 180, 360)
+        .Map(static count => Angle.FromDegrees(count).Radians.ToDouble()), s_angle);
 
     private static readonly Seq<int> s_clock = [1, 5, 10, 15, 30];
     private static readonly Seq<int> s_sexagesimal = s_clock.Filter(static divide => divide is not 10);
@@ -91,21 +114,18 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     private static readonly double s_point = s_turn / s_points.Count;
 
     private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_angular = Seq<(AngleDisplayFormat Display, Seq<Graduation> Rows)>(
-        (AngleDisplayFormat.DecimalDegrees, Turned(Decades(s_second.Degrees).TakeWhile(static count => count < 1).Concat(s_degrees), AngleUnit.Degree)),
-        (AngleDisplayFormat.DegMinSec, Turned([
-            .. s_sexagesimal.Map(static count => Angle.FromArcseconds(count).Degrees),
-            .. s_sexagesimal.Map(static count => Angle.FromArcminutes(count).Degrees),
-            .. s_degrees,
-        ], AngleUnit.Degree)),
-        (AngleDisplayFormat.Radians, Turned(Decades(s_second.Radians), AngleUnit.Radian)),
-        (AngleDisplayFormat.Grads, Turned(Decades(s_second.Gradians), AngleUnit.Gradian))).ToFrozenDictionary(static row => row.Display, static row => row.Rows);
+        (AngleDisplayFormat.DecimalDegrees, Turned(AngleUnit.Degree).TakeWhile(static row => row.Step < s_degrees[0].Step) + s_degrees),
+        (AngleDisplayFormat.DegMinSec, Series(s_sexagesimal.Map(static count => Angle.FromArcseconds(count).Radians.ToDouble())
+            + s_sexagesimal.Map(static count => Angle.FromArcminutes(count).Radians.ToDouble()), s_angle) + s_degrees),
+        (AngleDisplayFormat.Radians, Turned(AngleUnit.Radian)),
+        (AngleDisplayFormat.Grads, Turned(AngleUnit.Gradian))).ToFrozenDictionary(static row => row.Display, static row => row.Rows);
 
     private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_compass = s_angular.ToFrozenDictionary(
         static row => row.Key,
-        static row => toSeq(row.Value.AsEnumerable().TakeWhile(static graduation => graduation.Step < s_point).Append(new Graduation(s_point, new ReadoutFormat.Named(s_points)))));
+        static row => row.Value.TakeWhile(static graduation => graduation.Step < s_point).Add(new Graduation(s_point, new ReadoutFormat.Named(s_points))));
 
-    private static Seq<Graduation> Turned(IEnumerable<QuantityValue> rows, AngleUnit measured)
-        => toSeq(Series(rows, count => Angle.From(count, measured).Radians.ToDouble(), new Notation.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
+    private static Seq<Graduation> Turned(AngleUnit measured)
+        => toSeq(AtLeast(Angle.FromArcseconds(1).Radians.ToDouble(), new Notation.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
 
     public static Seq<Graduation> Angular(AngleDisplayFormat display) => s_angular[display];
 
@@ -118,8 +138,7 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
 
     // --- [TIME]
 
-    public static Seq<Graduation> Time { get; } = Seq(1, NodaTime.NodaConstants.SecondsPerMinute)
-        .Bind(unit => s_clock.Map(scale => scale * unit))
-        .Add(NodaTime.NodaConstants.SecondsPerHour)
-        .Map(static seconds => new Graduation(seconds, new ReadoutFormat.Split(ReadoutFormat.Clock))).Strict();
+    public static Seq<Graduation> Time { get; } = Series(Seq(1, NodaTime.NodaConstants.SecondsPerMinute)
+        .Bind(unit => s_clock.Map(scale => (double)scale * unit))
+        .Add(NodaTime.NodaConstants.SecondsPerHour), new ReadoutFormat.Split(ReadoutFormat.Clock)).Strict();
 }

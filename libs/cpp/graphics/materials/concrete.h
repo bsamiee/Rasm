@@ -9,7 +9,6 @@
 struct Concrete {
     shader_concrete record;
 
-
     static auto size_range(const float2 range, const float2 fallback) -> float2 {
         const float2 nominal = metal::any(range > 0.0F) ? range : fallback;
         return metal::max(float2(metal::min(nominal.x, nominal.y), metal::max(nominal.x, nominal.y)), 0.0F);
@@ -30,7 +29,7 @@ struct Concrete {
                 const float variation = clustering > 0.0F ? filtered_gradient(place, width / (4.7F * pitch), branch(field.finish.seed, 7U)) : 0.0F;
                 return metal::saturate(record.pore_density) * metal::max(0.12F, 1.0F + 3.2F * clustering * variation);
             };
-            const auto floor_color = [&](const float tone) { return Formwork{record}.recessed(0.14F + 0.38F * tone); };
+            const auto floor_color = [&](const float tone) { return Formwork::recessed(record, 0.14F + 0.38F * tone); };
             const auto cap_at = [&](const float radius, const float mark) { return metal::min(record.pore_depth, radius * metal::mix(0.42F, 1.12F, mark)); };
             const float cap_limit = cap_at(sizes.y, 1.0F);
             constexpr float skin_depth = 0.28F;
@@ -55,11 +54,10 @@ struct Concrete {
                     };
                     return opening > 0.0F && metal::length_squared(point) < (radius + reach) * (radius + reach) ? open() : Surface_moments{};
                 };
-                const auto candidate = [&](const float2 cell, const float layer, const uint stream) -> Surface_moments {
+                const auto candidate = [&](const float2 cell, const float2 local, const float layer, const uint stream) -> Surface_moments {
                     const uint key = branch(stream, as_type<uint>(layer));
                     const float4 draw = field.drawn(cell, key);
-                    const float2 center = (cell + draw.xy) * pitch;
-                    const float2 point = at.point.xy - center;
+                    const float2 point = (local - draw.xy) * pitch;
                     const float radius = radius_at(draw.z);
                     const float bound = extent * radius + reach;
                     const auto accepted = [&]() -> Surface_moments {
@@ -75,17 +73,17 @@ struct Concrete {
                         const Surface_moments lobe = paired ? body(point - offset, 0.55F * radius, 0.68F * cap, thin, angle + 0.6F, z, pigment) : Surface_moments{};
                         return main.cavity(lobe);
                     };
-                    return radius > 0.0F && metal::length_squared(point) < bound * bound && draw.w < rate * intensity(center, 0.0F) ? accepted() : Surface_moments{};
+                    return radius > 0.0F && metal::length_squared(point) < bound * bound && draw.w < rate * intensity(at.point.xy - point, 0.0F) ? accepted() : Surface_moments{};
                 };
                 const auto resolved = [&] {
                     const float z = depth / pitch;
                     const float first = metal::max(0.0F, metal::floor(z - cap_limit / pitch));
                     const uint count = uint(metal::floor(z + cap_limit / pitch) - first + 1.0F);
-                    return cells.cells(float2(extent * sizes.y / pitch), Surface_moments{}, [&](const float2 cell, const float2, const Surface_moments held) {
+                    return cells.cells(float2(extent * sizes.y / pitch), Surface_moments{}, [&](const float2 cell, const float2 local, const Surface_moments held) {
                         const auto bulk = [&] {
-                            return fold(0U, count, 1U, held, [&](const uint layer, const Surface_moments sum) { return sum.cavity(candidate(cell, first + float(layer), 37U)); });
+                            return fold(0U, count, 1U, held, [&](const uint layer, const Surface_moments sum) { return sum.cavity(candidate(cell, local, first + float(layer), 37U)); });
                         };
-                        return formed ? held.cavity(candidate(cell, 0.0F, 7U)).cavity(candidate(cell, 0.0F, branch(7U, 9U))) : bulk();
+                        return formed ? held.cavity(candidate(cell, local, 0.0F, 7U)).cavity(candidate(cell, local, 0.0F, branch(7U, 9U))) : bulk();
                     });
                 };
                 const auto unresolved = [&] {
@@ -171,7 +169,7 @@ struct Concrete {
             const float mineral = filtered_gradient(point * 5.0F + 11.0F * mark.xyz, 5.0F * width, branch(grades[grade].seed, 13U));
             return aggregate_tone(grade, mark.x) * float4(float3(1.0F + 0.23F * mineral - 0.11F * rind), 1.0F);
         };
-        const auto aggregate_mean = [&](const uint grade) { return aggregate_tone(grade, 0.5F); };
+        const auto aggregate_mean = [&] { return metal::array<float4, 2>{aggregate_tone(0U, 0.5F), aggregate_tone(1U, 0.5F)}; };
         const auto stone = aggregate_section(grades, stock_at, float2(wash_clearance, fracture), record.aggregate_relief * (0.22F - 0.16F * lapped), aggregate_color, aggregate_mean);
         const float mineral = metal::saturate(stone.coverage.x + stone.coverage.y);
         const float pullout = metal::saturate(stone.coverage.z);
@@ -199,6 +197,8 @@ struct Concrete {
             const auto runoff = metal::transpose(rotation(fall));
             const float scale = record.stain_scale > 0.0F ? record.stain_scale : 0.35F * metal::sqrt(record.panel.x * record.panel.y);
             const float2 panel = metal::floor(at.point.xy / record.panel);
+            const float2 crossfall = metal::abs(at.differential(float3(-fall.y, fall.x, 0.0F)));
+            const float blur = (crossfall.x + crossfall.y) / scale;
             const auto leak = [&](const float2 id) {
                 const float4 mark = field.drawn(id, 8U);
                 const float2 source = (id + float2(mark.x, mark.y > 0.82F ? 0.5F : 0.0F)) * record.panel;
@@ -206,11 +206,14 @@ struct Concrete {
                 const float spread = 0.04F + 0.11F * metal::max(0.0F, path.x);
                 const float drift = 0.16F * matrix.x * metal::saturate(path.x);
                 const float downstream = metal::smoothstep(-0.06F, 0.08F, path.x) * metal::exp2(-2.4F * metal::max(0.0F, path.x));
-                const float width = spread + planar_width(at) / scale;
+                const float width = spread + blur;
                 return mark.z * downstream * (spread / width) * metal::exp2(-metal::powr(metal::abs((path.y + drift) / width), 1.3F));
             };
-            const float2 upstream = metal::sign(fall) * metal::select(float2(0.0F, 1.0F), float2(1.0F, 0.0F), metal::abs(fall.x) >= metal::abs(fall.y));
-            const float source = metal::max(leak(panel), leak(panel - upstream));
+            const float2 upstream = metal::sign(fall);
+            const float2 weight = metal::abs(fall) / metal::max(metal::abs(fall.x), metal::abs(fall.y));
+            const auto reach = [&](const float2 offset, const float share) { return share > 0.0F ? share * leak(panel - offset) : 0.0F; };
+            const float source =
+                metal::max(metal::max(leak(panel), reach(float2(upstream.x, 0.0F), weight.x)), metal::max(reach(float2(0.0F, upstream.y), weight.y), reach(upstream, metal::min(weight.x, weight.y))));
             return metal::saturate(source + 0.22F * tie.coverage.x + 0.27F * joint.coverage.x) * retains;
         };
         const float stain = record.stain_strength > 0.0F ? deposition() : 0.0F;
@@ -218,7 +221,7 @@ struct Concrete {
         const float3 density = 1.0F + float3(1.07F, 1.0F, 0.92F) * contrast * (0.83F * matrix.x + 0.38F * paste.x) + contact_tone;
         const float4 paste_color = metal::mix(premultiply(record.base) * float4(metal::max(float3(0.0F), density), 1.0F), premultiply(record.stain), pigment_share);
         const float4 stone_color = metal::mix(stone.pigment, premultiply(record.stain, mineral), 0.23F * pigment_share);
-        const float4 pore_color = pores.pigment + pullout * form.recessed(0.41F);
+        const float4 pore_color = pores.pigment + pullout * Formwork::recessed(record, 0.41F);
         const float4 face = binder * paste_color + stone_color + pore_color;
         const float seam_mix = 0.34F * metal::clamp(safe_div(metal::abs(seam.height), metal::abs(record.joint_depth)), 0.0F, untied);
         const float4 color = solid_share * face + joint_area * paste_color + seam_mix * (premultiply(record.recess) - paste_color) + tie.pigment;

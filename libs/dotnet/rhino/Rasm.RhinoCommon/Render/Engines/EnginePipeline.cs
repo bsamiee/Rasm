@@ -102,7 +102,7 @@ internal sealed class EnginePipeline : RenderPipeline {
 
     private EnginePipeline(PlugIn plugIn, RenderSource source, RenderEngine engine, RunMode mode, bool preview, EngineContext context, AsyncRenderContext handed)
         : base(source.Document, mode, plugIn, source.Crop.Map(static crop => crop.Extent).IfNone(() => RenderSize(source.Document, fromRenderSources: true)), engine.Caption.Local,
-            engine.RenderChannels.OfType<RenderChannel.Standard>().Aggregate(Rhino.Render.RenderWindow.StandardChannels.None, static (channels, channel) => channels | channel.Channel),
+            engine.RenderChannels.Fold(Rhino.Render.RenderWindow.StandardChannels.None, static (channels, row) => row is RenderChannel.Standard channel ? channels | channel.Channel : channels),
             reuseRenderWindow: false, clearLastRendering: false, ref handed)
         => (_source, _engine, _preview, _context) = (source, engine, preview, context);
 

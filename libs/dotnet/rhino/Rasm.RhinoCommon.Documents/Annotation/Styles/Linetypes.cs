@@ -9,7 +9,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using Rhino.Runtime;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
@@ -148,13 +147,11 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     internal static unsafe Fin<Seq<LinetypeShape>> ReadShapes(Linetype linetype)
         => Native.Available
-            ? Native.Rows<rhino_linetype_shape, (Option<GeometryBase> Geometry, double Offset)>(
+            ? Native.GeometryRows<rhino_linetype_shape, LinetypeShape>(
                     linetype.Name,
-                    static row => (Optional(Interop.CreateFromNativePointer((nint)row.geometry)), row.local_offset),
-                    rows => DocumentNative.rhino_linetype_shapes_read((void*)Native.ConstPointer(linetype), *rows),
+                    (row, geometry) => Conversions.Required(geometry, subject: linetype.Name).Map(held => new LinetypeShape(held, row.local_offset)),
+                    rows => DocumentNative.rhino_linetype_shapes_read_owned((void*)Native.ConstPointer(linetype), *rows),
                     linetype)
-                .Bind(rows => Calls.Each(rows, (row, index) => Conversions.Required(row.Geometry, index, linetype.Name).Map(held => new LinetypeShape(held, row.Offset)))
-                    .MapFail(error => Calls.Disposed(rows.Choose(static row => row.Geometry)).Return(error)))
             : Native.Unavailable;
 
     internal static T WithShapes<T>(Linetype linetype, Func<Seq<LinetypeShape>, T> read, Func<Error, T> unavailable)

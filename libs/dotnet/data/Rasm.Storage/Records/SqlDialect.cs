@@ -42,16 +42,16 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
     internal Fin<Unit> KeyedStatements(WriteMode mode)
         => Fault.Unless(Provider is PostgreSQLDataProvider or SQLiteDataProvider, StorageReason.Unsupported, (Provider: Provider.GetType(), Mode: mode));
 
-    internal Fin<string> NullSafeEquals(string left, string right)
-        => KeyedStatements(WriteMode.Update).Map(_ => Postgres ? $"{left} IS NOT DISTINCT FROM {right}" : $"{left} IS {right}");
+    internal string NullSafeEquals(string left, string right)
+        => Postgres ? $"{left} IS NOT DISTINCT FROM {right}" : $"{left} IS {right}";
 
-    internal Fin<string> RowValuesIn(string columns, string tuples)
-        => KeyedStatements(WriteMode.Delete).Map(_ => Postgres ? $"({columns}) IN ({tuples})" : $"({columns}) IN (VALUES {tuples})");
+    internal string RowValuesIn(string columns, string tuples)
+        => Postgres ? $"({columns}) IN ({tuples})" : $"({columns}) IN (VALUES {tuples})";
 
-    internal Fin<string> UpdateFromValues(string operation, string table, string columns, string assignments, string values, string join)
-        => KeyedStatements(WriteMode.Update).Map(_ => Postgres
+    internal string UpdateFromValues(string operation, string table, string columns, string assignments, string values, string join)
+        => Postgres
             ? $"/* {operation} */ UPDATE {table} AS _t SET {assignments} FROM (VALUES {values}) AS _v({columns}) WHERE {join}"
-            : $"/* {operation} */ WITH _v({columns}) AS (VALUES {values}) UPDATE {table} AS _t SET {assignments} FROM _v WHERE {join}");
+            : $"/* {operation} */ WITH _v({columns}) AS (VALUES {values}) UPDATE {table} AS _t SET {assignments} FROM _v WHERE {join}";
 
     internal IO<Unit> AcquireLeaseAdmission(DataConnection db, string queue, Option<string> partition)
         => (AdmitLease, Provider, db.Transaction) switch {
@@ -61,46 +61,53 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
             _ => IO.fail<Unit>(Fault.Of(StorageReason.Unsupported, (Provider: Provider.GetType(), Queue: queue, Partition: partition))),
         };
 
-    public Fin<string> ToSql<T>(EntityDescriptor entity, Filter<T> filter) where T : class
+    public Fin<string> ToSql<T>(MappingSchema mapping, DataOptions options, Filter<T> filter) where T : class
         => Fault.Unless(Provider is PostgreSQLDataProvider or SQLiteDataProvider, StorageReason.Unsupported, (Provider: Provider.GetType(), Row: typeof(T)))
-            .Bind(_ => filter.Fold(
-                parts => Logical(parts, " AND ", identityValue: true),
-                parts => Logical(parts, " OR ", identityValue: false),
-                static inner => inner.Map(static held => $"NOT ({held})"),
-                comparison => entity.Described(comparison.Column).Bind(held => Compared(held, comparison)),
-                members => entity.Described(members.Column).Bind(held => Membership(held, members)),
-                absent => entity.Described(absent.Column).Map(static held => $"{Quoted(held.ColumnName)} IS NULL")));
+            .Bind(_ => {
+                ISqlBuilder names = Provider.CreateSqlBuilder(mapping, options);
+                return filter.Bind(
+                    mapping,
+                    parts => Logical(parts, " AND ", identityValue: true),
+                    parts => Logical(parts, " OR ", identityValue: false),
+                    static inner => inner.Map(static held => $"NOT ({held})"),
+                    (reference, column, op, value) => Literal(reference, column, value, mapping, options)
+                        .Map(literal => Compared(Quote(names, column.ColumnName), op, literal)),
+                    (reference, column, values) => values.IsEmpty
+                        ? Boolean(value: false)
+                        : values.Traverse(value => Literal(reference, column, value, mapping, options)).As()
+                            .Map(literals => $"{Quote(names, column.ColumnName)} IN ({string.Join(", ", literals)})"),
+                    (_, column) => $"{Quote(names, column.ColumnName)} IS NULL");
+            });
 
     private Fin<string> Logical(Seq<Fin<string>> terms, string op, bool identityValue)
         => terms.IsEmpty ? Boolean(identityValue) : terms.Traverse(identity).As().Map(held => $"({string.Join(op, held)})");
 
-    private Fin<string> Membership<T>(ColumnDescriptor column, Filter<T>.In members) where T : class
-        => members.Values.IsEmpty
-            ? Boolean(value: false)
-            : members.Values.Traverse(value => members.Column.Validated(value).Bind(valid => Literal(column, valid))).As()
-                .Map(literals => $"{Quoted(column.ColumnName)} IN ({string.Join(", ", literals)})");
+    private string Compared(string name, CompareOp op, string literal)
+        => (op, Postgres) switch {
+            (CompareOp.Eq, _) => $"{name} = {literal}",
+            (CompareOp.Lt, _) => $"{name} < {literal}",
+            (CompareOp.Le, _) => $"{name} <= {literal}",
+            (CompareOp.Gt, _) => $"{name} > {literal}",
+            (CompareOp.Ge, _) => $"{name} >= {literal}",
+            (CompareOp.Contains, true) => $"strpos({name}, {literal}) > 0",
+            (CompareOp.Contains, false) => $"instr({name}, {literal}) > 0",
+            (CompareOp.StartsWith, true) => $"{name} ^@ {literal}",
+            (CompareOp.StartsWith, false) => $"substr({name}, 1, length({literal})) = {literal}",
+            (CompareOp.EndsWith, true) => $"right({name}, length({literal})) = {literal}",
+            (CompareOp.EndsWith, false) => $"substr({name}, length({name}) - length({literal}) + 1) = {literal}",
+        };
 
-    private Fin<string> Compared<T>(ColumnDescriptor column, Filter<T>.Compare comparison) where T : class {
-        string name = Quoted(column.ColumnName);
-        FilterValue value = comparison.Value;
-        return !comparison.Column.Supports(comparison.Op)
-            ? Fault.Of(StorageReason.Invalid, (Column: column.MemberName, comparison.Op, Value: value))
-            : !Postgres && comparison.Column.Exact && comparison.Op.IsOrdered
-                ? Fault.Of(StorageReason.Unsupported, (Column: column.MemberName, comparison.Op, Value: value))
-                : comparison.Column.Validated(value).Bind(valid => Literal(column, valid)).Map(literal => (comparison.Op, Postgres) switch {
-                    (CompareOp.Eq, _) => $"{name} = {literal}",
-                    (CompareOp.Lt, _) => $"{name} < {literal}",
-                    (CompareOp.Le, _) => $"{name} <= {literal}",
-                    (CompareOp.Gt, _) => $"{name} > {literal}",
-                    (CompareOp.Ge, _) => $"{name} >= {literal}",
-                    (CompareOp.Contains, true) => $"strpos({name}, {literal}) > 0",
-                    (CompareOp.Contains, false) => $"instr({name}, {literal}) > 0",
-                    (CompareOp.StartsWith, true) => $"{name} ^@ {literal}",
-                    (CompareOp.StartsWith, false) => $"substr({name}, 1, length({literal})) = {literal}",
-                    (CompareOp.EndsWith, true) => $"right({name}, length({literal})) = {literal}",
-                    (CompareOp.EndsWith, false) => $"substr({name}, length({name}) - length({literal}) + 1) = {literal}",
-                });
-    }
+    private Fin<string> Literal<T>(ColumnRef<T> reference, ColumnDescriptor column, FilterValue value, MappingSchema mapping, DataOptions options) where T : class
+        => reference.ProviderValue(column, value, mapping).Bind(stored => stored.Value switch {
+            string text => Text(column, text),
+            _ when reference.IsTextualExact(column, mapping) => Literal(column, value),
+            _ => Try.lift(() => {
+                StringBuilder sql = new();
+                return mapping.ValueToSqlConverter.TryConvert(sql, mapping, stored.Type, options, stored.Value)
+                    ? Some(sql.ToString())
+                    : Option<string>.None;
+            }).Run().Bind(rendered => rendered.Match(Some: static text => text, None: () => Literal(column, value))),
+        });
 
     private Fin<string> Literal(ColumnDescriptor column, FilterValue value)
         => value switch {
@@ -134,8 +141,6 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
     private string Boolean(bool value) => Postgres ? value ? "true" : "false" : value ? "1" : "0";
 
     private string Binary(string hex) => Postgres ? $"E'\\\\x{hex}'::bytea" : $"X'{hex}'";
-
-    private static string Quoted(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 
     private Fin<string> Text(ColumnDescriptor column, string value)
         => Fault.Unless(!value.Contains('\0', StringComparison.Ordinal), StorageReason.Invalid, (Column: column.MemberName, Value: value))

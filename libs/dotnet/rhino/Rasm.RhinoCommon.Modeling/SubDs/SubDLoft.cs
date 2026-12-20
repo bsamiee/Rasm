@@ -28,6 +28,10 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
 
     // --- [LOFTS]
 
+    public IO<Shapes<SubD>> FromChains(Conditions conditions, Seq<SubDChain> sections)
+        => sections.MapM(static chain => Scopes.Acquired(chain.Curve(forLoft: true)))
+            .Bind(curves => Run(conditions, [.. curves])).Bracket();
+
     public IO<Shapes<SubD>> Run(Conditions conditions, Seq<Curve> sections)
         => Calls.OnGeometry([.. sections, .. this switch {
                 Sections => Seq<GeometryBase>(),

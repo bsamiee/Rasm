@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ThrowingForm;
@@ -15,11 +15,11 @@ public sealed class BypassedFactoryTests : CSharpRuleTest<BypassedFactoryRule> {
 
         public sealed record Extent(double Low, double High) {
             public static Fin<Extent> From(double low, double high)
-                => guard<Error>(low < high, () => Error.New("empty")).ToFin().Map(_ => {|TRZ3042:new Extent(low, high)|});
+                => guard<Error>(low < high, () => Error.New("empty")).ToFin().Map(_ => {|TNET0206:new Extent(low, high)|});
         }
 
         public sealed record Amount(int Cents) {
-            public static Option<Amount> Checked(int cents) => cents >= 0 ? Some({|TRZ3042:new Amount(cents)|}) : None;
+            public static Option<Amount> Checked(int cents) => cents >= 0 ? Some({|TNET0206:new Amount(cents)|}) : None;
         }
 
         public sealed record Ratio {
@@ -33,7 +33,7 @@ public sealed class BypassedFactoryTests : CSharpRuleTest<BypassedFactoryRule> {
         public sealed record Pending {
             public Pending(int count) => Read = () => count > 0 ? count : throw new ArgumentOutOfRangeException(nameof(count));
             public Func<int> Read { get; }
-            public static Option<Pending> From(int count) => count > 0 ? Some({|TRZ3042:new Pending(count)|}) : None;
+            public static Option<Pending> From(int count) => count > 0 ? Some({|TNET0206:new Pending(count)|}) : None;
         }
 
         public sealed record Checked {

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using LanguageExt.ClassInstances;
@@ -16,6 +17,7 @@ using Rasm.Storage.Watching;
 using Rhino;
 using Rhino.Commands;
 using Rhino.PlugIns;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Settings;
 
@@ -28,7 +30,7 @@ internal delegate bool SettingRead<T>(SettingValue entry, bool isDefault, out T?
 internal sealed record SettingAccess<T>(
     Type NativeType, Func<SettingValue, bool, Fin<Option<T>>> Read,
     Action<SettingValue, bool, T> Write, Action<PersistentSettings, string, Func<T, bool>> Guard) where T : notnull {
-    internal SettingValue? Find(PersistentSettings settings, string name) => settings.TryGetSettingsValue(NativeType, name, null);
+    internal SettingValue? Find(PersistentSettings settings, string name) => settings.TryGetSettingsValue(NativeType, name, legacyKeyList: null);
 
     internal Fin<Option<T>> ReadFrom(PersistentSettings settings, string name, bool rest = false)
         => Find(settings, name) is { } entry
@@ -141,16 +143,18 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     internal IO<Unit> Notify
         => Root switch {
-            SettingsRoot.ApplicationNode => IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnMainThread,
-            SettingsRoot.SkinNode => s_skinWrites.SwapIO(static count => unchecked(count + 1)).Map(unit),
-            SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => unitIO,
+            SettingsRoot.SkinNode skin => Changes(skin.Skin).SwapIO(static count => unchecked(count + 1)).Map(unit),
+            SettingsRoot.ApplicationNode or SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode =>
+                IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnMainThread,
         };
 
     // --- [EVENTS]
 
-    private static readonly Atom<uint> s_skinWrites = Atom(0u);
+    private static readonly ConditionalWeakTable<Skin, Atom<uint>> s_skinChanges = [];
 
-    public HostEvent<Unit> Saved => Root is SettingsRoot.SkinNode ? HostEvent.Of(s_skinWrites).Signal() : Saves.Signal();
+    private static Atom<uint> Changes(Skin skin) => s_skinChanges.GetValue(skin, static _ => Atom(0u));
+
+    public HostEvent<Unit> Saved => Root is SettingsRoot.SkinNode skin ? HostEvent.Of(Changes(skin.Skin)).Signal() : Saves.Signal();
 
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
 
@@ -194,6 +198,7 @@ internal sealed class SettingsConfigurationProvider(SettingsNode node) : Configu
 }
 
 internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress address) : StoreInterpreter(now) {
+    private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     // --- [LIFECYCLE]
 
@@ -202,38 +207,34 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
     // --- [VALUES]
 
-    protected override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key)
-        => IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace))
-                .Bind(node => node.TryGetString(key, out string text) ? Some(Encoding.UTF8.GetBytes(text)) : None)
+    protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
+        => Execution.Direct(IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace))
+                .Bind(node => node.TryGetString(key, out string text) && text is not null ? Some(Encoding.UTF8.GetBytes(text)) : None)
                 .Map(static bytes => (Value: new EncodedBytes(CodecKind.Json, bytes), Revision: Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes)))))
-            .OnMainThread
-            .Map(static found => IO.pure(found));
+            .OnMainThread);
 
-    protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => (when, expiry, value.Kind == CodecKind.Json) switch {
-            ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, false)
-                => Fault.Of(StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
-            (_, _, true) => Written(keyspace, key, Encoding.UTF8.GetString(value.Bytes.Span)).OnMainThread
-                .Map(_ => IO.pure(Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span)))),
-        };
+    protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => from supported in Fault.Unless(when.IsNone && expiry.IsNone && value.Kind == CodecKind.Json,
+               StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind))
+           from text in Try.lift(() => s_utf8.GetString(value.Bytes.Span)).Run()
+               .MapFail(error => Fault.Of(StorageReason.Unreadable, (keyspace, key), inner: error))
+           select Execution.Direct(Written(keyspace, key, text).OnMainThread
+               .Map(_ => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span))));
 
-    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
-        => when.Match<Fin<IO<IO<bool>>>>(
-            Some: held => Fault.Of(StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: held)),
-            None: () => IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace)).Filter(node => node.TryGetSettingType(key, out _)))
+    protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => Fault.Unless(when.IsNone, StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: when))
+            .Map(_ => Execution.Direct(IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace)).Filter(node => node.TryGetSettingType(key, out Type _)))
                 .Bind(found => found.Traverse(node =>
                     from writable in Writable(node, keyspace, key)
                     from deleted in IO.lift(() => node.DeleteItem(key))
-                    from absent in IO.lift(() => Fault.Unless(!node.TryGetSettingType(key, out _), StorageReason.AccessDenied, (address, keyspace, key)))
+                    from absent in IO.lift(() => Fault.Unless(!node.TryGetSettingType(key, out Type _), StorageReason.AccessDenied, (address, keyspace, key)))
                     from saved in Notify
                     select unit).As())
-                .OnMainThread
-                .Map(static removed => IO.pure(removed.IsSome)));
+                .Map(static removed => removed.IsSome).OnMainThread));
 
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page)
-        => IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace)).Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>()))
-            .OnMainThread
-            .Map(static keys => IO.pure(keys));
+    protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
+        => Execution.Direct(IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace))
+            .Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>())).OnMainThread);
 
     private IO<Unit> Writable(PersistentSettings node, string keyspace, string key)
         => IO.lift(() => Fault.Unless(!SettingsNode.ReadOnly(node, key), StorageReason.AccessDenied, (address, keyspace, key)));
@@ -247,17 +248,17 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
            from saved in Notify
            select landed;
 
-    private IO<Unit> Notify => address.Root.Filter(static root => root is SettingsRoot.SkinNode).Map(static root => new SettingsNode(root).Notify).IfNone(unitIO);
+    private IO<Unit> Notify => address.Root.Map(static root => new SettingsNode(root).Notify).IfNone(unitIO);
 
     private static Seq<string> Segments(string keyspace) => toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
 
     // --- [NOTICES]
 
-    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
-        => address.Changed.Match<Fin<IO<IO<WatchSubscription>>>>(
-            Some: changed => WatchSubscription.FromSource(channel, prefix, changed.OpenFeed().Map(feed =>
-                feed.Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at)))))
-                .Map(IO.pure),
+    protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
+        => address.Changed.Match<Fin<Execution<WatchSubscription>>>(
+            Some: changed => Execution.Direct(WatchSubscription.FromEvents<Unit>(channel, prefix,
+                deliver => changed.Observe(_ => deliver(None)),
+                _ => Now.Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at)))),
             None: () => Fault.Of(StorageReason.Unsupported, (address, Channel: channel)));
 }
 
@@ -266,41 +267,41 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 internal static class SettingAccess {
     private static readonly SettingAccess<string> s_text = Native<string>(
         static (entry, rest, out value) => entry.TryGetString(rest, out value),
-        static (entry, rest, value, rule) => entry.SetString(rest, value, rule, setChangedFlag: true));
+        static (entry, rest, value, rule) => entry.SetString(rest, value, rule, setChangedFlag: !rest));
 
     private static readonly FrozenDictionary<Type, object> s_types = new KeyValuePair<Type, object>[] {
         Typed<bool>(static (entry, rest, out value) => entry.TryGetBool(rest, out value),
-            static (entry, rest, value, rule) => entry.SetBool(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetBool(rest, value, rule, setChangedFlag: !rest)),
         Typed<byte>(static (entry, rest, out value) => entry.TryGetByte(rest, out value),
-            static (entry, rest, value, rule) => entry.SetByte(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetByte(rest, value, rule, setChangedFlag: !rest)),
         Typed<char>(static (entry, rest, out value) => entry.TryGetChar(rest, out value),
-            static (entry, rest, value, rule) => entry.SetChar(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetChar(rest, value, rule, setChangedFlag: !rest)),
         Typed<int>(static (entry, rest, out value) => entry.TryGetInteger(rest, out value),
-            static (entry, rest, value, rule) => entry.SetInteger(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetInteger(rest, value, rule, setChangedFlag: !rest)),
         Typed<uint>(static (entry, rest, out value) => entry.TryGetUnsignedInteger(rest, out value),
-            static (entry, rest, value, rule) => entry.SetUnsignedInteger(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetUnsignedInteger(rest, value, rule, setChangedFlag: !rest)),
         Typed<double>(static (entry, rest, out value) => entry.TryGetDouble(rest, out value),
-            static (entry, rest, value, rule) => entry.SetDouble(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetDouble(rest, value, rule, setChangedFlag: !rest)),
         KeyValuePair.Create<Type, object>(typeof(string), s_text),
         Typed<string[]>(static (entry, rest, out value) =>
             rest ? entry.Parent.TryGetDefault(entry.Name, out value) : entry.Parent.TryGetStringList(entry.Name, out value),
-            static (entry, rest, value, rule) => entry.SetStringList(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetStringList(rest, value, rule, setChangedFlag: !rest)),
         Typed<KeyValuePair<string, string>[]>(static (entry, rest, out value) => entry.TryGetStringDictionary(rest, out value),
-            static (entry, rest, value, rule) => entry.SetStringDictionary(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetStringDictionary(rest, value, rule, setChangedFlag: !rest)),
         Typed<Guid>(static (entry, rest, out value) => entry.TryGetGuid(rest, out value),
-            static (entry, rest, value, rule) => entry.SetGuid(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetGuid(rest, value, rule, setChangedFlag: !rest)),
         Typed<DateTime>(static (entry, rest, out value) => entry.TryGetDate(rest, out value),
-            static (entry, rest, value, rule) => entry.SetDate(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetDate(rest, value, rule, setChangedFlag: !rest)),
         Typed<Color>(static (entry, rest, out value) => entry.TryGetColor(rest, out value),
-            static (entry, rest, value, rule) => entry.SetColor(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetColor(rest, value, rule, setChangedFlag: !rest)),
         Typed<System.Drawing.Point>(static (entry, rest, out value) => entry.TryGetPoint(rest, out value),
-            static (entry, rest, value, rule) => entry.SetPoint(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetPoint(rest, value, rule, setChangedFlag: !rest)),
         Typed<Point3d>(static (entry, rest, out value) => entry.TryGetPoint3d(rest, out value),
-            static (entry, rest, value, rule) => entry.SetPoint3d(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetPoint3d(rest, value, rule, setChangedFlag: !rest)),
         Typed<Size>(static (entry, rest, out value) => entry.TryGetSize(rest, out value),
-            static (entry, rest, value, rule) => entry.SetSize(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetSize(rest, value, rule, setChangedFlag: !rest)),
         Typed<Rectangle>(static (entry, rest, out value) => entry.TryGetRectangle(rest, out value),
-            static (entry, rest, value, rule) => entry.SetRectangle(rest, value, rule, setChangedFlag: true)),
+            static (entry, rest, value, rule) => entry.SetRectangle(rest, value, rule, setChangedFlag: !rest)),
     }.ToFrozenDictionary();
 
     public static SettingAccess<T> Of<T>(Func<string, Fin<T>> decode) where T : notnull
@@ -319,11 +320,11 @@ internal static class SettingAccess {
     }
 
     private static KeyValuePair<Type, object> Typed<T>(
-        SettingRead<T> read, Action<SettingValue, bool, T, EventHandler<PersistentSettingsEventArgs<T>>> write) where T : notnull
+        SettingRead<T> read, Action<SettingValue, bool, T, EventHandler<PersistentSettingsEventArgs<T>>?> write) where T : notnull
         => KeyValuePair.Create<Type, object>(typeof(T), Native(read, write));
 
     private static SettingAccess<T> Native<T>(
-        SettingRead<T> read, Action<SettingValue, bool, T, EventHandler<PersistentSettingsEventArgs<T>>> write) where T : notnull
+        SettingRead<T> read, Action<SettingValue, bool, T, EventHandler<PersistentSettingsEventArgs<T>>?> write) where T : notnull
         => new(typeof(T),
             (entry, rest) => read(entry, rest, out T? value) && value is not null ? Some(value)
                 : string.IsNullOrEmpty(entry.GetValue(rest)) ? Option<T>.None : Fault.Of(RhinoReason.Unreadable, (entry.Name, typeof(T))),

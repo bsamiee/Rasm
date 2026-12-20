@@ -46,7 +46,7 @@ internal sealed record HitMap {
 
     internal bool Speaks(Seq<Key> path) => path.Head.Bind(Spoken.Find).Exists(tree => tree.Contains(path));
 
-    internal Option<LayoutNode> Node(Seq<Key> path) => Tree(path).Bind(tree => tree.Index.Find(path));
+    internal Option<LayoutNode> Node(Seq<Key> path) => path.Head.Bind(Presented).Bind(tree => tree.Index.Find(path));
 
     internal Option<Scroller> ScrollerAt(Seq<Key> path) => Tree(path).Bind(tree => tree.ScrollerAt(path));
 
@@ -86,26 +86,32 @@ internal sealed record HitMap {
         => from tree in plot.Head.Bind(Presented)
            from layout in tree.Index.Find(plot)
            from target in tree.Places.Find(plot)
+           where Unclipped(tree, plot, at)
            from position in target.Local(at).Filter(target.Clip.Contains).Bind(local => target.Plotted(layout)
                .Filter(frame => frame.Box.Contains(local)).Bind(frame => frame.Valued(local)).Filter(Figure.Placeable))
-           let data = toHashMap(layout.Preorder.Choose(mark =>
+           let data = toHashMap(toSeq(layout.Preorder.Choose(mark =>
                from figure in mark.View.Inspectable
-               from key in mark.View.Key || mark.Path.Last
+               from key in mark.View.Key || Some<Key>(new Key.Path(mark.Path))
                from place in tree.Places.Find(mark.Path)
                from frame in place.Plot
-               from local in place.Local(at)
-               from datum in figure.Nearest(frame, local, None)
-               where frame.Plane.Dimensions.ForAll(axis => axis.Axis.Domain.Contains(axis.Along.Of(datum.Value)))
-               select (key, datum)))
+               from local in place.Local(at).Filter(place.Clip.Contains)
+               let clips = ClippingAncestors(tree, mark.Path).Strict()
+               where Unclipped(tree, clips, at, inclusive: false)
+               let reach = mark.Style.Resolved(StyleLength.Reach).IfNone(float.PositiveInfinity)
+               from datum in figure.Nearest(frame, local, reach: reach, clip: Some<Func<SKPoint, bool>>(point =>
+                   place.Clip.IntersectsWithInclusive(SKRect.Create(point, SKSize.Empty))
+                   && place.Transform.MapPoint(point) is var displayed && Figure.Placeable(displayed)
+                   && Unclipped(tree, clips, displayed, inclusive: true)))
+               let shown = place.Transform.MapPoint(frame.Point(datum.Value))
+               where Figure.Placeable(shown)
+               select (Key: key, Datum: datum, Apart: SKPoint.Distance(shown, at)))
+               .OrderBy(static found => found.Apart).DistinctBy(static found => found.Key)).Map(static found => (found.Key, found.Datum)))
            select new Nearest(plot, data) { Position = position };
 
     private static Option<T> Touched<T>(PaneTree tree, SKPoint at, Func<PlacedNode, SKPoint, Option<T>> read) where T : notnull {
         return tree.Spatial.Count is 0 ? tree.Places.At(tree.Layout.Path).Bind(Within)
-            : tree.Spatial.Query(at).Rev().Filter(placed => placed.Layout.Path.Inits.Init.ForAll(path => tree.Places.At(path).ForAll(Unclipped)))
+            : tree.Spatial.Query(at).Rev().Filter(placed => Unclipped(tree, placed.Layout.Path, at))
                 .Choose(placed => placed.Place.Local(at).Bind(local => Read(placed, local))).Head;
-
-        bool Unclipped(PlacedNode ancestor)
-            => !ancestor.Layout.ClipsContent || ancestor.Place.Local(at).Exists(local => Holds(tree, ancestor.Layout, ancestor.Place, local, 0f));
 
         Option<T> Within(PlacedNode placed)
             => from local in placed.Place.Local(at)
@@ -117,6 +123,15 @@ internal sealed record HitMap {
         Option<T> Read(PlacedNode placed, SKPoint local) => placed.Place.Clip.Contains(local) ? read(placed, local) : None;
     }
 
+    internal static bool Unclipped(PaneTree tree, Seq<Key> path, SKPoint at)
+        => Unclipped(tree, ClippingAncestors(tree, path), at, inclusive: false);
+
+    private static Seq<PlacedNode> ClippingAncestors(PaneTree tree, Seq<Key> path)
+        => path.Inits.Init.Choose(tree.Places.At).Filter(static ancestor => ancestor.Layout.ClipsContent);
+
+    private static bool Unclipped(PaneTree tree, Seq<PlacedNode> ancestors, SKPoint at, bool inclusive)
+        => ancestors.ForAll(ancestor => ancestor.Place.Local(at).Exists(local => Holds(tree, ancestor.Layout, ancestor.Place, local, 0f, inclusive)));
+
     internal static Option<Seq<Key>> HitAt(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local) {
         View view = layout.View;
         bool answers = view.Key.IsSome || view.Behavior != Behavior.None || view.Hovers || view is View.Opening;
@@ -126,17 +141,18 @@ internal sealed record HitMap {
             true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin))
                 .Map(head => layout.Path.Add(new Key.Position((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
-                    Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach + layout.Style.HalfStroke)),
+                    Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach, halfStroke: layout.Style.HalfStroke, icon: layout.Style[StyleLength.Icon])),
                     None: () => Holds(tree, layout, place, local, pinned || layout.IsHandle ? reach : 0f))),
             false => None,
         };
     }
 
-    private static bool Holds(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local, float reach) {
+    private static bool Holds(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local, float reach, bool inclusive = false) {
         SKRect frame = NodePlace.Absolute(layout.Frame, place.Origin);
         return layout.View.Style.Role.Match(
             Some: _ => Outline.Covers(tree.Outlines, layout, SKRect.Create(frame.Size), reach, local - frame.Location),
-            None: () => SKRect.Inflate(frame, reach, reach).Contains(local));
+            None: () => inclusive ? SKRect.Inflate(frame, reach, reach).IntersectsWithInclusive(SKRect.Create(local, SKSize.Empty))
+                : SKRect.Inflate(frame, reach, reach).Contains(local));
     }
 
     // --- [PARTS]
@@ -168,7 +184,9 @@ internal sealed record HitMap {
            let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
            from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
            from placement in layout.View.MainAxis.Match(
-               Some: axis => Fraction.Validated((axis.Of(at) - axis.Of(frame.Location)) / axis.Of(frame.Size)).ToOption().Map(along => Placement.At(along, drop.Nests)),
+               Some: axis => Some(Placement.At(axis.Of(frame.Size) > 0f
+                   ? Fraction.Clamped((axis.Of(at) - axis.Of(frame.Location)) / axis.Of(frame.Size))
+                   : Fraction.Half, drop.Nests)),
                None: static () => Some(Placement.Inside)).ToSeq()
            select (Target: target, Drop: drop, Child: child.Bind(static held => held.View.Key), Placement: placement);
 }

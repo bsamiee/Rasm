@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using ClickHouse.Driver.Tcp;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NodaTime;
 
@@ -16,14 +17,14 @@ public readonly union ClickHouseTcpSource(string, ClickHouseTcpClientOptions, Cl
 public sealed record ClickHouseTcpWriteReceipt(Seq<string> QueryIds);
 
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]
-public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAddress, IClickHouseHostedAddress {
+public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAddress, IHostedStoreAddress {
     internal Option<ILoggerFactory> Loggers { get; init; }
 
     public int InsertBatchSize { get; init; } = 50_000;
 
-    string IClickHouseHostedAddress.ActivitySourceName => ClickHouseTcpDiagnostics.ActivitySourceName;
+    TelemetryPlan IHostedStoreAddress.Telemetry => new(TraceSources: [ClickHouseTcpDiagnostics.ActivitySourceName]);
 
-    StoreAddress IClickHouseHostedAddress.WithLoggers(Option<ILoggerFactory> loggers) => this with { Loggers = loggers };
+    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
 
     public static Operation<ClickHouseTcpWriteReceipt> InsertRows<TRow>(string table, Seq<TRow> rows, Seq<string> columns = default,
         ClickHouseTcpInsertOptions? options = null) where TRow : class

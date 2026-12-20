@@ -38,9 +38,8 @@ static_assert(__builtin_offsetof(Pull_coverage_parameters, program) == 8U && __b
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto vignette_natural(const float3 direction, const float reach) -> float {
-    const float axial = metal::max(direction.z, 0.0F);
-    const float lit = relative_illumination(axial * axial, reach * metal::length_squared(direction.xy));
-    return reach > 0.0F && metal::isfinite(lit) ? metal::saturate(1.0F - lit) : 0.0F;
+    const float forward = metal::max(direction.z, 0.0F);
+    return reach > 0.0F && present(direction) ? 1.0F - relative_illumination(forward * forward, reach * metal::length_squared(direction.xy)) : 0.0F;
 }
 
 static inline auto vignette_pull(const float4 color, const float4 tint, const float highlights) -> float4 {

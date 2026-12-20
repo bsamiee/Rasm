@@ -18,22 +18,18 @@ internal sealed record ComponentRow(Scale Scale, ReadoutFormat Format, Option<do
     internal Interval Soft => Scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(Range);
 }
 
-public sealed class BoundComponents {
-    private static readonly ConditionalWeakTable<Bound, BoundComponents> s_decoded = [];
+public abstract class BoundComponents {
+    private static readonly ConditionalWeakTable<Bound, Lazy<Fin<BoundComponents>>> s_decoded = [];
 
-    private readonly Lazy<Seq<ComponentRow>> _rows;
-    private readonly Lazy<Seq<double>> _values;
-    private readonly Func<ReadOnlySpan<double>, EditPhase, Fin<IO<Unit>>> _write;
-
-    internal BoundComponents(Bound bound, int count, Func<Seq<ComponentRow>> rows, Func<Seq<double>> values, Func<ReadOnlySpan<double>, EditPhase, Fin<IO<Unit>>> written)
-        => (Bound, Count, _rows, _values, _write) = (bound, count, new(rows), new(values), written);
+    private BoundComponents(Bound bound, int count) => (Bound, Count) = (bound, count);
 
     public Bound Bound { get; }
     public int Count { get; }
-    public Seq<double> Values => _values.Value;
-    public Fin<IO<Unit>> Written(ReadOnlySpan<double> values, EditPhase phase) => _write(values, phase);
-
-    internal Seq<ComponentRow> Rows => _rows.Value;
+    public abstract Seq<double> Values { get; }
+    public abstract Fin<IO<Unit>> Written(ReadOnlySpan<double> values, EditPhase phase);
+    public abstract Fin<StagedEdit> Prepared(ReadOnlySpan<double> values);
+    internal abstract Fin<Seq<double>> Canonical(Seq<double> values);
+    internal abstract Seq<ComponentRow> Rows { get; }
 
     public static Fin<Seq<double>> Of<T>(T value) where T : notnull
         => ComponentSchema<T>.Typed.Filter(static codec => codec.Represents(new Domain<T>.Any()))
@@ -44,12 +40,33 @@ public sealed class BoundComponents {
             .ToFin(Fault.Of(RhinoReason.Unsupported, typeof(T))).Bind(codec => codec.Joined(new Domain<T>.Any(), Some(value), components));
 
     public static Fin<BoundComponents> For(Bound bound)
-        => s_decoded.TryGetValue(bound, out BoundComponents? held) ? held
-            : bound.Read(new Opened(bound)).Map(codec => s_decoded.GetValue(bound, _ => codec)).ToFin(Fault.Of(RhinoReason.Unsupported, bound.GetType()));
+        => s_decoded.GetValue(bound, static held => new Lazy<Fin<BoundComponents>>(() =>
+            held.Read(new Opened(held)).ToFin(Fault.Of(RhinoReason.Unsupported, held.GetType())))).Value;
 
     private sealed record Opened(Bound Bound) : IShapeReader<Option<BoundComponents>> {
         public Option<BoundComponents> Read<T>() where T : notnull
-            => Bound is Bound<T> typed ? ComponentSchema<T>.Typed.Filter(codec => codec.Represents(typed.Domain)).Map(codec => codec.Bind(typed)) : None;
+            => Bound is Bound<T> typed ? ComponentSchema<T>.Typed.Filter(codec => codec.Represents(typed.Domain)).Map<BoundComponents>(codec => new Decoded<T>(typed, codec)) : None;
+    }
+
+    private sealed class Decoded<T>(Bound<T> bound, ComponentSchema<T> schema) : BoundComponents(bound, schema.Width) where T : notnull {
+        private readonly Lazy<Seq<double>> _values = new(() => bound.Value.Map(value => schema.Split(bound.Domain, value)).IfNone([]) switch {
+            { Count: var count } values when count == schema.Width => values.Strict(),
+            _ => toSeq(Enumerable.Repeat(RhinoMath.UnsetValue, schema.Width)),
+        });
+
+        private readonly Lazy<Seq<ComponentRow>> _rows = new(() => {
+            Seq<double> resting = bound.Default.Map(value => schema.Split(bound.Domain, value)).IfNone([]);
+            return schema.Shapes(bound).Map((shape, index) => new ComponentRow(shape.Scale, shape.Format, resting.At(index), bound.Settable)).Strict();
+        });
+
+        public override Seq<double> Values => _values.Value;
+        internal override Seq<ComponentRow> Rows => _rows.Value;
+
+        private Fin<T> DecodedValue(Seq<double> values) => schema.Joined(bound.Domain, bound.Value, values);
+
+        internal override Fin<Seq<double>> Canonical(Seq<double> values) => DecodedValue(values).Map(value => schema.Split(bound.Domain, value).Strict());
+        public override Fin<IO<Unit>> Written(ReadOnlySpan<double> values, EditPhase phase) => DecodedValue(toSeq(values.ToArray())).Map(value => bound.Write(phase, value));
+        public override Fin<StagedEdit> Prepared(ReadOnlySpan<double> values) => DecodedValue(toSeq(values.ToArray())).Bind(bound.Prepared);
     }
 }
 
@@ -155,15 +172,4 @@ internal sealed record ComponentSchema<T>(
     internal Fin<T> Joined(Domain<T> domain, Option<T> current, Seq<double> values)
         => values.Count == Width ? Join(domain, current, values) : Fault.Of(RhinoReason.Mismatched, (typeof(T), values.Count, Width));
 
-    internal BoundComponents Bind(Bound<T> bound)
-        => new(bound, Width,
-            () => {
-                Seq<double> resting = bound.Default.Map(value => Split(bound.Domain, value)).IfNone([]);
-                return Shapes(bound).Map((shape, index) => new ComponentRow(shape.Scale, shape.Format, resting.At(index), bound.Settable)).Strict();
-            },
-            () => bound.Value.Map(value => Split(bound.Domain, value)).IfNone([]) switch {
-                { Count: var count } values when count == Width => values.Strict(),
-                _ => toSeq(Enumerable.Repeat(RhinoMath.UnsetValue, Width)),
-            },
-            (moved, phase) => Joined(bound.Domain, bound.Value, toSeq(moved.ToArray())).Map(value => bound.Write(phase, value)));
 }

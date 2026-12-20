@@ -1,9 +1,13 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using QuikGraph;
+using QuikGraph.Algorithms;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using SkiaSharp;
 
 namespace Rasm.Skia.Graph;
@@ -59,12 +63,15 @@ public sealed record GraphNode(Key Key, string Title) {
     public Option<Icon> Icon { get; init; }
     public HashSet<StyleState> States { get; init; }
 
-    internal Seq<(Port Port, PortDirection Direction, bool Output, int Index, int Count)> Slots
+    internal Seq<(Port Port, PortDirection Direction, bool Output, int Index)> Slots
         => from side in Seq((Ports: Inputs, Direction: PortDirection.Input), (Ports: Outputs, Direction: PortDirection.Output))
            from slot in side.Ports.Map(static (port, index) => (Port: port, Index: index))
-           select (slot.Port, slot.Port.Direction.IfNone(side.Direction), side.Direction.CanEmit, slot.Index, side.Ports.Count);
+           select (slot.Port, slot.Port.Direction.IfNone(side.Direction), side.Direction.CanEmit, slot.Index);
 
     internal int Rows(PhysicalAxis flow) => !Collapsed && flow == PhysicalAxis.Horizontal ? 1 + int.Max(Inputs.Count, Outputs.Count) : 1;
+
+    internal static Vector2 SafeCell(Vector2 cell)
+        => new(cell.X is > 0f and < float.PositiveInfinity ? cell.X : 1f, cell.Y is > 0f and < float.PositiveInfinity ? cell.Y : 1f);
 
     internal Vector2 Measure(Vector2 cell, PhysicalAxis flow)
         => Collapsed ? cell : Size.Filter(static size => Figure.Placeable(size) && size.X > 0f && size.Y > 0f)
@@ -126,18 +133,90 @@ public sealed partial class WireDataStyle {
 }
 
 public sealed record GraphSnapshot(long Revision, Seq<GraphNode> Nodes, Seq<Wire> Wires, Seq<NodeFrame> Frames) {
-    public Option<GraphNode> FindNode(Key key) => Nodes.Find(node => node.Key == key);
+    private static readonly ConditionalWeakTable<GraphSnapshot, TopologyIndex> s_index = [];
 
-    public Option<(GraphNode Node, Port Port, PortDirection Direction)> FindSocket(Socket socket)
-        => from node in FindNode(socket.Node)
-           from slot in node.Slots.Find(slot => slot.Port.Key == socket.Port)
-           select (node, slot.Port, slot.Direction);
+    private TopologyIndex Index => s_index.GetValue(this, static snapshot => new TopologyIndex(snapshot));
 
-    internal Fin<Wire> RequireWire(Key id) => Wires.Find(wire => wire.Identity == id).ToFin(Fault.Of(SkiaReason.Missing, id));
+    public IBidirectionalGraph<Key, SEquatableEdge<Key>> Graph => Index.Graph.Value;
+
+    public bool IsAcyclic => Index.Acyclic.Value;
+
+    public (Seq<Seq<Key>> All, Seq<Seq<Key>> Cyclic) Components => Graph.Components;
+
+    public Seq<Seq<Key>> Islands => new UndirectedBidirectionalGraph<Key, SEquatableEdge<Key>>(Graph).Components;
+
+    public Seq<Key> Sources => toSeq(Graph.Vertices.Where(Graph.IsInEdgesEmpty)).Strict();
+
+    public Seq<Key> Sinks => toSeq(Graph.Vertices.Where(Graph.IsOutEdgesEmpty)).Strict();
+
+    public Seq<Key> Isolated {
+        get {
+            IBidirectionalGraph<Key, SEquatableEdge<Key>> graph = Graph;
+            return toSeq(graph.Vertices.Where(key => graph.IsInEdgesEmpty(key) && graph.IsOutEdgesEmpty(key))).Strict();
+        }
+    }
+
+    public Option<GraphNode> FindNode(Key key) => toSeq(Index.Nodes[key]).Head;
+
+    public Option<(GraphNode Node, Port Port, PortDirection Direction)> FindSocket(Socket socket) => toSeq(Index.Sockets[socket]).Head;
+
+    public Option<Wire> FindWire(Key id) => toSeq(Index.Wires[id]).Head;
+
+    public Option<NodeFrame> FindFrame(Key key) => toSeq(Index.Frames[key]).Head;
+
+    internal Fin<Wire> RequireWire(Key id) => FindWire(id).ToFin(Fault.Of(SkiaReason.Missing, id));
 
     internal Seq<Wire> Without(Key id) => Wires.Filter(wire => wire.Identity != id).Strict();
 
-    public Seq<Wire> ConnectedTo(Socket socket) => Wires.Filter(wire => wire.From == socket || wire.To == socket).Strict();
+    public Seq<Wire> ConnectedTo(Socket socket) => toSeq(Index.BySocket[socket]).Strict();
 
-    public Seq<Wire> ConnectedToNode(Key nodeKey) => Wires.Filter(wire => wire.From.Node == nodeKey || wire.To.Node == nodeKey).Strict();
+    public Seq<Wire> ConnectedToNode(Key nodeKey) => toSeq(Index.ByNode[nodeKey]).Strict();
+
+    public int Degree(Key nodeKey) => Index.ByNode[nodeKey].Count();
+
+    public Fin<Seq<Key>> TopologicalOrder() => Graph.SourceFirst(static cycle => Fault.Of(SkiaReason.Order, cycle));
+
+    public Fin<Seq<Seq<Key>>> Layers() => Graph.Layers(static cycle => Fault.Of(SkiaReason.Order, cycle));
+
+    public Seq<Seq<SEquatableEdge<Key>>> CycleWitnesses(CancellationToken cancellationToken = default) => Graph.CycleWitnesses(cancellationToken);
+
+    public Option<Seq<SEquatableEdge<Key>>> ShortestPath(Key from, Key to, CancellationToken cancellationToken = default)
+        => Graph.ShortestPath(from, to, cancellationToken: cancellationToken);
+
+    internal static BidirectionalGraph<Key, SEquatableEdge<Key>> ProjectGraph(Seq<GraphNode> nodes, Seq<Wire> wires) {
+        HashSet<Key> keys = toHashSet(nodes.Map(static node => node.Key));
+        ILookup<Key, SEquatableEdge<Key>> edges = wires.Filter(wire => keys.Contains(wire.From.Node) && keys.Contains(wire.To.Node))
+            .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
+        return nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false);
+    }
+
+    private sealed class TopologyIndex {
+        internal TopologyIndex(GraphSnapshot snapshot) {
+            Nodes = snapshot.Nodes.ToLookup(static node => node.Key);
+            Sockets = (from node in snapshot.Nodes
+                       from slot in node.Slots
+                       select (Socket: new Socket(node.Key, slot.Port.Key), Value: (node, slot.Port, slot.Direction)))
+                .ToLookup(static entry => entry.Socket, static entry => entry.Value);
+            Wires = snapshot.Wires.ToLookup(static wire => wire.Identity);
+            Frames = snapshot.Frames.ToLookup(static frame => frame.Key);
+            BySocket = Incidence(snapshot.Wires, static socket => socket);
+            ByNode = Incidence(snapshot.Wires, static socket => socket.Node);
+            Graph = new(() => ProjectGraph(snapshot.Nodes, snapshot.Wires).ToArrayBidirectionalGraph());
+            Acyclic = new(() => Graph.Value.IsDirectedAcyclicGraph());
+        }
+
+        internal ILookup<Key, GraphNode> Nodes { get; }
+        internal ILookup<Socket, (GraphNode Node, Port Port, PortDirection Direction)> Sockets { get; }
+        internal ILookup<Key, Wire> Wires { get; }
+        internal ILookup<Key, NodeFrame> Frames { get; }
+        internal ILookup<Socket, Wire> BySocket { get; }
+        internal ILookup<Key, Wire> ByNode { get; }
+        internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Graph { get; }
+        internal Lazy<bool> Acyclic { get; }
+
+        private static ILookup<T, Wire> Incidence<T>(Seq<Wire> wires, Func<Socket, T> endpoint) where T : notnull
+            => (from wire in wires
+                from key in Seq(endpoint(wire.From), endpoint(wire.To)).Distinct()
+                select (key, wire)).ToLookup(static entry => entry.key, static entry => entry.wire);
+    }
 }

@@ -10,7 +10,6 @@ using Grasshopper2.Extensions;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Eto.Styling;
@@ -31,45 +30,35 @@ public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool
             || (canvas is { FocusObject: { } focus } && (ReferenceEquals(focus, owner.Attributes) || ReferenceEquals(focus, founding.Attributes)));
         return new(
             Selected: founding.Selected,
-            Hidden: founding.Display != ObjectDisplay.Visible,
-            Disabled: founding.Activity == ObjectActivity.Disabled,
+            Hidden: founding.Display is not ObjectDisplay.Visible,
+            Disabled: founding.Activity is ObjectActivity.Disabled,
             Focused: focused,
             Hovered: hovered);
     }
 
-    public ShadeKind BaseKind
-        => (Tentative, Disabled, Hidden) switch {
-            (true, _, _) => ShadeKind.Tentative,
-            (false, true, _) => ShadeKind.Disabled,
-            (false, false, true) => ShadeKind.Hidden,
-            (false, false, false) => ShadeKind.Normal,
-        };
+    private (ShadeKind Normal, ShadeKind Selected) Kinds => (Tentative, Disabled, Hidden) switch {
+        (true, _, _) => (ShadeKind.Tentative, ShadeKind.Tentative),
+        (false, true, _) => (ShadeKind.Disabled, ShadeKind.DisabledSelected),
+        (false, false, true) => (ShadeKind.Hidden, ShadeKind.HiddenSelected),
+        (false, false, false) => (ShadeKind.Normal, ShadeKind.NormalSelected),
+    };
 
-    public ShadeKind SelectedKind
-        => (Tentative, Disabled, Hidden) switch {
-            (true, _, _) => ShadeKind.Tentative,
-            (false, true, _) => ShadeKind.DisabledSelected,
-            (false, false, true) => ShadeKind.HiddenSelected,
-            (false, false, false) => ShadeKind.NormalSelected,
-        };
-
+    public ShadeKind BaseKind => Kinds.Normal;
+    public ShadeKind SelectedKind => Kinds.Selected;
     public ShadeKind Kind => Selected ? SelectedKind : BaseKind;
-
     public IconTreatment Treatment => IconTreatment.For(Kind);
 
-    public Shade Resolve(Skin skin, float hoverBlend = 0.5f)
-        => (Selected || Tentative, Focused, Hovered) switch {
-            (true, _, _) => skin.Shades[Kind],
-            (false, true, true) => skin.Shades[BaseKind].Interpolate(skin.Shades[SelectedKind], float.Clamp(hoverBlend, 0f, 1f)).WithEdge(skin.Shades[SelectedKind].Edge),
-            (false, true, false) => skin.Shades[BaseKind].WithEdge(skin.Shades[SelectedKind].Edge),
-            (false, false, true) => skin.Shades[BaseKind].Interpolate(skin.Shades[SelectedKind], float.Clamp(hoverBlend, 0f, 1f)),
-            (false, false, false) => skin.Shades[BaseKind],
-        };
+    public Shade Resolve(Skin skin, float hoverBlend = 0.5f) {
+        Shade selected = skin.Shades[SelectedKind];
+        Shade normal = skin.Shades[BaseKind];
+        Shade hover = Hovered && !Selected && !Tentative ? normal.Interpolate(selected, float.Clamp(hoverBlend, 0f, 1f)) : normal;
+        return Selected || Tentative ? selected : Focused ? hover.WithEdge(selected.Edge) : hover;
+    }
 }
 
 public static class CanvasAppearance {
-    private static readonly ConditionalWeakTable<Canvas, Observation> s_observed = new();
-    private static readonly ConditionalWeakTable<CanvasSkin, ToneField.Uniform> s_paper = new();
+    private static readonly ConditionalWeakTable<Canvas, Observation> s_observed = [];
+    private static readonly ConditionalWeakTable<CanvasSkin, ToneField.Uniform> s_paper = [];
     private static readonly Lazy<Seq<SKTypeface>> s_fonts = new(static () => {
         _ = StandardFonts.Mono();
         using Font script = StandardFonts.Script();
@@ -220,9 +209,9 @@ public static class CanvasAppearance {
                 .PerTurn().Signal()
                 .Subscribe(change => _state.Value.Iter(held => toSeq(held.Listeners.Values).Iter(listener => listener(change))))
                 .RunSafe(scope)
-                .Match(Succ: _ => FinSucc(scope), Fail: error => {
+                .Match(Succ: _ => Fin.Succ(scope), Fail: error => {
                     scope.Dispose();
-                    return FinFail<EnvIO>(error);
+                    return error;
                 });
         }
     }

@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
+using Eto.Forms;
+using Grasshopper2.Extensions;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Diagnostics;
@@ -15,6 +17,7 @@ using Grasshopper2.Undo.Actions;
 using Rasm.Storage.Files;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -48,12 +51,13 @@ public closed record DropPoint {
             Cursor => IO.lift(() => Optional(Editor.Instance?.Canvas)
                 .Filter(canvas => ReferenceEquals(canvas.Document, document))
                 .ToFin(Fault.Of(RhinoReason.Unavailable, (nameof(Cursor), document.Identity)))
-                .Map(static canvas => canvas.Map(Eto.Forms.Mouse.Position, Grasshopper2.UI.Flex.CoordinateSystem.Screen, Grasshopper2.UI.Flex.CoordinateSystem.Content)))
+                .Map(static canvas => canvas.Map(Mouse.Position, Grasshopper2.UI.Flex.CoordinateSystem.Screen, Grasshopper2.UI.Flex.CoordinateSystem.Content)))
                 .OnMainThread,
         };
 }
 
 public sealed record Applied(Seq<IDocumentObject> Placed, Option<Node> Node) {
+    public int ActionCount { get; internal init; }
     public Seq<HashMap<Guid, Guid>> Merges { get; internal init; }
     internal IO<bool> Rewind { get; init; } = IO.pure(value: false);
     public IO<bool> Withdraw { get; internal init; } = IO.pure(value: false);
@@ -84,31 +88,42 @@ public closed record DocumentEdit {
 
     public sealed record Assign(IParameter Parameter, ITree Data) : DocumentEdit {
         public Guid Gesture { get; init; } = Guid.NewGuid();
+        public Option<ITree> Expected { get; init; }
+
+        public static Fin<Seq<DocumentEdit>> Updated<T>(IParameter<T> parameter, Func<Tree<T>, Fin<Tree<T>>> change, Guid gesture = default) where T : notnull
+            => from writable in Fault.Unless(!parameter.IsDriven(), RhinoReason.Unwritable, parameter.InstanceId)
+               let before = parameter.PersistentData
+               from after in change(before)
+               select ReferenceEquals(before, after) ? Seq<DocumentEdit>() :
+                   Seq<DocumentEdit>(new Assign(parameter, after) { Expected = Some<ITree>(before), Gesture = gesture });
 
         internal Fin<Unit> Apply(Document document, ActionList actions)
-            => Member(document, Parameter).Map(_ => {
-                actions.Add(new PersistentDataAction(Parameter, Gesture));
-                Parameter.PersistentDataWeak = Data;
-                return Parameter.ParentObject is IDeclaredHost host ? host.Host.Assigned(actions) : unit;
-            });
+            => Member(document, Parameter).Bind(_ => Fault.Unless(Expected.ForAll(before => ReferenceEquals(before, Parameter.PersistentDataWeak)
+                && !Parameter.IsDriven()), RhinoReason.Declined, Parameter.InstanceId)).Map(_ => {
+                    actions.Add(new PersistentDataAction(Parameter, Gesture));
+                    Parameter.PersistentDataWeak = Data;
+                    return Parameter.ParentObject is IDeclaredHost host ? host.Host.Assigned(actions) : unit;
+                });
     }
 
     public sealed record Arrange(ObjectQuery Objects, params Seq<ObjectPlacement> Placements) : DocumentEdit;
 
-    public sealed record Effect(Func<ActionList, IO<Unit>> Run) : DocumentEdit;
+    public sealed record Effect(Func<Document, Fin<(Grasshopper2.Undo.Action Undo, IO<Unit> Commit)>> Prepare) : DocumentEdit;
 
     private static readonly ConditionalWeakTable<Document, SemaphoreSlim> s_editing = [];
 
     public static IO<Applied> Apply(Document document, VerbNoun name, params Seq<DocumentEdit> edits)
-        => Apply(document, name, None, edits);
+        => Apply(document, name, () => edits);
 
     public static IO<Applied> Apply(Document document, DocumentRevision expected, VerbNoun name, params Seq<DocumentEdit> edits)
-        => Apply(document, name, Some(expected), edits);
+        => Apply(document, name, () => Fault.Unless(DocumentRevision.Current(document) == expected, RhinoReason.Mismatched, (document.Identity, expected)).Map(_ => edits));
 
-    private static IO<Applied> Apply(Document document, VerbNoun name, Option<DocumentRevision> expected, Seq<DocumentEdit> edits)
+    public static IO<Applied> Apply(Document document, VerbNoun name, Func<Fin<Seq<DocumentEdit>>> plan)
+        => Apply(document, name, IO.lift(plan));
+
+    public static IO<Applied> Apply(Document document, VerbNoun name, IO<Seq<DocumentEdit>> plan)
         => Exclusive(document,
-            from current in IO.lift(() => Fault.Unless(expected.ForAll(revision => DocumentRevision.Current(document) == revision),
-                RhinoReason.Mismatched, (document.Identity, expected))).OnMainThread
+            from edits in plan.OnMainThread
             from result in IO.env.Bind(environment => Attempted(document, name, edits, environment).Uninterrupted)
             select result);
 
@@ -139,20 +154,16 @@ public closed record DocumentEdit {
             select result).Bracket();
 
     private static IO<Applied> Attempted(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment)
-        => from actions in IO.lift(static () => ActionList.Empty)
-           from changed in edits.ChooseM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread)
-               .Scoped(Some(environment)).Try().runFin.As()
-           from committed in IO.lift(Fin<Applied> () =>
-               from merges in changed
-               from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : Fin.Succ(unit)
-               from record in Try.lift(() => Optional(actions.ToRecord(name))).Run()
-               from published in record.Match(
-                   Some: entry => Publish(document, entry, actions),
-                   None: static () => Fin.Succ(new Applied([], None)))
-               select published with { Merges = merges }).OnMainThread
-           from applied in committed.Match(Succ: IO.pure, Fail: error => Rollback(document, actions)
-               .MapFail(failed => Error.Many(error, failed)) >> IO.fail<Applied>(error))
-           select applied;
+        => IO.lift(static () => ActionList.Empty).Transferring(actions =>
+            from merges in edits.ChooseM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread).Scoped(Some(environment))
+            from applied in IO.lift(() =>
+                from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit
+                from record in Try.lift(() => Optional(actions.ToRecord(name))).Run()
+                from published in record.Match(
+                    Some: entry => Publish(document, entry, actions),
+                    None: static () => new Applied([], None))
+                select published with { Merges = merges, ActionCount = actions.Count }).OnMainThread
+            select applied, actions => Rollback(document, actions));
 
     private static IO<Unit> Rollback(Document document, ActionList actions)
         => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift<Unit>(() =>
@@ -216,6 +227,8 @@ public closed record DocumentEdit {
                 action is ObjectAction target ? held.Item2.AddOrUpdate(target.Id, held.Item2.Find(target.Id).IfNone(Effects.None) | target.Response) : held.Item2));
         Seq<(IDocumentObject Member, Effects Effects)> touched = toSeq(responses.AsIterable())
             .Choose(row => Optional(document.Objects.Find(row.Key)).Map(member => (member, row.Value))).Strict();
+        _ = modified ? unit : touched.Choose(static row => Optional(row.Member.ParentObject as IDeclaredHost))
+            .Distinct().Iter(static host => host.Host.Restored());
         return touched.Iter(static row => s_responses.Filter(response => row.Effects.HasFlag(response.Object)).Iter(response => response.Expire(row.Member)))
             .Return(modified ? touched.Filter(static row => (row.Effects & ~Effects.ExpireLayout) is not Effects.None) : [])
             .Iter(static row => row.Member.SetModificationInfo())
@@ -261,7 +274,10 @@ public closed record DocumentEdit {
                     actions.Add(new PivotAction(move.Object));
                     move.Object.Attributes.Pivot = move.Pivot;
                 }))),
-            Effect effect => Changed(effect.Run(actions)),
+            Effect effect => Changed(IO.lift(() => effect.Prepare(document)).Bind(change => {
+                actions.Add(change.Undo);
+                return change.Commit;
+            })),
         };
     }
 

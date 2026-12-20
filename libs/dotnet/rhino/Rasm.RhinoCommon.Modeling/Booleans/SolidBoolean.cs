@@ -22,13 +22,17 @@ public sealed partial class SetOperation {
             intersection: intersection,
             difference: difference,
             split: (from outside in Scopes.Acquired(difference)
-                    from inside in intersection
-                    select new Shapes<T>(outside.Values + inside.Values) { Sources = outside.Sources + inside.Sources }).BracketFail());
+                    from inside in Scopes.Acquired(intersection)
+                    select new Shapes<T>(outside.Values + inside.Values) {
+                        Sources = outside.Sources + inside.Sources, Findings = outside.Findings + inside.Findings,
+                    }).BracketFail());
 }
 
 public sealed record Operands<T>(Seq<T> First, Seq<T> Second = default) where T : GeometryBase {
     internal Seq<T> All => First + Second;
     internal Seq<GeometryBase> Held => [.. First, .. Second];
+
+    internal Seq<Finding> Findings(SetOperation operation, Shapes<T> made) => made.Findings + made.Unused(operation == SetOperation.Union ? All.Count : First.Count);
 
     internal IO<Shapes<T>> PerFirst(Func<T, IO<Seq<T>>> step) => Scopes.Transfer(First.Map(step)).Map(static groups => Shapes<T>.Sourced(groups, static pieces => new Shapes<T>(pieces)));
 
@@ -36,7 +40,6 @@ public sealed record Operands<T>(Seq<T> First, Seq<T> Second = default) where T 
         => (Second.Count > 1 ? Scopes.Acquired(union) : IO.pure(Second))
             .Bind(regions => PerFirst(operand => Scopes.Transfer(regions.Map(region => binary(operand, region))).Map(static rows => rows.Flatten().Strict())))
             .Bracket();
-
 }
 
 public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<Brep>, Shapes<Brep>> {
@@ -48,9 +51,8 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
         => Calls.OnGeometry(operands.Held, (
             from allowed in IO.lift(Fault.Unless(Planar.IsNone || ManifoldOnly, RhinoReason.Unsupported, (Planar, ManifoldOnly)))
             from inputs in Prepare
-                ? Scopes.Acquired(Scopes.Transfer(operands.All.Map(operand =>
-                    new BrepEdit.PrepareForBooleans().Run(conditions, operand).Bind(static made => made.Only))))
-                    .Map(copies => new Operands<Brep>(copies.Take(operands.First.Count), copies.Skip(operands.First.Count)))
+                ? Scopes.Acquired(new BrepEdit.PrepareForBooleans().Run(conditions, operands.All))
+                    .Map(copies => new Operands<Brep>(copies.Values.Take(operands.First.Count), copies.Values.Skip(operands.First.Count)))
                 : IO.pure(operands)
             let tolerance = conditions.Tolerances.Absolute
             from made in Planar.Match(
@@ -74,7 +76,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                         Brep.CreateBooleanDifferenceWithIndexMap(inputs.First, inputs.Second, tolerance, ManifoldOnly, out int[]? owners),
                         owners?.Select(static int[] (owner) => [owner]))),
                     split: inputs.PerFirst(first => Calls.Many(() => Brep.CreateBooleanSplit([first], inputs.Second, tolerance)))))
-            select made with { Findings = made.Unused(Operation == SetOperation.Union ? operands.All.Count : operands.First.Count) }).Bracket());
+            select made with { Findings = operands.Findings(Operation, made) }).Bracket());
 
     private static Fin<Shapes<Brep>> Covered(double tolerance, Seq<Brep> inputs, Seq<Brep> regions) {
         Seq<(int Index, Brep Brep, BoundingBox Bounds)> candidates = regions
@@ -89,9 +91,12 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
     }
 
     private IO<Shapes<Brep>> Diagnosed(double tolerance, Seq<Brep> breps)
-        => Shapes.Captured(() => (Pieces: Brep.CreateBooleanUnion(breps, tolerance, ManifoldOnly, out Point3d[] naked, out Point3d[] bad, out Point3d[] nonManifold),
-                Naked: naked, Bad: bad, NonManifold: nonManifold), static result => result.Pieces ?? [])
-            .Bind(answer => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Declined, Finding.Locations(
-                (DefectKind.NakedEdges, Conversions.Rows(answer.Naked)), (DefectKind.BadIntersections, Conversions.Rows(answer.Bad)),
-                (DefectKind.NonManifoldEdges, Conversions.Rows(answer.NonManifold)))))).Bracket();
+        => (from answer in Scopes.Captured(() =>
+                (Pieces: Brep.CreateBooleanUnion(breps, tolerance, ManifoldOnly, out Point3d[] naked, out Point3d[] bad, out Point3d[] nonManifold),
+                    Naked: naked, Bad: bad, NonManifold: nonManifold), static result => result.Pieces ?? [])
+            let findings = Finding.Locations((DefectKind.NakedEdges, Conversions.Rows(answer.Naked)), (DefectKind.BadIntersections, Conversions.Rows(answer.Bad)),
+                (DefectKind.NonManifoldEdges, Conversions.Rows(answer.NonManifold)))
+            from accepted in IO.lift(Fault.Unless(answer.Pieces is not null, RhinoReason.Declined, findings))
+            from pieces in Calls.Many(() => answer.Pieces, minimum: 0)
+            select new Shapes<Brep>(pieces) { Findings = findings }).BracketFail();
 }

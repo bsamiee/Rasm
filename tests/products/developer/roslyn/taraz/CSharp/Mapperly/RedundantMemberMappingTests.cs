@@ -23,8 +23,8 @@ public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarat
 
             [Mapper]
             internal static partial class Categories {
-                [{|TRZ1303:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
-                [{|TRZ1303:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
+                [{|TNET1203:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
+                [{|TNET1203:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
                 [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
                 [MapProperty(new[] { nameof(Category.ParentId) }, nameof(CategoryRow.Parent))]
                 internal static partial CategoryRow Map(Category source);
@@ -70,7 +70,7 @@ public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarat
 
             [Mapper]
             internal static partial class UsesAssemblyStrategy {
-                [{|TRZ1303:MapProperty(nameof(Counter.Value), nameof(CounterRow.value))|}]
+                [{|TNET1203:MapProperty(nameof(Counter.Value), nameof(CounterRow.value))|}]
                 internal static partial CounterRow Map(Counter source);
             }
 
@@ -102,12 +102,12 @@ public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarat
 
             [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.{{strategy}})]
             internal static partial class ParameterMaps {
-                [{|TRZ1303:MapProperty(nameof(Exposure.PrintExposure), nameof(FilmParameters.{{field}}))|}]
-                [{|TRZ1303:MapProperty(nameof(Exposure.Width), nameof(FilmParameters.{{width}}))|}]
+                [{|TNET1203:MapProperty(nameof(Exposure.PrintExposure), nameof(FilmParameters.{{field}}))|}]
+                [{|TNET1203:MapProperty(nameof(Exposure.Width), nameof(FilmParameters.{{width}}))|}]
                 internal static partial FilmParameters Map(Exposure source);
 
                 [MapProperty(nameof(Film.PrintExposure), nameof(FilmParameters.{{field}}))]
-                [{|TRZ1303:MapProperty(nameof(Film.Width), nameof(FilmParameters.{{width}}))|}]
+                [{|TNET1203:MapProperty(nameof(Film.Width), nameof(FilmParameters.{{width}}))|}]
                 internal static partial FilmParameters Map(Film source);
             }
             """);

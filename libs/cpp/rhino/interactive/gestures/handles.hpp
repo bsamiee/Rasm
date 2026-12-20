@@ -1,9 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <optional>
-#include <vector>
+#include <span>
 
 #include "rhino/interactive/gumball.h"
 #include "rhino/values/buffers.h"
@@ -39,8 +40,11 @@ struct Drag_options {
     std::optional<ON_Xform> pre_transform;
     ON_wString prompt;
     rhino_gumball_preview preview;
+    const CRhinoViewport* viewport{};
+    bool geometry_actions{};
+    std::uint32_t scale_axes{};
 
-    auto run(CRhinoDoc& document, const CRhinoGumball& base, std::vector<CRhinoObjRef> objects, rhino_rows command_text) const -> std::expected<rhino_gumball_drag, values::Rhino_error>;
+    auto run(CRhinoDoc& document, const CRhinoGumball& base, std::span<const CRhinoObjRef> objects, rhino_rows command_text) const -> std::expected<rhino_gumball_drag, values::Rhino_error>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

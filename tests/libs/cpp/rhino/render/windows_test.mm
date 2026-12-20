@@ -19,9 +19,17 @@ TEST_CASE("Playback and capability reads require the main thread before session 
     SECTION("Playback") { CHECK(test::worker_then_caller(rhino_render_session_pause, id, true) == std::array{rhino_status_declined, rhino_status_missing}); }
 
     SECTION("Session or renderer lookup") {
-        rhino_render_session_request request{};
-        request.id = id;
-        request.by_renderer = GENERATE(false, true);
+        const bool by_renderer = GENERATE(false, true);
+        CAPTURE(by_renderer);
+        const rhino_render_session_request request{
+            .id = id,
+            .document = CRhinoDoc::NullRuntimeSerialNumber,
+            .order = rhino_render_session_order_most_recent,
+            .by_renderer = by_renderer,
+            .quiescent = false,
+            .initializing = false,
+            .reserved = 0U
+        };
         rhino_render_session state{};
         state.can_pause = true;
         CHECK(test::off_main_thread(rhino_render_session_read, &request, &state) == rhino_status_declined);
@@ -36,34 +44,37 @@ TEST_CASE("Window creation and overlays require the main thread before document 
     const rhino_render_overlay overlay{
         .view = {.viewport = &camera, .blur_distance = 0.0, .blur_aperture = 0.0, .blur_jitter = 0.0, .blur_samples = 0U, .blur = rhino_focal_blur_none},
         .mode = {},
-        .document = 0U,
+        .document = CRhinoDoc::NullRuntimeSerialNumber,
         .features = rhino_overlay_features_flags_none,
         .format = rhino_overlay_format_rgba,
         .reserved = 0U
     };
     auto session = std::bit_cast<rhino_uuid>(ON_max_uuid);
     const rhino_pixels output{};
-    CHECK(test::off_main_thread(rhino_render_window_create, 0U, &overlay.view, 1, 1, &session) == rhino_status_declined);
+    CHECK(test::off_main_thread(rhino_render_window_create, overlay.document, &overlay.view, 1, 1, &session) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(session)));
-    CHECK(rhino_render_window_create(0U, &overlay.view, 1, 1, &session) == rhino_status_missing);
+    CHECK(rhino_render_window_create(overlay.document, &overlay.view, 1, 1, &session) == rhino_status_missing);
     CHECK(test::worker_then_caller(rhino_render_overlay_read, &overlay, &output) == std::array{rhino_status_declined, rhino_status_missing});
 }
 
 TEST_CASE("A renderer thread can resolve a channel independently of document access", "[rhino][render]") {
     ON::Begin();
-    rhino_channel_source source{};
-    source.kind = rhino_channel_source_kind_window;
-    source.session = test::new_uuid();
-    std::uint32_t value = 73U;
-    rhino_pixels block{};
-    block.data = &value;
-    block.length = sizeof(value);
-    block.stride = sizeof(value);
-    block.pixel_size = sizeof(value);
-    block.region = {.x = 0, .y = 0, .width = 1, .height = 1};
+    const rhino_channel_source source{.source = nullptr, .session = test::new_uuid(), .channel = {}, .kind = rhino_channel_source_kind_window, .reserved = 0U};
+    constexpr std::uint32_t original = 73U;
+    auto value = original;
+    const rhino_pixels block{
+        .data = &value,
+        .length = sizeof(value),
+        .stride = sizeof(value),
+        .region = {.x = 0, .y = 0, .width = 1, .height = 1},
+        .format = {},
+        .pixel_size = sizeof(value),
+        .bottom_up = false,
+        .reserved = {}
+    };
     const auto transfer = GENERATE(&rhino_channel_read, &rhino_channel_write);
     CHECK(test::off_main_thread(transfer, &source, &block) == rhino_status_missing);
-    CHECK(value == 73U);
+    CHECK(value == original);
 }
 
 TEST_CASE("Both file writers reject empty and truncated paths before opening a session", "[rhino][render]") {

@@ -81,6 +81,15 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
             Some: held => settings.SetModelScaleToValue(Millimeters(held.ToModel(UnitsNet.Length.FromMillimeters(1)))),
             None: () => settings.SetModelScaleToFit(promptOnChange: false))));
 
+    public static Step<ViewCaptureSettings> Linework(
+        Option<bool> displayWidths = default, Option<bool> pageUnits = default, Option<bool> printWidths = default, Option<bool> matchPattern = default)
+        => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
+            displayWidths.Iter(value => settings.ApplyDisplayModeThicknessScales = value);
+            pageUnits.Iter(value => settings.LinetypeWidthUnitsArePageLengths = value);
+            printWidths.Iter(value => settings.UsePrintWidths = value);
+            matchPattern.Iter(value => settings.MatchLinetypePatternDefinition = value);
+        }));
+
     public static Step<ViewCaptureSettings> Shown(params Seq<CaptureContent> content)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => toSeq(CaptureContent.Items).Iter(item => item.Draw(settings, content.Exists(held => held == item)))));
 

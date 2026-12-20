@@ -103,6 +103,16 @@ public sealed partial class VoronoiNoise {
     public float Randomness { get; }
     public float Smoothness { get; }
 
+    public double NearestSiteReach {
+        get {
+            int rank = Dimensions.Key;
+            double exponent = Feature.Map(f1: Exponent, f2: Exponent, distanceToEdge: 2f, nSphereRadius: 2f);
+            double axis = 0.5d * (1d + Randomness);
+            return Randomness is 0f ? 0.5d : double.Min(axis * double.Pow(rank, 1d / exponent),
+                rank > 1 && exponent < 1d ? axis * rank + 2d : double.PositiveInfinity);
+        }
+    }
+
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
         bool scaled = float.IsNormal(float.Pow(octaves.Lacunarity, octaves.Count - 1));

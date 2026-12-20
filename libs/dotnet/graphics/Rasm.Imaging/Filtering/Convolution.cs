@@ -47,7 +47,9 @@ public closed record ImageFilter {
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
     public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working, float BaseMix = 0.6f) : ImageFilter;
-    public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter;
+    public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter {
+        public bool Fractional { get; init; }
+    }
     public sealed record KuwaharaSectors(
         VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter;
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
@@ -119,10 +121,10 @@ public static class Kuwahara {
             : Fault.Of(ImagingReason.Range, eccentricity);
     }
 
-    public static PixelPass Quadrants(PixelPass input, VaryingNumber radius, Option<KuwaharaFinish> finish = default)
-        => radius.Magnitude < 1f && finish.ForAll(static paper => paper.Relief is 0f)
+    public static PixelPass Quadrants(PixelPass input, VaryingNumber radius, Option<KuwaharaFinish> finish = default, bool fractional = false)
+        => (fractional ? radius.Magnitude is 0f : radius.Magnitude < 1f) && finish.ForAll(static paper => paper.Relief is 0f)
             ? input
-            : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius, finish)));
+            : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius, finish) { Fractional = fractional }));
 
     public static Fin<PixelPass> Sectors(
         PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default)

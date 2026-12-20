@@ -1,4 +1,5 @@
 using Taraz.CSharp;
+using Taraz.CSharp.State;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
@@ -14,7 +15,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
 
             internal static class Cache {
                 internal static Stream Open(ConcurrentDictionary<string, Stream> entries, string key)
-                    => entries.GetOrAdd(key, {|TRZ3123:static _ => Factories.Open()|});
+                    => entries.GetOrAdd(key, {|TNET0305:static _ => Factories.Open()|});
 
                 internal static long Read(ConcurrentDictionary<string, long> entries, string key)
                     => entries.GetOrAdd(key, static _ => Factories.Size());
@@ -65,7 +66,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
             }
         }
         """,
-            Diagnostic("TRZ3123").WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
+            Diagnostic("TNET0305").WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
 
     [Fact]
     public Task FillingACacheWithARepeatableValueIsNoEffect()
@@ -93,7 +94,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 });
 
             internal static Stream Opened(ConcurrentDictionary<int, Stream> entries, int key, Entry entry)
-                => entries.GetOrAdd(key, {|TRZ3123:_ => entry.Content|});
+                => entries.GetOrAdd(key, {|TNET0305:_ => entry.Content|});
         }
         """);
 
@@ -120,7 +121,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 });
 
             internal static int Shared(ConcurrentDictionary<int, int> entries, int key) =>
-                entries.GetOrAdd(key, {|TRZ3123:static value => {
+                entries.GetOrAdd(key, {|TNET0305:static value => {
                     int remainder;
                     (observed, remainder) = int.DivRem(value, 3);
                     return observed + remainder;
@@ -154,7 +155,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 entries.GetOrAdd(key, static value => Split(value, out int rest) + rest);
 
             internal static int Leaked(ConcurrentDictionary<int, int> entries, int key) =>
-                entries.GetOrAdd(key, {|TRZ3123:static value => Split(value, out s_rest)|});
+                entries.GetOrAdd(key, {|TNET0305:static value => Split(value, out s_rest)|});
 
             internal static string[] Sorted(ConcurrentDictionary<string, string[]> entries, string key) =>
                 entries.GetOrAdd(key, static text => {
@@ -165,7 +166,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 });
 
             internal static string[] Reordered(ConcurrentDictionary<string, string[]> entries, string key) =>
-                entries.GetOrAdd(key, {|TRZ3123:static _ => {
+                entries.GetOrAdd(key, {|TNET0305:static _ => {
                     Array.Sort(s_shared);
                     return s_shared;
                 }|});
@@ -209,7 +210,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 entries.GetOrAdd(key, static path => new Lazy<Stream>(() => File.OpenRead(path)));
 
             internal static Lazy<Stream> Published(string path) =>
-                new Lazy<Stream>({|TRZ3123:() => File.OpenRead(path)|}, LazyThreadSafetyMode.PublicationOnly);
+                new Lazy<Stream>({|TNET0305:() => File.OpenRead(path)|}, LazyThreadSafetyMode.PublicationOnly);
 
             internal static Entry Constructed(ConcurrentDictionary<string, Entry> entries, string key) =>
                 entries.GetOrAdd(key, static text => new Entry(text));
@@ -218,7 +219,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 entries.GetOrAdd(key, static text => new Named { Key = text });
 
             internal static Counted Shared(ConcurrentDictionary<string, Counted> entries, string key) =>
-                entries.GetOrAdd(key, {|TRZ3123:static text => new Counted(text)|});
+                entries.GetOrAdd(key, {|TNET0305:static text => new Counted(text)|});
         }
         """);
 
@@ -253,7 +254,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 entries.GetOrAdd(key, static value => new Table(value, value));
 
             internal static Shared Filled(ConcurrentDictionary<int, Shared> entries, Dictionary<int, int> bits, int key) =>
-                entries.GetOrAdd(key, {|TRZ3123:value => new Shared(bits, value, value)|});
+                entries.GetOrAdd(key, {|TNET0305:value => new Shared(bits, value, value)|});
         }
         """);
 
@@ -268,8 +269,8 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
                 private static int _attempts;
 
                 internal static int Post(ConcurrentDictionary<int, int> accounts, int key) =>
-                    accounts.AddOrUpdate(key, {|TRZ3123:static _ => Interlocked.Increment(ref _attempts)|},
-                        {|TRZ3123:static (_, balance) => balance + Interlocked.Increment(ref _attempts)|});
+                    accounts.AddOrUpdate(key, {|TNET0305:static _ => Interlocked.Increment(ref _attempts)|},
+                        {|TNET0305:static (_, balance) => balance + Interlocked.Increment(ref _attempts)|});
 
                 internal static int Credit(ConcurrentDictionary<int, int> accounts, int key, int amount) =>
                     accounts.AddOrUpdate(key, static (_, delta) => delta, static (_, balance, delta) => balance + delta, amount);
@@ -299,7 +300,7 @@ public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
         internal static class Cache {
             internal static IAsyncDisposable Rent(ConcurrentDictionary<int, IAsyncDisposable> entries, int key) {
                 IStore store = new Store();
-                return entries.GetOrAdd(key, {|TRZ3123:_ => store.Open()|});
+                return entries.GetOrAdd(key, {|TNET0305:_ => store.Open()|});
             }
 
             internal static IAsyncDisposable Shared(ConcurrentDictionary<int, IAsyncDisposable> entries, int key, Lease lease) =>

@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
@@ -14,7 +15,7 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
             public static bool Planar() => Two(default((int East, int North, int)[]));
 
             private static bool Three((int, int, int)[]? points) => ReferenceEquals(points, points);
-            private static bool {|TRZ3001:Two|}((int, int, int)[]? points) => ReferenceEquals(points, points);
+            private static bool {|TNET0101:Two|}((int, int, int)[]? points) => ReferenceEquals(points, points);
         }
         """,
         """
@@ -57,7 +58,7 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
                     ("/Units.cs", """
                     public static partial class Totals {
                         public const int Minimum = 1;
-                        private static long {|TRZ3001:Wide|}(int units) => (long)units;
+                        private static long {|TNET0101:Wide|}(int units) => (long)units;
                     }
                     """),
                 },
@@ -134,7 +135,7 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
             public static int Total(int amount, bool valid, bool taxable, bool local)
                 => valid ? taxable ? local ? Fee(amount) : amount : 0 : -1;
 
-            private static int {|TRZ3001:LocalFee|}(int amount) => amount > 0 ? amount : 0;
+            private static int {|TNET0101:LocalFee|}(int amount) => amount > 0 ? amount : 0;
             private static int Fee(int amount) => amount > 0 ? amount : 0;
         }
         """,
@@ -157,7 +158,7 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
 
                 public static class Pricing {
                     public static Option<int> Total(Option<string> input)
-                        => {|TRZ1012:{|TRZ1012:input.Map(Parse).Flatten()|}.Map(Discount).Flatten()|};
+                        => {|TNET0808:{|TNET0808:input.Map(Parse).Flatten()|}.Map(Discount).Flatten()|};
 
                     private static Option<int> Parse(string value) => value.Length;
                     private static Option<int> Discount(int amount) => amount / 2;

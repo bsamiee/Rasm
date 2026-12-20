@@ -9,7 +9,6 @@ namespace Rasm.RhinoCommon.Render.Engines;
 
 public closed record SceneChange<T> where T : notnull {
     public sealed record Written(T Row) : SceneChange<T>;
-
     public sealed record Deleted : SceneChange<T>;
 }
 
@@ -17,7 +16,6 @@ public closed record SceneChange<T> where T : notnull {
 
 public sealed record SceneBatch {
     public static SceneBatch Unchanged { get; } = new();
-
     public Option<ViewportInfo> View { get; init; }
     public Option<LinearWorkflow> Workflow { get; init; }
     public HashMap<uint, Transform> Transforms { get; init; }

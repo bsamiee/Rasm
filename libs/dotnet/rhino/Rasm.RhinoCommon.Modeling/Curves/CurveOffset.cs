@@ -29,7 +29,18 @@ public readonly union OffsetReach(double, Point3d, (Law Height, Spacing Sampling
     }
 }
 
+public enum OffsetStop {
+    Unavailable = (int)rhino_curve_offset_stop.unavailable,
+    Converged = (int)rhino_curve_offset_stop.converged,
+    Cancelled = (int)rhino_curve_offset_stop.cancelled,
+    RefinementLimit = (int)rhino_curve_offset_stop.refinement_limit,
+    ControlPointLimit = (int)rhino_curve_offset_stop.control_point_limit,
+    Stalled = (int)rhino_curve_offset_stop.stalled,
+}
+
 public sealed record OffsetCurves(params Seq<Curve> Values) : Shapes<Curve>(Values) {
+    public Option<(OffsetStop Stop, double SampledDeviation, int SpineControlPoints, uint Refinements)> Report { get; init; }
+
     public Seq<Curve> Rails { get; init; }
 
     public Seq<Curve> Sections { get; init; }
@@ -63,6 +74,8 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
         public Option<int> MaxRefinements { get; init; }
     }
 
+    public sealed record NormalToSurface(Surface Surface, Law Height, Spacing Sampling, uint MaxRefinements, nuint MaxControlPoints = 0) : CurveOffset;
+
     public sealed record Ribbon(Vector3d Normal, OffsetReach Reach) : CurveOffset {
         public double BlendRadius { get; init; }
 
@@ -84,6 +97,7 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
         Seq<GeometryBase> sources = this switch {
             OnSurface on => [curve, on.Surface],
             OffSurface off => [curve, off.Surface],
+            NormalToSurface normal => [curve, normal.Surface],
             Ribbon ribbon => [curve, .. ribbon.SweepSections.IfNone([])],
             InPlane => [curve],
         };
@@ -114,9 +128,43 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             => Calls.Of(() => off.Tangent ? curve.OffsetTangentToSurface(off.Surface, height) : curve.OffsetNormalToSurface(off.Surface, height))
                 .Map(static made => new OffsetCurves(made));
 
+        IO<OffsetCurves> Refined(Surface surface, (Law Height, Spacing Sampling) profile, uint refinements, Option<nuint> controlPoints = default)
+            => (from heights in Heights(profile)
+                from path in curve.Nurbs
+                from parameters in IO.lift(() => (curve is NurbsCurve ? CurveMeasure.Parameter : CurveMeasure.NurbsForm)
+                    .Read(curve, curve.Domain, heights.Map(static row => row.Parameter)))
+                let stations = heights.Zip(parameters, static (height, parameter) =>
+                    new rhino_height { parameter = parameter.Coordinate, distance = height.Value }).Strict()
+                from token in cancelToken
+                from made in IO.lift(() => Native.Cancelable(cancellation => {
+                    rhino_curve_offset_report report = default;
+                    return Native.Geometry<Curve>(this, result => {
+                        fixed (rhino_height* first = stations.AsSpan()) {
+                            void* spine = (void*)Interop.NativeGeometryConstPointer(path);
+                            rhino_curve_offset offset = new() {
+                                surface = (void*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)stations.Count, tolerance = tolerance,
+                            };
+                            rhino_curve_offset_report measured = default;
+                            rhino_curve_offset_options options = new() {
+                                max_refinements = refinements, max_control_points = controlPoints.IfNone(0), cancellation = cancellation,
+                            };
+                            rhino_status status = controlPoints.IsSome
+                                ? ModelingNative.rhino_curve_offset_normal_solve(spine, &offset, &options, &measured, (void**)result)
+                                : ModelingNative.rhino_curve_offset_normal(spine, &offset, refinements, cancellation, (void**)result);
+                            report = measured;
+                            return status;
+                        }
+                    }, surface, path).Map(offset => new OffsetCurves(offset) {
+                        Report = controlPoints.Map(_ => ((OffsetStop)report.stop, report.sampled_deviation, report.spine_control_points, report.refinements)),
+                    });
+                }, token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))
+                select made).Bracket();
+
         return Calls.OnGeometry(sources, this switch {
             OnSurface { Reach: null } or OffSurface { Reach: null } => IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Missing, nameof(OffsetReach))),
             InPlane plane when !plane.Plane.IsValid => IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Invalid, plane.Plane)),
+            InPlane { Reach: ValueTuple<Law, Spacing> } plane when plane.Loose || plane.Corners is not CurveOffsetCornerStyle.Sharp || plane.Ends is not CurveOffsetEndStyle.None =>
+                IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, plane)),
             InPlane { Plane: var plane, Reach: ValueTuple<Law, Spacing> varying } =>
                 (from heights in Heights(varying)
                  let box = curve.GetBoundingBox(plane)
@@ -139,6 +187,9 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
             OnSurface { Surface: var surface, Reach: double distance } => Along(surface, distance),
             OnSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying } =>
                 Heights(varying).Bind(heights => Variable(surface, heights)),
+            NormalToSurface normal => Refined(normal.Surface, (normal.Height, normal.Sampling), normal.MaxRefinements, normal.MaxControlPoints),
+            OffSurface off when off.MaxRefinements.IsSome && (off.Tangent || off.Reach is not ValueTuple<Law, Spacing>) =>
+                IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, off)),
             OffSurface { Reach: ValueTuple<Law, Spacing> varying, Tangent: true } off =>
                 from heights in Heights(varying)
                 let distance = heights[0].Value
@@ -146,34 +197,15 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                 from tangent in Raised(off, distance)
                 select tangent,
             OffSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying, MaxRefinements: var maxRefinements } =>
-                (from limit in IO.lift(Fault.Unless(maxRefinements.ForAll(static value => value > 0), RhinoReason.OutOfRange, maxRefinements).Map(_ => (uint)maxRefinements.IfNone(0)))
-                 from heights in Heights(varying)
-                 from path in curve.Nurbs
-                 from stations in IO.lift(Calls.Each(heights, (row, index) =>
-                     (curve is NurbsCurve ? row.Parameter
-                         : Fault.Unless(curve.GetNurbsFormParameterFromCurveParameter(row.Parameter, out double t), RhinoReason.Declined, row.Parameter, index).Map(_ => t))
-                     .Map(parameter => new rhino_height { parameter = parameter, distance = row.Value })))
-                 from token in cancelToken
-                 from offset in IO.lift(() => Native.Cancelable(cancellation => Native.Geometry<Curve>(this, made => {
-                     fixed (rhino_height* first = stations.AsSpan()) {
-                         rhino_curve_offset request = new() {
-                             surface = (void*)Interop.NativeGeometryConstPointer(surface),
-                             heights = first,
-                             height_count = (nuint)stations.Count,
-                             tolerance = tolerance,
-                         };
-                         return ModelingNative.rhino_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(path), &request, limit, cancellation, (void**)made);
-                     }
-                 }, surface, path), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))
-                 select new OffsetCurves(offset)).Bracket(),
+                IO.lift(Fault.Unless(maxRefinements.ForAll(static value => value > 0), RhinoReason.OutOfRange, maxRefinements))
+                    .Bind(_ => Refined(surface, varying, (uint)maxRefinements.IfNone(0))),
             OffSurface { Reach: double distance } off => Raised(off, distance),
             OffSurface { Surface: var surface, Reach: Point3d point } off =>
                 Calls.Accepted(() => (surface.ClosestPoint(point, out double u, out double v), (U: u, V: v)))
                     .Bind(at => Raised(off, (point - surface.PointAt(at.U, at.V)) * surface.NormalAt(at.U, at.V))),
             Ribbon { Fit.Settings: var fit } ribbon =>
-                (from side in IO.lift(() => ribbon.Reach.Side(tolerances, curve, ribbon.Normal))
-                 from made in Scopes.Acquired(IO.lift(() => {
-                    Curve offset = curve.RibbonOffset(new RibbonOffsetParameters {
+                IO.lift(() => ribbon.Reach.Side(tolerances, curve, ribbon.Normal)).Bind(side => Scopes.Transfer(IO.lift(() => {
+                    Curve? offset = curve.RibbonOffset(new RibbonOffsetParameters {
                         OffsetDistance = side.Distance,
                         OffsetLocation = side.Toward,
                         OffsetTolerance = tolerance,
@@ -186,10 +218,13 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                         SweepCrossSections = ribbon.SweepSections.IfNone([]),
                         AutomaticSweepCrossSections = ribbon.SweepSections.IsNone,
                     }, out Curve[] rails, out Curve[] sections, out Brep[] surfaces);
-                    return new OffsetCurves(offset) { Rails = [.. rails ?? []], Sections = [.. sections ?? []], Ribbons = [.. surfaces ?? []] };
-                 }))
-                 from valid in Calls.Many(() => made.Geometry)
-                 select made).BracketFail(),
+                    return new OffsetCurves(offset is null ? [] : [offset]) { Rails = [.. rails ?? []], Sections = [.. sections ?? []], Ribbons = [.. surfaces ?? []] };
+                }), made => IO.lift(() => Assembled(made, ribbon)))),
         });
+
+        static Fin<OffsetCurves> Assembled(OffsetCurves made, Ribbon ribbon)
+            => from offset in made.Values.Head.ToFin(Fault.Of(RhinoReason.Missing, ribbon, 0))
+               from valid in Calls.Each(made.Geometry, (piece, index) => Calls.Validated<GeometryBase>(piece, ribbon, index))
+               select made;
     }
 }

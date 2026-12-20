@@ -88,35 +88,16 @@ public closed record Scalar {
 
     private static Scalar Folded(rhino_operation_kind operation, Scalar left, Scalar right)
         => (operation, left, right) switch {
-            (_, Constant { Amount: var first }, Constant { Amount: var second }) when Evaluated(operation, first, second).Filter(double.IsFinite) is { IsSome: true } folded
-                => folded.Map(static value => (Scalar)value).IfNone(s_zero),
+            (_, Constant { Amount: var first }, Constant { Amount: var second }) when Calculated(operation, first, second) is var value && double.IsFinite(value) => value,
             (rhino_operation_kind.add, Constant { Amount: 0d }, _) or (rhino_operation_kind.multiply, Constant { Amount: 1d }, _) => right,
             (rhino_operation_kind.add or rhino_operation_kind.subtract, _, Constant { Amount: 0d }) => left,
             (rhino_operation_kind.multiply or rhino_operation_kind.divide or rhino_operation_kind.power, _, Constant { Amount: 1d }) => left,
-            (rhino_operation_kind.multiply, Constant { Amount: 0d }, _) or (rhino_operation_kind.multiply, _, Constant { Amount: 0d }) => s_zero,
+            (rhino_operation_kind.multiply or rhino_operation_kind.cosine or rhino_operation_kind.sine, Constant { Amount: 0d }, _)
+                or (rhino_operation_kind.multiply, _, Constant { Amount: 0d }) => s_zero,
+            (rhino_operation_kind.cosine or rhino_operation_kind.sine, _, Constant { Amount: var angle }) when double.IsFinite(angle) => left * Calculated(operation, 1d, angle),
+            (rhino_operation_kind.minimum or rhino_operation_kind.maximum, _, _) when ReferenceEquals(left, right) => left,
+            (rhino_operation_kind.add, _, _) when ReferenceEquals(left, right) => 2d * left,
             _ => new Applied(operation, left, right),
-        };
-
-    private static Option<double> Evaluated(rhino_operation_kind operation, double left, double right)
-        => operation switch {
-            rhino_operation_kind.add => left + right,
-            rhino_operation_kind.subtract => left - right,
-            rhino_operation_kind.multiply => left * right,
-            rhino_operation_kind.divide => left / right,
-            rhino_operation_kind.minimum => double.MinNumber(left, right),
-            rhino_operation_kind.maximum => double.MaxNumber(left, right),
-            rhino_operation_kind.less => left < right ? 1d : 0d,
-            rhino_operation_kind.equal => RhinoMath.EpsilonEquals(left, right,
-                double.Max(RhinoMath.ZeroTolerance, (double.Abs(left) + double.Abs(right)) * RhinoMath.SqrtEpsilon)) ? 1d : 0d,
-            rhino_operation_kind.power => double.Pow(left, right),
-            rhino_operation_kind.logarithm => double.Log(left) / double.Log(right),
-            rhino_operation_kind.cosine => left * double.Cos(right),
-            rhino_operation_kind.sine => left * double.Sin(right),
-            rhino_operation_kind.arctangent => double.Atan2(left, right),
-            rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested
-                or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.proximity or rhino_operation_kind.taken
-                or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier or rhino_operation_kind.projected
-                or rhino_operation_kind.point_size or rhino_operation_kind.viewport_point or rhino_operation_kind.state_weight => None,
         };
 
     public static Scalar operator +(Scalar left, Scalar right) => Folded(rhino_operation_kind.add, left, right);
@@ -147,7 +128,19 @@ public closed record Scalar {
 
     public Scalar Is(Scalar other) => Folded(rhino_operation_kind.equal, this, other);
 
-    public Scalar Choose(Scalar then, Scalar otherwise) => this * then + (1d - this) * otherwise;
+    internal static bool Equal(double left, double right)
+        => left == right || (double.Abs(left - right) is < double.PositiveInfinity and var gap
+            && gap <= double.Max(RhinoMath.ZeroTolerance, double.Abs(left) * RhinoMath.SqrtEpsilon + double.Abs(right) * RhinoMath.SqrtEpsilon));
+
+    public Scalar Choose(Scalar then, Scalar otherwise)
+        => (this, then, otherwise) switch {
+            (Constant { Amount: 0d }, _, _) => otherwise,
+            (Constant { Amount: 1d }, _, _) => then,
+            _ when ReferenceEquals(then, otherwise) => then,
+            (_, Constant { Amount: var end }, Constant { Amount: var start }) when end - start is var span && double.IsFinite(span) && start + span == end => start + this * span,
+            (_, Constant { Amount: var end }, Constant { Amount: var start }) when start == -end => (2d * this - 1d) * end,
+            _ => this * then + (1d - this) * otherwise,
+        };
 
     public Scalar Cosine(Scalar angle) => Folded(rhino_operation_kind.cosine, this, angle);
 
@@ -155,10 +148,41 @@ public closed record Scalar {
 
     public Scalar Arctangent(Scalar x) => Folded(rhino_operation_kind.arctangent, this, x);
 
+    public Scalar Oscillate(Scalar from, Scalar to) {
+        Scalar weight = this is Constant { Amount: var turns }
+            ? 0.5d + 0.5d * double.CosPi(2d * (turns % 1d))
+            : 0.5d + ((Scalar)0.5d).Cosine(this * double.Tau);
+        return weight.Choose(from, to);
+    }
+
     // --- [EVALUATION]
 
-    public double Value(ScalarScope scope)
-        => this switch {
+    private static double Calculated(rhino_operation_kind operation, double left, double right)
+        => operation switch {
+            rhino_operation_kind.add => left + right,
+            rhino_operation_kind.subtract => left - right,
+            rhino_operation_kind.multiply => left * right,
+            rhino_operation_kind.divide => left / right,
+            rhino_operation_kind.power => double.Pow(left, right),
+            rhino_operation_kind.logarithm => double.Log(left) / double.Log(right),
+            rhino_operation_kind.minimum => double.MinNumber(left, right),
+            rhino_operation_kind.maximum => double.MaxNumber(left, right),
+            rhino_operation_kind.less => left < right ? 1d : 0d,
+            rhino_operation_kind.equal => Equal(left, right) ? 1d : 0d,
+            rhino_operation_kind.cosine => left * double.Cos(right),
+            rhino_operation_kind.sine => left * double.Sin(right),
+            rhino_operation_kind.arctangent => double.Atan2(left, right),
+            rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested or rhino_operation_kind.placed
+                or rhino_operation_kind.point_at or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier or rhino_operation_kind.point_size
+                or rhino_operation_kind.screen or rhino_operation_kind.proximity or rhino_operation_kind.taken or rhino_operation_kind.projected or rhino_operation_kind.viewport_point
+                or rhino_operation_kind.state_weight => double.NaN,
+        };
+
+    public double Value(ScalarScope scope) {
+        return Evaluate(this);
+
+        double Evaluate(Scalar scalar, (Scalar? Source, double Value) known = default) => scalar switch {
+            _ when ReferenceEquals(scalar, known.Source) => known.Value,
             Constant { Amount: var value } => value,
             Read read => scope.Read(read),
             Pane pane => scope.Control(pane.Owner, pane.Control, pane.At)[pane.Axis],
@@ -169,15 +193,23 @@ public closed record Scalar {
                 Some: point => scope.ProximityAt(part, point.Value(scope)),
                 None: () => scope.Proximity(part)),
             PointAt { Of: var part } => scope.PointAt(part),
-            State { Of: var part, Test: var test } => test.Map(state => scope.In(part, state) ? 1d : 0d)
-                .IfNone(() => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Map(static state => (double)state.Lowered).Max(0d)),
-            StateWeight { Of: var part, States: var states } => states.Exists(state => scope.In(part, state)) ? 1d : 0d,
+            State { Of: var part, Test: var test } => test.Match(
+                Some: state => (state == WidgetStyleState.Hover || state == WidgetStyleState.Focused ? scope.In(part, state) : scope.Resolved(part) == test) ? 1d : 0d,
+                None: () => (double)scope.Resolved(part).Map(static state => state.Lowered).IfNone(rhino_style_state.idle)),
+            StateWeight { Of: var part, States: var states } => states.Exists(state => state == WidgetStyleState.Focused
+                ? scope.In(part, state) : scope.Resolved(part) == Some(state)) ? 1d : 0d,
             Seen { Of: var part } => scope.Seen(part),
             Taken { First: var first, Second: var second } => scope.Taken(first, second),
-            Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),
+            Applied applied => Combined(applied, known),
             Uniform { Kind: rhino_operation_kind.point_size } => scope.PointSize,
             Uniform { Modifiers: var modifiers } => modifiers is not KeyModifiers.None && scope.Held().HasFlag(modifiers) ? 1d : 0d,
         };
+
+        double Combined(Applied applied, (Scalar? Source, double Value) known) {
+            double first = Evaluate(applied.Left, known);
+            return Calculated(applied.Operation, first, Evaluate(applied.Right, applied.Left is Constant ? known : (applied.Left, first)));
+        }
+    }
 }
 
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
@@ -213,7 +245,7 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 
     public ScalarPoint Around(Plane axes, Scalar radius, Scalar angle) => Offset(axes, radius.Cosine(angle), radius.Sine(angle));
 
-    public ScalarPoint Toward(ScalarPoint to, Scalar at) => new(X + (to.X - X) * at, Y + (to.Y - Y) * at, Z + (to.Z - Z) * at);
+    public ScalarPoint Toward(ScalarPoint to, Scalar at) => new(at.Choose(to.X, X), at.Choose(to.Y, Y), at.Choose(to.Z, Z));
 
     public Scalar Distance(ScalarPoint other) => ((other.X - X).Power(2d) + (other.Y - Y).Power(2d) + (other.Z - Z).Power(2d)).Power(0.5d);
 
@@ -222,8 +254,13 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 
 public sealed record ScalarScope(Func<Bound, int, double> Component, Func<ScalarScope, WidgetPart, int, double> Placed,
     Func<WidgetPart, WidgetStyleState, bool> In, Func<KeyModifiers> Held, double PointSize) {
+    private static readonly Seq<WidgetStyleState> s_precedence = [
+        WidgetStyleState.Disabled, WidgetStyleState.Faulted, WidgetStyleState.Pressed, WidgetStyleState.Selected, WidgetStyleState.Hover,
+    ];
+
     public Option<Func<Bound, int, double>> InitialComponent { get; init; }
     public Option<Func<Bound, int, double>> RequestedComponent { get; init; }
+    public Option<(double Value, ReadoutFormat Format)> Displacement { get; init; }
     public Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
     public Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
     public Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
@@ -241,11 +278,13 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Scalar
     public static ScalarScope Still { get; } = Resting(static (_, _) => false, static () => KeyModifiers.None, 1d);
 
     internal double Read(Scalar.Read read)
-        => (read.Kind switch {
-            rhino_operation_kind.initial => InitialComponent,
-            rhino_operation_kind.requested => RequestedComponent,
+        => (read switch {
+            { Kind: rhino_operation_kind.initial } => InitialComponent,
+            { Kind: rhino_operation_kind.requested } => RequestedComponent,
             _ => None,
         }).IfNone(Component)(read.Of, read.Component);
+
+    internal Option<WidgetStyleState> Resolved(WidgetPart part) => s_precedence.Find(state => In(part, state));
 
     internal static ScalarScope Resting(Func<WidgetPart, WidgetStyleState, bool> states, Func<KeyModifiers> held, double pointSize)
         => new(

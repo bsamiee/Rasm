@@ -1,6 +1,8 @@
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO.Pipelines;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using CommunityToolkit.HighPerformance.Buffers;
 using Nerdbank.MessagePack;
@@ -21,6 +23,9 @@ internal enum WireFeatures {
     WorkControls = 1 << 3,
     CacheControl = 1 << 4,
     DocumentBatchMatching = 1 << 5,
+    StagePublication = 1 << 6,
+    PinnedBlobReads = 1 << 7,
+    BlobScans = 1 << 8,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,7 +34,8 @@ internal enum WireFeatures {
 internal closed partial record Frame {
     internal const int Protocol = 6;
     internal const WireFeatures SupportedFeatures = WireFeatures.UploadTerminator | WireFeatures.ListDocumentValues
-        | WireFeatures.RecordQueries | WireFeatures.WorkControls | WireFeatures.CacheControl | WireFeatures.DocumentBatchMatching;
+        | WireFeatures.RecordQueries | WireFeatures.WorkControls | WireFeatures.CacheControl | WireFeatures.DocumentBatchMatching
+        | WireFeatures.StagePublication | WireFeatures.PinnedBlobReads | WireFeatures.BlobScans;
 
     internal static MessagePackSerializer Serializer { get; } = new() {
         MaxAsyncBuffer = 0,
@@ -64,20 +70,31 @@ internal closed partial record Frame {
             ? ran.Values
             : Fault.Of(StorageReason.Unreadable, (Expected: count, Received: ran.Values.Count)));
 
+    internal Fin<Seq<Reply>> Replies(Seq<Command> commands)
+        => Replies(commands.Count).Bind(replies => Fault.Unless(commands.Zip(replies)
+            .ForAll(static pair => pair.First is IReplyContract expected && expected.Accepts(pair.Second)),
+            StorageReason.Unreadable, (Commands: commands.Map(static command => command.GetType()), Replies: replies.Map(static reply => reply.GetType())))
+            .Map(_ => replies));
+
     internal Fin<T> Acknowledged<T>() where T : Reply => Replies(1).Bind(static values => Reply.At<T>(values, 0));
 
-    internal static IO<(bool Open, long ByteCount)> Pump(Stream content, PipeWriter output, RemoteLimits limits, Action<Error>? onSourceError = null)
-        => use(() => MemoryOwner<byte>.Allocate(limits.ChunkBytes)).Bind(buffer => IO.lift(() =>
-            Monad.recur(0L, total => IO.liftVAsync(env => content.ReadAsync(buffer.Memory, env.Token))
-                .IfFail(error => {
-                    onSourceError?.Invoke(error);
-                    return IO.fail<int>(error);
-                })
-                .Bind(count => count is 0
-                    ? IO.pure(Next.Done<long, (bool Open, long ByteCount)>((true, total)))
-                    : new Chunk(buffer.Memory[..count]).Written(output, limits).Map(open => open
-                        ? Next.Loop<long, (bool Open, long ByteCount)>(checked(total + count))
-                        : Next.Done<long, (bool Open, long ByteCount)>((false, checked(total + count)))))).As()).Flatten()).Bracket();
+    internal static IO<(bool Open, long ByteCount)> Pump(Stream content, PipeWriter output, RemoteLimits limits, Action<Error>? onSourceError = null) {
+        return Effects.FoldWhileM(ChunksAsync(CancellationToken.None), 0L,
+            (total, bytes) => new Chunk(bytes).Written(output, limits).Map(open => open
+                ? Next.Loop<long, (bool Open, long ByteCount)>(checked(total + bytes.Length))
+                : Next.Done<long, (bool Open, long ByteCount)>((false, checked(total + bytes.Length)))),
+            static total => (Open: true, ByteCount: total),
+            onSourceError is null ? null : (_, error) => IO.lift(() => {
+                onSourceError(error);
+                return error;
+            }));
+
+        async IAsyncEnumerable<ReadOnlyMemory<byte>> ChunksAsync([EnumeratorCancellation] CancellationToken token) {
+            using MemoryOwner<byte> buffer = MemoryOwner<byte>.Allocate(limits.ChunkBytes);
+            while (await content.ReadAsync(buffer.Memory, token).ConfigureAwait(false) is > 0 and var count)
+                yield return buffer.Memory[..count];
+        }
+    }
 
     internal static IO<bool> WriteChunks(ReadOnlyMemory<byte> data, PipeWriter output, RemoteLimits? limits = null) {
         RemoteLimits bounded = limits ?? RemoteLimits.Default;
@@ -131,10 +148,6 @@ internal closed partial record Frame {
             Hello or Welcome or Run or Ran or Open or Noticed
                 => IO.fail<Next<long, Unit>>(Fault.Of(StorageReason.Unreadable, (Expected: typeof(Chunk), Frame: frame.GetType()))),
         })).As()).Flatten();
-
-    internal static IO<T> Completed<T>(PipeWriter writer, IO<T> send)
-        => IO.pure(writer).Using(_ => send, (pipe, result) => IO.liftVAsync(() =>
-            pipe.CompleteAsync(result.Match<Exception?>(Succ: static _ => null, Fail: static error => error.ToException())).ToUnit()));
 
     internal sealed record Hello(int Version, WireFeatures Features = WireFeatures.None, RemoteLimits? Receiving = null) : Frame;
 
@@ -205,7 +218,7 @@ file sealed class FrameReader(PipeReader inner, int maxFrameBytes) : PipeReader,
 
     public override void CancelPendingRead() => inner.CancelPendingRead();
 
-    public override void Complete(Exception? exception = null) => inner.Complete(exception);
+    public override void Complete(Exception? exception = null) => Dispose();
 
     public override async ValueTask<ReadResult> ReadAsync(CancellationToken cancellationToken = default)
         => _exhausted ? LimitExceeded() : Borrow(await inner.ReadAsync(cancellationToken).ConfigureAwait(false));
@@ -222,11 +235,11 @@ file sealed class FrameReader(PipeReader inner, int maxFrameBytes) : PipeReader,
     }
 
     private ReadResult Borrow(ReadResult read) {
-        _borrowed = read.Buffer;
+        _borrowed = read.Buffer.Slice(0, long.Min(read.Buffer.Length, _remaining));
         return (read.IsCanceled, read.IsCompleted, read.Buffer.IsEmpty) switch {
             (true, _, _) => Errors.Cancelled.Throw<ReadResult>(),
             (_, true, true) when _remaining == maxFrameBytes => Fault.Of(StorageReason.Unavailable, typeof(Frame.Closed)).Throw<ReadResult>(),
-            _ => new ReadResult(read.Buffer.Slice(0, long.Min(read.Buffer.Length, _remaining)), isCanceled: false, isCompleted: read.IsCompleted && read.Buffer.Length <= _remaining),
+            _ => new ReadResult(_borrowed.Value, isCanceled: false, isCompleted: read.IsCompleted && read.Buffer.Length <= _remaining),
         };
     }
 

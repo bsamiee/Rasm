@@ -29,9 +29,13 @@ internal closed record AnalyzerAction {
 internal abstract class ScopeAnalyzer<TEnd> {
     internal virtual ImmutableArray<OperationKind> Kinds => [];
 
+    internal virtual ImmutableArray<SymbolKind> SymbolKinds => [];
+
     internal virtual bool ReadsBlocks => false;
 
     internal abstract void Collect(OperationAnalysisContext analysis);
+
+    internal abstract void Collect(SymbolAnalysisContext analysis);
 
     internal abstract void Collect(OperationBlockAnalysisContext block);
 
@@ -43,6 +47,8 @@ internal abstract class ScopeAnalyzer<TFact, TEnd> : ScopeAnalyzer<TEnd> {
 
     internal sealed override void Collect(OperationAnalysisContext analysis) => Collect(Facts(analysis.Operation, analysis));
 
+    internal sealed override void Collect(SymbolAnalysisContext analysis) => Collect(Facts(analysis.Symbol, analysis));
+
     internal sealed override void Collect(OperationBlockAnalysisContext block) => Collect(Facts(block));
 
     private void Collect(IEnumerable<TFact> facts) {
@@ -52,6 +58,8 @@ internal abstract class ScopeAnalyzer<TFact, TEnd> : ScopeAnalyzer<TEnd> {
     internal sealed override IEnumerable<Diagnostic> Find(TEnd end) => Find([.. _facts], end);
 
     protected virtual IEnumerable<TFact> Facts(IOperation operation, OperationAnalysisContext analysis) => [];
+
+    protected virtual IEnumerable<TFact> Facts(ISymbol symbol, SymbolAnalysisContext analysis) => [];
 
     protected virtual IEnumerable<TFact> Facts(OperationBlockAnalysisContext block) => [];
 

@@ -42,25 +42,23 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
                 from index in chosen.Resolve(doc)
                 from row in Linetypes.Table.Find(doc, new ComponentRef<Linetype>.ByIndex(index))
                 select Picked(row, row.Name),
-            _ => Manifest(doc),
+            _ =>
+                from rows in IO.lift(() => toSeq(doc.Manifest.OfType<T>()
+                    .Where(static row => !row.IsDeleted && !row.IsSystemComponent)
+                    .OrderBy(static row => row.Name, Comparer<string>.Create(LocalText.Order))
+                    .Select(static row => new Picked<T>(row, row.Name))).Strict())
+                from chosen in new ValueDialog<Picked<T>>(LocalText.Of(Value.Name), new ValueKind<Picked<T>>.Choice(rows)) {
+                    Initial = Value.Value.Bind(picked => rows.Find(row => picked.Value switch {
+                        ComponentRef<T>.ById id => row.Value.Id == id.Id,
+                        ComponentRef<T>.ByIndex index => row.Value.Index == index.Index,
+                        ComponentRef<T>.ByName name => ComponentRef.Names<T>().Equals(row.Name, name.Name),
+                    })),
+                }.Ask(Some(doc))
+                select Picked(chosen.Value, chosen.Name),
         };
 
     private static Picked<ComponentRef<T>> Picked(ModelComponent row, string name)
         => new(row.Index < 0 ? new ComponentRef<T>.ByIndex(row.Index) : new ComponentRef<T>.ById(row.Id), name);
-
-    private IO<Picked<ComponentRef<T>>> Manifest(RhinoDoc doc)
-        => from rows in IO.lift(() => toSeq(doc.Manifest.OfType<T>()
-               .Where(static row => !row.IsDeleted && !row.IsSystemComponent)
-               .OrderBy(static row => row.Name, Comparer<string>.Create(LocalText.Order))
-               .Select(static row => new Picked<T>(row, row.Name))).Strict())
-           from chosen in new ValueDialog<Picked<T>>(LocalText.Of(Value.Name), new ValueKind<Picked<T>>.Choice(rows)) {
-               Initial = Value.Value.Bind(picked => rows.Find(row => picked.Value switch {
-                   ComponentRef<T>.ById id => row.Value.Id == id.Id,
-                   ComponentRef<T>.ByIndex index => row.Value.Index == index.Index,
-                   ComponentRef<T>.ByName name => ComponentRef.Names<T>().Equals(row.Name, name.Name),
-               })),
-           }.Ask(Some(doc))
-           select Picked(chosen.Value, chosen.Name);
 }
 
 public sealed record NamedColorPicker(Bound<Unicolour> Value) : View.Component {

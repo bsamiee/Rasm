@@ -156,13 +156,13 @@ internal sealed class PromptWake(RhinoDoc doc) {
             PromptWake wake = new(doc);
             return IO.lift(() => scope.Token.Register(wake.Cancel)).Using(_ => IO.lift(() => wait(wake)).Flatten()
                 .Bind(value => wake._failure.Match(Some: IO.fail<T>, None: () => IO.pure(value)))
-                .Ensuring(IO.lift(() => ignore(Interlocked.Exchange(ref wake._interrupt, null)))));
+                .Ensuring(IO.lift(() => ignore(Interlocked.Exchange(ref wake._interrupt, value: null)))));
         });
 
     private void Cancel() => ignore(MainLoop.Post(Fail(Errors.Cancelled)).RunSafe().IfFail(static error => Session.Failed(error)));
 
     private void Interrupt(Option<Error> reason)
-        => Optional(Interlocked.Exchange(ref _interrupt, null)).Iter(end => {
+        => Optional(Interlocked.Exchange(ref _interrupt, value: null)).Iter(end => {
             _failure = reason;
             end();
         });
@@ -393,7 +393,7 @@ public static class PromptOptions {
         public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Update<TState> change)
             => Some(Labeled(change, (getter, name) => Plain(getter, name, None, hidden: !change.Shown(State), () => Changed(new Commit<TState>(name.English, change.Apply)))));
 
-        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Operation<TState> effect)
+        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Skia.Interfaces.Operation<TState> effect)
             => Some(Labeled(effect, (getter, name) => Plain(getter, name, None, hidden: !effect.Shown(State),
                 () => IO.lift(effect.Effect(State)).Bind(static run => run).Bind(_ => AfterOperation.Match(
                     Some: static resumed => resumed(), None: () => Changed(new Commit<TState>(name.English, static state => state)))))));

@@ -18,6 +18,7 @@ using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.PlugIns;
 using Rhino.Render;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Render.Sessions;
 
@@ -27,7 +28,27 @@ public enum CheckGrade { Refusal, Caution }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<FileOutput> Outputs);
+public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<FileOutput> Outputs) {
+    private Func<RhinoDoc, IO<LinkClosure>> ReadLinks { get; init; } = OpenLinks;
+    private Func<RhinoDoc, IO<DefinitionGraph>> ReadDefinitions { get; init; } = DefinitionGraph.Read;
+
+    public IO<LinkClosure> Linked => ReadLinks(Document);
+    public IO<DefinitionGraph> Definitions => ReadDefinitions(Document);
+
+    internal RenderPlan Preflight() => this with { ReadLinks = Shared(OpenLinks), ReadDefinitions = Shared(DefinitionGraph.Read) };
+
+    private static IO<LinkClosure> OpenLinks(RhinoDoc doc) => Links.Closure(new LinkedModel.Opened(doc.RuntimeSerialNumber));
+
+    private static Func<RhinoDoc, IO<T>> Shared<T>(Func<RhinoDoc, IO<T>> read) where T : notnull {
+        Atom<HashMap<uint, Fin<T>>> results = Atom(HashMap<uint, Fin<T>>());
+        return doc => from held in results.ValueIO
+                      let serial = doc.RuntimeSerialNumber
+                      from result in held.Find(serial).Match(Some: IO.pure, None: () =>
+                          read(doc).Try().Run().As().Bind(value => results.SwapIO(rows => rows.AddOrUpdate(serial, value)).Map(value)))
+                      from value in IO.lift(result)
+                      select value;
+    }
+}
 
 public sealed record Remedy(string Caption, IO<Unit> Run);
 
@@ -35,9 +56,7 @@ public sealed record RenderFinding(CheckGrade Grade, Error Reason) {
     public Option<string> Asset { get; init; }
     public Option<string> Owner { get; init; }
     public Option<Remedy> Remedy { get; init; }
-
     public Option<int> Job { get; init; }
-
     public Seq<Guid> Objects { get; init; }
 }
 
@@ -49,12 +68,13 @@ public sealed record RenderFindings(Seq<RenderFinding> Found) {
         };
 
     public static IO<RenderFindings> Of(RenderPlan plan, Option<Seq<RenderCheck>> checks = default)
-        => checks.IfNone(static () => RenderCheck.Standard()).MapM(check => check.Find(plan)).Map(static found => new RenderFindings(found.Flatten()));
+        => IO.lift(plan.Preflight).Bind(scope => checks.IfNone(static () => RenderCheck.Standard()).MapM(check => check.Find(scope)))
+            .Map(static found => new RenderFindings(found.Flatten()));
 }
 
 public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) {
     public static Seq<RenderCheck> Standard(long reserve = StandardCheck.DefaultReserve, double share = StandardCheck.DefaultShare, params Seq<StandardCheck> without)
-        => toSeq(StandardCheck.Items).Filter(kind => !without.Contains(kind)).Map(kind => kind.Check(reserve, share));
+        => toSeq(StandardCheck.Items).Filter(kind => !without.Exists(held => held == kind)).Map(kind => kind.Check(reserve, share));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -125,9 +145,8 @@ public sealed partial class StandardCheck {
         links.Broken.Map(broken => Linked(doc, links, graph, broken.Link,
             Found(CheckGrade.Refusal, RhinoReason.Unreadable, (broken.Link.Name, Stored(broken.Link.Target)), None, broken.Error)))
         + links.Graph.Components.Cyclic.Map(cycle => {
-            Seq<string> paths = cycle.Choose(Stored);
-            RenderFinding failure = Found(CheckGrade.Refusal, RhinoReason.Unreadable, paths);
-            return cycle.Head.Bind(model => toSeq(links.Graph.InEdges(model)).Head)
+            RenderFinding failure = Found(CheckGrade.Refusal, RhinoReason.Unreadable, cycle.Choose(Stored));
+            return cycle.Head.Bind(model => toSeq(links.Graph.InEdges(model)).Find(edge => cycle.Exists(source => source == edge.Source)))
                 .Map(edge => Linked(doc, links, graph, edge, failure)).IfNone(failure);
         })));
 
@@ -161,12 +180,12 @@ public sealed partial class StandardCheck {
         select Conversions.Present(safe && id == cycles, Found(CheckGrade.Caution, RhinoReason.Unavailable, (id, nameof(RhinoApp.IsSafeModeEnabled)), index)).ToSeq()));
 
     public static readonly StandardCheck Memory = new(static (_, share, _) =>
-        Each((doc, job, index) => job.Inspect(doc, (size, settings) => ChannelRequest.Read(new RenderSettingsSource.Detached(settings)).Map(request => {
+        Each((doc, job, index) => job.Inspect(doc, (size, settings) => ChannelRequest.Read(settings).Map(request => {
             long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
             long bytes = long.CreateSaturating((Int128)size.Width * size.Height * request.PixelBytes);
             return Conversions.Present(!double.IsFinite(share) || bytes > share * available,
                 Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, share), index)).ToSeq();
-        })) | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing), static _ => IO.pure(Seq<RenderFinding>()))));
+        })) | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing, RhinoReason.Unsupported), static _ => IO.pure(Seq<RenderFinding>()))));
 
     public static readonly StandardCheck AutoSaveOff = new(new RenderCheck(static _ => IO.lift(static () => Conversions.Present(
         SupportOptions.AutoSaveRenderings(),
@@ -177,18 +196,17 @@ public sealed partial class StandardCheck {
     // --- [DEFINITIONS]
 
     private static RenderFinding Linked(RhinoDoc doc, LinkClosure links, DefinitionGraph graph, DefinitionLink link, RenderFinding finding) {
-        Seq<Guid> Roots(DefinitionLink edge, HashSet<LinkedModel> seen)
-            => edge.Source == links.Root ? Seq(edge.Definition)
-                : seen.Contains(edge.Source) ? []
-                : toSeq(links.Graph.InEdges(edge.Source)).Bind(parent => Roots(parent, seen.Add(edge.Source)));
+        static Seq<T> Reach<T>(Seq<T> roots, Func<T, Seq<T>> parents) where T : notnull
+            => toSeq(SuperEnumerable.Generate((Seen: HashSet<T>(), Pending: roots), state => {
+                HashSet<T> seen = state.Seen.AddRange(state.Pending);
+                return (Seen: seen, Pending: state.Pending.Bind(parents).Filter(item => !seen.Contains(item)).Distinct().Strict());
+            }).TakeWhile(static state => !state.Pending.IsEmpty).SelectMany(static state => state.Pending)).Strict();
 
-        Seq<Guid> Placed(Guid id, HashSet<Guid> seen)
-            => seen.Contains(id) || !graph.Nesting.ContainsVertex(id) ? []
-                : graph.Placements.Find(id).IfNone([]) + toSeq(graph.Nesting.OutEdges(id)).Bind(parent => Placed(parent.Target, seen.Add(id)));
-
-        Seq<Guid> definitions = Roots(link, HashSet<LinkedModel>()).Distinct().Strict();
+        Seq<Guid> definitions = Reach(Seq(link), edge => edge.Source == links.Root ? [] : toSeq(links.Graph.InEdges(edge.Source)))
+            .Filter(edge => edge.Source == links.Root).Map(static edge => edge.Definition).Distinct().Strict();
+        Seq<Guid> placed = Reach(definitions.Filter(graph.Nesting.ContainsVertex), id => toSeq(graph.Nesting.OutEdges(id)).Map(static edge => edge.Target));
         return finding with {
-            Objects = definitions.Bind(id => Placed(id, HashSet<Guid>())).Distinct().Strict(),
+            Objects = placed.Bind(id => graph.Placements.Find(id).IfNone([])).Distinct().Strict(),
             Asset = Stored(link.Target),
             Owner = Conversions.Present(link.Name),
             Remedy = Some(link.Outdated
@@ -199,8 +217,7 @@ public sealed partial class StandardCheck {
         IO<InstanceDefinition> Definition(Guid id) => use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id)));
 
         IO<Unit> Reload()
-            => definitions.MapM(id => Definition(id).Bind(row => Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(row))))
-                .Map(static _ => unit).Bracket().OnMainThread;
+            => definitions.IterM(id => Definition(id).Bind(row => Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(row)))).Bracket().OnMainThread;
 
         IO<Unit> Relink()
             => link.Source != links.Root
@@ -251,13 +268,10 @@ public sealed partial class StandardCheck {
             }).Strict();
     }
 
-    private static Seq<(string Path, Option<Guid> Texture)> Files(RenderContent content) {
-        Seq<RenderContent> children = toSeq(LanguageExt.List.unfold(Optional(content.FirstChild),
-            static child => child.Map(static held => (held, Optional(held.NextSibling)))));
-        return Conversions.Rows(content.FilesToEmbed).Choose(static path => Conversions.Present(path)).Map(static path => (Path: path, Texture: Option<Guid>.None))
-            + Optional(content as RenderTexture).Bind(static texture => Conversions.Present(texture.Filename).Map(path => (Path: path, Texture: Some(texture.Id)))).ToSeq()
-            + children.Bind(Files);
-    }
+    private static Seq<(string Path, Option<Guid> Texture)> Files(RenderContent content)
+        => Contents.Tree(content).Bind(item =>
+            Conversions.Rows(item.FilesToEmbed).Choose(static path => Conversions.Present(path)).Map(static path => (Path: path, Texture: Option<Guid>.None))
+            + Optional(item as RenderTexture).Bind(static texture => Conversions.Present(texture.Filename).Map(path => (Path: path, Texture: Some(texture.Id)))).ToSeq());
 
     private static IO<Unit> Located(RhinoDoc doc, Rhino.UI.LocalizeStringPair title)
         => new ValueDialog<FilePath>(title, ValueKind.File(new FileRules(FileChoice.Folder))).Ask(Some(doc))
@@ -277,18 +291,18 @@ public sealed partial class StandardCheck {
             from resolved in targets.IsEmpty && legacy.IsEmpty
                 ? Located(doc, LocalText.Of("Texture folder")) >> IO.lift(() => Conversions.Present(Utilities.FindFile(doc, filename)).ToFin(Fault.Of(RhinoReason.Missing, path)))
                 : new ValueDialog<FilePath>(LocalText.Of("Locate {0}", filename), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc)).Map(static file => file.To())
-            from changed in targets.MapM(id => Calls.Of(() => RenderContent.FromId(doc, id)).Bind(texture =>
+            from changed in targets.IterM(id => Calls.Of(() => RenderContent.FromId(doc, id)).Bind(texture =>
                 Contents.Edit(texture, RenderContent.ChangeContexts.Program,
-                    Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))))
+                    Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))).Map(unit))
             from written in unless(legacy.IsEmpty,
                 from reference in Scopes.Acquired(Calls.Of(() => FileReference.CreateFromFullPath(resolved)))
-                from applied in legacy.MapM(row => Relinked(doc, reference, row))
+                from applied in legacy.IterM(row => Relinked(doc, reference, row))
                 select unit).As()
             select unit).Bracket().OnMainThread;
 
     private static IO<Unit> Relinked(RhinoDoc doc, FileReference reference, (Material Original, Seq<Texture> Missing) row)
         => (from staged in use(() => new Material(row.Original))
-            from edited in row.Missing.MapM(texture => IO.lift(() => ignore(texture.FileReference = reference))
+            from edited in row.Missing.IterM(texture => IO.lift(() => ignore(texture.FileReference = reference))
                 >> Calls.Accepted(() => staged.SetTexture(texture, texture.TextureType)))
             from stored in Calls.Accepted(() => doc.Materials.Modify(staged, row.Original.Index, quiet: true))
             select unit).Bracket();
@@ -311,8 +325,8 @@ public sealed partial class StandardCheck {
 
     private static RenderCheck Linked(Func<RhinoDoc, LinkClosure, DefinitionGraph, Seq<RenderFinding>> find)
         => new(plan =>
-            from links in Links.Closure(new LinkedModel.Opened(plan.Document.RuntimeSerialNumber))
-            from graph in DefinitionGraph.Read(plan.Document)
+            from links in plan.Linked
+            from graph in plan.Definitions
             select find(plan.Document, links, graph));
 
     private static Option<string> Stored(LinkedModel model)

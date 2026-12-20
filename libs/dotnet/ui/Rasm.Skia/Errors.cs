@@ -10,7 +10,7 @@ public sealed partial class SkiaReason : IFaultReason {
     public static readonly SkiaReason Derived = new("states a derived fact");
     public static readonly SkiaReason Repeated = new("appears more than once");
     public static readonly SkiaReason Unreadable = new("cannot be read");
-    public static readonly SkiaReason Refused = new("refused by the renderer");
+    public static readonly SkiaReason Refused = new("refused");
     public static readonly SkiaReason Unfit = new("does not fit");
 
     public string Message { get; }

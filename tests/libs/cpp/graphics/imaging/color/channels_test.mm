@@ -9,8 +9,10 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <ranges>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../image.hpp"
@@ -82,17 +84,18 @@ TEST_CASE("Channel routes select from the input or a second image, and each late
         return Instruction<Channels_parameters>{.parameters = {.source = source, .red = red, .green = green, .blue = blue, .alpha = alpha}};
     };
     with_image(input.size(), 1, [&](const Image& image) {
-        const auto source = image.plane(second, second.size());
+        const auto source = attached ? std::optional{image.plane(second, second.size())} : std::nullopt;
         const struct {
             Instruction<Channels_parameters> routed;
             metal_step_header opaque;
             Instruction<Channels_parameters> reversed;
         } program{
-            .routed = route(routes, attached ? std::bit_cast<metal_table_texture>(source.gpuResourceID) : metal_table_texture{}),
+            .routed = route(routes, source ? std::bit_cast<metal_table_texture>((*source).gpuResourceID) : metal_table_texture{}),
             .opaque = {.stride = sizeof(metal_step_header), .reserved = {}},
             .reversed = route(reverse)
         };
-        const auto actual = image.color_program(std::vector<std::string>{"channels", "opaque", "channels"}, image.uniform(program), input, {source}, linkage);
+        auto reads = source ? std::vector<id<MTLAllocation>>{*source} : std::vector<id<MTLAllocation>>{};
+        const auto actual = image.color_program(std::vector<std::string>{"channels", "opaque", "channels"}, image.uniform(program), input, std::move(reads), linkage);
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
             constexpr std::array<float, 4> absent{};
             const auto channels = std::views::concat(input[x], attached ? second[x] : absent);

@@ -7,8 +7,8 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/color.h"
 #include "atmosphere.h"
+#include "graphics/shading/color.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -11,7 +11,6 @@ using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.Traversals;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Grasshopper;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 

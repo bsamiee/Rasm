@@ -17,22 +17,14 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
-using Rasm.Traversals;
 using Rhino;
 
 namespace Darkroom.Interface.Views;
@@ -46,9 +38,9 @@ internal static class ViewRows {
             .Mapped(static id => id.Map(DarkroomInterface.KeyOf), static key => key.Traverse(DarkroomInterface.IdOf).As()));
 
     public static Command<DarkroomState> Settings { get; } =
-        Row.Run<DarkroomState>(DarkroomWords.Write("Views.Settings"), static room => DarkroomSettings.Page.Show(room.Document));
+        Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.Settings"), static room => DarkroomSettings.Page.Show(room.Document));
 
-    public static Command<DarkroomState> AddView { get; } = Row.Run<DarkroomState>(DarkroomWords.Write("AddView.Open"), static room => Added(room));
+    public static Command<DarkroomState> AddView { get; } = Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "AddView.Open"), static room => Added(room));
 
     internal static Items<DarkroomState, QueuedRender> Entries { get; } = Row.Each(static (DarkroomState room) => room.Queue.Entries) with {
         Arrangement = new Arrangement.List { ExpandSelection = true },
@@ -70,57 +62,59 @@ internal static class ViewRows {
     internal static Item<QueuedRender> Entry(DarkroomState room, QueuedRender entry)
         => Proof(room, entry) with {
             Actions = [
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Stand"), held => Stand(room, held)),
-                Row.Run<QueuedRender>(DarkroomWords.Write(entry.Active ? "Strip.Omit" : "Strip.Include"),
-                    held => Changed(room.Document, held.Id, DarkroomWords.Write(held.Active ? "Strip.Omit" : "Strip.Include"),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Stand"), held => Stand(room, held)),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, entry.Active ? "Strip.Omit" : "Strip.Include"),
+                    held => Changed(room.Document, held.Id, DarkroomWords.Write(LocalText.Culture, held.Active ? "Strip.Omit" : "Strip.Include"),
                         current => current with { Active = !current.Active })),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Size"), held => Asked(room, held, SizeField(room),
-                    next => DarkroomWords.Write("Undo.View.Size", ("view", held.Label),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Size"), held => Asked(room, held, SizeField(room),
+                    next => DarkroomWords.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label),
                         ("size", SizeOf(next.Size, CameraRows.PlannedCameras(room)(next)))))),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.CustomSize"), held => CustomSize(room, held)),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Clay"), held => ClayFor(room, held)),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Overscan"), held => Asked(room, held, Row.Of(static (QueuedRender item) => item.Overscan),
-                    static _ => DarkroomWords.Write("Views.Overscan"))),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Series"), held => SeriesFor(room, held)),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Look"), held =>
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), held => (held.Size switch {
+                            RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
+                            RenderSize.Viewport => held.SourceCamera(room.Document).Map(static view => view.Pixels),
+                        }).Bind(initial => DarkroomPanel.Asked(room.Document, new Question<Size>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), initial,
+                            new Group<Size>(
+                                Dimension(DarkroomWords.Write(LocalText.Culture, "Views.Width"), static size => size.Width, static (size, width) => size with { Width = width }),
+                                Dimension(DarkroomWords.Write(LocalText.Culture, "Views.Height"), static size => size.Height, static (size, height) => size with { Height = height }))) {
+                            Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
+                        }, pixels => {
+                            RenderSize size = new RenderSize.Fixed(pixels);
+                            return Changed(room.Document, held.Id, DarkroomWords.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(size))),
+                                current => current with { Size = size });
+                        }))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), held => ClayFor(room, held)),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Overscan"), held => Asked(room, held, Row.Of(static (QueuedRender item) => item.Overscan),
+                    static _ => DarkroomWords.Write(LocalText.Culture, "Views.Overscan"))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Series"), held => held.Series.Map(series => series.Moves ? CameraMotion.Timed(room, held, series)
+                               : DarkroomPanel.Asked(room.Document, new Question<AnimationSeries>(DarkroomWords.Write(LocalText.Culture,
+                                   "Views.Series"), series, Group.Derived<AnimationSeries>()) {
+                                   Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
+                               }, next => Changed(room.Document, held.Id, DarkroomWords.Write(LocalText.Culture, "Views.Series"), current => current with { Series = Some(next) })))
+                           .IfNone(() => CameraMotion.Add(room, Some(held)))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Look"), held =>
                     Chosen(room, "Views.Look", held.Look,
                            [None, .. room.Looks.Stacks.Map(static look => Some(look.Id))],
                            id => new Item<Option<Guid>>(id.Match(
                                Some: key => room.Looks.FindStack(key).Map(static look => look.DisplayName(LocalText.Culture))
-                                   .IfNone(static () => DarkroomWords.Write("Views.UnavailableLook")),
-                               None: static () => DarkroomWords.Write("Views.DocumentLook"))),
+                                   .IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Views.UnavailableLook")),
+                               None: static () => DarkroomWords.Write(LocalText.Culture, "Views.DocumentLook"))),
                            id => Changed(room.Document, held.Id,
-                               id.Bind(room.Looks.FindStack).Map(look => DarkroomWords.Write("Undo.View.Look",
+                               id.Bind(room.Looks.FindStack).Map(look => DarkroomWords.Write(LocalText.Culture, "Undo.View.Look",
                                        ("view", held.Label), ("look", look.DisplayName(LocalText.Culture))))
-                                   .IfNone(DarkroomWords.Write("Undo.View.DocLook", ("view", held.Label))),
+                                   .IfNone(DarkroomWords.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label))),
                                current => current with { Look = id }))),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Duplicate"),
-                    held => Edited(room.Document, DarkroomWords.Write("Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.Remove"),
-                    held => Edited(room.Document, DarkroomWords.Write("Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
-                Row.Run<QueuedRender>(DarkroomWords.Write("Views.RenderAgain"), held => QueueRun.Act(room.Document, new RunAct.Now(held))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Duplicate"),
+                    held => Edited(room.Document, DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Remove"),
+                    held => Edited(room.Document, DarkroomWords.Write(LocalText.Culture, "Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(room.Document, new RunAct.Now(held))),
             ],
         };
-
-    private static IO<Unit> CustomSize(DarkroomState room, QueuedRender entry)
-        => (entry.Size switch {
-            RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
-            RenderSize.Viewport => entry.SourceCamera(room.Document).Map(static view => view.Pixels),
-        }).Bind(initial => DarkroomPanel.Asked(room.Document, new Question<Size>(DarkroomWords.Write("Views.CustomSize"), initial,
-            new Group<Size>(
-                Dimension(DarkroomWords.Write("Views.Width"), static size => size.Width, static (size, width) => size with { Width = width }),
-                Dimension(DarkroomWords.Write("Views.Height"), static size => size.Height, static (size, height) => size with { Height = height }))) {
-            Accept = Some(DarkroomWords.Write("Views.Apply")),
-        }, pixels => {
-            RenderSize size = new RenderSize.Fixed(pixels);
-            return Changed(room.Document, entry.Id, DarkroomWords.Write("Undo.View.Size", ("view", entry.Label), ("size", SizeOf(size))),
-                current => current with { Size = size });
-        }));
 
     internal static Field<QueuedRender, RenderSize> SizeField(DarkroomState room) {
         Func<QueuedRender, Option<CameraView>> camera = CameraRows.PlannedCameras(room);
         Seq<(RenderSize Size, string Label)> papers = FrameRatio.Regional(FrameRatio.RegionOf(LocalText.Culture))
-            .Map(static paper => (Size: (RenderSize)paper.RenderSize, Label: DarkroomWords.Write("Views.PaperSize", ("sheet", paper.Size.Name)))).Strict();
+            .Map(static paper => (Size: (RenderSize)paper.RenderSize, Label: DarkroomWords.Write(LocalText.Culture, "Views.PaperSize", ("sheet", paper.Size.Name)))).Strict();
         return new Field<QueuedRender, RenderSize>(Property.Of(static (QueuedRender held) => held.Size) with {
             Domain = entry => new Domain<RenderSize>.Offered(entry.Size.Cons(
                 PixelsOf(entry.Size, camera(entry)).Filter(static pixels => pixels.Width > 0 && pixels.Height > 0)
@@ -146,36 +140,28 @@ internal static class ViewRows {
         };
 
     internal static string SizeOf(RenderSize size, Option<CameraView> camera = default)
-        => PixelsOf(size, camera).Map(pixels => DarkroomWords.Write("Views.PixelSize", ("w", pixels.Width), ("h",
-            pixels.Height))).IfNone(DarkroomWords.Write("Views.Viewport"));
+        => PixelsOf(size, camera).Map(pixels => DarkroomWords.Write(LocalText.Culture, "Views.PixelSize", ("w", pixels.Width), ("h",
+            pixels.Height))).IfNone(DarkroomWords.Write(LocalText.Culture, "Views.Viewport"));
 
     private static IO<Unit> Asked<T>(DarkroomState room, QueuedRender entry, Field<QueuedRender, T> field, Func<QueuedRender, string> commit) where T : notnull
         => DarkroomPanel.Asked(room.Document,
-            new Question<QueuedRender>(field.Member.Name, entry, new Group<QueuedRender>(field)) { Accept = Some(DarkroomWords.Write("Views.Apply")) },
+            new Question<QueuedRender>(field.Member.Name, entry, new Group<QueuedRender>(field)) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) },
             next => Changed(room.Document, entry.Id, commit(next), current => field.Member.Read(next)
                 .ToFin(Fault.Of(DarkroomReason.Missing, field.Member.Name)).Bind(value => field.Member.Written(current, value))));
 
     private static IO<Unit> ClayFor(DarkroomState room, QueuedRender entry)
-        => DarkroomPanel.Asked(room.Document, new Question<QueuedRender>(DarkroomWords.Write("Views.Clay"), entry,
+        => DarkroomPanel.Asked(room.Document, new Question<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), entry,
                new Group<QueuedRender>([
                    new Field<QueuedRender, bool>(Property.Of(static (QueuedRender held) => held.Clay)
                        .Mapped(static clay => clay.IsSome, enabled => Conversions.Present(enabled, entry.Clay.IfNone(static () => new Clay())))),
                    .. Group.Derived<Clay>().Map(static fields => fields.Under<QueuedRender>(
                        static held => held.Clay, static (held, clay) => held with { Clay = Some(clay) }))])) {
-            Accept = Some(DarkroomWords.Write("Views.Apply")),
-        }, next => Changed(room.Document, entry.Id, DarkroomWords.Write("Views.Clay"), current => current with { Clay = next.Clay }));
-
-    private static IO<Unit> SeriesFor(DarkroomState room, QueuedRender entry)
-        => entry.Series.Map(series => series.Moves ? CameraMotion.Timed(room, entry, series)
-               : DarkroomPanel.Asked(room.Document, new Question<AnimationSeries>(DarkroomWords.Write(LocalText.Culture,
-                   "Views.Series"), series, Group.Derived<AnimationSeries>()) {
-                   Accept = Some(DarkroomWords.Write("Views.Apply")),
-               }, next => Changed(room.Document, entry.Id, DarkroomWords.Write("Views.Series"), current => current with { Series = Some(next) })))
-           .IfNone(() => CameraMotion.Add(room, Some(entry)));
+            Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
+        }, next => Changed(room.Document, entry.Id, DarkroomWords.Write(LocalText.Culture, "Views.Clay"), current => current with { Clay = next.Clay }));
 
     private static IO<Unit> Renamed(DarkroomState room, QueuedRender entry, Edit<string> edit)
         => when(edit.Phase == EditPhase.Commit, IO.lift(edit.From(Some(entry.Label)).Map(static name => name.Trim()))
-            .Bind(name => Changed(room.Document, entry.Id, DarkroomWords.Write("Undo.View.Renamed", ("after", name)),
+            .Bind(name => Changed(room.Document, entry.Id, DarkroomWords.Write(LocalText.Culture, "Undo.View.Renamed", ("after", name)),
                 current => current with { Name = Conversions.Present(name) }))).As();
 
     internal static IO<Unit> Changed(RhinoDoc doc, Guid id, string commit, Func<QueuedRender, Fin<QueuedRender>> change)
@@ -195,15 +181,24 @@ internal static class ViewRows {
            select added;
 
     private static Seq<(string Name, Option<string> Note, IO<Unit> Run)> Additions(DarkroomState room, Option<AnimationSequence> native) => [
-        (DarkroomWords.Write("Camera.SaveCurrent"), None, SavedCamera(room, new ViewportTarget.Active(), None)),
-        (DarkroomWords.Write("AddView.PlaceCamera"), None, PlacedCamera(room)),
-        (DarkroomWords.Write("Camera.AddMotion"), None, CameraMotion.Add(room, None)),
+        (DarkroomWords.Write(LocalText.Culture, "Camera.SaveCurrent"), None, SavedCamera(room, new ViewportTarget.Active(), None)),
+        (DarkroomWords.Write(LocalText.Culture, "AddView.PlaceCamera"), None, CameraNavigation.Start(room.Document, "AddView.PlaceCamera",
+                from stopped in CameraNavigation.Stop(room.Document)
+                from placed in CameraMotion.Picking(room.Document,
+                    from location in PickedCameraPoint(room.Document, "AddView.CameraLocation")
+                    from camera in new CameraSource.Port(location.Source).Read(room.Document)
+                    from target in PickedCameraPoint(room.Document, "AddView.CameraTarget", Some(location.Point), Some(camera))
+                    from aimed in IO.lift(camera.Aimed(location.Point, target.Point))
+                    select (location.Source, Camera: aimed))
+                from saved in SavedCamera(room, placed.Source, Some(placed.Camera))
+                select saved)),
+        (DarkroomWords.Write(LocalText.Culture, "Camera.AddMotion"), None, CameraMotion.Add(room, None)),
         .. room.Queue.Offered.Map(view => (CameraRows.Source(view), Option<string>.None,
             from id in QueuedRender.Identify(room.Document, view)
             from entry in RenderQueue.Add(room.Document, QueuedRender.Of(view) with { SourceId = id })
             from selected in Select(room, entry)
             select unit)),
-        .. native.Map(sequence => (DarkroomWords.Write(sequence.Kind switch {
+        .. native.Map(sequence => (DarkroomWords.Write(LocalText.Culture, sequence.Kind switch {
             AnimationKind.Sun { Window.CaptureType: Rhino.DocObjects.AnimationProperties.CaptureTypes.DaySunStudy } => "AddView.Sun",
             AnimationKind.Sun => "AddView.SeasonalSun",
             AnimationKind.Turntable or AnimationKind.Orbit => "AddView.Turntable",
@@ -211,26 +206,14 @@ internal static class ViewRows {
             AnimationKind.Flythrough => "AddView.FlyThrough",
             AnimationKind.Keyframes => "Camera.Connect",
         }), Some(sequence.Kind is AnimationKind.Sun { Window: var window }
-            ? DarkroomWords.Write("AddView.SunRange", ("start", window.Start.ToString("g", LocalText.Culture)), ("end", window.End.ToString("g", LocalText.Culture)))
-            : DarkroomWords.Write("AddView.Frames", ("count", sequence.Frames))),
+            ? DarkroomWords.Write(LocalText.Culture, "AddView.SunRange", ("start", window.Start.ToString("g", LocalText.Culture)), ("end", window.End.ToString("g", LocalText.Culture)))
+            : DarkroomWords.Write(LocalText.Culture, "AddView.Frames", ("count", sequence.Frames))),
             RenderQueue.AddedAnimation(room.Document, sequence, QueuedRender.Of(new RenderView.Active())).Bind(entry => Select(room, entry)))).ToSeq(),
     ];
 
-    private static IO<Unit> PlacedCamera(DarkroomState room)
-        => CameraNavigation.Start(room.Document, "AddView.PlaceCamera",
-            from stopped in CameraNavigation.Stop(room.Document)
-            from placed in CameraMotion.Picking(room.Document,
-                from location in PickedCameraPoint(room.Document, "AddView.CameraLocation")
-                from camera in new CameraSource.Port(location.Source).Read(room.Document)
-                from target in PickedCameraPoint(room.Document, "AddView.CameraTarget", Some(location.Point), Some(camera))
-                from aimed in IO.lift(camera.Aimed(location.Point, target.Point))
-                select (location.Source, Camera: aimed))
-            from saved in SavedCamera(room, placed.Source, Some(placed.Camera))
-            select saved);
-
     private static IO<(ViewportTarget Source, Point3d Point)> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default,
         Option<CameraView> camera = default)
-        => Prompt.Of(DarkroomWords.Write(prompt), new PointRequest {
+        => Prompt.Of(DarkroomWords.Write(LocalText.Culture, prompt), new PointRequest {
             Base = start,
             Guide = new() { Elevator = ElevatorMode.FromPlane },
             Preview = (from opening in camera from eye in start select fun((PointMove move) =>
@@ -243,10 +226,10 @@ internal static class ViewRows {
     internal static IO<Unit> SavedCamera(DarkroomState room, ViewportTarget source, Option<CameraView> camera, Option<AnimationSeries> series = default)
         => from stopped in CameraNavigation.Stop(room.Document)
            from named in NamedViews.Table.Entries(room.Document).OnMainThread
-           let basis = DarkroomWords.Write(camera.IsSome ? "AddView.CameraName" : "AddView.ThisCamera")
+           let basis = DarkroomWords.Write(LocalText.Culture, camera.IsSome ? "AddView.CameraName" : "AddView.ThisCamera")
            from name in IO.lift(StateName.Validated(NextName(named, basis)))
            let entry = QueuedRender.Of(new RenderView.Named(name)) with { Series = series }
-           let label = DarkroomWords.Write("Undo.View.Added", ("view", entry.Label))
+           let label = DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
            let view = camera.Map<NamedState>(held => new NamedCameraState(name, held) { Template = Some(source) }).IfNone(() => new NamedViewState(name, source))
            from committed in Commits.Commit(room.Document, label,
                from namedView in NamedStates.Apply(room.Document, [view])
@@ -341,7 +324,7 @@ internal static class ViewRows {
     }
 
     internal static Option<Guid> EntryId(Key key)
-        => (key is Key.Path path ? path.Segments.Head : Some(key)).Bind(segment => DarkroomInterface.IdOf(segment).ToOption());
+        => (key is Key.Path path ? path.Segments.Head : Some(key)).Bind(static segment => DarkroomInterface.IdOf(segment).ToOption());
 
     internal static ItemPicture.Live Picture(DarkroomState room, QueuedRender entry)
         => new((room.Stack, room.Looks, room.View.Preview, entry, room.Run.TakeOf(entry.Id),

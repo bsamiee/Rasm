@@ -36,7 +36,8 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
     public Func<RowScope, StateSource<TState>> Selected
         => static scope => new(
             Held(scope).Map(static held => held.Map(static defined => defined.State)),
-            Edited(scope).Signal().Feed,
+            scope.Document.Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
+                .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed)).Signal().Feed,
             commit => scope.DocumentIO.Bind(doc => Commits.Commit(doc, commit.Name,
                 from held in Held(scope)
                 from changed in held.IterM(defined => defined.Change(commit.Change).Map(unit))
@@ -45,30 +46,24 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
     private static IO<Seq<ContentBinding<TState>>> Held(RowScope scope)
         => scope.Mode switch {
             CommitMode.Contents { Selected: var selected } =>
-                selected.Map(static contents => toSeq(contents.OfType<IDefinedContent<TState>>()).Map(static defined => defined.Binding).Strict()),
+                selected.Map(static contents => contents.Choose(static content => Optional((content as IDefinedContent<TState>)?.Binding)).Strict()),
             CommitMode.Immediate or CommitMode.Revertible or CommitMode.Deferred or CommitMode.Targets =>
                 IO.fail<Seq<ContentBinding<TState>>>(Fault.Of(RhinoReason.Mismatched, (scope.Identity, scope.Mode.GetType()))),
         };
-
-    private static HostEvent<ContentEvent.Changed> Edited(RowScope scope)
-        => scope.Document
-            .Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
-            .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class ContentBinding<TState>(RenderContent content, ContentDefinition<TState> definition) where TState : notnull {
-    private readonly Seq<(Field Field, ContentField<TState> Row)> _fields = Session.Run(Bound(content, definition)).IfFail(Seq<(Field Field, ContentField<TState> Row)>());
+    private readonly Seq<(Field Field, ContentField<TState> Row)> _fields = Session.Run(Bound(content, definition)).ThrowIfFail();
 
     private static IO<Seq<(Field Field, ContentField<TState> Row)>> Bound(RenderContent content, ContentDefinition<TState> definition)
         => (from dynamic in when(
                 definition.Fields.Exists(static row => row.Limits.IsSome),
                 Scopes.Acquired(IO.lift(() => content.BeginCreateDynamicFields(automatic: false)), _ => IO.lift(content.EndCreateDynamicFields))).As()
-            from bound in IO.lift(() => definition.Fields.Choose(row => row
+            from bound in IO.lift(() => definition.Fields.Traverse(row => row
                 .Bind(row, content, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default)
-                .Map(field => Some((Field: field, Row: row)))
-                .IfFail(error => Session.Failed(error, row.Key).Return(Option<(Field Field, ContentField<TState> Row)>.None))).Strict())
+                .Map(field => (Field: field, Row: row))).As())
             from attached in IO.lift(() => bound.Iter(held => content.BindParameterToField(held.Field.Name, held.Field, RenderContent.ChangeContexts.UI)))
             select bound).Bracket();
 

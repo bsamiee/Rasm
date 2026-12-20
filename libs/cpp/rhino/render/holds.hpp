@@ -43,7 +43,9 @@ public:
         });
     }
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return pauses_.remove(handle); }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+        return pauses_.take(handle).transform([](std::unique_ptr<CRhRdkDisplayUpdate>) static noexcept {});
+    }
 
 private:
     data::handles::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>, rhino_handle, values::Rhino_error> pauses_;

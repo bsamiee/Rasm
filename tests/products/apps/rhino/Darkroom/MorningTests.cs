@@ -47,10 +47,12 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender pool = QueuedRender.Of(new RenderView.Named("Pool"));
         QueuedRender missing = QueuedRender.Of(new RenderView.Named("Lobby"));
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        TakeProgress saved = new(Some(SequenceNumber.MinValue), [None], None) { FinishedAt = Some(end) };
-        TakeProgress retried = saved with { Attempts = 2, PriorFailure = Some("Renderer busy") };
-        TakeProgress failed = new(None, [], None) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
-        QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([saved, failed, saved, retried, saved]));
+        TakeProgress saved = new(gate.Id, [new ShotReceipt(None, None)]) { FinishedAt = Some(end) };
+        TakeProgress retried = saved with { Take = pool.Id, Attempts = 2, PriorFailure = Some("Renderer busy") };
+        TakeProgress failed = new(roof.Id) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
+        QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([
+            saved, failed, saved with { Take = court.Id }, retried, saved with { Take = missing.Id },
+        ]));
         DarkroomState room = Studio.Room(doc);
         WorkItem<QueueJob, QueueProgress> night = Studio.Work(WorkStatus.Completed, [gate, roof, court, pool, missing], Some(checkpoint));
         RunReading morning = new(Some(night), Alive: false, None, new RenderFindings([]), [pool.Id, court.Id, gate.Id, missing.Id, roof.Id]) {
@@ -82,7 +84,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         DarkroomState morning = room with { Run = run, Queue = room.Queue.Added(shot) };
 
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        TakeProgress skipped = new(None, [], None) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
+        TakeProgress skipped = new(shot.Id) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
         RunReading failed = new(Some(work with { Checkpoint = Some(new QueueProgress(end, new BatchProgress([skipped]))) }),
             Alive: false, None, new RenderFindings([]), [shot.Id]) { Kept = run.Kept };
         DarkroomState empty = morning with { Run = failed };

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics.Tensors;
@@ -62,7 +63,6 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
 
 public closed partial record Axis : IInterpolated<Axis> {
     private const float Resolution = 0.01f;
-    private const float Tolerance = 1e-4f;
     private const float Beyond = 1e3f;
     private const double Densest = 1e6d;
     internal const int Pocket = 16;
@@ -76,14 +76,21 @@ public closed partial record Axis : IInterpolated<Axis> {
     public Option<string> Unit { get; init; }
     public Option<string> Name { get; init; }
 
-    public int Decimals => (Places || Nice(Resolution * MathF.Abs(Domain.Span)).Map(static held => held.Places)).IfNone(0);
+    public int Decimals
+        => Notation.Bind(static quantity => quantity is Notation.Number number ? Some(number.Decimals) : None)
+            .IfNone(() => Interval(Resolution).Map(static held => held.Places).IfNone(0));
 
     public bool Compatible(Axis other)
-        => SameUnit(Unit, other.Unit) && (Underlying, other.Underlying) switch {
-            (Linear, Linear) or (SymLog, SymLog) or (Log, Log) or (Time, Time) or (Warped, Warped) or (Periodic, Periodic) => true,
-            (Band left, Band right) => left.Labels == right.Labels,
-            _ => false,
-        };
+        => SameUnit(Unit, other.Unit)
+           && (Notation.Bind(static notation => notation.UnitInfo), other.Notation.Bind(static notation => notation.UnitInfo))
+               .Apply(static (left, right) => left.QuantityInfo.QuantityType == right.QuantityInfo.QuantityType).As().IfNone(static () => true)
+           && (Underlying, other.Underlying) switch {
+               (Linear, Linear) or (SymLog, SymLog) or (Log, Log) or (Warped, Warped) => true,
+               (Time left, Time right) => left.Origin == right.Origin,
+               (Periodic left, Periodic right) => float.Abs(left.Domain.Span) == float.Abs(right.Domain.Span),
+               (Band left, Band right) => left.Labels == right.Labels,
+               _ => false,
+           };
 
     internal static bool SameUnit(Option<string> left, Option<string> right)
         => left.Match(Some: unit => right.Exists(value => string.Equals(unit, value, StringComparison.OrdinalIgnoreCase)), None: () => right.IsNone);
@@ -93,6 +100,15 @@ public closed partial record Axis : IInterpolated<Axis> {
     public float Value(float fraction) => Values([fraction])[0];
 
     public abstract Seq<(float Value, bool Major)> Ticks(float least);
+
+    internal Seq<(float Value, bool Major, float Share)> Placed(Option<Seq<(float Value, bool Major)>> stated, float least) {
+        Seq<(float Value, bool Major)> ticks = toSeq(stated.IfNone(() => Ticks(least)).Filter(tick => Domain.Contains(tick.Value))
+            .GroupBy(static tick => Samples.Canonical(tick.Value)).Select(static at => (Value: at.Key, Major: at.Any(static tick => tick.Major)))).Strict();
+        float[] shares = [.. ticks.Map(static tick => tick.Value)];
+        Fractions(shares);
+        return ticks.Map((tick, index) => (tick.Value, tick.Major, Share: shares[index]))
+            .Filter(static held => float.IsFinite(held.Share)).Strict();
+    }
 
     public string Spoken(float value, QuantityFormat format) => Formatter(format)(value);
 
@@ -133,22 +149,35 @@ public closed partial record Axis : IInterpolated<Axis> {
             axis.Restored(wide[..^2], room);
         });
 
-    internal virtual void Wrapped(Span<float> fractions) { }
+    internal void Wrapped(Span<float> fractions) {
+        if (Underlying is not Periodic) return;
+        using SpanOwner<float> rented = SpanOwner<float>.Allocate(fractions.Length > Pocket ? fractions.Length : 0);
+        Span<float> room = fractions.Length > Pocket ? rented.Span : stackalloc float[Pocket];
+        Span<float> floors = room[..fractions.Length];
+        TensorPrimitives.Floor(fractions, floors);
+        TensorPrimitives.Subtract(fractions, floors, fractions);
+    }
 
-    internal virtual float Delta(float from, float to) => to - from;
+    internal float Delta(float from, float to) => Underlying is Periodic ? (float)double.Ieee754Remainder((double)to - from, Domain.Span) : to - from;
 
-    internal virtual float Constrained(float value) => float.Clamp(value, Domain.Low, Domain.High);
+    internal float Constrained(float value) => Underlying is Periodic periodic ? periodic.Value(Euclid.Modulus(periodic.Fraction(value), 1f)) : float.Clamp(value, Domain.Low, Domain.High);
 
-    internal virtual bool Contains(AxisRange band, float value) => band.Contains(value);
+    internal bool Contains(AxisRange band, float value)
+        => band.Contains(Underlying is Periodic ? (float)(band.Low + Euclid.Modulus((double)value - band.Low, Math.Abs(Domain.Span))) : value);
 
     internal (float Low, float High)[] Spans(float from, float to) {
         Span<float> ends = Fractions([from, to]);
         return Covered(ends[0], ends[1]);
     }
 
-    internal virtual (float Low, float High)[] Covered(float start, float end) => Between(start, end);
-
-    internal static (float Low, float High)[] Between(float start, float end) => float.IsNaN(start) || float.IsNaN(end) ? [] : [(Bounded(float.Min(start, end)), Bounded(float.Max(start, end)))];
+    internal (float Low, float High)[] Covered(float start, float end)
+        => Underlying is Periodic ? (MathF.Abs(end - start), Euclid.Modulus(start, 1f), Euclid.Modulus(end, 1f)) switch {
+            (float.NaN, _, _) => [],
+            ( >= 1f, _, _) => [(0f, 1f)],
+            (_, var from, var to) when from <= to => [(from, to)],
+            (_, var from, > 0f and var to) => [(from, 1f), (0f, to)],
+            (_, var from, _) => [(from, 1f)],
+        } : float.IsNaN(start) || float.IsNaN(end) ? [] : [(Bounded(float.Min(start, end)), Bounded(float.Max(start, end)))];
 
     internal static float Bounded(float fraction)
         => fraction switch {
@@ -157,31 +186,31 @@ public closed partial record Axis : IInterpolated<Axis> {
             _ => fraction,
         };
 
-    internal static Option<(double Step, int Divisions, int Places)> Nice(float least)
+    internal static Option<(double Step, int Divisions, int Places)> Nice(double least)
         => Some(Math.Floor(Math.Log10(least))).Filter(double.IsFinite).Map(static held => (int)held)
             .Bind(decade => s_decade.Map(row => (Step: row.Mantissa * Math.Pow(10d, int.Max(0, decade + row.Shift)) / Math.Pow(10d,
                 int.Max(0, -decade - row.Shift)), row.Divisions, Places: int.Max(0, -decade - row.Shift)))
-               .Find(held => (float)held.Step >= least && (float)held.Step is > 0f and < float.PositiveInfinity));
+               .Find(held => double.IsFinite(held.Step) && (held.Step >= least || (float)held.Step == (float)least)));
 
     internal virtual float Snapped(float value, int steps, float least) {
-        float[] ticks = [.. Ticks(least).Map(static tick => tick.Value)];
-        Span<float> apart = Fractions([.. ticks]);
-        TensorPrimitives.Subtract(apart, Fraction(value), apart);
-        return Constrained(ticks.Length is 0 ? value : ticks[int.Clamp(TensorPrimitives.IndexOfMinMagnitude<float>(apart) + steps * MathF.Sign(Domain.Span), 0, ticks.Length - 1)]);
+        Seq<(float Value, bool Major, float Share)> ticks = Placed(None, least);
+        float at = Fraction(Constrained(value));
+        return ticks.IsEmpty ? Constrained(value) : Picked();
+
+        float Picked() {
+            Span<float> apart = [.. ticks.Map(tick => tick.Share - at)];
+            int closest = TensorPrimitives.IndexOfMinMagnitude<float>(apart);
+            long target = closest + (long)steps * MathF.Sign(Domain.Span);
+            return ticks[(int)long.Clamp(target, 0, ticks.Count - 1)].Value;
+        }
     }
 
-    internal virtual Func<float, string> Formatter(QuantityFormat format) {
-        string pattern = Pattern(Decimals);
+    internal virtual Func<float, string> Formatter(QuantityFormat format, float least = Resolution) {
+        string pattern = Pattern(Interval(least).Map(static held => held.Places).IfNone(Decimals));
         return Notation.Match<Func<float, string>>(
             Some: quantity => value => format.Write(quantity, Samples.Canonical(value)),
-            None: () => value => Samples.Canonical(value).ToString(pattern, format.Culture));
+            None: () => value => ((double)Samples.Canonical(value)).ToString(pattern, format.Culture));
     }
-
-    private Option<int> Places
-        => Notation.Bind(static quantity => quantity switch {
-            Notation.Number { Decimals: var places } => Some(places),
-            Notation.Spatial { } or Notation.Angle { } or Notation.Time { } or Notation.Physical { } => Option<int>.None,
-        });
 
     private static Fin<Axis> Curved(Scale scale, Reach reach) {
         (double low, double high) = scale.Usual.IfNone(scale.Ends);
@@ -202,13 +231,18 @@ public closed partial record Axis : IInterpolated<Axis> {
                                                           }
                                                           select (Axis)new Periodic(domain, divisions, divisions),
         };
-
     }
 
     private static Option<AxisRange> Powers(AxisRange range, float @base) {
-        double low = Math.Floor(Math.Log(range.Low, @base) + Tolerance);
-        double high = Math.Ceiling(Math.Log(range.High, @base) - Tolerance);
-        return AxisRange.Validated((float)Math.Max(float.Epsilon, Math.Pow(@base, low)), (float)Math.Min(float.MaxValue, Math.Pow(@base, Math.Max(low + 1d, high)))).ToOption();
+        double low = Math.Floor(Power(range.Low, @base, 1d));
+        double high = Math.Ceiling(Power(range.High, @base, 1d));
+        return AxisRange.Validated((float)Math.Max(float.Epsilon, Math.Pow(@base, low)), (float)Math.Min(float.MaxValue, Math.Pow(@base, double.Max(low + 1d, high)))).ToOption();
+    }
+
+    private static double Power(float value, double radix, double reference) {
+        double exponent = Math.Log(value / reference, radix);
+        double integer = double.Round(exponent, MidpointRounding.ToEven);
+        return (float)(reference * Math.Pow(radix, integer)) == value ? integer : exponent;
     }
 
     private protected float Quantum {
@@ -219,6 +253,37 @@ public closed partial record Axis : IInterpolated<Axis> {
     }
 
     internal bool Resolves(float pixels) => float.Abs(Domain.Span) >= pixels * Quantum;
+
+    private protected static double MinimumShare(float least) => double.Clamp(double.MinNumber(least, 1d), 1d / Densest, 1d);
+
+    private protected Option<(double Step, int Divisions, int Places)> Interval(float least)
+        => Nice(double.Max(MinimumShare(least) * Math.Abs(Domain.Span), Quantum));
+
+    private protected Seq<(float Value, bool Major)> RegularTicks(float least)
+        => (from nice in Interval(least)
+            let divisions = nice.Step / nice.Divisions >= Quantum && Math.Abs((double)Domain.Span) * nice.Divisions / nice.Step < Densest - 2d ? nice.Divisions : 1
+            let minor = nice.Step / divisions
+            let first = Math.Ceiling(((double)Domain.Low + float.BitDecrement(Domain.Low)) / (2d * minor))
+            let last = Math.Floor(((double)Domain.High + float.BitIncrement(Domain.High)) / (2d * minor))
+            select toSeq(from rank in Lattice(double.Max(first, Math.Floor(Domain.Low / minor) - 1d), double.Min(last, Math.Ceiling(Domain.High / minor) + 1d))
+                         let value = Samples.Canonical((float)(rank * minor))
+                         where Domain.Contains(value)
+                         select (Value: value, Major: rank % divisions is 0d)).Strict()).IfNone([]);
+
+    private protected static IEnumerable<double> Lattice(double first, double last)
+        => Enumerable.Range(0, last - first is >= 0d and <= Densest and var count ? (int)count + 1 : 0).Select(offset => first + offset);
+
+    private protected Seq<(float Value, bool Major)> Separated(Seq<(float Value, bool Major)> ticks, float least) {
+        float[] shares = [.. ticks.Map(static tick => tick.Value)];
+        Fractions(shares);
+        float distance = (float)MinimumShare(least);
+        return ticks.Fold((Last: float.NegativeInfinity, Ticks: Seq<(float Value, bool Major)>(), Index: 0), (state, tick) => {
+            float at = MathF.CopySign(1f, Domain.Span) * shares[state.Index];
+            return tick.Major && at - state.Last >= distance
+                ? (at, state.Ticks.Add(tick), state.Index + 1)
+                : (state.Last, tick.Major ? state.Ticks : state.Ticks.Add(tick), state.Index + 1);
+        }).Ticks;
+    }
 
     private protected double Depth {
         get {
@@ -252,31 +317,23 @@ public closed partial record Axis : IInterpolated<Axis> {
     public sealed record Linear(AxisRange Domain) : Axis(Domain) {
         public Factor Exponent { get; init; } = Factor.Unit;
 
-        private Option<(double Step, int Divisions, int Places)> Interval(float least) => Nice(float.Max(least * float.Abs(Domain.Span), Quantum));
-
-        public override Seq<(float Value, bool Major)> Ticks(float least)
-            => (from nice in Interval(least)
-                let divisions = nice.Step / nice.Divisions >= Quantum ? nice.Divisions : 1
-                let minor = nice.Step / divisions
-                let first = Math.Ceiling(double.Max(float.MinValue, float.BitDecrement(Domain.Low)) / minor)
-                let count = Math.Floor(double.Min(float.MaxValue, float.BitIncrement(Domain.High)) / minor) - first
-                where Math.Abs(first) <= 1e15d && count is >= 0d and <= Densest
-                select toSeq(Enumerable.Range(0, (int)count + 1)
-                    .Select(offset => (Value: Samples.Canonical((float)((first + offset) * minor)), Major: (first + offset) % divisions is 0d))
-                    .Where(tick => Domain.Contains(tick.Value)).DistinctBy(static tick => tick.Value).ToArray())).IfNone([]);
+        public override Seq<(float Value, bool Major)> Ticks(float least) => Exponent == Factor.Unit ? RegularTicks(least) : Separated(RegularTicks(least), least);
 
         internal override float Snapped(float value, int steps, float least) => Rounded(value, steps, Interval(least).Map(static held => held.Step));
 
-        private protected override void Transformed(Span<double> values, Span<double> room) => Raised(values, room, (float)Exponent);
+        private protected override void Transformed(Span<double> values, Span<double> room) => Raised(values, room, reversed: false);
 
-        private protected override void Restored(Span<double> values, Span<double> room) => Raised(values, room, 1d / (float)Exponent);
+        private protected override void Restored(Span<double> values, Span<double> room) => Raised(values, room, reversed: true);
 
-        private static void Raised(Span<double> values, Span<double> room, double power) {
-            Span<double> bent = values[..(power is 1d ? 0 : values.Length)];
-            Span<double> magnitudes = room[..bent.Length];
-            TensorPrimitives.Abs(bent, magnitudes);
-            TensorPrimitives.Pow(magnitudes, power, magnitudes);
-            TensorPrimitives.CopySign(magnitudes, bent, bent);
+        private void Raised(Span<double> values, Span<double> room, bool reversed) {
+            if (Exponent == Factor.Unit) return;
+            Span<double> magnitudes = room[..values.Length];
+            TensorPrimitives.Abs(values, magnitudes);
+            double scale = Math.Abs(float.MaxMagnitude(Domain.From, Domain.To));
+            if (!reversed) TensorPrimitives.Divide(magnitudes, scale, magnitudes);
+            TensorPrimitives.Pow(magnitudes, reversed ? 1d / (float)Exponent : (float)Exponent, magnitudes);
+            if (reversed) TensorPrimitives.Multiply(magnitudes, scale, magnitudes);
+            TensorPrimitives.CopySign(magnitudes, values, values);
         }
     }
 
@@ -285,19 +342,24 @@ public closed partial record Axis : IInterpolated<Axis> {
 
         public override Seq<(float Value, bool Major)> Ticks(float least) {
             double constant = (float)Constant;
-            double decades = Math.Max(1d, Math.Ceiling(least * Depth / Constants.Ln10));
+            double apart = MinimumShare(least) * Depth;
+            double decades = Math.Max(1d, Math.Ceiling(apart / Constants.Ln10));
             int powers = int.CreateSaturating(Math.Max(0d, Math.Floor(Math.Log10(Math.Abs(float.MaxMagnitude(Domain.From, Domain.To)) / constant) / decades) + 2d));
-            float[] majors = [.. Enumerable.Range(-powers, 2 * powers + 1)
-                .Select(rank => rank is 0 ? 0f : (float)Math.CopySign(constant * Math.Pow(10d, decades * (int.Abs(rank) - 1)), rank))
-                .Where(Domain.Contains)];
-            return majors.Length >= 3 ? toSeq(System.Array.ConvertAll(majors, static at => (Value: at, Major: true))) : new Linear(Domain).Ticks(least);
+            int multiples = decades is 1d && Math.Log(11d / 10d) >= apart ? 9 : 1;
+            Seq<(float Value, bool Major)> ticks = toSeq((
+                from rank in Enumerable.Range(-powers, 2 * powers + 1)
+                from multiple in Enumerable.Range(1, rank is 0 ? 1 : multiples)
+                let at = rank is 0 ? 0f : Samples.Canonical((float)Math.CopySign(multiple * constant * Math.Pow(10d, decades * (int.Abs(rank) - 1)), rank))
+                where Domain.Contains(at)
+                select (Value: at, Major: multiple is 1)).DistinctBy(static tick => tick.Value).OrderBy(static tick => tick.Value).ToArray());
+            return Separated(ticks.Filter(static tick => tick.Major).Skip(2).Any() ? ticks : RegularTicks(least), least);
         }
 
         private protected override void Transformed(Span<double> values, Span<double> room)
-            => values.Projected(new ScaleCurve.SymmetricLog((float)Constant), static (curve, value) => curve.Warped(value));
+            => values.Projected((double)(float)Constant, static (scale, value) => double.CopySign(SpecialFunctions.Log1p(Math.Abs(value) / scale), value));
 
         private protected override void Restored(Span<double> values, Span<double> room)
-            => values.Projected(new ScaleCurve.SymmetricLog((float)Constant), static (curve, warped) => curve.Unwarped(warped));
+            => values.Projected((double)(float)Constant, static (scale, value) => double.CopySign(scale * SpecialFunctions.Expm1(Math.Abs(value)), value));
     }
 
     public sealed record Log : Axis {
@@ -314,39 +376,36 @@ public closed partial record Axis : IInterpolated<Axis> {
         public override Option<Axis> WithDomain(AxisRange range) => Validated(range, Base, Reference).Map(_ => (Axis)(this with { Domain = range })).ToOption();
 
         public override Seq<(float Value, bool Major)> Ticks(float least) {
-            (double radix, double apart) = (Math.Log(Base), least * Depth);
-            int stride = int.CreateSaturating(Math.Max(1d, Math.Ceiling(apart / radix)));
-            int multiples = stride is 1 && Reference.Equals(1f) && Math.Log(Base / (Base - 1d)) >= apart ? int.CreateSaturating(MathF.Ceiling(Base)) - 1 : 1;
-            int first = int.CreateSaturating(Math.Ceiling((Exponent(Domain.Low) - Tolerance) / stride));
-            int last = int.CreateSaturating(Math.Floor((Exponent(Domain.High) + Tolerance) / stride));
-            return toSeq((from rank in Enumerable.Range(first - 1, last - first + 2)
-                          let decade = Reference * Math.Pow(Base, (double)rank * stride)
-                          from multiple in Enumerable.Range(1, multiples)
-                          let at = Samples.Canonical((float)(multiple * decade))
-                          where multiple is 1 ? rank >= first : Domain.Contains(at)
-                          select (Value: at, Major: multiple is 1)).ToArray());
+            (double radix, double apart) = (Math.Log(Base), MinimumShare(least) * Depth);
+            double stride = double.Max(1d, Math.Ceiling(apart / radix));
+            double first = Math.Floor(Power(Domain.Low, Base, Reference) / stride);
+            double last = Math.Floor(Power(Domain.High, Base, Reference) / stride);
+            double multiples = stride is 1d && SpecialFunctions.Log1p(1d / (Base - 1d)) >= apart
+                ? double.Min(Math.Ceiling(Base) - 1d, Densest / double.Max(1d, last - first + 1d)) : 1d;
+            Seq<(float Value, bool Major)> ticks = toSeq((from rank in Lattice(first, last)
+                                                          let decade = Reference * Math.Pow(Base, rank * stride)
+                                                          from multiple in Lattice(1d, multiples)
+                                                          let at = (float)(multiple * decade)
+                                                          where Domain.Contains(at)
+                                                          select (Value: at, Major: multiple is 1d)).DistinctBy(static tick => tick.Value)).Strict();
+            int majors = ticks.Count(static tick => tick.Major);
+            return majors >= 2 || (majors is 1 && Depth >= radix) ? ticks : Separated(RegularTicks(least), least);
         }
 
-        internal override Func<float, string> Formatter(QuantityFormat format) {
-            Func<float, string> plain = base.Formatter(format);
-            if (Notation.IsSome)
-                return plain;
-
+        internal override Func<float, string> Formatter(QuantityFormat format, float least = Resolution) {
+            Func<float, string> plain = base.Formatter(format, least);
             string radix = Base.ToString(format.Culture);
-            return value => value is > 0f and < float.PositiveInfinity ? FormatPositive(value) : plain(value);
+            return Notation.IsSome ? plain : value => value is > 0f and < float.PositiveInfinity ? FormatPositive(value) : plain(value);
 
             string FormatPositive(float value) {
-                double power = Exponent(value);
-                double whole = double.Round(power, MidpointRounding.ToEven);
-                return (double.Abs(power - whole) <= Tolerance, Reference) switch {
-                    (true, 1f) => radix + string.Concat(((int)whole).ToString(CultureInfo.InvariantCulture).Select(static digit => digit is '-' ? '⁻' : "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0'])),
-                    (true, _) => ((int)whole).ToString("+0;-0;0", format.Culture),
-                    _ => value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - int.CreateSaturating(MathF.Floor(MathF.Log10(value)))))), format.Culture),
+                double power = Power(value, Base, Reference);
+                return (double.IsInteger(power), Reference) switch {
+                    (true, 1f) => radix + string.Concat(int.CreateSaturating(power).ToString(CultureInfo.InvariantCulture).Select(static digit => digit is '-' ? '⁻' : "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0'])),
+                    (true, _) => int.CreateSaturating(power).ToString("+0;-0;0", format.Culture),
+                    _ => plain(value),
                 };
             }
         }
-
-        private double Exponent(float value) => Math.Log((double)value / Reference, Base);
 
         private protected override void Transformed(Span<double> values, Span<double> room) {
             TensorPrimitives.Max(values, 0d, values);
@@ -368,9 +427,9 @@ public closed partial record Axis : IInterpolated<Axis> {
         public static Func<Reach, Fin<Axis>> Over(Seq<string> labels, Fraction padding) => _ => Validated(labels, padding).Map(static band => (Axis)band);
 
         public override Seq<(float Value, bool Major)> Ticks(float least) {
-            int stride = int.CreateSaturating(float.Max(1f, MathF.Ceiling(least * MathF.Abs(Domain.Span))));
-            return toSeq(Generate.LinearRange(float.Max(0f, MathF.Ceiling(Domain.Low / stride) * stride), stride,
-                float.Min(Labels.Count - 1, Domain.High))).Map(static index => (Value: (float)index, Major: true));
+            double stride = double.Max(1d, Math.Ceiling(MinimumShare(least) * MathF.Abs(Domain.Span)));
+            return toSeq(Lattice(Math.Ceiling(double.Max(0d, Domain.Low) / stride), Math.Floor(double.Min(Labels.Count - 1, Domain.High) / stride))
+                .Select(index => (Value: (float)(index * stride), Major: true)));
         }
 
         public float Edge(float value, int steps) => float.Clamp(MathF.Round(value + 0.5f, MidpointRounding.ToEven) + steps * MathF.Sign(Domain.Span), 0f, Labels.Count) - 0.5f;
@@ -383,7 +442,7 @@ public closed partial record Axis : IInterpolated<Axis> {
 
         internal override float Snapped(float value, int steps, float least) => Constrained(Indexed(MathF.Round(value, MidpointRounding.ToEven) + steps * MathF.Sign(Domain.Span)));
 
-        internal override Func<float, string> Formatter(QuantityFormat format) => value => Labels[Indexed(MathF.Round(value, MidpointRounding.ToEven))];
+        internal override Func<float, string> Formatter(QuantityFormat format, float least = Resolution) => value => Labels[Indexed(MathF.Round(value, MidpointRounding.ToEven))];
 
         private int Indexed(float value) => int.Clamp(int.CreateSaturating(value), 0, Labels.Count - 1);
     }
@@ -432,25 +491,23 @@ public closed partial record Axis : IInterpolated<Axis> {
             => Basis.WithDomain(range).Bind(axis => Validated(axis, Stops.Map(stop => (axis.Value(Basis.Fraction(stop.Value)), stop.Share))).ToOption())
                 .Map(axis => (Axis)(axis with { Notation = Notation, Unit = Unit, Name = Name }));
 
-        public override Seq<(float Value, bool Major)> Ticks(float least) => Basis.Ticks(least);
+        public override Seq<(float Value, bool Major)> Ticks(float least)
+            => Separated(toSeq(Basis.Ticks(least).OrderBy(static tick => tick.Value)), least);
 
         internal override Span<float> Fractions(Span<float> values) => Basis.Fractions(values).Projected(_forward, static (curve, value) => (float)curve.Interpolate(value));
 
         internal override Span<float> Values(Span<float> fractions) => Basis.Values(fractions.Projected(_inverse, static (curve, share) => (float)curve.Interpolate(share)));
 
-        internal override Func<float, string> Formatter(QuantityFormat format) => (Basis with { Notation = Notation }).Formatter(format);
-        internal override void Wrapped(Span<float> fractions) => Basis.Wrapped(fractions);
-        internal override float Delta(float from, float to) => Basis.Delta(from, to);
-        internal override float Constrained(float value) => Basis.Constrained(value);
-        internal override bool Contains(AxisRange band, float value) => Basis.Contains(band, value);
-        internal override (float Low, float High)[] Covered(float start, float end) => Basis.Covered(start, end);
+        internal override Func<float, string> Formatter(QuantityFormat format, float least = Resolution) => (Basis with { Notation = Notation }).Formatter(format, least);
         internal override float Snapped(float value, int steps, float least) => Basis.Snapped(value, steps, least);
     }
 
     public sealed record Warped(AxisRange Domain, Func<float, float> Forward, Func<float, float> Inverse) : Axis(Domain) {
-        public override Seq<(float Value, bool Major)> Ticks(float least)
-            => least > 0f ? toSeq(Range(0, int.CreateSaturating(MathF.Floor(1f / least) + 1f)))
-                .Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => (Value: at, Major: true)) : [];
+        public override Seq<(float Value, bool Major)> Ticks(float least) {
+            int divisions = int.Max(1, int.CreateSaturating(Math.Floor(1d / MinimumShare(least))));
+            return Separated(toSeq(Lattice(0d, divisions).Select(index => Snapped(Value((float)(index / divisions)), 0, least)).Distinct().Order()
+                .Select(static at => (Value: at, Major: true))), least);
+        }
 
         internal override float Snapped(float value, int steps, float least) => Rounded(value, steps, Nice(MathF.Abs(Value(Fraction(value) + least) - value)).Map(static held => held.Step));
 
@@ -462,44 +519,16 @@ public closed partial record Axis : IInterpolated<Axis> {
     }
 
     public sealed record Periodic(AxisRange Domain, int Grid, int Snap) : Axis(Domain) {
-        private float Period => MathF.Abs(Domain.Span);
-
         public override Seq<(float Value, bool Major)> Ticks(float least) {
-            int divisions = (from divisor in Enumerable.Range(1, int.CreateSaturating(Math.Sqrt(Grid)))
-                             where Grid % divisor is 0
-                             from candidate in Seq(divisor, Grid / divisor)
-                             where 1f / candidate >= least
-                             select candidate).DefaultIfEmpty(1).Max();
+            int divisions = Grid <= 0 ? 1 : (from divisor in Enumerable.Range(1, int.CreateSaturating(Math.Sqrt(Grid)))
+                                             where Grid % divisor is 0
+                                             from candidate in Seq(divisor, Grid / divisor)
+                                             where 1d / candidate >= MinimumShare(least)
+                                             select candidate).DefaultIfEmpty(1).Max();
             return toSeq(Range(0, divisions)).Map(index => (Value: Samples.Canonical(float.Lerp(Domain.From, Domain.To, index / (float)divisions)), Major: true));
         }
 
-        internal override void Wrapped(Span<float> fractions) {
-            using SpanOwner<float> rented = SpanOwner<float>.Allocate(fractions.Length > Pocket ? fractions.Length : 0);
-            Span<float> whole = fractions.Length > Pocket ? rented.Span : stackalloc float[Pocket];
-            Span<float> floors = whole[..fractions.Length];
-            TensorPrimitives.Floor(fractions, floors);
-            TensorPrimitives.Subtract(fractions, floors, fractions);
-        }
-
-        internal override float Delta(float from, float to) => float.Ieee754Remainder(to - from, Period);
-
-        internal override float Constrained(float value) => Value(Euclid.Modulus(Fraction(value), 1f));
-
-        internal override (float Low, float High)[] Covered(float start, float end)
-            => (MathF.Abs(end - start), Euclid.Modulus(start, 1f), Euclid.Modulus(end, 1f)) switch {
-                (float.NaN, _, _) => [],
-                ( >= 1f, _, _) => [(0f, 1f)],
-                (_, var low, var high) when high > low => [(low, high)],
-                (var apart, var low, var high) when low.CompareTo(high) is 0 => [apart > 0.5f ? (0f, 1f) : (low, low)],
-                (_, var low, > 0f and var high) => [(low, 1f), (0f, high)],
-                (_, var low, _) => [(low, 1f)],
-            };
-
-        internal override float Snapped(float value, int steps, float least) {
-            float step = Domain.Span / Snap;
-            return Snap > 0 ? Constrained(Domain.From + (MathF.Round((value - Domain.From) / step, MidpointRounding.ToEven) + steps) * step) : value;
-        }
-
-        internal override bool Contains(AxisRange band, float value) => band.Contains(band.Low + Euclid.Modulus(value - band.Low, Period));
+        internal override float Snapped(float value, int steps, float least)
+            => Snap > 0 ? Value((float)(Euclid.Modulus(Math.Round((double)Fraction(value) * Snap, MidpointRounding.ToEven) + steps, Snap) / Snap)) : value;
     }
 }

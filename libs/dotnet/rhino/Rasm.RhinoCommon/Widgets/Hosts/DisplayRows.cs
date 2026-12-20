@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Runtime;
 using Rasm.Skia.Editing;
 
@@ -31,13 +30,13 @@ internal sealed class DisplayRows {
     }
 
     internal Dictionary<TKey, TValue> Cache<TKey, TValue>(IEqualityComparer<TKey>? comparer = null) where TKey : notnull {
-        Dictionary<TKey, TValue> cache = new(comparer);
+        Dictionary<TKey, TValue> cache = [with(comparer)];
         _clear.Add(cache.Clear);
         return cache;
     }
 
     internal OrderedDictionary<TKey, TValue> Ordered<TKey, TValue>(IEqualityComparer<TKey>? comparer = null) where TKey : notnull {
-        OrderedDictionary<TKey, TValue> cache = new(comparer);
+        OrderedDictionary<TKey, TValue> cache = [with(comparer)];
         _clear.Add(cache.Clear);
         return cache;
     }
@@ -71,10 +70,11 @@ internal sealed class DisplayRows {
     });
 
     private uint Geometry(GeometryBase geometry, Option<RailShape> rail)
-        => Index(_geometry, (CommonObject)geometry, _ => (Interop.NativeGeometryConstPointer(geometry), geometry.DataCRC(0u) switch {
-            var crc when crc is not 0u || geometry.DataCRC(1u) is not 1u => Some(crc),
-            _ => None,
-        }, rail));
+        => geometry.Disposed ? Failing(Fault.Of(RhinoReason.Missing, geometry.GetType()), 0u)
+            : Index(_geometry, geometry, _ => (Interop.NativeGeometryConstPointer(geometry), geometry.DataCRC(0u) switch {
+                var crc when crc is not 0u || geometry.DataCRC(1u) is not 1u => Some(crc),
+                _ => None,
+            }, rail));
 
     internal bool Shaped(DisplayRows other)
         => _geometry.Count == other._geometry.Count
@@ -105,17 +105,37 @@ internal sealed class DisplayRows {
 
 internal sealed class DisplayIdentity {
     internal readonly record struct TargetKey(Key Key, Option<Guid> Viewport, Option<WidgetRole> Role, Option<double> Choice);
+    internal readonly record struct Site(Option<Key> Occurrence, Option<Guid> Viewport) {
+        internal static Site Of(WidgetPart part) => new(part.HoverInstance || part.Group.Bind(static group => group.HoverInstance), part.Viewport);
+
+        internal static Option<T> Resolve<T>(IEnumerable<T> candidates, Site target, Site owner, Func<T, Site> site, Func<T, bool>? self = null) {
+            Option<Key> local = target.Occurrence.Match(Some: key => owner.Occurrence.Map(key.Under), None: () => owner.Occurrence);
+            Option<Guid> viewport = target.Viewport || owner.Viewport;
+            return candidates.Select(row => (Row: row, At: site(row))).Where(row =>
+                    (row.At.Viewport.IsNone || row.At.Viewport == viewport)
+                    && (row.At.Occurrence == local || row.At.Occurrence == target.Occurrence))
+                .GroupBy(row => (row.At.Occurrence == local, row.At.Viewport == viewport, self?.Invoke(row.Row) ?? false))
+                .OrderByDescending(static group => group.Key).FirstOrDefault()?.Take(2).ToArray() is [var owned] ? Some(owned.Row) : None;
+        }
+    }
 
     private readonly OrderedDictionary<(Key Key, int Component), Unit> _components = [];
     private readonly OrderedDictionary<TargetKey, Unit> _parts = [];
+    private readonly OrderedDictionary<(object Identity, int Ordinal), Unit> _apertures = [];
 
     internal ulong Component(Key key, int component) => DisplayRows.Index(_components, (key, component), static _ => unit) + 1ul;
 
     internal ulong Part(TargetKey target) => DisplayRows.Index(_parts, target, static _ => unit) + 1ul;
 
+    internal ulong Aperture(object identity, int ordinal) => DisplayRows.Index(_apertures, (identity, ordinal), static _ => unit) + 1ul;
+
     internal static Option<TargetKey> Target(WidgetPart part)
         => part.StableTarget.Map(key => new TargetKey(key, part.Viewport, part.FocusKey.IsSome ? None : Some(part.Role),
             part.Input is PartInput.Choose choice ? Some(choice.Value) : None));
+
+    internal static bool Same(WidgetPart first, WidgetPart second)
+        => first.Input.GetType() == second.Input.GetType() && first.Keyed == second.Keyed
+            && Target(first).Match(Some: target => Target(second) == Some(target), None: () => first.SharesTarget(second));
 }
 
 internal abstract class Pool(rhino_display_pool kind) {

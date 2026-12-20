@@ -6,6 +6,7 @@ using AppKit;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
+using Rasm.Eto.Panes;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Typography;
@@ -57,8 +58,8 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     internal Option<TextSession> Session { get; private set; }
 
     internal bool Followed(TextSession next) {
-        bool dropped = !_settled && Session.Exists(static held => held.Selection.HasMarkedText) && !next.Selection.HasMarkedText;
-        (Session, _settled) = (next, false);
+        bool dropped = !_settled && Session.Exists(static held => held.IsComposing) && !next.IsComposing;
+        Session = next;
         return dropped;
     }
 
@@ -75,27 +76,24 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public NSString[] ValidAttributesForMarkedText { get; }
 
     public NSAttributedString? GetAttributedSubstring(NSRange proposedRange, out NSRange actualRange) {
-        Option<(int Start, int End)> range = Within(proposedRange).Filter(_ => Session.ForAll(static held => !held.Rules.Secret));
-        actualRange = range.Map(Ranged).IfNone(new NSRange(NSRange.NotFound, 0));
-        return Session.Bind(held => range.Map(span => held.Selection.Text[span.Start..span.End]))
-            .Match<NSAttributedString?>(Some: static text => new NSAttributedString(text), None: static () => null);
+        Option<(NSRange Range, string Text)> content =
+            from held in Session
+            where !held.Rules.Secret
+            from span in Within(proposedRange, held.Selection.Text)
+            select (Ranged(span), held.Selection.Text[span.Start..span.End]);
+        actualRange = content.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
+        return content.Match<NSAttributedString?>(Some: static held => new NSAttributedString(held.Text), None: static () => null);
     }
 
     public CGRect GetFirstRect(NSRange characterRange, out NSRange actualRange) {
-        Option<(int Start, int End)> requested = Within(characterRange);
-        Option<(int Start, int End)> firstLine = from span in requested
-                                                 from session in Session
-                                                 let bounded = session.Geometry.Map(geo => {
-                                                     (_, int lineEnd) = geo.LineRange(span.Start);
-                                                     return span.End > lineEnd && lineEnd > span.Start ? (span.Start, lineEnd) : span;
-                                                 }).IfNone(span)
-                                                 select bounded;
-        actualRange = firstLine.Map(Ranged).IfNone(new NSRange(NSRange.NotFound, 0));
-        return (from span in firstLine
-                from session in Session
-                let rect = session.Geometry.Map(geo => geo.FirstVisualLine(span.Start, span.End)).IfNone(() => session.Bounds(span.Start, span.End))
-                from screened in ToScreen(rect)
-                select screened).IfNone(CGRect.Empty);
+        Option<(NSRange Range, CGRect Rect)> placed =
+            from session in Session
+            from span in Within(characterRange, session.Selection.Text)
+            let end = session.Geometry.Map(geo => geo.LineRange(span.Start).End).Filter(last => last > span.Start).Fold(span.End, int.Min)
+            from screened in ToScreen(session.FirstLine(span.Start, end))
+            select (Range: Ranged((span.Start, end)), Rect: screened);
+        actualRange = placed.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
+        return placed.Map(static held => held.Rect).IfNone(CGRect.Empty);
     }
 
     public nuint GetCharacterIndex(CGPoint point)
@@ -109,7 +107,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public NFloat GetBaselineDelta(nuint charIndex)
         => (from session in Session
             from geo in session.Geometry
-            let offset = int.Clamp((int)charIndex, 0, session.Selection.Length)
+            let offset = (int)nuint.Min(charIndex, (nuint)session.Selection.Length)
             let caret = geo.CaretAt(offset, session.Selection.Affinity)
             select (NFloat)float.Max(0f, caret.Primary.Bottom - caret.Baseline)).IfNone((NFloat)0);
 
@@ -169,9 +167,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             .Map(static item => item.Item);
     }
 
-    private Option<(int Start, int End)> Within(NSRange range)
-        => Session.Bind(held => Within(range, held.Selection.Text));
-
     private static Option<(int Start, int End)> Within(NSRange range, string text)
         => range.Location >= 0 && range.Location <= text.Length && range.Length >= 0
             ? Some((
@@ -190,45 +185,42 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     // --- [EDITS]
 
-    public void InsertText(NSObject text, NSRange replacementRange) {
-        _settled = true;
-        ignore(from session in Session
-               where !session.ReadOnly
-               from written in Written(text)
-               select Sent(new InputEvent.Inserted(written) {
-                   Replaced = Within(replacementRange, session.Selection.Text),
-                   Field = session.Field,
-                   Revision = session.Revision,
-                   Unmark = session.Selection.HasMarkedText,
-               }));
-    }
+    public void InsertText(NSObject text, NSRange replacementRange)
+        => (from session in Session
+            where !session.ReadOnly
+            from written in Written(text)
+            select session.Stamp(new InputEvent.Inserted(written) {
+                Replaced = Within(replacementRange, session.Selection.Text),
+                Unmark = session.IsComposing,
+                Modifiers = AppKitPaneView.Modifiers(NSEvent.CurrentModifierFlags),
+            })).Iter(Settled);
 
     public void SetMarkedText(NSObject text, NSRange selectedRange, NSRange replacementRange)
         => ignore(from session in Session
-                  where !session.ReadOnly
+                  where !session.ReadOnly && !session.Rules.Secret
                   from written in Written(text)
                   let selected = Within(selectedRange, written).IfNone((written.Length, written.Length))
                   let clauses = Clauses(text, written.Length, selected)
                   let affinity = selected.End == written.Length && written.Length > 0 ? CaretAffinity.Trailing : CaretAffinity.Leading
-                  select Sent(new InputEvent.Composed(new TextSelection(written, selected.Start, selected.End) {
+                  select Sent(session.Stamp(new InputEvent.Composed(new TextSelection(written, selected.Start, selected.End) {
                       Clauses = clauses,
                       Affinity = affinity,
                   }) {
                       Replaced = Within(replacementRange, session.Selection.Text),
-                      Field = session.Field,
-                      Revision = session.Revision,
-                      Clauses = clauses,
-                      Affinity = affinity,
-                  }));
+                      Modifiers = AppKitPaneView.Modifiers(NSEvent.CurrentModifierFlags),
+                  })));
 
-    public void UnmarkText() {
+    public void UnmarkText()
+        => Session.Filter(static held => !held.ReadOnly && held.IsComposing)
+            .Map(static session => session.Stamp(new InputEvent.Inserted("") { Unmark = true })).Iter(Settled);
+
+    private void Settled(InputEvent input) {
         _settled = true;
-        Session.Filter(static held => !held.ReadOnly && held.Selection.HasMarkedText)
-            .Iter(session => ignore(Sent(new InputEvent.Inserted("") {
-                Field = session.Field,
-                Revision = session.Revision,
-                Unmark = true,
-            })));
+        try {
+            _ = Sent(input);
+        } finally {
+            _settled = false;
+        }
     }
 
     [Export("doCommandBySelector:")]
@@ -261,7 +253,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             "deleteToEndOfLine:" or "deleteToEndOfParagraph:" when editable => DeleteToEndOfLine(session),
             "insertNewline:" or "insertNewlineIgnoringFieldEditor:" when editable => Pressed(ConsoleKey.Enter),
             "insertLineBreak:" when editable => session.Rules.Lines > 1
-                ? Sent(new InputEvent.Inserted("\n") { Field = session.Field, Revision = session.Revision })
+                ? Sent(session.Stamp(new InputEvent.Inserted("\n")))
                 : Pressed(ConsoleKey.Enter),
             "insertTab:" => Pressed(ConsoleKey.Tab),
             "insertBacktab:" => Pressed(ConsoleKey.Tab, KeyModifiers.Shift),
@@ -276,11 +268,9 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         (int start, int end) = session.Selection.Range;
         int lineEnd = session.Geometry.Map(geo => geo.LineRange(end).End).IfNone(session.Selection.Length);
         int targetEnd = start < end ? end : lineEnd;
-        return targetEnd > start && Sent(new InputEvent.Inserted("") {
+        return targetEnd > start && Sent(session.Stamp(new InputEvent.Inserted("") {
             Replaced = Some((start, targetEnd)),
-            Field = session.Field,
-            Revision = session.Revision,
-        });
+        }));
     }
 
     private static Seq<ImeClause> Clauses(NSObject text, int length, (int Start, int End) selected) {
@@ -308,10 +298,11 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     }
 
     private static Option<string> Written(NSObject text)
-        => Optional(text switch {
-            NSAttributedString attributed => attributed.Value,
-            _ => text.ToString(),
-        });
+        => text switch {
+            NSAttributedString attributed => Optional(attributed.Value),
+            NSString written => Optional(written.ToString()),
+            _ => None,
+        };
 
     private bool Sent(InputEvent input) => _held.Exists(held => held.Sent(input));
 }

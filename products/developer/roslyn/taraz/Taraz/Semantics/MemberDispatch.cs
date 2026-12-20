@@ -9,30 +9,41 @@ namespace Taraz;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class MemberDispatch(Compilation compilation) {
-    private readonly ConcurrentDictionary<ISymbol, ImmutableArray<ISymbol>> _contracts = new(DeclarationComparer.s_shared);
+    private readonly ConcurrentDictionary<ISymbol, ImmutableArray<ISymbol>> _contracts = new(SymbolEqualityComparer.Default);
 
     private readonly ConcurrentDictionary<ISymbol, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)>> _implementations = new(DeclarationComparer.s_shared);
 
     private readonly Lazy<ILookup<ISymbol, (INamedTypeSymbol Type, INamedTypeSymbol Contract)>> _receivers = new(() => (
         from type in CallGraph.Types(compilation.Assembly.GlobalNamespace)
-        where !type.IsAbstract
-        from contract in type.AllInterfaces.Concat(Iterate(type.BaseType, static ancestor => ancestor.BaseType))
+        where !type.IsAbstract && type.TypeKind is TypeKind.Class or TypeKind.Struct
+        from contract in type.AllInterfaces.Concat(Iterate(type, static ancestor => ancestor.BaseType))
         select (Type: type, Contract: contract)).ToLookup(static ISymbol (pair) => pair.Contract, DeclarationComparer.s_shared));
 
     internal IEnumerable<(INamedTypeSymbol Type, IMethodSymbol Method)> Implementations(ImmutableArray<ISymbol> members)
         => members.Distinct(DeclarationComparer.s_shared).SelectMany(member => _implementations.GetOrAdd(member, ImplementationsOf));
 
     private ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> ImplementationsOf(ISymbol member)
-        => member.ContainingType is not { } owner ? [] : [
+        => member is not IMethodSymbol { ContainingType: { } owner } declaration ? [] : [
             .. from receiver in _receivers.Value[owner]
-               let method = receiver.Contract.TypeKind is TypeKind.Interface
-                   ? receiver.Contract.GetMembers(member.Name).Where(contract => IsSame(contract, member))
-                       .Select(receiver.Type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>().FirstOrDefault()
-                   : BaseTypesAndSelf(receiver.Type).TakeWhile(ancestor => !IsSame(ancestor, owner)).SelectMany(ancestor => ancestor.GetMembers(member.Name)).OfType<IMethodSymbol>()
-                       .FirstOrDefault(method => OverriddenMembersAndSelf(method).Any(overridden => IsSame(overridden, member)))
-               where method is not null
+               from contract in receiver.Contract.GetMembers(declaration.Name).OfType<IMethodSymbol>()
+               where IsSame(contract, declaration)
+               let method = Implementation(receiver.Type, contract)
+               where method is { IsAbstract: false }
                select (receiver.Type, method),
         ];
+
+    internal static IMethodSymbol? Implementation(INamedTypeSymbol receiver, IMethodSymbol method)
+        => method.ContainingType.TypeKind is TypeKind.Interface
+            ? (method.MethodKind, receiver.FindImplementationForInterfaceMember(AssociatedMember(method.ConstructedFrom))) switch {
+                (MethodKind.PropertyGet, IPropertySymbol property) => property.GetMethod,
+                (MethodKind.PropertySet, IPropertySymbol property) => property.SetMethod,
+                (MethodKind.EventAdd, IEventSymbol notification) => notification.AddMethod,
+                (MethodKind.EventRemove, IEventSymbol notification) => notification.RemoveMethod,
+                (_, IMethodSymbol implementation) => implementation,
+                _ => null,
+            }
+            : BaseTypesAndSelf(receiver).SelectMany(type => type.GetMembers(method.Name)).OfType<IMethodSymbol>()
+                .FirstOrDefault(candidate => OverriddenMembersAndSelf(candidate).Any(overridden => IsSame(overridden, method)));
 
     internal AnalyzerAction.Operation Bind(IEnumerable<AnalyzerAction.MemberReference> actions) {
         ILookup<ISymbol, Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>> members = actions
@@ -65,6 +76,7 @@ internal sealed class MemberDispatch(Compilation compilation) {
                 _ => [OperationKind.Unary],
             },
             IMethodSymbol => [OperationKind.Invocation, OperationKind.MethodReference],
+            IPropertySymbol { IsIndexer: true } => [OperationKind.PropertyReference, OperationKind.ImplicitIndexerReference],
             IPropertySymbol => [OperationKind.PropertyReference],
             IFieldSymbol => [OperationKind.FieldReference],
             IEventSymbol => [OperationKind.EventReference],

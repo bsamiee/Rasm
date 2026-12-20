@@ -11,14 +11,13 @@ namespace Rasm.Grasshopper.Components;
 public sealed record SolveRemedy(string Name, string Info, Func<IDocumentObject, IO<Seq<DocumentEdit>>> Edits) {
     internal MessageAction Action(SolutionId solution)
         => new((owner, _) => ignore(Session.Run((
-                from current in IO.lift(() => Fault.Unless(owner.State is { Phase: Phase.Completed, CurrentId: var id } && id == solution,
+                from current in IO.lift(() => Fault.Unless(owner.State is { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id } && id == solution,
                     RhinoReason.Unavailable, (owner.InstanceId, solution)))
                 from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
                 from edits in IO.lift(() => Edits(owner)).Flatten()
-                from attached in IO.lift(() => Fault.Unless(ReferenceEquals(owner.Document, document)
-                    && owner.State is { Phase: Phase.Completed, CurrentId: var id } && id == solution,
-                    RhinoReason.Unavailable, (owner.InstanceId, solution)))
-                from applied in DocumentEdit.Apply(document, (Name, owner.Nomen.Name), edits)
+                from applied in DocumentEdit.Apply(document, (Name, owner.Nomen.Name), () => Fault.Unless(ReferenceEquals(owner.Document, document)
+                    && owner.State is { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id } && id == solution,
+                    RhinoReason.Unavailable, (owner.InstanceId, solution)).Map(_ => edits))
                 select unit).OnMainThread)),
             Name,
             Info);

@@ -19,11 +19,12 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
 
     public sealed override Task RegisterCodeFixesAsync(CodeFixContext context) {
         foreach (Diagnostic diagnostic in context.Diagnostics)
-            if (CreateAction(context.Document.Project.Solution, [diagnostic]) is { } action) context.RegisterCodeFix(action, diagnostic);
+            if (CreateAction(context.Document.Project.Solution, [diagnostic], context.CancellationToken) is { } action) context.RegisterCodeFix(action, diagnostic);
         return Task.CompletedTask;
     }
 
-    private static CodeAction? CreateAction(Solution solution, IEnumerable<Diagnostic> findings) {
+    private static CodeAction? CreateAction(Solution solution, IEnumerable<Diagnostic> findings, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
         ImmutableArray<(Diagnostic Finding, ImmutableArray<Edit> Edits)> fixes = [
             .. from finding in findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal)
                    .ThenBy(static finding => finding.Location.SourceSpan)
@@ -32,7 +33,7 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
                select (finding, edits),
         ];
         return fixes is [(var first, _), ..]
-            ? CodeAction.Create(first.Descriptor.Title.ToString(CultureInfo.InvariantCulture), token => Task.FromResult(ApplyEdits(solution, fixes.Select(static row => row.Edits), token)), first.Id)
+            ? CodeAction.Create(first.Descriptor.Title.ToString(CultureInfo.InvariantCulture), cancellation => Task.FromResult(ApplyEdits(solution, fixes.Select(static row => row.Edits), cancellation)), first.Id)
             : null;
     }
 
@@ -66,7 +67,7 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
                 _ => [],
             };
             ImmutableArray<Diagnostic>[] diagnostics = await Task.WhenAll(requests).ConfigureAwait(false);
-            return CreateAction(fixAllContext.Solution, diagnostics.SelectMany(static project => project).Where(finding => IsSelected(fixAllContext, finding)));
+            return CreateAction(fixAllContext.Solution, diagnostics.SelectMany(static project => project).Where(finding => IsSelected(fixAllContext, finding)), fixAllContext.CancellationToken);
         }
 
         private static bool IsSelected(FixAllContext context, Diagnostic finding) => string.Equals(finding.Id, context.CodeActionEquivalenceKey, StringComparison.Ordinal);

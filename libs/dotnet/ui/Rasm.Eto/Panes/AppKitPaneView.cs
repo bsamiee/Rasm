@@ -11,6 +11,7 @@ using ObjCRuntime;
 using Rasm.Eto.Accessibility;
 using Rasm.Eto.Rendering;
 using Rasm.Skia;
+using Rasm.Traversals;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
@@ -18,6 +19,7 @@ using Rasm.Eto.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
+using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -27,6 +29,7 @@ namespace Rasm.Eto.Panes;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
+[Register]
 internal sealed class AppKitPaneView : NSView {
 
     // --- [MODELS]
@@ -45,15 +48,9 @@ internal sealed class AppKitPaneView : NSView {
 
     // --- [STATE]
 
-    private const int MaxDamageRects = 16;
+    private sealed record NativeSlot(Control Control, NSView Clip, NSView View);
 
-    private static readonly HashMap<char, ConsoleKey> s_named = HashMap(
-        ('\r', ConsoleKey.Enter), ('\u0003', ConsoleKey.Enter), ('\t', ConsoleKey.Tab), ('\u0019', ConsoleKey.Tab), ('\u001b', ConsoleKey.Escape), (' ', ConsoleKey.Spacebar),
-        ('\u007f', ConsoleKey.Backspace), ((char)NSFunctionKey.Delete, ConsoleKey.Delete),
-        ((char)NSFunctionKey.Insert, ConsoleKey.Insert), ((char)NSFunctionKey.Home, ConsoleKey.Home),
-        ((char)NSFunctionKey.End, ConsoleKey.End), ((char)NSFunctionKey.PageUp, ConsoleKey.PageUp), ((char)NSFunctionKey.PageDown, ConsoleKey.PageDown),
-        ((char)NSFunctionKey.LeftArrow, ConsoleKey.LeftArrow), ((char)NSFunctionKey.RightArrow, ConsoleKey.RightArrow), ((char)NSFunctionKey.UpArrow, ConsoleKey.UpArrow),
-        ((char)NSFunctionKey.DownArrow, ConsoleKey.DownArrow));
+    private const int MaxDamageRects = 16;
 
     private readonly Option<(AppKitPaneHost Host, Key Key)> _held;
     private readonly CAMetalLayer _metal = new() { FramebufferOnly = false, Opaque = false, ContentsGravity = CALayer.GravityTopLeft.ToString() };
@@ -61,8 +58,7 @@ internal sealed class AppKitPaneView : NSView {
     private Option<CALayer> _fallbackLayer;
     private Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> _metalLink;
     private readonly RetainedSurface _surface = new();
-    private PlacedControls<(Control Control, NSView Clip, NSView View)> _placed;
-    private Seq<TouchShape> _touches;
+    private PlacedControls<NativeSlot> _placed;
     private Option<(Painting Painting, ResourceLease Lease)> _pending;
     private Option<(Painting Painting, ResourceLease Lease)> _current;
     private Option<AppKitBackdrop> _backdrop;
@@ -70,6 +66,7 @@ internal sealed class AppKitPaneView : NSView {
     private AppKitAccessibilityTree Accessibility => _accessibility ??= new(this, Sent);
     private Option<(AppKitTextInput Client, NSTextInputContext Context)> _entering;
     private Option<(PointerButton Button, NSEvent Event)> _dragged;
+    private Option<(nint Sequence, SKPoint At, Transfer Transfer)> _drop;
     private Option<SKPoint> _hovered;
     private Seq<BackdropShape> _shapes;
     private Seq<BackdropShape> _sampling;
@@ -82,6 +79,7 @@ internal sealed class AppKitPaneView : NSView {
     private bool _fullDamage = true;
     private bool _wasHidden = true;
     private bool _contextActive;
+    private Option<CGRect> _inputScreen;
     private bool _eraser;
     private bool _deep;
     private bool _presenting;
@@ -119,7 +117,12 @@ internal sealed class AppKitPaneView : NSView {
 
     internal float Spacing => _backdrop.Map(static held => held.Spacing).IfNone(0f);
 
-    internal IO<Unit> Released => _placed.Released;
+    internal IO<Unit> Released
+        => IO.lift(() => {
+            PlacedControls<NativeSlot> retired = _placed;
+            _placed = Slots();
+            return retired.Released;
+        }).Flatten();
 
     internal SKRect Area {
         get {
@@ -278,6 +281,11 @@ internal sealed class AppKitPaneView : NSView {
             InvalidateBacking(releaseSurfaces: false);
         }
 
+        _entering.Iter(open => {
+            Option<CGRect> screen = Optional(Window).Map(window => window.ConvertRectToScreen(ConvertRectToView(bounds, aView: null)));
+            if (resized || screen != _inputScreen) open.Context.InvalidateCharacterCoordinates();
+            _inputScreen = screen;
+        });
         return unit;
     }
 
@@ -293,8 +301,9 @@ internal sealed class AppKitPaneView : NSView {
         }
 
         (Painting Painting, ResourceLease Lease) next = (painting, painting.Retain());
-        _pending.Iter(static stale => stale.Lease.Dispose());
+        Option<(Painting Painting, ResourceLease Lease)> prior = _pending;
         _pending = Some(next);
+        prior.Iter(static stale => stale.Lease.Dispose());
         AccumulateDamage(damage);
         _dirty = true;
     }
@@ -306,11 +315,7 @@ internal sealed class AppKitPaneView : NSView {
             return;
         }
 
-        SKRect localClip = SKRect.Create(_clip.Location - _frame.Location, _clip.Size);
-        Seq<SKRect> dependent = _sampling.Choose(shape => shape.Sampling(localClip)
-            .Filter(sampled => incoming.Exists(rect => rect.IntersectsWith(sampled)))
-            .Map(_ => shape.Frame)).Strict();
-        Seq<SKRect> merged = (_damage + incoming + dependent).Strict();
+        Seq<SKRect> merged = (_damage + incoming).Strict();
         if (merged.Count > MaxDamageRects) {
             _fullDamage = true;
             _damage = [];
@@ -335,11 +340,8 @@ internal sealed class AppKitPaneView : NSView {
         if (!_sampling.IsEmpty) InvalidateBacking(releaseSurfaces: false);
     }
 
-    internal Unit Touched(Seq<TouchShape> shapes) => ignore(_touches = shapes);
-
     internal bool Takes(CGPoint at, Touches needed)
-        => _opacity > 0f && _clip.Contains((float)at.X + _frame.Left, (float)at.Y + _frame.Top)
-            && _touches.Exists(shape => shape.Takes.HasFlag(needed) && shape.Holds(new SKPoint((float)at.X, (float)at.Y)));
+        => _held.Exists(held => held.Host.Takes(held.Key, this, new SKPoint((float)at.X, (float)at.Y), needed));
 
     internal NSView? Hit(NSView source, CGPoint point, Touches needed)
         => Superview is { } parent && !IsHiddenOrHasHiddenAncestor
@@ -355,6 +357,7 @@ internal sealed class AppKitPaneView : NSView {
     internal Unit Close() {
         _released = true;
         DetachMetalLink();
+        _drop = None;
         ignore(Entered(None));
         _pending.Iter(static held => held.Lease.Dispose());
         _pending = None;
@@ -503,54 +506,62 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     public override NSAccessibilityElement[]? AccessibilityChildrenInNavigationOrder {
-        get => [.. Accessibility.Navigation];
+        get => Accessibility.Navigation;
         set => base.AccessibilityChildrenInNavigationOrder = value;
     }
 
     public override NSObject GetAccessibilityHitTest(CGPoint point)
         => Accessibility.HitTest(point).IfNone(() => base.GetAccessibilityHitTest(point));
 
+    public override NSObject GetAccessibilityFocusedUIElement()
+        => Accessibility.Focused.IfNone(base.GetAccessibilityFocusedUIElement);
+
     // --- [PLACED_AND_TEXT]
 
-    internal IO<Unit> Placed(PaneChange.Placed placed)
-        => _placed.Reconciled(placed, Accessibility.Tree).Bind(next => IO.lift(() => {
-            bool changed = _placed.Controls.Count != next.Controls.Count || next.Controls.Exists((key, _) => !_placed.Controls.ContainsKey(key));
-            _placed = next;
-            return changed ? PublishAccessibility(Accessibility.Tree, []) : unit;
-        }));
+    internal IO<Unit> Placed(PaneChange.Placed? change = null, Option<AccessibilityTree> speech = default)
+        => IO.lift(() => _placed).Bind(prior => {
+            IO<(PlacedControls<NativeSlot> Next, Option<Error> Cleanup)> placement = change is { } pieces
+                ? prior.Settled(pieces, speech || Some(Accessibility.Tree), Adopted)
+                : prior.Repositioned(SKPoint.Empty, SKRect.Create(_clip.Location - _frame.Location, _clip.Size), Adopted);
+            return placement.Bind(settled => IO.lift(() => {
+                if (!_released && !ReferenceEquals(prior, settled.Next) && ReferenceEquals(_placed, settled.Next))
+                    _ = PublishAccessibility(Accessibility.Tree, []);
+            }).Ensuring(IO.lift(() => settled.Cleanup.Iter(error => _held.Iter(held => held.Host.ReportFailure(error))))));
+
+            IO<Unit> Adopted(PlacedControls<NativeSlot> next)
+                => IO.lift(() => Fault.Unless(!_released && ReferenceEquals(_placed, prior), SkiaReason.Refused, this)
+                    .Map(_ => ignore(_placed = next)));
+        });
 
     internal Unit Entered(Option<TextSession> session) {
-        Option<(AppKitTextInput Client, NSTextInputContext Context)> kept = _entering.Filter(open => session.Exists(next =>
-            open.Client.Session.Exists(prior => prior.Field == next.Field)));
-        _entering.Filter(_ => kept.IsNone).Iter(open => {
+        Option<(AppKitTextInput Client, NSTextInputContext Context)> previous = _entering;
+        Option<(AppKitTextInput Client, NSTextInputContext Context)> kept = previous.Filter(open => session.Exists(next =>
+            open.Client.Session.Exists(prior => prior.Field == next.Field && prior.Rules.Secret == next.Rules.Secret && prior.ReadOnly == next.ReadOnly)));
+        _entering = kept;
+        previous.Filter(_ => kept.IsNone).Iter(open => {
             open.Client.Detached();
             open.Context.DiscardMarkedText();
-            if (_contextActive) {
-                open.Context.Deactivate();
-                _contextActive = false;
-            }
-
+            if (_contextActive) open.Context.Deactivate();
+            _contextActive = false;
+            _inputScreen = None;
             open.Context.Dispose();
             open.Client.Dispose();
         });
         _entering = session.Map(next => kept.Match(
             Some: open => {
+                Option<TextSession> old = open.Client.Session;
                 if (open.Client.Followed(next)) open.Context.DiscardMarkedText();
                 open.Context.InvalidateCharacterCoordinates();
-                if (OperatingSystem.IsMacOSVersionAtLeast(15, 4)) NotifySelectionUpdated(open.Context);
+                if (OperatingSystem.IsMacOSVersionAtLeast(15, 4) && old.ForAll(prior => prior.Selection != next.Selection))
+                    NotifySelectionUpdated(open.Context);
                 return open;
             },
             None: () => {
                 AppKitTextInput client = new(this, next, Sent, Struck);
-                NSTextInputContext context = new(client);
-                if (Equals(Window?.FirstResponder, this)) {
-                    context.Activate();
-                    _contextActive = true;
-                }
-
-                return (client, context);
+                return (client, new NSTextInputContext(client));
             }));
-        return Accessibility.SyncText(session);
+        SyncInputContext(Equals(Window?.FirstResponder, this));
+        return session.IsSome ? Accessibility.SyncText(session) : _accessibility?.SyncText(None) ?? unit;
     }
 
     [SupportedOSPlatform("macos15.4")]
@@ -567,29 +578,34 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Fin<Unit> Lifted(PaneChange.Lifted lifted, AppKitTransfer transfer, Option<NSImage> preview) {
         using NSImage? image = preview.ValueUnsafe();
-        return _dragged.ToFin(Fault.Of(SkiaReason.Missing, lifted.Pane)).Bind(dragged => transfer.Begun(this, dragged.Event, lifted, preview));
+        return _dragged.ToFin(Fault.Of(SkiaReason.Missing, lifted.Pane)).Bind(dragged =>
+            transfer.Begun(this, dragged.Event, lifted, preview).Map(_ => ignore(_dragged = None)));
     }
 
-    private PlacedControls<(Control Control, NSView Clip, NSView View)> Slots()
+    private PlacedControls<NativeSlot> Slots()
         => new(
-            (slot, at, node) => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, slot))).Bind(held => held.Host.Native(slot, node)).Bind(control => IO.lift(() => {
-                control.AttachNative();
-                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, slot))
-                    .MapFail(error => fun(control.DetachNative)().Return(error)).Map(view => {
-                        NSView clip = new() { ClipsToBounds = true };
+            (slot, at, node) => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, slot))).Bind(held => held.Host.Native(slot, node))
+                .Bind(control => IO.lift(() => new NSView { ClipsToBounds = true }).Transferring(clip => IO.lift(() => {
+                    return Fault.Unless(!_released, SkiaReason.Refused, slot).Bind(_ => {
+                        control.AttachNative();
+                        return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(SkiaReason.Refused, slot));
+                    }).Map(view => {
                         clip.AddSubview(view);
                         AddSubview(clip);
-                        return Slotted((control, clip, view), at);
+                        return Slotted(new NativeSlot(control, clip, view), at);
                     });
-            })),
-            static (slot, at) => IO.lift(() => Slotted(slot, at)),
-            static slot => IO.lift(() => {
-                slot.Clip.RemoveFromSuperview();
-                slot.Control.DetachNative();
-                slot.Clip.Dispose();
-            }));
+                }), clip => Detached(control, clip))),
+            (slot, at) => IO.lift(() => _released ? slot : Slotted(slot, at)),
+            static slot => Detached(slot.Control, slot.Clip));
 
-    private static (Control Control, NSView Clip, NSView View) Slotted((Control Control, NSView Clip, NSView View) slot, (SKRect Frame, SKRect Clip) at) {
+    private static IO<Unit> Detached(Control control, NSView clip)
+        => IO.lift(clip.RemoveFromSuperview)
+            .Ensuring(IO.lift(() => toSeq(clip.Subviews).Iter(static view => view.RemoveFromSuperview())))
+            .Ensuring(IO.lift(control.DetachNative))
+            .Ensuring(IO.lift(clip.Dispose));
+
+    private static NativeSlot Slotted(NativeSlot slot, (SKRect Frame, SKRect Clip) at) {
+        slot.Clip.Hidden = at.Clip.IsEmpty;
         slot.Clip.Frame = new CGRect(at.Clip.Left, at.Clip.Top, at.Clip.Width, at.Clip.Height);
         slot.View.Frame = new CGRect(at.Frame.Left - at.Clip.Left, at.Clip.Bottom - at.Frame.Bottom, at.Frame.Width, at.Frame.Height);
         return slot;
@@ -602,15 +618,6 @@ internal sealed class AppKitPaneView : NSView {
             | (flags.HasFlag(NSEventModifierMask.AlternateKeyMask) ? KeyModifiers.Option : KeyModifiers.None)
             | (flags.HasFlag(NSEventModifierMask.ShiftKeyMask) ? KeyModifiers.Shift : KeyModifiers.None)
             | (flags.HasFlag(NSEventModifierMask.ControlKeyMask) ? KeyModifiers.Control : KeyModifiers.None);
-
-    internal static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
-        => theEvent.CharactersIgnoringModifiers switch {
-            [var written, ..] => Some(((NSFunctionKey)written switch {
-                >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
-                _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
-            }, Modifiers(theEvent.ModifierFlags))),
-            _ => None,
-        };
 
     private bool Struck(NSEvent theEvent) => _held.Exists(held => held.Host.Chorded(theEvent));
 
@@ -634,15 +641,23 @@ internal sealed class AppKitPaneView : NSView {
 
     public override NSTextInputContext? InputContext => _entering.Map(static held => held.Context).ValueUnsafe();
 
-    public override void KeyDown(NSEvent theEvent) => Routed(_entering.Exists(held => held.Context.HandleEvent(theEvent)) || Struck(theEvent), theEvent, static (below, held) => below.KeyDown(held));
+    public override void KeyDown(NSEvent theEvent) {
+        bool keypadFirst = KeyGuardContext.Keypad(theEvent).IsSome && _entering.Exists(static held => held.Client.Session.ForAll(static session => !session.IsComposing));
+        bool taken = keypadFirst
+            ? Struck(theEvent) || _entering.Exists(held => held.Context.HandleEvent(theEvent))
+            : _entering.Exists(held => held.Context.HandleEvent(theEvent)) || Struck(theEvent);
+        Routed(taken, theEvent, static (below, held) => below.KeyDown(held));
+    }
 
     public override void KeyUp(NSEvent theEvent)
         => Routed(_held.Exists(held => held.Host.Released(Modifiers(theEvent.ModifierFlags), theEvent.KeyCode)), theEvent, static (below, held) => below.KeyUp(held));
 
-    public override void FlagsChanged(NSEvent theEvent) {
-        _hovered.Iter(at => ignore(Sent(new InputEvent.Hover(at) { Modifiers = Modifiers(theEvent.ModifierFlags) })));
-        Routed(taken: false, theEvent, static (below, held) => below.FlagsChanged(held));
-    }
+    internal void ModifiersChanged(KeyModifiers modifiers)
+        => (_dragged.Map(held => At(held.Event.LocationInWindow)) || _hovered)
+            .Iter(at => ignore(Sent(new InputEvent.Hover(at) { Modifiers = modifiers })));
+
+    public override void FlagsChanged(NSEvent theEvent)
+        => Routed(taken: false, theEvent, static (below, held) => below.FlagsChanged(held));
 
     // --- [POINTER]
 
@@ -769,7 +784,7 @@ internal sealed class AppKitPaneView : NSView {
         return new((float)local.X, (float)local.Y);
     }
 
-    private bool Sent(InputEvent input) => _held.Exists(held => held.Host.Sent(new HostSignal.Received(held.Key, input)));
+    private bool Sent(InputEvent input) => _held.Exists(held => held.Host.Sent(held.Key, this, input));
 
     private bool Stroked(SKPoint at, KeyModifiers modifiers, float pressure, Vector2 tilt)
         => Sent(new InputEvent.Pointer(EditPhase.Step, at, PointerButton.Primary, 0) { Stylus = new Stylus(Fraction.Clamped(pressure), tilt, _eraser), Modifiers = modifiers });
@@ -816,24 +831,44 @@ internal sealed class AppKitPaneView : NSView {
 
     public override NSDragOperation DraggingUpdated(INSDraggingInfo sender) => Dropped(sender, EditPhase.Step);
 
-    public override void DraggingExited(INSDraggingInfo? sender) {
-        ignore(Optional(sender).Map(info => Dropped(info, EditPhase.Cancel)));
-        _held.Iter(static held => ignore(held.Host.Transfer.ClearDragCache()));
+    public override void DraggingExited(INSDraggingInfo? sender)
+        => CancelDrop(Optional(sender).Map(static drag => drag.DraggingSequenceNumber));
+
+    public override void DraggingEnded(INSDraggingInfo sender) => CancelDrop(sender.DraggingSequenceNumber);
+
+    public override bool PerformDragOperation(INSDraggingInfo sender)
+        => Dropped(sender, EditPhase.Commit) is not NSDragOperation.None;
+
+    private void CancelDrop(Option<nint> sequence = default) {
+        Option<(nint Sequence, SKPoint At, Transfer Transfer)> prior = _drop.Filter(held => sequence.ForAll(value => value == held.Sequence));
+        _drop = _drop.Filter(held => sequence.Exists(value => value != held.Sequence));
+        prior.Iter(held => ignore(Sent(new InputEvent.Drop(EditPhase.Cancel, held.At, held.Transfer) { Modifiers = Modifiers(NSEvent.CurrentModifierFlags) })));
+        _held.Iter(static held => held.Host.Transfer.ClearDragCache());
     }
 
-    public override bool PerformDragOperation(INSDraggingInfo sender) {
-        NSDragOperation result = Dropped(sender, EditPhase.Commit);
-        _held.Iter(static held => ignore(held.Host.Transfer.ClearDragCache()));
-        return result is not NSDragOperation.None;
-    }
+    private NSDragOperation Dropped(INSDraggingInfo sender, EditPhase phase) {
+        nint sequence = sender.DraggingSequenceNumber;
+        CGPoint local = ConvertPointFromView(sender.DraggingLocation, aView: null);
+        bool hit = Takes(local, Touches.Press);
+        if (!hit || _drop.Exists(held => held.Sequence != sequence)) CancelDrop();
 
-    private NSDragOperation Dropped(INSDraggingInfo sender, EditPhase phase)
-        => (from held in _held
-            from transfer in held.Host.Transfer.Read(sender)
-            let local = ConvertPointFromView(sender.DraggingLocation, aView: null)
-            where (phase == EditPhase.Cancel || Takes(local, Touches.Press)) &&
-                Sent(new InputEvent.Drop(phase, new SKPoint((float)local.X, (float)local.Y), transfer) { Modifiers = Modifiers(NSEvent.CurrentModifierFlags) })
-            select sender.DraggingSourceOperationMask & (NSDragOperation.Copy | NSDragOperation.Move | NSDragOperation.Generic)).IfNone(NSDragOperation.None);
+        Option<Transfer> payload = from held in _held
+                                   where hit
+                                   from transfer in held.Host.Transfer.Read(sender)
+                                   select transfer;
+        SKPoint at = new((float)local.X, (float)local.Y);
+        EditPhase action = phase == EditPhase.Step && _drop.IsNone ? EditPhase.Begin : phase;
+        _drop = phase == EditPhase.Commit ? None : payload.Map(transfer => (sequence, at, transfer));
+        bool accepted = payload.Exists(transfer => Sent(new InputEvent.Drop(action, at, transfer) { Modifiers = Modifiers(NSEvent.CurrentModifierFlags) }));
+        if (phase == EditPhase.Commit) _held.Iter(static held => held.Host.Transfer.ClearDragCache());
+        NSDragOperation allowed = sender.DraggingSourceOperationMask;
+        return (accepted, allowed) switch {
+            (true, var mask) when mask.HasFlag(NSDragOperation.Copy) => NSDragOperation.Copy,
+            (true, var mask) when mask.HasFlag(NSDragOperation.Move) => NSDragOperation.Move,
+            (true, var mask) when mask.HasFlag(NSDragOperation.Generic) => NSDragOperation.Generic,
+            _ => NSDragOperation.None,
+        };
+    }
 
     // --- [RELEASE]
 

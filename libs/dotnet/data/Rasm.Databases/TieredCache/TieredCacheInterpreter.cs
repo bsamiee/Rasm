@@ -27,7 +27,7 @@ internal sealed class TieredCacheInterpreter(
 
     // --- [SCOPES]
 
-    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
+    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
         => batch.IsSome
             ? IO.fail<TResult>(Fault.Of(StorageReason.Invalid, (Engine: typeof(TieredCacheInterpreter), Scope: scope)))
             : scope switch {
@@ -39,86 +39,70 @@ internal sealed class TieredCacheInterpreter(
 
     // --- [CACHE]
 
-    protected override Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TKey, TValue>(string region, TKey key, bool allowStale)
-        => CacheKey(region, key).Bind(text => Resolve<TValue>(region, text, None).Map(entry => entry.Lookup(allowStale).Map(IO.pure)));
+    protected override Fin<Execution<CacheLookup<TValue>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
+        => Resolve(entry).Map(bound => Execution.Direct(bound.Lookup(allowStale)));
 
-    protected override Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TValue>(string region, string key, StoreCodec<TValue> codec, bool allowStale)
-        => Resolve(region, key, Some(codec)).Map(entry => entry.Lookup(allowStale).Map(IO.pure));
+    protected override Fin<Execution<TValue>> GetOrAddCache<TKey, TValue>(
+        CacheEntry<TKey, TValue> entry, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy)
+        => Execute(entry, policy, (bound, merged) => bound.Fill(factory, merged));
 
-    protected override Fin<IO<IO<TValue>>> GetOrAdd<TKey, TValue>(string region, TKey key, Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy)
-        => GetOrAddConditional<TKey, TValue>(region, key, _ => factory().Map<CacheFillResult<TValue>>(static value => new CacheFillResult<TValue>.Modified(value)), policy);
+    protected override Fin<Execution<Unit>> SetCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, TValue value, Option<CacheEntryPolicy> policy)
+        => Execute(entry, policy, (bound, merged) => bound.Set(value, merged));
 
-    protected override Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec,
-        Option<CacheEntryPolicy> policy)
-        => GetOrAddConditional(region, key, _ => factory().Map<CacheFillResult<TValue>>(static value => new CacheFillResult<TValue>.Modified(value)), codec, policy);
+    protected override Fin<Execution<Unit>> RemoveCache<TKey>(string region, TKey key, CacheRemoval mode)
+        => CacheKey(region, key).Bind(text => Fault.Unless(
+                mode is CacheRemoval.Evict || (mode is CacheRemoval.Expire && tiered.Valkey.IsNone),
+                StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Mode: mode))
+            .Map(_ => Execution.Direct(tiered.KeysForRemoval(region, text)
+                .IterM(target => IO.liftVAsync(env => (mode is CacheRemoval.Expire
+                    ? tiered.Cache.ExpireAsync(target, token: env.Token)
+                    : tiered.Cache.RemoveAsync(target, token: env.Token)).ToUnit()))
+                .MapFail(ValkeyConnection.Faulted))));
 
-    protected override Fin<IO<IO<TValue>>> GetOrAddConditional<TKey, TValue>(string region, TKey key,
-        Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy)
-        => CacheKey(region, key).Bind(text => Execute<TValue, TValue>(region, text, None, policy, (entry, merged) => entry.Fill(factory, merged)));
-
-    protected override Fin<IO<IO<TValue>>> GetOrAddConditional<TValue>(string region, string key,
-        Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy)
-        => Execute(region, key, Some(codec), policy, (entry, merged) => entry.Fill(factory, merged));
-
-    protected override Fin<IO<IO<Unit>>> SetCache<TKey, TValue>(string region, TKey key, TValue value, Option<CacheEntryPolicy> policy)
-        => CacheKey(region, key).Bind(text => Execute<TValue, Unit>(region, text, None, policy, (entry, merged) => entry.Set(value, merged)));
-
-    protected override Fin<IO<IO<Unit>>> SetCache<TValue>(string region, string key, TValue value, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy)
-        => Execute(region, key, Some(codec), policy, (entry, merged) => entry.Set(value, merged));
-
-    protected override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => RemoveCacheKey(region, key, CacheRemoval.Evict);
-
-    protected override Fin<IO<IO<Unit>>> RemoveCacheKey(string region, string key, CacheRemoval mode)
-        => Fault.Unless(mode is not CacheRemoval.Expire || tiered.Valkey.IsNone, StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Mode: mode))
-            .Map(_ => tiered.KeysForRemoval(region, key).IterM(target => IO.liftVAsync(env => (mode switch {
-                CacheRemoval.Expire => tiered.Cache.ExpireAsync(target, token: env.Token),
-                CacheRemoval.Evict or CacheRemoval.Remove => tiered.Cache.RemoveAsync(target, token: env.Token),
-            }).ToUnit())).MapFail(ValkeyConnection.Faulted).Map(IO.pure));
-
-    protected override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => EvictTags(region, [tag]);
-
-    protected override Fin<IO<IO<Unit>>> EvictTags(string region, Seq<string> tags)
-        => when(!tags.IsEmpty, IO.liftVAsync(env => tiered.Cache.RemoveByTagAsync(
-                tags.Map(tag => CacheTiers.Scoped(region, tag)).AsEnumerable(), token: env.Token).ToUnit()))
-            .As()
-            .MapFail(ValkeyConnection.Faulted)
-            .Map(IO.pure);
+    protected override Fin<Execution<Unit>> EvictTags(string region, Seq<string> tags)
+        => Execution.Direct(when(!tags.IsEmpty, IO.liftVAsync(env => tiered.Cache.RemoveByTagAsync(
+                tags.Map(tag => CacheTiers.Scoped(region, tag)), token: env.Token).ToUnit()))
+            .As().MapFail(ValkeyConnection.Faulted));
 
     private static Fin<string> CacheKey<TKey>(string region, TKey key)
         => key is string text ? text : Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Key: typeof(TKey)));
 
-    private Fin<IO<IO<TResult>>> Execute<TValue, TResult>(string region, string key, Option<StoreCodec<TValue>> codec, Option<CacheEntryPolicy> policy,
-        Func<Entry<TValue>, Option<CacheEntryPolicy>, IO<TResult>> operation)
-        => (Resolve(region, key, codec), CacheTiers.MergePolicy(tiered.DefaultPolicy, policy, allowSize: tiered.Valkey.IsNone))
-            .Apply((entry, merged) => operation(entry, merged).Map(IO.pure))
+    private Fin<Execution<TResult>> Execute<TKey, TValue, TResult>(CacheEntry<TKey, TValue> entry, Option<CacheEntryPolicy> policy,
+        Func<Entry<TValue>, Option<CacheEntryPolicy>, IO<TResult>> operation) where TKey : notnull
+        => (Resolve(entry), CacheTiers.MergePolicy(tiered.DefaultPolicy, policy, allowSize: tiered.Valkey.IsNone))
+            .Apply((bound, merged) => Execution.Direct(operation(bound, merged)))
             .As();
 
     // --- [NOTICES]
 
-    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
+    protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => tiered.Valkey.Match(Some: connection => connection.OpenWatch(Now, channel, prefix), None: () => base.OpenWatch(channel, prefix));
 
-    protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
+    protected override Fin<Execution<Option<long>>> Publish(string channel, string message)
         => tiered.Valkey.Match(
             Some: connection => batch.Match(
-                Some: pending => connection.Publish(pending.Pending, channel, message),
-                None: () => connection.Publish(connection.Database, channel, message)),
+                Some: pending => connection.Publish(pending, channel, message),
+                None: () => connection.Publish(new CommandScope.Direct(connection.Database), channel, message)),
             None: () => base.Publish(channel, message));
 
     // --- [STORAGE]
 
-    private Fin<Entry<TValue>> Resolve<TValue>(string region, string key, Option<StoreCodec<TValue>> codec) {
+    private Fin<Entry<TValue>> Resolve<TKey, TValue>(CacheEntry<TKey, TValue> entry) where TKey : notnull
+        => CacheKey(entry.Region, entry.Key).Bind(key => Resolve(entry.Region, key, entry.Codec, entry.WireIdentity));
+
+    private Fin<Entry<TValue>> Resolve<TValue>(string region, string key, Option<StoreCodec<TValue>> codec, Option<string> wireIdentity) {
         string scoped = CacheTiers.Scoped(region, key);
         return tiered.Valkey.IsSome
-            ? codec.Match(Some: stated => Encoded(scoped, stated), None: MissingCodec)
+            ? wireIdentity.IsNone ? codec.Match(Some: stated => Encoded(scoped, stated), None: MissingCodec) : MissingCodec()
             : tiered.FindCodec<TValue>(region).Match(
-                Some: registration => codec.ForAll(stated => stated.Kind == registration.Kind)
-                    ? Encoded(CacheTiers.RegisteredKey(region, registration.Identity, key), codec.IfNone(registration.Codec))
-                    : Fault.Of(StorageReason.Invalid, (Engine: typeof(TieredCacheInterpreter), Region: region, Expected: registration.Kind, Supplied: codec.Map(static stated => stated.Kind))),
-                None: () => codec.Match(
+                Some: registration => wireIdentity.ForAll(identity => string.Equals(identity, registration.Identity, StringComparison.Ordinal))
+                    && codec.ForAll(stated => Equals(stated, registration.Codec))
+                        ? Encoded(CacheTiers.RegisteredKey(region, registration.Identity, key), registration.Codec)
+                        : Fault.Of(StorageReason.Invalid, (Region: region, Expected: registration.Identity, Supplied: wireIdentity)),
+                None: () => wireIdentity.IsSome ? MissingCodec() : codec.Match(
                     Some: stated => tiered.AcceptsUnregistered(stated.Kind)
                         ? Encoded(CacheTiers.AdHocKey(region, stated.Kind, key), stated)
-                        : Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Codec: stated.Kind)),
+                        : Fault.Of(StorageReason.Unsupported, (Region: region, Codec: stated.Kind)),
                     None: () => tiered.Cache.HasDistributedCache ? MissingCodec() : Direct()));
 
         Entry<TValue> Direct() => new Entry<TValue, TValue>(tiered, region, key, scoped, static value => value, static value => value);

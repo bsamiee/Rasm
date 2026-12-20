@@ -237,18 +237,18 @@ struct Model {
 };
 
 Resource::Resource(Model& state)
-    : model{state}, owner{std::make_shared<std::byte>()}, key{std::nullopt} {
-    state.counts({});
+    : model{state}, owner{std::make_shared<std::byte>()} {
+    model.get().counts({});
 }
 
 Resource::Resource(Resource&& source) noexcept
     : model{source.model}, owner{std::move(source.owner)}, key{source.key} {
-    std::ranges::for_each(key, [this](auto handle) noexcept { model.get().hidden(handle); });
+    std::ranges::for_each(key, std::bind_front<&Model::hidden>(model));
 }
 
 Resource::~Resource() {
+    std::ranges::for_each(key, std::bind_front<&Model::hidden>(model));
     auto& state = model.get();
-    std::ranges::for_each(key, [&state](auto handle) noexcept { state.hidden(handle); });
     const auto peer = owner ? std::exchange(state.peer, std::nullopt) : std::nullopt;
     std::ranges::for_each(peer, [&](auto target) {
         state.check(key && state.slots.remove(*key) == std::unexpected{Failure::missing}, target);

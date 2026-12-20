@@ -29,20 +29,17 @@ public closed record Manipulators {
     // --- [RANGES]
 
     public sealed record Range(Bound<double> Low, Bound<double> High, Rail Rail) : Manipulators {
-        internal override Widget Drawn() => Windowed(Rail, Low, High, s_span, Ladder);
+        public Seq<Graduation> Graduations { get; init; }
+
+        internal override Widget Drawn() => Windowed(Rail, Low, High, s_span, bound => Graduations.IsEmpty ? Ladder(bound) : Graduations);
     }
 
     public sealed record Stops(Bound Choice, Curve Curve) : Manipulators {
-        internal override Widget Drawn() {
-            return Labels(Choice) switch {
-                { Count: > 1 } labels => Stopped(labels),
-                _ => Widget.Empty,
-            };
+        internal override Widget Drawn() => Labels(Choice) is { Count: > 1 } labels ? Stopped(labels) : Widget.Empty;
 
-            Widget Stopped(Seq<string> labels) {
-                Rail rail = new(Curve, 0d, labels.Count - 1d);
-                return Ticks(new Primitive.Ruler(rail, [new Graduation(1d, new ReadoutFormat.Named(labels))])) + Handles.Of(new Motion.Along(Choice, rail));
-            }
+        private Widget Stopped(Seq<string> labels) {
+            Rail rail = new(Curve, 0d, labels.Count - 1d);
+            return Ticks(new Primitive.Ruler(rail, [new Graduation(1d, new ReadoutFormat.Named(labels))])) + Handles.Along(Choice, rail);
         }
     }
 
@@ -63,7 +60,7 @@ public closed record Manipulators {
 
     public sealed record Polar(Bound<double> Angle, Bound<double> Radius, Plane Plane) : Manipulators {
         internal override Widget Drawn() {
-            double most = Handles.Ranged(Radius).Map(static range => range.T1).IfNone(1d);
+            double most = (Handles.Ranged(Radius).Map(static range => range.Max) | Radius.Value).Filter(static radius => radius > RhinoMath.ZeroTolerance).IfNone(1d);
             return Ticks(new Primitive.Ruler(Rail.Around(new Circle(Plane, most)), Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees)))
                 + new WidgetPart(new Primitive.Sector(Plane, 0d, Radius, 0d, Angle)) { Role = WidgetRole.Sweep }
                 + Handles.Reach(Radius, Angle, Plane).Gripped(grip => grip with { Readout = Some(Readout.Of($"{Radius}<{Angle}")) });
@@ -75,7 +72,7 @@ public closed record Manipulators {
             Circle ring = new(Ground, Radius);
             Rail arc = Rail.Along(new Arc(new Plane(Ground.Origin, Ground.XAxis, Ground.ZAxis), Radius, double.Pi / 2d));
             Motion facing = new Motion.Rotate(Azimuth, Ground);
-            Handle sun = Handles.Of(new Motion.Along(Altitude, arc)).Gripped(grip => grip with { Motions = [facing, .. grip.Motions] });
+            Handle sun = Handles.Along(Altitude, arc).Gripped(grip => grip with { Motions = facing.Cons(grip.Motions) });
             return Ticks(new Primitive.Ruler(Rail.Around(ring), Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees)))
                 + Handles.Around(Azimuth, ring)
                 + (Ticks(new Primitive.Ruler(arc, Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) with { Motions = [facing], Group = Some(sun.Grip) })
@@ -106,8 +103,8 @@ public closed record Manipulators {
                     s_lined, _ => daily ? Graduation.Time : [], labeled: false)).IfNone(Widget.Empty);
 
             LocalDateTime Placed(double at) => daily
-                ? first.At(LocalTime.FromTicksSinceMidnight(long.Clamp((long)double.Round(at * NodaConstants.TicksPerSecond), 0L, NodaConstants.TicksPerDay - 1)))
-                : first.PlusDays((int)double.Round(at)).At(held.Start.TimeOfDay);
+                ? first.At(LocalTime.FromTicksSinceMidnight(long.Clamp((long)double.Round(at * NodaConstants.TicksPerSecond, MidpointRounding.ToEven), 0L, NodaConstants.TicksPerDay - 1)))
+                : first.PlusDays((int)double.Round(at, MidpointRounding.ToEven)).At(held.Start.TimeOfDay);
 
             Bound<double> Endpoint(string name, Func<SunWindow, LocalDateTime> read, Func<SunWindow, LocalDateTime, Fin<SunWindow>> change)
                 => Window.Part(new Key.Named(name), window => daily
@@ -121,8 +118,9 @@ public closed record Manipulators {
     private static Widget Windowed(Rail rail, Bound<double> low, Bound<double> high, WidgetStyle style,
         Func<Bound<double>, Seq<Graduation>> divisions, bool labeled = true) {
         (Bound<double> from, Bound<double> to) = (low.Below(high), high.Above(low));
-        return Ticks(new Primitive.Ruler(rail, divisions(from)) { Labeled = labeled }) + Span(rail, from, to, style)
-            + Handles.Of(new Motion.Along(from, rail)) + Handles.Of(new Motion.Along(to, rail));
+        Seq<Graduation> graduations = divisions(from);
+        return Ticks(new Primitive.Ruler(rail, graduations) { Labeled = labeled }) + Span(rail, from, to, style)
+            + Monoid.combine(Seq(from, to).Map(bound => (Widget)(Handles.Along(bound, rail) with { Graduations = graduations })));
     }
 
     // --- [EXTENTS]
@@ -178,7 +176,8 @@ public closed record Manipulators {
             double extension = scale * Style.ExtensionLineExtension;
             double tick = scale * Style.ArrowLength;
             Vector3d across = Vector3d.CrossProduct(Plane.ZAxis, Along);
-            Plane axes = new(From, Along, across * (across * (Plane.Origin - From) < 0d ? -1d : 1d));
+            Vector3d transverse = across.IsTiny() ? Plane.XAxis : across;
+            Plane axes = new(From, Along, transverse * (transverse * (Plane.Origin - From) < 0d ? -1d : 1d));
             double level = double.Max((Plane.Origin - From) * axes.YAxis, offset + scale * Style.TextHeight + gap);
             Plane line = axes with { Origin = axes.PointAt(0d, level) };
             Scalar distance = Value.Number();
@@ -249,25 +248,40 @@ public closed record Manipulators {
 
     public sealed record Timeline(Bound<double> Playhead, Seq<(Bound<double> Key, Bound<bool> Chosen)> Keys, Curve Path, double Duration) : Manipulators {
         internal override Widget Drawn() {
-            Rail rail = new(Path, 0d, Duration);
-            Seq<(Scalar When, Bound Of)> joins = Keys.Map(static held => (When: (Scalar)held.Chosen, Of: (Bound)held.Key)).Strict();
-            Seq<Handle> marks = Keys.Map(key => Handles.Of(new Drag(new Motion.Along(Marked(key.Key, Keys), rail)) { Joins = joins })
-                .Gripped(static grip => grip with { Style = s_diamond })).Strict();
-            return (Ticks(new Primitive.Ruler(rail, Graduation.Time)) with {
-                Input = new PartInput.Enclose(marks.Zip(Keys, static (mark, key) => (ScalarPoint.Of(mark.Grip), key.Chosen)).Strict()),
-            }) + Span(rail, 0d, Playhead, s_span)
-                + Handles.Of(new Motion.Along(Playhead, rail)).Gripped(static grip => grip with { Role = WidgetRole.Axis })
-                + Monoid.combine(marks.Map(static mark => (Widget)mark));
+            return Duration is > 0d and < double.PositiveInfinity ? Track(new Rail(Path, 0d, Duration)) : Widget.Empty;
+
+            Widget Track(Rail rail) {
+                Bound<double> playhead = Bounded(Playhead, Duration);
+                Seq<(Bound<double> Key, Bound<bool> Chosen)> keys = Keys.Map(held => (Bounded(held.Key, Duration), held.Chosen)).Strict();
+                Seq<(Scalar When, Bound Of)> joins = keys.Map(static held => (When: (Scalar)held.Chosen, Of: (Bound)held.Key)).Strict();
+                Seq<Handle> marks = keys.Map(key => Handles.Of(new Drag(new Motion.Along(Marked(key.Key, keys), rail)) { Joins = joins })
+                    .Gripped(static grip => grip with { Style = s_diamond })).Strict();
+                return (Ticks(new Primitive.Ruler(rail, Graduation.Time)) with {
+                    Input = new PartInput.Enclose(marks.Zip(keys, static (mark, key) => (ScalarPoint.Of(mark.Grip), key.Chosen)).Strict()),
+                }) + Span(rail, 0d, playhead, s_span)
+                    + Handles.Of(new Motion.Along(playhead, rail)).Gripped(static grip => grip with { Role = WidgetRole.Axis })
+                    + Monoid.combine(marks.Map(static mark => (Widget)mark));
+            }
         }
     }
 
-    private static Bound<double> Marked(Bound<double> key, Seq<(Bound<double> Key, Bound<bool> Chosen)> keys)
-        => key with {
-            Domain = new Domain<double>.Measured((key.Domain is Domain<double>.Measured { Scale: var scale } ? scale : Scale.Free) with {
-                Landmarks = keys.Filter(held => held.Key.Key != key.Key && !held.Chosen.Value.Exists(static chosen => chosen))
-                    .Choose(static held => held.Key.Value.Map(at => new Landmark(at, held.Key.Name))).Strict(),
+    private static Bound<double> Bounded(Bound<double> field, double duration) {
+        Scale scale = field.Domain is Domain<double>.Measured { Scale: var held } ? held : Scale.Free;
+        Limit first = scale.Low.At >= 0d ? scale.Low : 0d;
+        Limit last = scale.High.At <= duration ? scale.High : duration;
+        return first.At <= last.At ? field with { Domain = new Domain<double>.Measured(scale.Within(first, last)) }
+            : field with { Settable = false };
+    }
+
+    private static Bound<double> Marked(Bound<double> key, Seq<(Bound<double> Key, Bound<bool> Chosen)> keys) {
+        Scale scale = key.Domain is Domain<double>.Measured { Scale: var authored } ? authored : Scale.Free;
+        return key with {
+            Domain = new Domain<double>.Measured(scale with {
+                Landmarks = toSeq((scale.Landmarks + keys.Filter(held => held.Key.Key != key.Key && !held.Chosen.Value.Exists(static chosen => chosen))
+                    .Choose(static held => held.Key.Value.Map(at => new Landmark(at, held.Key.Name)))).DistinctBy(static mark => mark.At)).Strict(),
             }),
         };
+    }
 
     // --- [PARTS]
 

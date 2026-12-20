@@ -1,9 +1,10 @@
-using Arches.Arcades;
 using Arches.Commands;
-using Arches.Masonry;
-using Arches.Placement;
-using Arches.Profiles;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
 using Arches.Viewport;
+using Arches.Viewport.Controls;
+using Arches.Viewport.Drawing;
 using CsCheck;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents.Host;
@@ -36,8 +37,13 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from framed in Calls.Accepted(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-span, -span, -span, span, span, span)))
             let source = StateSource.Held(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters)) { Menu = new ProfileMenu(arch.Shape.Type.Family) })
             from menu in atomIO(Widget.Empty)
-            from shown in new WidgetDefinition<ArchState>(state => menu.Swap(_ => ArchWidget.Definition.Of(state)))
-                .Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
+            let author = ArchWidget.Definition with {
+                InViewport = ArchWidget.Definition.InViewport.Map<Func<WidgetState<ArchState>, ViewportRef, Widget>>(draw =>
+                    (state, row) => menu.Swap(_ => draw(state, row))),
+            }
+            from shown in author.Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay {
+                Document = Some(doc), View = new ViewScope.One(new ViewportTarget.Id(view.ActiveViewportID)),
+            }))
             let label = Assert.Single(menu.Value.Parts, static part => part.Primitives.Exists(static item =>
                 item is Primitive.Label { Readout.Runs: [ReadoutRun.Text { Content: "Add stones" }] }))
             from owner in IO.lift(label.Group.ToFin())
@@ -99,13 +105,13 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void NamingALancetForbidsADropRiseThatTheFreeCrownCanReach() {
-        Placing stage = ArchPlacement.Type.Written(Placing.First(ArchFamily.Gothic), ArchType.Lancet).ThrowIfFail() with {
+        PlacementSession stage = ArchPlacement.Type.Written(PlacementSession.First(ArchFamily.Gothic), ArchType.Lancet).ThrowIfFail() with {
             Plane = ArchPlane.CPlane,
             Site = new PlacementSite.Springing(new ArchGround(Point3d.Origin,
                 new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
         };
         ArchState across = ArchParameters.Span.Written(stage.Begun.ThrowIfFail(), 10d).ThrowIfFail();
-        Placing spanned = stage.Reached(across).ThrowIfFail();
+        PlacementSession spanned = stage.Reached(across).ThrowIfFail();
         ArchState named = spanned.Risen(spanned.AtSpan.ToFin().ThrowIfFail());
         double fifth = double.Sqrt(55d);
         Expect.FailedReason(ArchParameters.Rise.Written(named, fifth), ArchReason.ShortOfEquilateral);
@@ -172,11 +178,11 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Fact]
     public void ThickeningTheFeetMayWidenAnAutomaticPierButCannotOverlapAFixedOne() {
-        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Row = new ArchRow(2) };
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Row = new Arcade(2) };
         ArchState automatic = new(arch, [], 1d);
         Arch wider = ArchParameters.Foot.Written(automatic, 1.5).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(8d, 0d, 0d), wider.Stood[1].Span.Start, 1e-9);
-        ArchState fixedPier = new(arch with { Row = new ArchRow(2) { Pier = Some(2d) } }, [], 1d);
+        ArchState fixedPier = new(arch with { Row = new Arcade(2) { Pier = Some(2d) } }, [], 1d);
         Expect.FailedReason(ArchParameters.Foot.Written(fixedPier, 1.5), ArchReason.RingsOverlap);
     }
 
@@ -184,7 +190,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public void MatchingANeighborsCrownAccountsForBothFloorLevelsAndBothStilts() {
         Arch neighbor = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Validated(new(1d, 2d, 3d), new(5d, 2d, 3d), -Vector3d.YAxis).ThrowIfFail()) { Stilt = 0.75 };
         Arch arch = new(ArchShape.First(ArchType.Parabolic), ArchSpan.Validated(new(0d, 0d, 1d), new(7d, 0d, 1d), -Vector3d.YAxis).ThrowIfFail()) { Stilt = 1.5 };
-        ArchState state = new(arch, [neighbor], 1d);
+        ArchState state = new(arch, ArchState.Nearest(arch, [(Guid.Empty, neighbor)]), 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Rise.Domain(state)).Scale;
         Landmark place = Assert.Single(scale.Landmarks, static mark => mark.Of.IsSome);
         RhinoHost.PointsClose(new(3.5, 0d, 5.75), ArchParameters.Rise.Written(state, place.At).ThrowIfFail().Arch.Top, 1e-9);
@@ -210,7 +216,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Theory]
     [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
     public void AHandleStopsAtThePhysicalLimitThatTypingPastItNames(Key key, double limit, double beyond, IFaultReason reason) {
-        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new ArchRow(2) }, [], 1d);
+        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new Arcade(2) }, [], 1d);
         Property<ArchState, double> part = Assert.Single(ArchParts.All.OfType<Handle<ArchState, double>>(),
             handle => handle.Offered(state) && handle.Value.Key == key).Member;
         Expect.FailedReason(part.Written(state, beyond), Assert.IsType<ArchReason>(reason));
@@ -227,10 +233,10 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public void AReachableLandmarkHasTheSameGeometryInBothUnitSystems(string type) {
         ArchShape shape = ArchShape.First(ArchType.Get(type));
         ArchState metres = new(new Arch(shape, Springings.Span) {
-            Ring = new ArchRing(0.75, 1d) { Foot = 1.125, Keystone = true }, Row = new ArchRow(2),
+            Ring = new ArchRing(0.75, 1d) { Foot = 1.125, Keystone = true }, Row = new Arcade(2),
         }, [], 1d);
         ArchState millimetres = new(new Arch(shape, Springings.Span.Reaching(10000d).ThrowIfFail()) {
-            Ring = new ArchRing(750d, 1000d) { Foot = 1125d, Keystone = true }, Row = new ArchRow(2),
+            Ring = new ArchRing(750d, 1000d) { Foot = 1125d, Keystone = true }, Row = new Arcade(2),
         }, [], 0.001);
         Property<ArchState, double>[] offered = [.. ArchParts.All.OfType<Handle<ArchState, double>>()
             .Where(handle => handle.Offered(metres)).Select(static handle => handle.Member)];

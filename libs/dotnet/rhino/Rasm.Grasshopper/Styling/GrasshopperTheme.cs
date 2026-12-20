@@ -23,8 +23,8 @@ using Rhino;
 namespace Rasm.Grasshopper.Styling;
 
 public sealed record GrasshopperTheme(string Name) {
-    private static readonly ConditionalWeakTable<Canvas, Preference<(Skin? Lit, Skin? Dim)>> s_canvas = new();
-    private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = new();
+    private static readonly ConditionalWeakTable<Canvas, Preference<(Skin? Lit, Skin? Dim)>> s_canvas = [];
+    private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = [];
     private static readonly Atom<Seq<GrasshopperTheme>> s_listed = Atom(Seq<GrasshopperTheme>());
     private static readonly Preference<string> s_selection = GrasshopperPreferences.Setting(Settings.CanvasSkin);
     private static readonly HostEvent<Unit> SkinSelectionChanged =
@@ -35,7 +35,7 @@ public sealed record GrasshopperTheme(string Name) {
         static held => when(IO.lift(static () => RhinoDoc.ActiveDoc is not null), IO.lift(() => ignore(Defaults.UserDefault = held.ValueUnsafe()))).As());
 
     public Option<SkinDefinition> Basis { get; init; }
-    public Func<SkinDefinition, Seq<SkinEdit>> Skin { get; init; } = static _ => [];
+    public Seq<Func<SkinDefinition, Seq<SkinEdit>>> Layers { get; init; }
     public Option<Func<Guises, Guises>> Preview { get; init; }
     public Seq<NamedColour> Swatches { get; init; }
     public Either<PaletteMergeBehaviour, NamedPalette.MergeDelegate> Collisions { get; init; } = PaletteMergeBehaviour.Throw;
@@ -69,9 +69,8 @@ public sealed record GrasshopperTheme(string Name) {
             select theme).OnMainThread;
 
     public Fin<SkinDefinition> Definition
-        => from basis in Named(() => Basis.IfNone(static () => SkinDefinition.Default))
-           from changes in Named(() => Skin(basis.Duplicate()).Strict())
-           from result in SkinEdit.Apply(basis, changes)
+        => from basis in Named(() => Basis.IfNone(static () => SkinDefinition.Default).Duplicate())
+           from result in Layers.FoldM(basis, (skin, layer) => Named(() => layer(skin).Strict()).Bind(edits => SkinEdit.Apply(skin, edits))).As()
            select result;
 
     public Fin<(Skin Lit, Skin Dim)> Skins
@@ -85,14 +84,7 @@ public sealed record GrasshopperTheme(string Name) {
     public GrasshopperTheme Compose(GrasshopperTheme overlay)
         => new(overlay.Name) {
             Basis = overlay.Basis || Basis,
-            Skin = overlay.Basis.IsSome
-                ? overlay.Skin
-                : basis => {
-                    Seq<SkinEdit> first = Skin(basis);
-                    return SkinEdit.Apply(basis, first).Match(
-                        Succ: intermediate => first + overlay.Skin(intermediate),
-                        Fail: _ => first);
-                },
+            Layers = overlay.Basis.IsSome ? overlay.Layers : Layers + overlay.Layers,
             Preview = Preview.Bind(first => overlay.Preview.Map<Func<Guises, Guises>>(second => guises => second(first(guises)))) || overlay.Preview || Preview,
             Swatches = Swatches + overlay.Swatches,
             Collisions = overlay.Collisions,

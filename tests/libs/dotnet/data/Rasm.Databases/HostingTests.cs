@@ -54,7 +54,7 @@ public sealed class HostingTests(PostgresCluster cluster) {
         Store independent = host.Services.GetRequiredKeyedService<Store>(independentKey);
         HybridCache hybrid = host.Services.GetRequiredKeyedService<HybridCache>(sharedKey);
         Atom<int> fills = Atom(0);
-        Operation<int> read = Cache.GetOrAdd("parts", "cost", () => fills.SwapIO(static n => n + 1), new StoreCodec<int>.MsgPack());
+        Operation<int> read = Cache.Entry("parts", "cost", new StoreCodec<int>.MsgPack()).GetOrAdd(() => fills.SwapIO(static n => n + 1));
         _ = await first.Run(read).RunAsync(token);
         _ = await second.Run(read).RunAsync(token);
         Assert.Equal(3, await independent.Run(read).RunAsync(token));

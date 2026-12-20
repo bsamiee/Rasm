@@ -207,10 +207,12 @@ public enum MediaEffect: DrawnEffect {
                 stops: Float(max(0, stops)))
             let reach = record.displacement * max(1, abs(split.x), abs(split.y))
             return EffectDraw(MediaFunction.glitch, record, images: scatter.pictures, reach: CGSize(width: CGFloat(reach), height: 0))
-        case .jpegDegrade(let quality, let color, let generations):
-            let reach = 32 * pixel
-            let record = JPEGParameters(quality: Self.percent(quality), color: color, generations: max(0, generations), hasCodedSize: 0, width: 0, height: 0)
-            return EffectDraw(MediaFunction.jpeg, record, reach: square(reach))
+        case .jpegDegrade(let quality, let color, let generations) where generations > 0:
+            let unit = color.minimumCodedUnit &- 1
+            let reach = CGSize(width: CGFloat(unit.x) * CGFloat(pixel), height: CGFloat(unit.y) * CGFloat(pixel))
+            let record = JPEGParameters(quality: Self.percent(quality), color: color, generations: generations, hasCodedSize: 0, width: 0, height: 0)
+            return EffectDraw(MediaFunction.jpeg, record, reach: reach)
+        case .jpegDegrade: return .unchanged
         case .dither(let levels, let spread, let mode, let seed, let rate, let thresholds):
             return EffectDraw(
                 thresholds == nil ? mode.function : MediaFunction.blue,
@@ -243,18 +245,23 @@ public enum MediaEffect: DrawnEffect {
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) { try encode(source: source, image: nil, destination: destination, context: context, budget: budget, session: session, into: &graph) }
+
+    public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
+    { try encode(source: source, image: image, destination: destination, context: context, budget: budget, session: ComputeEffectSession(device: graph.commandQueue.device), into: &graph) }
+
+    private func encode(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         switch self {
-        case .jpegDegrade(let quality, let color, let generations):
+        case .jpegDegrade(let quality, let color, let generations) where generations > 0:
             try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
             let input = context.destination.stored(in: source.pixelFormat).displayEncoding
             let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
-            let code = { (length: Int) in UInt32(min(CGFloat(length), max(1, CGFloat(length) * context.pixelLength))) }
-            let size = SIMD2(code(source.width), code(source.height))
             let encoded: DisplayEncoding = input.linear == .linearDisplayP3 ? .displayP3 : .srgb
             let stages = try session.resources(of: JPEGParameters.self, for: (source.width, source.height, input != encoded, output != encoded), in: graph) { allocator throws(RenderingError) in
                 try [input != encoded, output != encoded].map { needed throws(RenderingError) in
-                    needed ? try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "JPEG.Codes") : nil
+                    needed ? try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba32Float, label: "JPEG.Codes") : nil
                 }
             }
             let stored = stages[0] ?? source
@@ -263,8 +270,11 @@ public enum MediaEffect: DrawnEffect {
             let authored = PixelEncoding(space: context.destination)
             let prepare = try stages[0].map { target throws(RenderingError) in [try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes))] } ?? []
             let finish = try stages[1].map { source throws(RenderingError) in [try ImagePresentation.copy(source, into: destination, color: .init(from: codes, to: authored))] } ?? []
-            let pass = try ImageFinish.jpeg(quality: Self.percent(quality), color: color, generations: max(0, generations), codedSize: size).pass(from: stored, into: decoded)
+            let pass = try ImageFinish.jpeg(quality: Self.percent(quality), color: color, generations: generations).pass(from: stored, into: decoded)
             try EffectLibrary.encode(prepare + [pass] + finish, into: &graph, label: "JPEG")
+        case .jpegDegrade:
+            let encoding = PixelEncoding(space: context.destination)
+            try graph.encode(ImagePresentation.copy(source, into: destination, color: .init(from: encoding, to: encoding)))
         case .mosaic(let block, let bevel, let groutWidth, let grout, let angle)
         where context.destination.stored(in: source.pixelFormat).displayEncoding.linear == context.destination.stored(in: source.pixelFormat).displayEncoding:
             let unit = Float(min(source.width, source.height)) / 1080
@@ -299,12 +309,12 @@ public enum MediaEffect: DrawnEffect {
             let effect = ImageMosaic.glyphs(atlas: atlas, glyphCount: atlas.width / atlas.height, cell: SIMD2(repeating: pitch), colors: colors, settings: settings, followEdges: Self.unit(follow))
             try EffectLibrary.encode(try effect.passes(from: source, into: destination), into: &graph, label: "Glyphs")
         case .grain, .damage, .crtRaster, .vhsStatic, .blockGlitch, .dither, .halftone, .mosaic:
-            try encode(source: source, image: nil, destination: destination, context: context, budget: budget, into: &graph)
+            try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
         }
     }
 
     private static func percent(_ quality: CGFloat) -> Int32 {
-        let held = min(max(quality.isNaN ? 0.05 : quality, 0.05), 1)
+        let held = min(max(quality.isNaN ? 0.05 : quality, 0.01), 1)
         return Int32((held * 100).rounded())
     }
 

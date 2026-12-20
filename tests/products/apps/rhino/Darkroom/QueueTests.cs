@@ -95,7 +95,7 @@ public sealed class QueueTests {
     public void APausedNightKeepsItsLeaseWhileAnAbandonedOrStoppedNightCanBeRecovered(
         WorkStatus status, bool alive, bool checkpoint, bool paused, bool running, bool interrupted) {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
-        QueueProgress saved = new(Instant.FromUnixTimeSeconds(0), new BatchProgress([new TakeProgress(None, [], None)]));
+        QueueProgress saved = new(Instant.FromUnixTimeSeconds(0), new BatchProgress([new TakeProgress(shot.Id)]));
         RunReading reading = new(Some(Studio.Work(status, [shot], checkpoint ? Some(saved) : None)), alive, None, new RenderFindings([]), []) { Paused = paused };
 
         Assert.Equal((running, interrupted), (reading.Running, reading.Interrupted));
@@ -111,9 +111,9 @@ public sealed class QueueTests {
             QueueJob job = new(None, 1, [first, lost, last], OutputCapture.Default, 9);
             Instant now = Instant.FromUtc(2026, 12, 16, 23, 59);
             FrameTiming timing = new(NodaTime.Duration.FromSeconds(setup), NodaTime.Duration.FromSeconds(render), NodaTime.Duration.FromSeconds(save));
-            TakeProgress done = new(Some(SequenceNumber.MinValue), [Some(timing)], None);
-            TakeProgress skipped = new(None, [], None) { PriorFailure = Some("Renderer refused the roof"), SkippedAt = Some(now) };
-            QueueProgress progress = new(now - NodaTime.Duration.FromHours(2), new BatchProgress([done, skipped, new TakeProgress(None, [], None)]));
+            TakeProgress done = new(first.Id, [new ShotReceipt(None, Some(timing))]);
+            TakeProgress skipped = new(lost.Id) { PriorFailure = Some("Renderer refused the roof"), SkippedAt = Some(now) };
+            QueueProgress progress = new(now - NodaTime.Duration.FromHours(2), new BatchProgress([done, skipped, new TakeProgress(last.Id)]));
             NodaTime.Duration left = NodaTime.Duration.FromSeconds((long)(setup + render + save) * count);
 
             QueueEstimate estimate = QueueEstimate.Of(job, progress, now);
@@ -126,7 +126,7 @@ public sealed class QueueTests {
     public void ADeferredViewHasNoFinishClockUntilAFrameHasBeenTimed() {
         QueuedRender entry = QueuedRender.Of(new RenderView.Active());
         QueueJob job = new(None, 1, [entry], OutputCapture.Default, 9);
-        TakeProgress deferred = new(None, [], None) { Attempts = 1, PriorFailure = Some("Out of memory") };
+        TakeProgress deferred = new(entry.Id) { Attempts = 1, PriorFailure = Some("Out of memory") };
         Instant now = Instant.FromUtc(2026, 12, 16, 20, 12);
         QueueProgress progress = new(now - NodaTime.Duration.FromMinutes(7), new BatchProgress([deferred]));
 

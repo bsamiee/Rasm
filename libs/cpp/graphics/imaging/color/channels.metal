@@ -1,6 +1,7 @@
 #include "graphics/imaging/color/channels.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,7 +25,7 @@
     const float gain = parameters.scaled != 0U ? scaled() : parameters.gain;
     const float3 delta = gain != 0.0F ? gain * (unpremultiply_translucent(color).rgb - unpremultiply_translucent(parameters.reference.read(position)).rgb) : float3(0.0F);
     const float3 magnitude = metal::abs(delta);
-    const float peak = metal::max3(magnitude.r, magnitude.g, magnitude.b);
+    const float peak = metal::copysign(metal::max3(magnitude.r, magnitude.g, magnitude.b), gain);
     const float alpha = metal::clamp(metal::fma(peak, parameters.alpha_slope, parameters.alpha_base), 0.0F, parameters.alpha_limit);
     return premultiply(float4(metal::saturate(parameters.midpoint + delta), alpha));
 }
@@ -32,7 +33,8 @@
 [[stitchable]] auto matte(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const auto table = parameters_of<Matte_parameters>(step).table;
     const float index = color.r;
-    return !metal::is_null_texture(table) && index >= 0.0F && index < float(table_size(table)) && index == metal::trunc(index) ? table_entry(table, uint(index)) : float4(0.0F);
+    const auto material = [&] { return uint(index) < table_size(table) ? table_entry(table, uint(index)) : float4(0.0F); };
+    return !metal::is_null_texture(table) && index >= 0.0F && index < 0x1p32F && index == metal::trunc(index) ? material() : float4(0.0F);
 }
 
 [[kernel]] void image_first_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {

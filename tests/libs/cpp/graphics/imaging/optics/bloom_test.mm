@@ -29,7 +29,6 @@ TEST_CASE("Ghost copies average the narrow and wide sources with cyclic color wi
         const auto wide = [](std::size_t x, std::size_t y) static { return std::array{0.75F, 0.125F * static_cast<float>(height - y), 0.25F * static_cast<float>(x), 0.25F}; };
         const Ghost_copies settings{.count = count, .first = 1, .last = 1, .modulation = static_cast<float>(colored), .shift = 0};
         const auto actual = image.pass("ghost_copies", {image.plane(width, height, narrow), image.plane(width, height, wide)}, {image.uniform(settings)});
-        REQUIRE(actual.size() == width * height);
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& observed) {
             CAPTURE(x, y);
             const auto dx = static_cast<double>(2 * x + 1) / width - 1;

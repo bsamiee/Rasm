@@ -26,9 +26,8 @@ struct Metal_flake {
             const float2 second = metal::select(0.5F * (limits * stretch - primitive), small, metal::abs(limits) < 0.25F);
             const float span = limits.y - limits.x;
             const float middle = 0.5F * (limits.x + limits.y);
-            const float2 projected = metal::abs(span) > metal::sqrt(FLT_EPSILON) * metal::max(stretch.x, stretch.y)
-                                         ? float2(primitive.y - primitive.x, second.y - second.x) / span
-                                         : float2(1.0F, middle * middle) * metal::rsqrt(1.0F + middle * middle);
+            const float2 projected = metal::abs(span) > metal::sqrt(FLT_EPSILON) * metal::max(stretch.x, stretch.y) ? float2(primitive.y - primitive.x, second.y - second.x) / span
+                                                                                                                    : float2(1.0F, middle * middle) * metal::rsqrt(1.0F + middle * middle);
             const float tint = 0.5F * (record.tint_range.x + record.tint_range.y);
             return metal::float2x4(area * float4(projected.x, projected.x * tint, 0.0F, projected.y * metal::mix(alpha.x, alpha.y, tint)), float4(0.0F));
         };
@@ -42,13 +41,14 @@ struct Metal_flake {
                 const float tilt = metal::mix(limits.x, limits.y, draw.y);
                 const float2 slope = tilt * bearing(math_tau * draw.x);
                 const float tint = metal::mix(record.tint_range.x, record.tint_range.y, draw.z);
-                const float secant = metal::sqrt(1.0F + tilt * tilt);
-                const auto lift = [&](const float2 p) { return p + slope * (metal::dot(slope, p) / (1.0F + secant)); };
+                const float secant = metal::precise::length(float2(1.0F, tilt));
+                const float2 projected = slope / secant;
+                const auto lift = [&](const float2 p) { return p + slope * (metal::dot(projected, p) * (secant / (1.0F + secant))); };
                 const auto disc = disc_moments(lift(delta), lift(footprint.dx), lift(footprint.dy), radius);
                 const float visible = disc.area * metal::mix(alpha.x, alpha.y, tint);
-                return metal::float2x4(float4(disc.area, disc.area * tint, metal::dot(disc.first, slope) / secant, visible * tilt * tilt), visible * float4(slope, axial_moment(slope)));
+                return metal::float2x4(float4(disc.area, disc.area * tint, metal::dot(disc.first, projected), visible * tilt * tilt), visible * float4(slope, axial_moment(slope)));
             };
-            return geometry.w < record.density && metal::length_squared(delta) < (radius + reach) * (radius + reach) ? facet() : metal::float2x4(0.0F);
+            return radius > 0.0F && geometry.w < record.density && metal::length_squared(delta) < (radius + reach) * (radius + reach) ? facet() : metal::float2x4(0.0F);
         };
         const metal::float2x4 empty(0.0F);
         const auto sample = radii.y > 0.0F && record.density > 0.0F ? disc_population(footprint, empty, flake, average) : empty;
@@ -68,14 +68,8 @@ struct Metal_flake {
         const float exposure = safe_div(particle.a, associated.a);
         const float mixed_variance = 0.5F * exposure * metal::max(second_moment - exposure * mean_square, 0.0F);
         const float roughness = phase_roughness(field.finish.roughness, record.flake_roughness, exposure, mixed_variance);
-        auto surface = field.built(unpremultiply(associated),
-            record.embed_depth * coverage + relief,
-            roughness,
-            float4(coverage, relief, tint, 0.5F * coverage * variance),
-            orientation,
-            1.0F,
-            0.0F,
-            float3(slope, 0.0F));
+        auto surface = field.built(
+            unpremultiply(associated), record.embed_depth * coverage + relief, roughness, float4(coverage, relief, tint, 0.5F * coverage * variance), orientation, 1.0F, 0.0F, float3(slope, 0.0F));
         surface.metalness = exposure;
         return surface;
     }

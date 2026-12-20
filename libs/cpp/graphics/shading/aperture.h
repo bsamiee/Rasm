@@ -18,7 +18,6 @@ static_assert(sizeof(metal_iris_parameters) == 24U && alignof(metal_iris_paramet
 #ifdef __METAL_VERSION__
 
 struct Iris_boundary {
-    float radius;
     float sector;
     float phase;
     float curvature;
@@ -36,34 +35,53 @@ struct Iris_boundary {
             const float folded = metal::fma(-sector, metal::rint(relative / sector), relative);
             return edge(bearing(folded), float2(1.0F, 0.0F));
         };
-        return sector > 0.0F ? polygon() : radius;
+        return sector > 0.0F ? polygon() : scale;
     }
 
-    auto apothem() const -> float { return radius * metal::cos(sector * 0.5F); }
+    auto apothem() const -> float { return scale / (1.0F + curvature); }
+
+    auto outline(const float2 point) const -> float2 {
+        const float angle = sector > 0.0F && metal::any(point != 0.0F) ? metal::precise::atan2(point.y, point.x) : 0.0F;
+        const float rim = (*this)(angle);
+        return float2(safe_div(metal::length(point), rim), rim);
+    }
 };
 
+static inline auto iris_circular(const metal_iris_parameters iris) -> bool { return iris.roundness >= 1.0F || metal::cospi(1.0F / float(metal::max(3, iris.blades))) == 1.0F; }
+
 static inline auto iris_radius(const metal_iris_parameters iris) -> Iris_boundary {
-    const float half_turn = 1.0F / float(metal::max(3, iris.blades));
-    const float roundness = metal::saturate(iris.roundness);
-    const float apothem = metal::cospi(half_turn);
-    const float chord = roundness * metal::sinpi(half_turn);
-    const float root = metal::sqrt(metal::fma(-chord, chord, 1.0F));
-    const float curvature = (1.0F - roundness) * (1.0F + roundness) / (root + roundness * apothem);
-    const float scale = iris.circumradius * metal::fma(2.0F * apothem, curvature, roundness);
-    const float sector = math_tau * half_turn;
-    const bool circular = roundness == 1.0F || apothem == 1.0F;
-    return {iris.circumradius, circular ? 0.0F : sector, circular ? 0.0F : coordinate_remainder(-iris.rotation, sector), circular ? 0.0F : curvature, circular ? iris.circumradius : scale};
+    const auto polygon = [&] {
+        const float half_turn = 1.0F / float(metal::max(3, iris.blades));
+        const float roundness = metal::saturate(iris.roundness);
+        const float apothem = metal::cospi(half_turn);
+        const float chord = roundness * metal::sinpi(half_turn);
+        const float root = metal::sqrt(metal::fma(-chord, chord, 1.0F));
+        const float curvature = (1.0F - roundness) * (1.0F + roundness) / (root + roundness * apothem);
+        const float scale = iris.circumradius * metal::fma(2.0F * apothem, curvature, roundness);
+        const float sector = math_tau * half_turn;
+        return Iris_boundary{sector, coordinate_remainder(-iris.rotation, sector), curvature, scale};
+    };
+    return iris_circular(iris) ? Iris_boundary{0.0F, 0.0F, 0.0F, iris.circumradius} : polygon();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto iris_outline(const metal_iris_parameters iris) {
-    return [axes = float2(iris.squeeze, 1.0F), boundary = iris_radius(iris)](const float2 point) __attribute__((always_inline)) {
-        const float2 placed = point * axes;
-        const float angle = boundary.sector > 0.0F && metal::any(placed != 0.0F) ? metal::precise::atan2(placed.y, placed.x) : 0.0F;
-        const float edge = boundary(angle);
-        return float2(safe_div(metal::length(placed), edge), edge);
+static inline auto iris_area(const metal_iris_parameters iris) -> float {
+    const auto blades = [&] {
+        const float count = float(metal::max(3, iris.blades));
+        const float half_chord = metal::sinpi(1.0F / count);
+        const float chord = half_chord * metal::saturate(iris.roundness);
+        const float squared = chord * chord;
+        const float segment = chord > metal::sqrt(metal::sqrt(FLT_EPSILON)) ? metal::asin(chord) - chord * metal::sqrt(1.0F - squared) : (2.0F / 3.0F) * chord * squared * (1.0F + 0.3F * squared);
+        return count * half_chord * (metal::cospi(1.0F / count) + half_chord * safe_div(segment, squared));
     };
+    const float outer = iris_circular(iris) ? M_PI_F : blades();
+    const float obstruction = metal::saturate(iris.obstruction);
+    return outer * iris.circumradius * iris.circumradius * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
+}
+
+[[gnu::always_inline]] static inline auto iris_outline(const metal_iris_parameters iris) {
+    return [axes = float2(iris.squeeze, 1.0F), boundary = iris_radius(iris)](const float2 point) __attribute__((always_inline)) { return boundary.outline(point * axes); };
 }
 
 static inline auto iris_radii(const float radius, const float fringe) -> float3 {
@@ -79,42 +97,62 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
         const float4 edge = radii * iris.circumradius;
         const float4 shift = edge * clipping;
         const float4 distance = metal::sqrt(metal::fma(shift, shift + 2.0F * metal::abs(metal::dot(point, direction)), float4(metal::length_squared(point))));
-        return metal::select(metal::saturate(edge + 0.5F - distance), float4(1.0F), radii == 0.0F);
+        const float4 open = metal::saturate(edge + 0.5F - metal::length(point));
+        const float4 clipped = metal::saturate(edge + 0.5F - distance);
+        return metal::select(metal::saturate(safe_div(clipped, open, float4(1.0F))), float4(1.0F), radii == 0.0F || clipping == 0.0F);
     };
 }
 
 static inline auto iris_channels(const float3 rgb) -> float4 { return float4(rgb, (rgb.x + rgb.y + rgb.z) * (1.0F / 3.0F)); }
 
 [[gnu::always_inline]] static inline auto iris_weights(const metal_iris_parameters iris, const float fringe) {
-    return [obstruction = iris.obstruction, spread = iris_radii(1.0F, fringe)](const float2 outline, const float radius, const float ramp) __attribute__((always_inline)) {
+    return [obstruction = metal::saturate(iris.obstruction), spread = iris_radii(1.0F, fringe)](const float2 outline, const auto radius, const float ramp) __attribute__((always_inline)) {
         const float3 outer = (radius * outline.y) * spread;
-        const float3 inner = obstruction * outer;
         const float distance = outline.x * outline.y;
-        const float3 profile = ramp > 0.0F ? metal::saturate(metal::min(distance - inner + ramp, outer + ramp * 0.5F - distance) / ramp)
-                                          : float3(distance >= inner && distance <= outer);
-        return iris_channels(metal::select(float3(0.0F), profile, outer > 0.0F && obstruction < 1.0F));
+        const auto disk = [&](const float3 edge) {
+            const float3 band = metal::min(float3(ramp), 2.0F * edge);
+            const float3 hard = metal::select(float3(0.0F), float3(1.0F), edge > 0.0F && distance <= edge);
+            return metal::select(hard, metal::saturate(safe_div(edge - distance, band) + 0.5F), band > 0.0F);
+        };
+        return iris_channels(metal::max(disk(outer) - disk(obstruction * outer), 0.0F));
     };
 }
 
 template <typename T>
 static inline auto iris_radial_mass(const float near, const T far, const T edge, const float obstruction, const float ramp) -> T {
-    const T inner = obstruction * edge;
-    const T low = inner - ramp;
-    const T high = edge + ramp * 0.5F;
-    const T crossing = low + (high - low) * 0.5F;
-    const T rise = metal::min(inner, crossing);
-    const T fall = metal::max(high - ramp, crossing);
-    const T a = metal::clamp(T(near), rise, fall);
-    const T b = metal::clamp(far, rise, fall);
-    const T flat = 3.0F * (b - a) * (b + a);
-    const auto piece = [&](const T from, const T to, const T zero) {
-        const T start = metal::clamp(T(near), from, to);
-        const T end = metal::clamp(far, from, to);
-        const T start_weight = metal::abs(start - zero) / ramp;
-        const T end_weight = metal::abs(end - zero) / ramp;
-        return (end - start) * ((2.0F * start + end) * start_weight + (start + 2.0F * end) * end_weight);
+    const auto disk = [&](const T rim) {
+        const T half_band = metal::clamp(T(ramp * 0.5F), T(0.0F), rim);
+        const T full = rim - half_band;
+        const T zero = rim + half_band;
+        const T start = metal::min(T(near), full);
+        const T end = metal::min(far, full);
+        const T a = metal::clamp(T(near), full, zero);
+        const T b = metal::clamp(far, full, zero);
+        const T mass = (b - a) * safe_div((2.0F * a + b) * (zero - a) + (a + 2.0F * b) * (zero - b), 2.0F * half_band);
+        return 3.0F * (end - start) * (end + start) + mass;
     };
-    return ramp > 0.0F ? piece(low, rise, low) + flat + piece(fall, high, high) : flat;
+    return disk(edge) - disk(obstruction * edge);
+}
+
+template <typename T>
+static inline auto iris_disc_mass(const T radius, const float4 box) -> T {
+    const auto quadrant = [&](const float4 bounds) {
+        const float4 at = metal::max(bounds, 0.0F);
+        const auto chord = [&](const T distance) { return metal::sqrt(metal::max(radius - distance, T(0.0F)) * (radius + distance)); };
+        const T first = metal::min(radius, T(at.x));
+        const T last = metal::min(radius, T(at.z));
+        const T flat = metal::clamp(chord(T(at.w)), first, last);
+        const T cap = metal::clamp(chord(T(at.y)), flat, last);
+        const T run = cap - flat;
+        const T left = chord(flat);
+        const T right = chord(cap);
+        const T rise = safe_div(run * (cap + flat), left + right);
+        const T angle = 2.0F * metal::asin(metal::saturate(safe_div(metal::sqrt(run * run + rise * rise), 2.0F * radius)));
+        const T squared = angle * angle;
+        const T segment = metal::select(angle - metal::sin(angle), angle * squared * (1.0F - squared / 20.0F) / 6.0F, squared < metal::sqrt(FLT_EPSILON));
+        return (flat - first) * (at.w - at.y) + run * (0.5F * (left + right) - at.y) + (0.5F * radius * radius) * segment;
+    };
+    return quadrant(box) + quadrant(float4(-box.z, box.y, -box.x, box.w)) + quadrant(float4(box.x, -box.w, box.z, -box.y)) + quadrant(-box.zwxy);
 }
 
 template <typename T, typename Quadrature>
@@ -123,13 +161,18 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
     const Iris_boundary boundary = iris_radius(iris);
     const float4 squeezed = box * float4(iris.squeeze, 1.0F, iris.squeeze, 1.0F);
     const float2 center = (squeezed.xy + squeezed.zw) * 0.5F;
-    const float angle = boundary.sector > 0.0F && metal::any(center != 0.0F) ? metal::precise::atan2(center.y, center.x) : 0.0F;
-    const float reach = safe_div(metal::length(center), boundary(angle));
+    const float reach = boundary.outline(center).x;
     const float slack = (metal::length(squeezed.zw - squeezed.xy) * 0.5F + ramp) / boundary.apothem();
-    const T obstructed = iris.obstruction * radius;
-    const auto empty = radius <= 0.0F || T(iris.obstruction) >= 1.0F || reach - slack >= radius || reach + slack <= obstructed;
-    const auto full = reach + slack <= radius && reach - slack >= obstructed;
+    const float obstruction = metal::saturate(iris.obstruction);
+    const T radii = metal::max(radius, T(0.0F));
+    const T obstructed = obstruction * radii;
+    const auto empty = radii <= 0.0F || T(obstruction) >= 1.0F || reach - slack >= radii || reach + slack <= obstructed;
+    const auto full = reach + slack <= radii && (T(obstruction) == 0.0F || reach - slack >= obstructed);
     const float area = (box.z - box.x) * (box.w - box.y);
+    const auto circle = [&] {
+        const T outer = boundary.scale * radii;
+        return (iris_disc_mass(outer, squeezed) - (obstruction > 0.0F ? iris_disc_mass(obstruction * outer, squeezed) : T(0.0F))) / iris.squeeze;
+    };
     const auto integral = [&]() __attribute__((always_inline)) {
         const bool split = boundary.sector > 0.0F;
         const float4 x = squeezed.xxzz;
@@ -168,9 +211,9 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
                 return half_width * integrate([&](const float2 node) __attribute__((always_inline)) -> T {
                     const float2 direction = bearing(metal::fma(half_width, node.x, middle));
                     const float2 clip = crossing(direction);
-                    const T rim = radius * boundary.edge(direction, axis);
+                    const T rim = radii * boundary.edge(direction, axis);
                     const T far = metal::min(T(clip.y), rim + ramp * 0.5F);
-                    return node.y * metal::select(T(0.0F), iris_radial_mass(clip.x, far, rim, iris.obstruction, ramp), far > clip.x);
+                    return node.y * metal::select(T(0.0F), iris_radial_mass(clip.x, far, rim, obstruction, ramp), far > clip.x);
                 });
             };
             return range.y > range.x ? Sweep{end, held.mass + sector_mass()} : Sweep{mark, held.mass};
@@ -178,7 +221,8 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
         const uint intervals = 8U + (split ? 2U * (uint(metal::max(3, iris.blades)) + 1U) : 0U);
         return fold(0U, intervals, 1U, Sweep{0.0F, T(0.0F)}, sweep, [](const Sweep held) { return held.start < math_tau; }).mass / (6.0F * iris.squeeze);
     };
-    const T partial = metal::any(!(empty || full)) ? metal::clamp(integral(), T(0.0F), T(area)) : T(0.0F);
+    const auto partial_mass = [&] { return ramp == 0.0F && boundary.sector == 0.0F ? circle() : integral(); };
+    const T partial = area > 0.0F && metal::any(!(empty || full)) ? metal::clamp(partial_mass(), T(0.0F), T(area)) : T(0.0F);
     return metal::select(metal::select(partial, T(area), full), T(0.0F), empty);
 }
 
@@ -189,31 +233,28 @@ static inline auto iris_mass(const metal_iris_parameters iris, const T radius, c
     });
 }
 
-[[gnu::always_inline]] static inline auto iris_tap(const metal_iris_parameters iris, const float fringe) {
-    const Iris_boundary boundary = iris_radius(iris);
-    return [=, weights = iris_weights(iris, fringe), spread = iris_radii(1.0F, fringe)](const float2 outline, const float radius) __attribute__((always_inline)) {
-        const auto center = [&] {
-            const float3 radii = radius * spread;
-            const float corner = 0.5F * metal::length(float2(iris.squeeze, 1.0F));
-            const auto circle = [&] {
-                const float3 diameter = (2.0F * boundary.radius) * radii;
-                return disc_coverage(diameter, iris.squeeze) - disc_coverage(iris.obstruction * diameter, iris.squeeze);
-            };
-            const auto polygon = [&] {
-                return iris_integral(iris, radii, 0.0F, float4(-0.5F, -0.5F, 0.5F, 0.5F), [](const auto& term) __attribute__((always_inline)) {
-                    const float offset = 0.5F * metal::rsqrt(3.0F);
-                    const auto pair = [&](const float mid) { return term(float2(mid - offset, 0.5F)) + term(float2(mid + offset, 0.5F)); };
-                    return pair(-0.5F) + pair(0.5F);
-                });
-            };
-            const float3 inset = radii * boundary.apothem();
-            const float3 area = iris.obstruction >= 1.0F || metal::all(iris.obstruction * inset >= corner) ? float3(0.0F)
-                                : iris.obstruction <= 0.0F && metal::all(inset >= corner)                   ? float3(1.0F)
-                                : boundary.sector == 0.0F                                                  ? circle()
-                                                                                                          : polygon();
-            return iris_channels(metal::select(area, float3(1.0F), radii == 0.0F));
-        };
-        return radius == 0.0F ? float4(1.0F) : outline.x != 0.0F ? weights(outline, radius, 1.0F) : center();
+template <typename T>
+static inline auto iris_mass(const metal_iris_parameters iris, const T radius, const float4 box) -> T {
+    return iris_integral(iris, radius, 0.0F, box, [](const auto& term) __attribute__((always_inline)) {
+        const float offset = 0.5F * metal::rsqrt(3.0F);
+        const auto pair = [&](const float mid) { return term(float2(mid - offset, 0.5F)) + term(float2(mid + offset, 0.5F)); };
+        return pair(-0.5F) + pair(0.5F);
+    });
+}
+
+static inline auto iris_pixel(const metal_iris_parameters iris, const float3 chromatic, const float4 radii, const float2 offset) -> float4 {
+    const float4 box(offset - 0.5F, offset + 0.5F);
+    const auto integrated = [&](const float3 radius) {
+        const float3 spread = radius * chromatic;
+        return metal::select(iris_mass(iris, spread, box), float3(metal::all(offset == 0.0F)), spread == 0.0F);
     };
+    const float3 rgb = integrated(radii.rgb);
+    const float3 opacity = metal::all(radii.rgb == radii.a) ? rgb : integrated(float3(radii.a));
+    return float4(rgb, iris_channels(opacity).a);
+}
+
+[[gnu::always_inline]] static inline auto iris_tap(const metal_iris_parameters iris, const float fringe) {
+    return [=, weights = iris_weights(iris, fringe), spread = iris_radii(1.0F, fringe)](const float2 outline, const float radius)
+               __attribute__((always_inline)) { return outline.x != 0.0F ? weights(outline, radius, 1.0F) : iris_pixel(iris, spread, float4(radius), float2(0.0F)); };
 }
 #endif

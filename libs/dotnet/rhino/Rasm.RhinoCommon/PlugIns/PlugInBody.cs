@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Telemetry;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.PlugIns;
@@ -32,7 +31,7 @@ public sealed class PlugInBody {
 
     // --- [STATE]
 
-    private readonly ShutdownGuard _shutdown = new();
+    private readonly Ref<Option<Func<Fin<Unit>>>> _stop = Ref(Option<Func<Fin<Unit>>>.None);
     private readonly HostMembers _members;
     private readonly PlugInDefinition _definition;
     private readonly Seq<Registration> _registered;
@@ -43,7 +42,9 @@ public sealed class PlugInBody {
         (_members, _definition, _registered) = (members, definition, registered);
         Owner = Telemetry.Open(host, assembly, definition.Instrumentation, owner =>
             Licensing.Held(owner, members, definition.License)
-            >> _shutdown.Register(() => owner.Shutdown(Calls.Each(definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}"))).ThrowIfFail();
+            >> _stop.SwapIO(_ => Some<Func<Fin<Unit>>>(() => owner.Shutdown(Calls.Each(definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}"))).Map(unit)
+            >> HostLifecycle.Closing.Subscribe(_ => ignore(Stop()))
+            >> HostLifecycle.RegisterShutdownGuard(new ShutdownTrigger(Stop))).ThrowIfFail();
     }
 
     // --- [IDENTITY]
@@ -117,24 +118,19 @@ public sealed class PlugInBody {
                 select unit,
                 $"{nameof(PlugIn)}.{nameof(OnLoad)}", parent.TraceId != default ? Some(new TraceLink(parent)) : None))).Match(
             Succ: static _ => (LoadReturnCode.Success, ""),
-            Fail: error => _shutdown.Stop().Match(
+            Fail: error => Stop().Match(
                 Succ: _ => error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages()),
                 Fail: cleanup => (LoadReturnCode.ErrorShowDialog, (error + cleanup).Messages())));
 
-    public void OnShutdown() => _shutdown.Dispose();
+    public void OnShutdown() => ignore(Stop());
 
-    private sealed class ShutdownGuard : IDisposable {
-        private Func<Fin<Unit>>? _stop;
+    private Fin<Unit> Stop()
+        => atomic(() => (Held: _stop.Value, Next: _stop.Swap(static _ => None)).Held)
+            .Match(Some: static stop => stop(), None: static () => unit);
+}
 
-        internal IO<Unit> Register(Func<Fin<Unit>> stop)
-            => IO.lift(() => ignore(_stop = stop))
-                >> HostLifecycle.Closing.Subscribe(_ => Dispose())
-                >> HostLifecycle.RegisterShutdownGuard(this);
-
-        internal Fin<Unit> Stop() => Interlocked.Exchange(ref _stop, null)?.Invoke() ?? unit;
-
-        public void Dispose() => ignore(Stop());
-    }
+file sealed class ShutdownTrigger(Func<Fin<Unit>> stop) : IDisposable {
+    public void Dispose() => ignore(stop());
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

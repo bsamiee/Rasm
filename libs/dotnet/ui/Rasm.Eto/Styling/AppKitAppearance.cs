@@ -7,6 +7,7 @@ using Foundation;
 using Rasm.Skia;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using Wacton.Unicolour;
@@ -74,7 +75,8 @@ internal static class AppKitAppearance {
             NSAppearance appearance = view.EffectiveAppearance;
             Option<string> name = Optional(appearance.Name);
             float headroom = Optional(view.Window).Bind(static window => Optional(window.Screen))
-                .Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue).IfNone(1f);
+                .Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue)
+                .Filter(static value => value is > 1f and < float.PositiveInfinity).IfNone(1f);
             CultureInfo culture = CultureInfo.CurrentUICulture;
             MeasuredMetrics metrics = Metrics(NSFont.SystemFontSize, culture.Name, s_version.Value);
             HashSet<DisplayChoice> choices = Choices;
@@ -105,6 +107,7 @@ internal static class AppKitAppearance {
             CodeFace = metrics.Code,
             Headroom = headroom,
             Choices = choices,
+            Modifiers = ModifierConvention.Apple,
         });
     }
 
@@ -138,8 +141,8 @@ internal static class AppKitAppearance {
                 (Center: NSNotificationCenter.DefaultCenter, Name: NSLocale.CurrentLocaleDidChangeNotification),
                 (Center: NSNotificationCenter.DefaultCenter, Name: NSApplication.DidChangeScreenParametersNotification),
                 (Center: NSWorkspace.SharedWorkspace.NotificationCenter, Name: NSWorkspace.DisplayOptionsDidChangeNotification))
-            .Traverse(row => Observing(row.Center, row.Name, notification => {
-                _ = Invalidate();
-                _ = PaneHost.Observed(changed.RunSafe(), nameof(AppKitAppearance), faulted);
-            })).As());
+            .Traverse(row => Observing(row.Center, row.Name, _ => ignore(PaneHost.OnMain(() => {
+                Invalidate();
+                return PaneHost.Observed(changed.RunSafe(), nameof(AppKitAppearance), faulted);
+            })))).As());
 }

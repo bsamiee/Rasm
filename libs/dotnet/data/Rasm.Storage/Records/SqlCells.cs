@@ -23,55 +23,56 @@ public abstract partial class SqlInterpreter {
 
     // --- [DOCUMENTS]
 
-    protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
+    protected internal override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
         => Got<Stored<EncodedBytes>, Stored<EncodedBytes>>(collection, key, static (row, content) =>
             new(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion)));
 
-    protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
+    protected internal override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Put<Stored<EncodedBytes>>(collection, key, content, version, None, when);
 
-    protected internal override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Drop<Stored<EncodedBytes>>(collection, key, when);
+    protected internal override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when) => Drop<Stored<EncodedBytes>>(collection, key, when);
 
-    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
-        => Session(SqlAccess.Read, (db, at) => IO
-            .liftAsync(env => Paged<Stored<EncodedBytes>>(db, collection, at, page)
-                .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, ByteCount = CellSql.ByteCount(row.Json, row.Bytes) })
-                .ToArrayAsync(env.Token))
-            .Map(static rows => toSeq(rows).Map(static row => new Stored<Unit>(row.Key, unit, row.Revision, row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion)))));
+    protected internal override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
+        => PageOf(collection, page,
+            static (IQueryable<CellRow<Stored<EncodedBytes>>> rows) => rows
+                .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, ByteCount = CellSql.ByteCount(row.Json, row.Bytes) }),
+            static row => new Stored<Unit>(row.Key, unit, row.Revision, row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion)));
 
-    protected internal override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
-        => Session(SqlAccess.Read, (db, at) => IO
-            .liftAsync(env => Paged<Stored<EncodedBytes>>(db, collection, at, page)
-                .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, row.Codec, row.Json, row.Bytes })
-                .ToArrayAsync(env.Token))
-            .Map(static rows => toSeq(rows).Map(static row => {
+    protected internal override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
+        => PageOf(collection, page,
+            static (IQueryable<CellRow<Stored<EncodedBytes>>> rows) => rows
+                .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, row.Codec, row.Json, row.Bytes }),
+            static row => {
                 EncodedBytes content = CellSql.Decode(row.Codec, row.Json, row.Bytes);
                 return new Stored<EncodedBytes>(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion));
-            }).Strict()));
+            });
 
     // --- [VALUES]
 
-    protected internal override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key)
+    protected internal override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
         => Got<EncodedBytes, (EncodedBytes Value, Revision Revision)>(keyspace, key, static (row, content) => (content, row.Revision));
 
-    protected internal override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+    protected internal override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => Put<EncodedBytes>(keyspace, key, value, None, expiry, when);
 
-    protected internal override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Drop<EncodedBytes>(keyspace, key, when);
+    protected internal override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Drop<EncodedBytes>(keyspace, key, when);
 
-    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page)
-        => Session(SqlAccess.Read, (db, at) => IO
-            .liftAsync(env => Paged<EncodedBytes>(db, keyspace, at, page).Select(static row => row.Key).ToArrayAsync(env.Token))
-            .Map(static keys => toSeq(keys)));
+    protected internal override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
+        => PageOf(keyspace, page, static (IQueryable<CellRow<EncodedBytes>> rows) => rows.Select(static row => row.Key), identity);
 
     // --- [CELLS]
 
-    private Fin<IO<IO<Option<T>>>> Got<TCell, T>(string scope, string key, Func<CellRow<TCell>, EncodedBytes, T> read)
+    private Fin<Execution<Seq<TResult>>> PageOf<TCell, TRow, TResult>(string scope, Page page,
+        Func<IQueryable<CellRow<TCell>>, IQueryable<TRow>> project, Func<TRow, TResult> read, [CallerMemberName] string operation = "")
+        => Session(SqlAccess.Read, (db, at) => IO.liftAsync(env => project(Paged<TCell>(db, scope, at, page, operation)).ToArrayAsync(env.Token))
+            .Map(found => toSeq(found).Map(read).Strict()));
+
+    private Fin<Execution<Option<T>>> Got<TCell, T>(string scope, string key, Func<CellRow<TCell>, EncodedBytes, T> read)
         => Session(SqlAccess.Read, (db, at) => IO
             .liftAsync(env => Cells<TCell>(db, scope, at).FirstOrDefaultAsync(row => row.Key == key, env.Token))
             .Map(found => Optional(found).Map(row => read(row, row.Content))));
 
-    private Fin<IO<IO<Revision>>> Put<TCell>(string scope, string key, EncodedBytes content, Option<int> version, Option<NodaTime.Duration> expiry, Option<Precondition> when)
+    private Fin<Execution<Revision>> Put<TCell>(string scope, string key, EncodedBytes content, Option<int> version, Option<NodaTime.Duration> expiry, Option<Precondition> when)
         => (Pinned(when), Textual(content, (scope, key)))
             .Apply(static (pinned, json) => (pinned, json))
             .As()
@@ -116,7 +117,7 @@ public abstract partial class SqlInterpreter {
             },
             None: () => IO.liftAsync(env => db.GetTable<CellRow<TCell>>().UpsertAsync(row, env.Token)));
 
-    private Fin<IO<IO<bool>>> Drop<TCell>(string scope, string key, Option<Precondition> when)
+    private Fin<Execution<bool>> Drop<TCell>(string scope, string key, Option<Precondition> when)
         => from allowed in Precondition.Deleting(when)
            from pinned in Pinned(when)
            from plan in Session(

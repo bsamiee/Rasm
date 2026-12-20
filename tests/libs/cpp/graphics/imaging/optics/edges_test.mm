@@ -26,8 +26,9 @@ TEST_CASE("Line width sets the ink fraction independently of the background opac
         const auto actual = image.pass("lines", {labels, image.solid({}, width), image.solid({1.0F, 0.0F, 0.0F, 1.0F}), image.solid({0.0F, 0.0F, 1.0F, 1.0F})}, {image.uniform(settings)}, {mask});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& texel) {
             CAPTURE(x);
-            const float ink = std::clamp((static_cast<float>(x) - 2) / 4, 0.0F, 1.0F);
-            const float paper = floor * (1 - ink);
+            const float line = settings.width.value * static_cast<float>(x) / width;
+            const float ink = std::clamp(0.5F * (line - 1.0F), 0.0F, 1.0F);
+            const float paper = settings.floor * (1.0F - ink);
             CHECK(texel == std::array{ink, 0.0F, paper, ink + paper});
         });
     });

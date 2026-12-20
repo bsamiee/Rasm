@@ -98,8 +98,7 @@ internal sealed class AppKitHostView : NSView {
     private void DisplayChanged(bool appearance) {
         if (appearance) ignore(AppKitAppearance.Invalidate());
         _host.Iter(host => {
-            ignore(host.DisplayChanged(this));
-            if (appearance) ignore(host.Appeared());
+            _ = appearance ? host.Appeared() : host.DisplayChanged(this);
             ignore(host.Staged());
         });
     }

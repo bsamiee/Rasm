@@ -35,7 +35,7 @@ internal sealed class MenuElements(RuiDocument document) {
     private Fin<Seq<RuiElement>> Rows(Seq<MenuEntry<Macro>> entries, Option<string> path)
         => toSeq(entries.Segment(static row => row is MenuEntry<Macro>.Separator))
             .Traverse(section => toSeq(section).Traverse(entry => Entry(entry, path)).As()
-                .Map(rows => (Gap: section.First().Id, Rows: rows.Somes().Strict()))).As()
+                .Map(rows => (Gap: section[0].Id, Rows: rows.Somes().Strict()))).As()
             .Map(groups => RuiElement.Separated(groups, (id, scope) =>
                 RuiElement.Node("menu_item", id, Placed(path), RuiElement.Platforms(scope), new XAttribute("item_type", "separator"))));
 

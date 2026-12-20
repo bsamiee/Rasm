@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.UI;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
@@ -12,9 +13,9 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -107,7 +108,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     // --- [EDITS]
 
-    internal Option<QueuedRender> Equivalent(QueuedRender entry) => Entries.Find(held => held.Id == entry.Id || (held with { Id = entry.Id, Active = entry.Active }) == entry);
+    internal Option<QueuedRender> Equivalent(QueuedRender entry) => Entries.Find(held => held.Id == entry.Id || (held.RenderIdentity() with { Id = entry.Id, Active = entry.Active }) == entry.RenderIdentity());
 
     public RenderQueue Added(params Seq<QueuedRender> entries)
         => entries.Fold(this, static (queue, entry) => queue.Equivalent(entry).IsSome ? queue : queue with { Entries = queue.Entries.Add(entry) });

@@ -1,4 +1,4 @@
-using System.Drawing;
+using Eto.Drawing;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -23,7 +23,7 @@ public sealed partial class DisplayPixelFormat {
 
     internal int Bytes => Layout.GetBytesPerPixel();
 
-    internal Fin<(PixelExtent Extent, int Stride)> Storage(Size size, nuint stride, nuint length)
+    internal Fin<(PixelExtent Extent, int Stride)> Storage(System.Drawing.Size size, nuint stride, nuint length)
         => PixelExtent.Validated(size.Width, size.Height).Bind(extent => stride <= int.MaxValue && length <= int.MaxValue
             && (long)stride % Bytes == 0 && (long)stride / Bytes >= extent.Width
             && (long)stride * extent.Height == (long)length
@@ -58,19 +58,19 @@ public closed record PathSegment {
 }
 
 public closed record PathFill {
-    public sealed record Solid(Color Color) : PathFill;
+    public sealed record Solid(System.Drawing.Color Color) : PathFill;
     public sealed record Gradient(ColorGradient Value) : PathFill;
     public sealed record Texture(DisplayImage.Pixels Image, Transform Placement, float Opacity = 1f) : PathFill;
 }
 
 public closed record DisplayImage {
-    public sealed record Svg(string Text, Size Size) : DisplayImage {
+    public sealed record Svg(string Text, System.Drawing.Size Size) : DisplayImage {
         internal IO<Pixels> Raster => IO.lift(() => PixelExtent.Validated(Size.Width, Size.Height).Bind(extent =>
-            Optional(DrawingUtilities.PixelsFromSvg(Text, extent.Width, extent.Height, premultiplyAlpha: false, Color.Empty))
+            Optional(DrawingUtilities.PixelsFromSvg(Text, extent.Width, extent.Height, premultiplyAlpha: false, System.Drawing.Color.Empty))
                 .Map(bytes => new Pixels(bytes, Size) { Format = DisplayPixelFormat.Rgba8 })
                 .ToFin(Fault.Of(RhinoReason.Declined, (typeof(Svg), Size)))));
     }
-    public sealed record Pixels(ReadOnlyMemory<byte> Data, Size Size) : DisplayImage {
+    public sealed record Pixels(ReadOnlyMemory<byte> Data, System.Drawing.Size Size) : DisplayImage {
         public DisplayPixelFormat Format { get; init; } = DisplayPixelFormat.Bgra8;
         public bool BottomUp { get; init; }
         public Option<int> RowBytes { get; init; }
@@ -78,7 +78,7 @@ public closed record DisplayImage {
         public static Fin<Pixels> Of(SKImage image) => Try.lift(Fin<Pixels> () => {
             DisplayPixelFormat format = toSeq(DisplayPixelFormat.Items).Find(held => held.Layout == image.ColorType).IfNone(DisplayPixelFormat.Rgba8);
             SKImageInfo info = image.Info.WithColorType(format.Layout).WithAlphaType(SKAlphaType.Unpremul);
-            Size size = new(info.Width, info.Height);
+            System.Drawing.Size size = new(info.Width, info.Height);
             return format.Storage(size, (nuint)info.RowBytes, (nuint)info.BytesSize64).Bind(storage => {
                 byte[] pixels = GC.AllocateUninitializedArray<byte>(storage.Stride * storage.Extent.Height);
                 unsafe {
@@ -89,15 +89,15 @@ public closed record DisplayImage {
             });
         }).Run();
 
-        public static Fin<Pixels> Of(Eto.Drawing.Bitmap bitmap) => Try.lift(Fin<Pixels> () => {
-            using Eto.Drawing.BitmapData rows = bitmap.Lock();
-            SKColorType layout = (rows.TranslateArgbToData(Eto.Drawing.Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888;
+        public static Fin<Pixels> Of(Bitmap bitmap) => Try.lift(Fin<Pixels> () => {
+            using BitmapData rows = bitmap.Lock();
+            SKColorType layout = (rows.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888;
             SKImageInfo info = new(bitmap.Width, bitmap.Height, layout, rows.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
             using SKImage? image = rows.BytesPerPixel == layout.GetBytesPerPixel() && rows.ScanWidth >= info.RowBytes
                 ? SKImage.FromPixels(info, rows.Data, rows.ScanWidth) : null;
             return Optional(image).Match(Some: static held => Of(held), None: () => {
                 int[] colors = [.. rows.GetPixels().Select(static pixel => pixel.ToArgb())];
-                return new Pixels(System.Runtime.InteropServices.MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), new Size(bitmap.Width, bitmap.Height));
+                return new Pixels(System.Runtime.InteropServices.MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), new System.Drawing.Size(bitmap.Width, bitmap.Height));
             });
         }).Run();
 
@@ -120,14 +120,14 @@ public closed record DisplayImage {
 
     // --- [DRAWING]
 
-    internal IO<Func<DisplayPipeline, Rectangle, Fin<Unit>>> Loaded
+    internal IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Loaded
         => Native.Available
-            ? Added.Map<Func<DisplayPipeline, Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area))
+            ? Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area))
             : Scopes.Acquired(this switch {
                 Pixels pixels => IO.lift(() => pixels.Bitmap()),
                 Svg svg => svg.Raster.Bind(static pixels => IO.lift(() => pixels.Bitmap())),
                 Path => IO.fail<DisplayBitmap>(Fault.Of(RhinoReason.Unavailable, typeof(Path))),
-            }).Map<Func<DisplayPipeline, Rectangle, Fin<Unit>>>(bitmap => (pipeline, area) =>
+            }).Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(bitmap => (pipeline, area) =>
                 Try.lift(() => pipeline.DrawBitmap(bitmap, area.X, area.Y, area.Width, area.Height)).Run());
 
     // --- [NATIVE]
@@ -144,7 +144,7 @@ public closed record DisplayImage {
                                 data = bytes,
                                 length = (nuint)pixels.Data.Length,
                                 stride = (nuint)storage.Stride,
-                                region = new Rectangle(System.Drawing.Point.Empty, pixels.Size),
+                                region = new System.Drawing.Rectangle(System.Drawing.Point.Empty, pixels.Size),
                                 format = (rhino_pixel_format)pixels.Format.Key,
                                 pixel_size = (uint)pixels.Format.Bytes,
                                 bottom_up = pixels.BottomUp,
@@ -164,7 +164,7 @@ public closed record DisplayImage {
                     .Ensuring(texture.Traverse(static owned => owned.Release).As())),
         };
 
-    private unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, Rectangle destination)
+    private unsafe Fin<Unit> Draw(DisplayPipeline pipeline, rhino_handle drawing, System.Drawing.Rectangle destination)
         => Native.Call<Unit>((Type: GetType(), Destination: destination), (session, _) => {
             rhino_status status = HostNative.rhino_drawing_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), drawing, destination);
             GC.KeepAlive(pipeline);

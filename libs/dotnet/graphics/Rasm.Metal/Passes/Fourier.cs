@@ -78,8 +78,6 @@ internal static class Fourier {
         internal Seq<TensorImage> Blocks => toSeq(Enumerable.Repeat(layout with { Channels = 4 }, layout.Channels / 4));
     }
 
-    private static readonly Fin<PixelTable> s_quadrature = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f, 0f))]);
-
     // --- [CONVOLUTION]
 
     internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination)
@@ -129,7 +127,7 @@ internal static class Fourier {
         => IO.lift(StandardObserver.Matching(diffracted.Function.Working)).Bind(rows => {
             (PointSpread.Diffraction diffraction, PixelExtent extent) = (diffracted.Function, diffracted.Extent);
             Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
-            double scale = 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy;
+            double scale = 1.22d * diffraction.Pupil.Reach / diffraction.Airy;
             ImmutableArray<Vector4> lines = diffraction.SpectralSpread is 0f
                 ? [new Vector4(Vector3.One, (float)scale)]
                 : [.. rows.Map(row => new Vector4(row.Matching / total, (float)(scale / double.Lerp(1d, row.Wavelength / 550d, diffraction.SpectralSpread))))];
@@ -152,7 +150,7 @@ internal static class Fourier {
                 from sums in scope.Scratch(row, 1)
                 from opened in scope.Dispatch(
                     Parameters.Of(bind => new Diffraction_iris_parameters {
-                        iris = diffraction.Pupil.Parameters(), rule = bind(s_quadrature),
+                        iris = diffraction.Pupil.Parameters(), rule = bind(ProceduralKernels.Quadrature),
                     }).Called(KernelPrograms.Named(diffraction, diffraction.Pupil)),
                     pupil, [])
                 from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
@@ -183,7 +181,7 @@ internal static class Fourier {
     private static IO<Seq<MPSImage>> Slices(CommandScope scope, MPSImage image)
         => image.FeatureChannels is 4
             ? IO.pure(Seq(image))
-            : toSeq(Range(0, (int)image.FeatureChannels / 4)).MapM(slice =>
+            : Range(0, (int)image.FeatureChannels / 4).MapM(slice =>
                 use(IO.lift(() => Optional(image.Texture.CreateTextureView(image.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
                     .ToFin(Fault.Of(MetalReason.Refused, (image.FeatureChannels, slice)))))
                    .Bind(scope.Wrap));

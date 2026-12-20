@@ -55,6 +55,7 @@ internal sealed record Node(
     string TestResults,
     ImmutableArray<string> Platforms,
     ImmutableArray<string> Implicit,
+    ImmutableArray<string> NativeAssets,
     ImmutableArray<string> Solutions,
     ImmutableArray<string> TestPackages,
     ImmutableArray<string> Environment,
@@ -368,6 +369,14 @@ internal static partial class Workspace {
                from type in types
                from item in toSeq(instance.GetItems(type))
                select item.GetMetadataValue("FullPath");
+        Seq<string> nativeAssets =
+            from instance in instances
+            let runtime = instance.GetPropertyValue("_NativeRuntimeIdentifier")
+            from asset in toSeq(instance.GetItems("NativeAsset"))
+            where asset.GetMetadataValue("RuntimeIdentifier").Equals(runtime, StringComparison.OrdinalIgnoreCase)
+            let fullPath = asset.GetMetadataValue("FullPath")
+            where Under(fullPath, root)
+            select Relative(root, fullPath);
         Seq<string> content = Items(Seq("EmbeddedResource", "Content", "None"));
         ImmutableArray<string> Stated(string type)
             => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
@@ -464,7 +473,8 @@ internal static partial class Workspace {
                     .Bind(static instance => instance.ExpandString("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))") is { Length: > 0 } targeted ? Seq(targeted) : toSeq(instance.GetItems("SupportedPlatform")).Map(static item => item.EvaluatedInclude))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.Ordinal)],
-                [.. toSeq(outer.GetItems("NxImplicitDependency")).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
+                Stated("NxImplicitDependency"),
+                [.. nativeAssets.Distinct().Order(StringComparer.Ordinal)],
                 [],
                 Stated("NxTestPackage"),
                 Stated("NxEnvironmentInput"),

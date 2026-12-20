@@ -1,17 +1,17 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Arches.Masonry;
-using Arches.Placement;
-using Arches.Profiles;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Controls;
 
 // --- [PROJECTIONS] ---------------------------------------------------------------------
 
@@ -21,27 +21,27 @@ internal static class ArchGuides {
     public static (Ray3d Ray, double Factor) CrownRay(Arch arch)
         => (new Ray3d(arch.Facing.Origin, arch.Span.Frame.YAxis), arch.Shape.Profile.Foiled ? arch.Shape.Profile.Rise / double.Abs(arch.Shape.Rise) : 1d);
 
-    public static (Property<ArchState, double> Span, Property<ArchState, double> Heading, Plane Plan, Ray3d WallRay, double Share) FootPlace(
+    public static (Property<ArchState, double> Span, Property<ArchState, double> Heading, Rhino.Geometry.Plane Plan, Ray3d WallRay, double Share) FootPlace(
         ArchState state, double still, double side) {
         (Property<ArchState, double> span, Property<ArchState, double> heading) = ArchParameters.Feet[(int)(2d * (state.Turned ? 1d - still : still))];
         ArchSpan springings = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span);
-        Plane plan = springings.Plan(still);
-        return (span, heading, new Plane(plan.Origin, side * plan.XAxis, side * plan.YAxis), new Ray3d(plan.Origin, side * springings.Frame.XAxis), side > 0d ? 1d - still : still);
+        Rhino.Geometry.Plane plan = springings.Plan(still);
+        return (span, heading, new Rhino.Geometry.Plane(plan.Origin, side * plan.XAxis, side * plan.YAxis), new Ray3d(plan.Origin, side * springings.Frame.XAxis), side > 0d ? 1d - still : still);
     }
 
     public static (Ray3d Ray, Line Bar) StiltGuide(Arch arch) => (new Ray3d(arch.Span.Frame.Origin, arch.Up),
         new Line(arch.At(new Complex(-0.44d, 0d)), arch.At(new Complex(0.44d, 0d))));
 
-    public static Option<(Plane Turning, double Radius)> TurnGuide(Arch arch)
+    public static Option<(Rhino.Geometry.Plane Turning, double Radius)> TurnGuide(Arch arch)
         => arch.Span.Turning.Map(turning => (turning, double.Max(arch.Stilt + arch.Shape.Profile.Rise * arch.Length, arch.Length / 4d)));
 
-    public static (Rail Bedding, Seq<Point3d> Silhouette, Plane Outward) RingGuide(Arch arch) {
-        Plane outward = new(arch.Facing.Origin, -arch.Facing.ZAxis);
+    public static (Rail Bedding, Seq<Point3d> Silhouette, Rhino.Geometry.Plane Outward) RingGuide(Arch arch) {
+        Rhino.Geometry.Plane outward = new(arch.Facing.Origin, -arch.Facing.ZAxis);
         Option<RingSection> section = arch.Section;
         Option<Arc> radial = section.Bind(static held => held.Aim).Map(focus => {
             Point3d center = arch.At(focus);
             Vector3d radius = arch.At(Strokes.Foot) - center;
-            Plane swing = new(center, radius, Vector3d.CrossProduct(outward.ZAxis, radius));
+            Rhino.Geometry.Plane swing = new(center, radius, Vector3d.CrossProduct(outward.ZAxis, radius));
             return new Arc(swing, radius.Length, 2d * double.Atan2(-Strokes.Foot.Real, -focus.Imaginary));
         });
         Rail bedding = radial.Filter(static arc => arc.IsValid).Match(Rail.Along, () =>
@@ -55,7 +55,7 @@ internal static class ArchGuides {
         return new Ray3d(foot, arch.At(section.Outer(station)) - foot);
     }
 
-    public static (Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section) => (new Plane(arch.At(-Strokes.Foot), arch.Span.Frame.XAxis, arch.Up), arch.At(section.Outer(2d)));
+    public static (Rhino.Geometry.Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section) => (new Rhino.Geometry.Plane(arch.At(-Strokes.Foot), arch.Span.Frame.XAxis, arch.Up), arch.At(section.Outer(2d)));
 
     public static Seq<(Point3d Corner, Ray3d Ray, double Scale)> DepthGuides(Arch arch, RingSection section) {
         Func<Point3d, Point3d> back = arch.AtDepth(1d);
@@ -105,7 +105,7 @@ internal static class ArchGuides {
     private static Line BedLine(Arch arch, RingSection section, double station)
         => new(arch.At(section.Inner(station)), arch.At(section.Outer(station)));
 
-    public static (Plane Plane, double Scale) StoneGuide(Arch arch, RingSection section, int stone) {
+    public static (Rhino.Geometry.Plane Plane, double Scale) StoneGuide(Arch arch, RingSection section, int stone) {
         (double from, double to) = section.Stones[stone];
         double station = (from + to) / 2d;
         (Complex at, Complex outward) = section.Bed(station);
@@ -113,15 +113,15 @@ internal static class ArchGuides {
         Point3d outside = arch.At(section.Outer(station, section.Raised(stone)));
         Vector3d radial = arch.At(at + outward) - inside;
         Vector3d along = Vector3d.CrossProduct(radial, arch.Facing.ZAxis);
-        return (new Plane((inside + outside) / 2d, radial, along), inside.DistanceTo(outside) / (section.Ring.Crown * arch.Length));
+        return (new Rhino.Geometry.Plane((inside + outside) / 2d, radial, along), inside.DistanceTo(outside) / (section.Ring.Crown * arch.Length));
     }
 
     public static Seq<(int Index, Rail Rail, Line Bed)> KeySideGuides(Arch arch, RingSection section, int middle, Scale width) {
         (double low, double high) = (width.Low.At, width.High.At);
         double neighbours = 2d * middle - section.Ring.BeddingAdjustment;
         return Seq(middle, middle + 1).Choose(index => {
-            (Func<double, double> Station, Func<double, double> Count) = section.Bedding(index);
-            return BedRail(arch, section, (value => Station(value + neighbours), along => Count(along) - neighbours), low, high)
+            (Func<double, double> station, Func<double, double> count) = section.Bedding(index);
+            return BedRail(arch, section, (value => station(value + neighbours), along => count(along) - neighbours), low, high)
                 .Map(rail => (index, rail, BedLine(arch, section, section.Beds[index])));
         }).Strict();
     }

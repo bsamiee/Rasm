@@ -1,6 +1,8 @@
 #include <CoreFoundation/CFRunLoop.h>
+#include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <pthread.h>
 
 #include <algorithm>
 #include <array>
@@ -30,14 +32,10 @@ public:
     }
 
     auto record(int id) -> void {
-        auto* const loop = CFRunLoopGetMain();
-        const bool on_main = CFRunLoopGetCurrent() == loop;
-        const auto completed = lock_.run([&] {
-            on_main_thread_ = on_main_thread_ && on_main;
+        lock_.run([&] {
+            on_main_thread_ = on_main_thread_ && pthread_main_np() != 0;
             ids_.push_back(id);
-            return ids_.size() == expected_ ? std::optional{loop} : std::nullopt;
         });
-        std::ranges::for_each(completed, CFRunLoopStop);
     }
 
     auto empty() const -> bool {
@@ -45,6 +43,17 @@ public:
     }
 
     auto await(const auto& matcher) const -> void {
+        auto* const loop = CFRunLoopGetMain();
+        auto* const observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeSources | kCFRunLoopBeforeWaiting, Boolean{1U}, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+            const auto complete = lock_.run([this, loop] { return ids_.size() >= expected_ ? std::optional{loop} : std::nullopt; });
+            std::ranges::for_each(complete, &CFRunLoopStop);
+        });
+        REQUIRE(observer != nullptr);
+        const auto cleanup = boost::scope::make_scope_exit([observer] noexcept {
+            CFRunLoopObserverInvalidate(observer);
+            CFRelease(observer);
+        });
+        CFRunLoopAddObserver(loop, observer, kCFRunLoopDefaultMode);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
         const auto [ids, on_main] = lock_.run([this] { return std::pair{ids_, on_main_thread_}; });
         CHECK_THAT(ids, matcher);
@@ -81,20 +90,20 @@ TEST_CASE("Concurrent retirements survive a nested run loop and release every ow
         const Protected_region outer;
         {
             const Protected_region inner;
-            std::latch start{producers + 1};
+            REQUIRE(Protected_region::prepare().has_value());
+            std::latch start{1};
             std::array<std::jthread, producers> workers;
+            const auto ready = boost::scope::make_scope_exit([&start] noexcept { start.count_down(); });
             std::ranges::transform(std::views::indices(producers), workers.begin(), [&](int producer) {
                 return std::jthread{[&start, observed, producer] {
-                    start.arrive_and_wait();
+                    start.wait();
                     std::ranges::for_each(std::views::indices(items), [&](int item) {
-                        auto shared = std::make_shared<Retired>(observed, producer * items + item);
-                        Protected_region::end(shared);
-                        Protected_region::end(std::move(shared));
+                        auto retired = std::make_shared<Retired>(observed, producer * items + item);
+                        Protected_region::end(retired);
+                        Protected_region::end(std::move(retired));
                     });
                 }};
             });
-            start.arrive_and_wait();
-            REQUIRE(Protected_region::prepare().has_value());
         }
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, Boolean{1U});
         CHECK(observed->empty());
@@ -104,13 +113,14 @@ TEST_CASE("Concurrent retirements survive a nested run loop and release every ow
 
 TEST_CASE("A throwing main-loop task cannot strand the next posted task", "[rhino][concurrency]") {
     constexpr std::array expected{29, 137};
+    const auto [first, second] = expected;
     const auto observed = std::make_shared<Deliveries>(expected.size());
-    std::jthread worker{[observed] {
-        post([observed] {
-            observed->record(29);
+    std::jthread worker{[observed, first, second] {
+        post([observed, first] {
+            observed->record(first);
             throw std::runtime_error{"foreign failure"};
         });
-        post([observed] { observed->record(137); });
+        post([observed, second] { observed->record(second); });
     }};
     worker.join();
     CHECK(observed->empty());

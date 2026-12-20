@@ -68,13 +68,13 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                 .Transferring(connection => IO.lift(() => new ValkeyConnection(
                     connection, options, tracing.Map(stated => stated.AddConnection(connection)), keyPrefix, pubSub))));
 
-    public async ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
-            return;
-        Multiplexer.ConnectionRestored -= OnConnectionRestored;
-        _ = _traced.Iter(static held => held.Dispose());
-        await Multiplexer.DisposeAsync().ConfigureAwait(false);
-    }
+    public ValueTask DisposeAsync()
+        => Interlocked.Exchange(ref _disposed, 1) is 0
+            ? new(IO.lift(() => {
+                Multiplexer.ConnectionRestored -= OnConnectionRestored;
+                _ = _traced.Iter(static held => held.Dispose());
+            }).Ensuring(IO.liftVAsync(() => Multiplexer.DisposeAsync().ToUnit())).RunAsync(CancellationToken.None).AsTask())
+            : ValueTask.CompletedTask;
 
     private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs args) => Interlocked.Increment(ref _connectionEpoch);
 
@@ -158,12 +158,21 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     // --- [BATCH]
 
-    internal IO<TResult> RunBatch<TResult>(Func<CommandScope.Batch, Fin<IO<IO<TResult>>>> plan)
-        => from batch in IO.lift(() => new CommandScope.Batch(Database.CreateBatch()))
-           from read in IO.lift(() => plan(batch)).Flatten()
-           from sent in IO.lift(batch.Pending.Execute).MapFail(Faulted)
-           from settled in IO.liftAsync(env => Task.WhenAll(batch.Writes.Value).WaitAsync(env.Token).ToUnit()).MapFail(Faulted)
-           from result in read
+    internal IO<TResult> RunBatch<TResult>(Func<CommandScope.Batch, Fin<Execution<TResult>>> plan)
+        => IO.lift(() => new CommandScope.Batch(Database.BeginBatch())).Using(
+            batch => from prepared in IO.lift(() => plan(batch))
+                     from read in prepared.Submit()
+                     from result in IO.liftVAsync(env => Settled(batch, read, env).Uninterrupted.RunAsync(env))
+                     select result,
+            static batch => IO.lift(batch.Pending.Dispose));
+
+    private static IO<TResult> Settled<TResult>(CommandScope.Batch batch, IO<TResult> read, EnvIO caller)
+        => from sent in IO.liftVAsync(() => batch.Pending.ExecuteAsync(caller.Token).ToUnit()).Try().runFin.As()
+           from discarded in when(sent.IsFail, IO.lift(batch.Pending.Dispose))
+           from receipts in batch.Replies.Value.ChooseM(identity)
+           from result in sent.Match(
+               Succ: _ => IO.liftVAsync(() => read.RunAsync(caller)).MapFail(error => StorageFailure.After(receipts, error)),
+               Fail: error => IO.fail<TResult>(new StorageFailure(WriteDisposition.Unknown, receipts, Faulted(error))))
            select result;
 
     // --- [PREFIX_CHANNELS]
@@ -201,17 +210,25 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     // --- [NOTICES]
 
-    internal IO<IO<Option<long>>> Publish(IRespKeyspaceTarget target, string channel, string message) {
-        string payload = NoticePayload.Encoded(message, ChangeKind.Channel);
-        RedisChannel wire = NoticeChannel(channel, prefixed: false);
-        return IO.lift(env => target.PubSub.PublishAsync(wire, payload, cancellationToken: target is IBatch ? default : env.Token).AsTask())
-            .MapFail(Faulted)
-            .Map(static sent => IO.liftAsync(env => sent.WaitAsync(env.Token)).Map(static count => Some(count)).MapFail(Faulted));
-    }
+    internal Execution<Option<long>> Publish(CommandScope scope, string channel, string message)
+        => Command(scope, token => scope.Target.PubSub.PublishAsync(NoticeChannel(channel, prefixed: false),
+            NoticePayload.Encoded(message, ChangeKind.Channel), cancellationToken: token).AsTask(), static count => IO.pure(Some(count)),
+            count => Some<object>((Channel: channel, Subscribers: count)));
 
-    internal IO<IO<WatchSubscription>> OpenWatch(IO<Instant> now, string channel, Option<string> prefix) {
+    internal static Execution<T> Command<TReply, T>(CommandScope scope, Func<CancellationToken, Task<TReply>> send, Func<TReply, IO<T>> read,
+        Func<TReply, Option<object>>? receipt = null)
+        => scope is CommandScope.Batch batch
+            ? Execution.Deferred(from reply in IO.lift(env => send(env.Token)).MapFail(Faulted)
+                                 let answered = IO.liftAsync(() => reply).MapFail(Faulted)
+                                 from kept in batch.Replies.SwapIO(replies => replies.Add(answered.Try().runFin.As()
+                                     .Map(result => result.ToOption().Bind(value => receipt?.Invoke(value) ?? None))))
+                                 select answered.Bind(read))
+            : Execution.Direct(IO.liftAsync(env => send(env.Token)).MapFail(Faulted),
+                receipt is null ? null : answer => receipt(answer).ValueUnsafe()).Then(read);
+
+    internal Execution<WatchSubscription> OpenWatch(IO<Instant> now, string channel, Option<string> prefix) {
         RedisChannel wire = NoticeChannel(channel, prefixed: true);
-        return WatchSubscription.FromEvents<string>(channel, prefix,
+        return Execution.Direct(WatchSubscription.FromEvents<string>(channel, prefix,
                 enqueue => IO.lift(() => {
                     EventHandler<ConnectionFailedEventArgs> restored = (_, _) => enqueue(None);
                     Multiplexer.ConnectionRestored += restored;
@@ -226,8 +243,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                             }), Unsubscribe),
                         Detach)
                     .MapFail(Faulted),
-                item => now.Map(at => NoticePayload.Decoded(channel, item, at)))
-            .Map(IO.pure);
+                item => now.Map(at => NoticePayload.Decoded(channel, item, at))));
 
         Task<ChannelMessageQueue> RegisterAsync() => Multiplexer.GetSubscriber().SubscribeAsync(wire);
     }
@@ -256,7 +272,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     internal static Error Faulted(Error error)
         => Error.Many(error.FoldM(static leaf => Seq(leaf switch {
-            Fault<StorageReason> => leaf,
+            _ when leaf.IsType<Fault<StorageReason>>() || leaf.IsType<StorageFailure>() => leaf,
             _ when leaf.Is(Errors.TimedOut) => Fault.Of(StorageReason.Unavailable, typeof(ValkeyAddress), inner: leaf),
             _ when leaf.Exception.Bind(UnwrappedFault) is { IsSome: true } unwrapped => unwrapped.IfNone(leaf),
             _ => leaf.Exception.Bind(Classified).Map<Error>(reason => Fault.Of(reason, typeof(ValkeyAddress), inner: leaf)).IfNone(leaf),

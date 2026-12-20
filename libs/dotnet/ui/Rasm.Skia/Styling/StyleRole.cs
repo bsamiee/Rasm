@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Rasm.Skia.Styling;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,9 +10,9 @@ public sealed class StyleRole {
 
     public StyleRole(StyleRole origin) => Lineage = this.Cons(origin.Lineage);
 
-    internal Seq<StyleRole> Lineage { get; }
+    public Seq<StyleRole> Lineage { get; }
 
-    public bool Is(StyleRole role) => Lineage.Exists(held => ReferenceEquals(held, role));
+    public bool Is(StyleRole role) => Lineage.Exists(ancestor => ReferenceEquals(ancestor, role));
 
     // --- [SURFACES]
 
@@ -108,24 +106,26 @@ public sealed class StyleRole {
     // --- [GLYPHS]
 
     public static readonly StyleRole Icon = new();
-    public static readonly StyleRole Chevron = new();
-    public static readonly StyleRole Checkmark = new();
-    public static readonly StyleRole Dismiss = new();
-    public static readonly StyleRole Magnifier = new();
-    public static readonly StyleRole Add = new();
-    public static readonly StyleRole Subtract = new();
-    public static readonly StyleRole Overflow = new();
-    public static readonly StyleRole Revert = new();
-    public static readonly StyleRole Pin = new();
-    public static readonly StyleRole Visibility = new();
-    public static readonly StyleRole Lock = new();
-    public static readonly StyleRole Status = new();
-    public static readonly StyleRole Sorter = new();
-    public static readonly StyleRole Grip = new();
+    public static readonly StyleRole Chevron = new(Icon);
+    public static readonly StyleRole Checkmark = new(Icon);
+    public static readonly StyleRole Dismiss = new(Icon);
+    public static readonly StyleRole Magnifier = new(Icon);
+    public static readonly StyleRole Add = new(Icon);
+    public static readonly StyleRole Subtract = new(Icon);
+    public static readonly StyleRole Overflow = new(Icon);
+    public static readonly StyleRole Revert = new(Icon);
+    public static readonly StyleRole Pin = new(Icon);
+    public static readonly StyleRole Visibility = new(Icon);
+    public static readonly StyleRole Lock = new(Icon);
+    public static readonly StyleRole Status = new(Icon);
+    public static readonly StyleRole Sorter = new(Icon);
+    public static readonly StyleRole Grip = new(Icon);
 
-    public static Seq<StyleRole> Declared { get; } = toSeq(typeof(StyleRole)
-        .GetFields(BindingFlags.Public | BindingFlags.Static))
-        .Filter(static field => field.FieldType == typeof(StyleRole))
-        .Choose(static field => Optional(field.GetValue(null) as StyleRole))
-        .Strict();
+    public static Seq<StyleRole> Declared { get; } = [
+        Window, Accent, Panel, Toolbar, Strip, Actions, Header, Section, Tab, TabList, Switcher, Card, Body, Dialog, Sheet, Sheets, Hud, Scrim, Popover, Tooltip, Tag, Menu, Well, Flex,
+        Button, Field, Toggle, Switch, Segment, Chip, Indicator, Divider, Scrollbar, Track, Span, Handle, EdgeHandle, Needle, Stop, Ring, Spinner, Selection, FocusRing, ChosenFill,
+        Label, Title, Headline, Caption, Placeholder, Quiet, Code, OverlayCaption, Keycap, Badge, Mark, Stat, Emphasis, Strong, Link,
+        ListRow, Sentence, FieldRow, Cell, Gutter, Line, Lane, Port, Wire, Group, Grid, GridFine, Series, Trace, Tick, Crosshair, Readout, Legend,
+        Icon, Chevron, Checkmark, Dismiss, Magnifier, Add, Subtract, Overflow, Revert, Pin, Visibility, Lock, Status, Sorter, Grip,
+    ];
 }

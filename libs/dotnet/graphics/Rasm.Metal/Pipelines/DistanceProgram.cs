@@ -12,7 +12,7 @@ internal readonly record struct DistanceProgram(Seq<metal_field_instruction_para
         int count = steps.Count;
         return Fault.Unless(depth <= (int)metal_field_limit.stack, MetalReason.Overflow, (depth, metal_field_limit.stack))
             .Map(_ => (header(new metal_field_program_parameters { count = (uint)count, depth = (uint)depth })
-                .Record(steps.Map(static step => Parameters.Of(step))), count));
+                .Record(steps), count));
     }
 
     private static Trampoline<DistanceProgram> Lower(DistanceField field, Matrix3x2 frame)
@@ -33,6 +33,8 @@ internal readonly record struct DistanceProgram(Seq<metal_field_instruction_para
             DistanceField.Union union => Combine(union.First, union.Second, frame, metal_distance_field_code.union, union.Smoothing),
             DistanceField.Difference difference => Combine(difference.First, difference.Second, frame, metal_distance_field_code.difference, difference.Smoothing),
             DistanceField.Intersection intersection => Combine(intersection.First, intersection.Second, frame, metal_distance_field_code.intersection, intersection.Smoothing),
+            DistanceField.Morph { Progress: 0f } first => Lower(first.First, frame),
+            DistanceField.Morph { Progress: 1f } second => Lower(second.Second, frame),
             DistanceField.Morph morph => Combine(morph.First, morph.Second, frame, metal_distance_field_code.morph, morph.Progress),
         });
 

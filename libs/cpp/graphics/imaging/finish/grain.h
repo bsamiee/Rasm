@@ -66,8 +66,8 @@ static inline auto emulsion(const float2 point, const float radius, const uint f
     const float3 y = local.y - float3(float(corner.y), 0.0F, 1.0F);
     const float3 support = metal::max(0.75F - metal::fma(x, x + y, y * y), 0.0F);
     const float3 weights = metal::normalize(support * support);
-    const auto draw = [&](const int2 delta) { return normal_draws(int4(base + delta, 0, 0), field); };
-    return weights.x * draw(corner) + weights.y * draw(int2(1, 0)) + weights.z * draw(int2(0, 1));
+    const auto draw = [&](const int2 delta, const float weight) { return weight > 0.0F ? weight * normal_draws(int4(base + delta, 0, 0), field) : float4(0.0F); };
+    return draw(corner, weights.x) + draw(int2(1, 0), weights.y) + draw(int2(0, 1), weights.z);
 }
 
 static inline auto film_grain(const float4 color, const uint2 position, const uint2 extent, const Grain_parameters parameters) -> float4 {
@@ -84,10 +84,10 @@ static inline auto film_grain(const float4 color, const uint2 position, const ui
         const float2 point = float2(position) + float2(window.start) + 0.5F;
         const float4 common = metal::any(deviation.yw != 0.0F) ? emulsion(point, radii.y, field) : float4(0.0F);
         constexpr float2 turn{0.93969262F, 0.34202014F};
-        const auto layer = [&](const uint channel, const float direction) {
-            return deviation[channel] != 0.0F ? emulsion(rotation(turn * float2(1.0F, direction)) * point, radii[channel], branch(field, channel / 2U + 1U))[channel] : 0.0F;
+        const auto layer = [&](const uint channel, const float facing, const uint stream) {
+            return deviation[channel] != 0.0F ? emulsion(rotation(turn * float2(1.0F, facing)) * point, radii[channel], branch(field, stream))[channel] : 0.0F;
         };
-        return float4(layer(0U, 1.0F), common.y, layer(2U, -1.0F), common.w);
+        return float4(layer(0U, 1.0F, 1U), common.y, layer(2U, -1.0F, 2U), common.w);
     };
     const auto exposed = [&] {
         const float4 draws = scanned ? parameters.draws.read(position) : drawn();

@@ -34,11 +34,11 @@ internal static class ProofImages {
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
     private static readonly FileExtension s_tif = FileExtension.Create(".tif");
     private static readonly FileExtension s_tiff = FileExtension.Create(".tiff");
-    internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, OutputTarget target, EffectChain stack, LayerKey layer,
+    internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f)
-        => new((print.Source, print.LegacyTime, stack, target, layer, difference, exposure), size => PictureCache.Of(doc).KeptProxy(doc, print.Source,
-            frame => IO.lift(frame.Print).Bind(output => Mapped(target.Proof(output with { Time = output.Time || print.LegacyTime }, stack, layer, difference),
-                size, difference.IsSome ? None : Mapping(target, layer), exposure))));
+        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure), size => PictureCache.Of(doc).KeptProxy(doc, print.Source,
+            frame => IO.lift(frame.Print).Bind(output => Mapped(print.Output.Proof(output with { Time = output.Time || print.LegacyTime }, stack, layer, difference),
+                size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
 
     internal static LivePicture Displayed(ItemPicture.Live picture, string title, Option<DisplayMapping> mapping)
         => new(picture) {
@@ -72,19 +72,21 @@ internal static class ProofImages {
 
     internal static IO<Seq<OutputProof.Sheet>> Read(FilePath path, bool coordinates, CultureInfo culture)
         => path.Extension switch {
-            var format when format == Some(OutputTarget.Exr.Suffix) => ImageFile.ExrPlanes(path.To()).Bind(planes => {
+            var format when format == Some(OutputTarget.Exr.Suffix) => Rasm.Imaging.Files.ImageFile.ExrPlanes(path.To()).Bind(planes => {
                 bool multipart = planes.Head.Exists(first => planes.Exists(other => first.Part != other.Part));
                 return IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, path))
                     .Map(_ => planes.Map(plane => ExrSheet(path, plane, multipart, coordinates, culture)).Strict());
             }),
-            var format when format == Some(s_tif) || format == Some(s_tiff) => ImageFile.Document.Sources(path).Map(layers => layers.IsEmpty
+            var format when format == Some(s_tif) || format == Some(s_tiff) => Rasm.Imaging.Files.ImageFile.Document.Sources(path).Map(layers => layers.IsEmpty
                 ? Flat(path, culture)
-                : new OutputProof.Sheet(DarkroomWords.Write(culture, "Files.Layer.Composite"), ImageFile.Read(path.To())).Cons(layers.Bind(source => {
-                    string label = string.Join(" / ", source.Path);
-                    return Seq(new OutputProof.Sheet(label, source.Pixels)) + source.Mask.Map(mask =>
-                        new OutputProof.Sheet(DarkroomWords.Write(culture, "Files.Layer.Mask", ("layer", label)), mask,
-                            Some<DisplayMapping>(new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(s_unit))))).ToSeq();
-                })).Strict()),
+                : new OutputProof.Sheet(new OutputProof.SheetSource.Picture(), DarkroomWords.Write(culture, "Files.Layer.Composite"),
+                    Rasm.Imaging.Files.ImageFile.Read(path.To())).Cons(layers.Map((source, index) => {
+                        string label = string.Join(" / ", source.Path);
+                        return Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Document(index, source.Path), label, source.Pixels)) + source.Mask.Map(mask =>
+                            new OutputProof.Sheet(new OutputProof.SheetSource.Document(index, source.Path, Mask: true),
+                                DarkroomWords.Write(culture, "Files.Layer.Mask", ("layer", label)), mask,
+                                Some<DisplayMapping>(new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(s_unit))))).ToSeq();
+                    }).Flatten()).Strict()),
             _ => IO.pure(Flat(path, culture)),
         };
 
@@ -96,10 +98,10 @@ internal static class ProofImages {
             .Add(name.IfNone(() => plane.Channels is [var only] ? only : DarkroomWords.Write(culture, "Files.Layer.Picture"))));
         DisplayMapping mapping = coordinates && plane.Components is { Count: 4 } components
             && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]) ? s_coordinates : DisplayMapping.For(plane);
-        IO<PixelFrame> ReadChannel(Option<string> channel) => ImageFile.ReadPlane(path.To(), plane, channel);
-        return new OutputProof.Sheet(label, ReadChannel(plane.DefaultSample), mapping) {
-            Deep = plane.Deep,
-            Extent = plane.DisplayExtent,
+        IO<PixelFrame> ReadChannel(Option<string> channel) => Rasm.Imaging.Files.ImageFile.ReadPlane(path.To(), plane, channel);
+        return new OutputProof.Sheet(new OutputProof.SheetSource.Exr(plane.Part, plane.Layer, plane.Channels), label,
+            ReadChannel(plane.DefaultSample), mapping) {
+            Plane = Some(plane),
             Components = (plane.Channels.Count < 2 ? Seq<string>() : plane.Channels)
                 .Map(channel => (channel, ReadChannel(Some(channel)))).Strict(),
         };
@@ -123,7 +125,8 @@ internal static class ProofImages {
             DisplayMapping.Color => "Files.Proof.Display",
         }).IfNone("Files.Proof.Display"));
 
-    private static Seq<OutputProof.Sheet> Flat(FilePath path, CultureInfo culture) => Seq(new OutputProof.Sheet(DarkroomWords.Write(culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
+    private static Seq<OutputProof.Sheet> Flat(FilePath path, CultureInfo culture) => Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Picture(),
+        DarkroomWords.Write(culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
 
     internal static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
         => (from opened in frame

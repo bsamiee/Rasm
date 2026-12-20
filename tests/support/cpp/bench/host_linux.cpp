@@ -156,9 +156,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto thermal_state() noexcept -> std::optional<Thermal> { return std::nullopt; }
-
-auto prepare_host() -> void {
+static auto prepare_host() -> void {
     std::array<char, 64> buffer{};
     benchmark::AddCustomContext("perf_event_paranoid", std::string{read_file("/proc/sys/kernel/perf_event_paranoid", buffer).value_or("absent")});
 }
@@ -194,5 +192,5 @@ auto footprint() noexcept -> Reading {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
-    return bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
+    return bench::run(std::views::counted(argv, argc), {.prepare = bench::prepare_host}, [](std::string_view message) static { std::println(stderr, "{}", message); });
 }

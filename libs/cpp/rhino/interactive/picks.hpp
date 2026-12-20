@@ -10,6 +10,9 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
 
+class CRhinoPickContext;
+class CRhinoViewport;
+
 namespace rhino::interactive::picks {
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -29,5 +32,9 @@ private:
     std::shared_ptr<std::atomic<bool>> open_;
     data::handles::Slot_map<std::shared_ptr<Defined_pick_filter>, rhino_handle, values::Rhino_error> filters_;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto set_clipping(CRhinoPickContext& context, const CRhinoViewport& viewport) -> void;
 
 }

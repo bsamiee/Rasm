@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Taraz.CSharp;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
@@ -14,9 +15,9 @@ public sealed class ValidationRoundTripTests : CSharpRuleTest<ValidationRoundTri
 
         internal static class ValidationRoundTrip {
             internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
-            internal static Fin<int> Grouped(bool held, int value) => (held ? Positive(value) : Positive(-value)).ToValidation().{|TRZ1004:ToFin()|};
-            internal static Fin<int> Repeated(int value) => Positive(value).ToValidation().{|TRZ1004:ToFin()|}.ToValidation().{|TRZ1004:ToFin()|};
-            internal static Fin<int> Static(int value) => ValidationExtensions.{|TRZ1004:ToFin(Positive(value).ToValidation())|};
+            internal static Fin<int> Grouped(bool held, int value) => (held ? Positive(value) : Positive(-value)).ToValidation().{|TNET0803:ToFin()|};
+            internal static Fin<int> Repeated(int value) => Positive(value).ToValidation().{|TNET0803:ToFin()|}.ToValidation().{|TNET0803:ToFin()|};
+            internal static Fin<int> Static(int value) => ValidationExtensions.{|TNET0803:ToFin(Positive(value).ToValidation())|};
         }
         """,
             """
@@ -41,16 +42,16 @@ public sealed class ValidationRoundTripTests : CSharpRuleTest<ValidationRoundTri
         internal static class ValidationRoundTrip {
             internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
             internal static Fin<int> Sum(int left, int right) =>
-                (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().{|TRZ1004:ToFin()|};
-            internal static Fin<Seq<int>> All(Seq<int> values) => values.Traverse(static value => Positive(value).ToValidation()).As().{|TRZ1004:ToFin()|};
+                (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().{|TNET0803:ToFin()|};
+            internal static Fin<Seq<int>> All(Seq<int> values) => values.Traverse(static value => Positive(value).ToValidation()).As().{|TNET0803:ToFin()|};
             internal static Fin<int> Nested(Seq<int> values, int last) =>
                 (values.Traverse(static value => Positive(value).ToValidation()).As(), Positive(last).ToValidation()).Apply(static (all, one) => all.Count + one).As()
-                    .{|TRZ1004:ToFin()|};
+                    .{|TNET0803:ToFin()|};
             internal static Fin<Seq<int>> Queried(Seq<int> values) =>
                 values.Traverse(value =>
                     (from first in Positive(value)
                      from second in Positive(first)
-                     select second).ToValidation()).As().{|TRZ1004:ToFin()|};
+                     select second).ToValidation()).As().{|TNET0803:ToFin()|};
         }
         """,
             """
@@ -115,7 +116,7 @@ public sealed class ValidationRoundTripTests : CSharpRuleTest<ValidationRoundTri
         => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
             OutputKind = OutputKind.ConsoleApplication,
             TestCode = """
-            LanguageExt.ValidationExtensions.{|TRZ1004:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};
+            LanguageExt.ValidationExtensions.{|TNET0803:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};
             """,
             FixedCode = """
             LanguageExt.Fin.Succ(1);

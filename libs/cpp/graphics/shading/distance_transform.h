@@ -37,12 +37,15 @@ struct Edt_line {
                     const ushort2 top = site(stack.x - 1U);
                     const int previous = offset(top.x);
                     const int delta = int(row) - int(top.x);
-                    const int numerator = dx * dx - previous * previous + delta * (int(row) + int(top.x));
-                    const uint start = numerator < 0 ? 0U : 1U + uint(numerator / (2 * delta));
+                    const uint midpoint = metal::hadd(row, uint(top.x));
+                    const int odd = int((row ^ uint(top.x)) & 1U);
+                    const int numerator = (dx - previous) * (dx + previous) + odd * delta;
+                    const int negative = int(numerator < 0);
+                    const uint start = uint(metal::max(0, int(midpoint) + 1 + (numerator + negative) / (2 * delta) - negative));
                     return start <= top.y ? uint2(stack.x - 1U, 0U) : uint2(stack.x, start);
                 };
                 const uint2 entry = fold(0U, count, 1U, uint2(count, 0U), trimmed, [](const uint2 stack) { return stack.y == 0U; });
-                const auto pushed = [&] { return (site(entry.x) = packed_ushort2(ushort(row), ushort(entry.y)), entry.x + 1U); };
+                const auto pushed = [&] { return (site(entry.x) = ushort2(uint2(row, entry.y)), entry.x + 1U); };
                 return entry.y < extent.y ? pushed() : entry.x;
             };
             return dx < INT_MAX ? insert() : count;

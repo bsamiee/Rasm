@@ -256,11 +256,13 @@ internal sealed record Tweens {
 
     internal Tweens Flying(Key flight, Seq<Key> left, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now) => Moved(flight, from, to, curve, now) with { Leaving = Leaving.Remove(left) };
 
-    internal Tweens Closing(PaneTree tree, Tween to, TimingCurve curve, NodaTime.Duration now)
-        => Moved(tree.Pane, Pane(tree.Pane, new Tween(tree.Window, Fraction.MaxValue), now), to, curve, now) with {
+    internal Tweens Closing(PaneTree tree, SKRect frame, Tween to, TimingCurve curve, NodaTime.Duration now) {
+        Tween start = Pane(tree.Pane, new Tween(frame, Fraction.MaxValue), now);
+        return Moved(tree.Pane, start, to, curve, now) with {
             Leaving = Leaving.AddOrUpdate(Seq(tree.Pane),
-                new Exit(tree.Layout, NodePlace.Root(tree.Layout, tree.Window), new Morph<Fraction>(Fraction.MaxValue, Fraction.MinValue, now, curve))),
+                new Exit(tree.Layout, NodePlace.Root(tree.Layout, tree.Window), new Morph<Fraction>(start.Alpha, Fraction.MinValue, now, curve))),
         };
+    }
 
     internal bool Closed(Key pane, NodaTime.Duration now) => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
 
@@ -371,7 +373,7 @@ internal sealed record Tweens {
 
     internal (Tweens Tweens, HashMap<Key, Damage> Damage) Tick(
         HashMap<Key, PaneTree> trees, HashMap<Key, PaneTree> priorSampled, HashMap<Key, PaneTree> nextSampled,
-        HashSet<Key> closing, NodaTime.Duration now)
+        HashSet<Key> closing, Tweens activeBeforeCull, NodaTime.Duration now)
         => (this with {
             Fades = Fades.Filter(fade => !fade.Settled(now)),
             Transitions = Transitions.Filter(morph => !morph.Settled(now)),
@@ -380,5 +382,5 @@ internal sealed record Tweens {
             Figures = Figures.Filter(morph => !morph.Settled(now)),
             Panes = Panes.Filter((pane, morph) => !morph.Settled(now) || closing.Contains(pane)),
             Leaving = Leaving.Filter((path, left) => !left.Opacity.Settled(now) || (path.Count is 1 && path.Head.Exists(closing.Contains))),
-        }, trees.Map((pane, tree) => Reach(tree, priorSampled.Find(pane).IfNone(tree), nextSampled.Find(pane).IfNone(tree))));
+        }, trees.Map((pane, tree) => activeBeforeCull.Reach(tree, priorSampled.Find(pane).IfNone(tree), nextSampled.Find(pane).IfNone(tree))));
 }

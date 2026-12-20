@@ -26,6 +26,7 @@ O:Rhino.Render.RenderMaterial.CreateBasicMaterial;NewResource
 O:Rhino.Render.RenderMaterial.FromMaterial;NewResource
 O:Rhino.Render.RenderTexture.NewBitmapTexture;NewResource
 O:Rhino.Render.RenderEnvironment.NewBasicEnvironment;NewResource
+M:Rhino.Runtime.Interop.CreateFromNativePointer(System.IntPtr);NewResource
 O:Rhino.Geometry.Brep.TryGetExtrusion;OwnedOutput
 O:Rhino.Geometry.Surface.TryGetExtrusion;OwnedOutput
 O:Rhino.Geometry.MeshExtruder.ExtrudedMesh;OwnedOutput

@@ -72,10 +72,10 @@ internal static class StockDialog {
     internal static IO<T> Suppressing<T>(Option<Preference<bool>> suppression, T suppressed, Func<Option<CheckBox>, IO<T>> show) where T : notnull
         => suppression.Match(
             Some: shows => shows.Read.Bind(showing => iff(showing,
-                (from box in use(static () => new CheckBox { Text = LocalText.Of("Do not show again").Local })
-                 from answer in show(Some(box))
-                 from kept in when(box.Checked is true, shows.Write(value: false)).As()
-                 select answer),
+                from box in use(static () => new CheckBox { Text = LocalText.Of("Do not show again").Local })
+                from answer in show(Some(box))
+                from kept in when(box.Checked is true, shows.Write(value: false)).As()
+                select answer,
                 IO.pure(suppressed)).As()),
             None: () => show(None)).Bracket();
 }

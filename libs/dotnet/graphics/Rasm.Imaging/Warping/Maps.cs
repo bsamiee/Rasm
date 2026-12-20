@@ -114,13 +114,16 @@ public closed record Displacement {
 
         [MethodShape]
         public static Fin<Kaleidoscope> Validated(int count, float rotation, float zoom)
-            => Fault.Unless(count >= 1 && float.IsFinite(rotation) && zoom > 0f && float.IsNormal(zoom), ImagingReason.Range, (count, rotation, zoom))
+            => Fault.Unless(count >= 1 && float.IsFinite(rotation) && zoom is > 0f and < float.PositiveInfinity, ImagingReason.Range, (count, rotation, zoom))
                 .Map(_ => new Kaleidoscope(count, rotation, zoom));
     }
 }
 
 internal static class Quadrature {
     extension(GaussLegendreRule rule) {
+        internal GaussLegendreRule On(double begin, double end)
+            => rule.IntervalBegin == begin && rule.IntervalEnd == end ? rule : new GaussLegendreRule(begin, end, rule.Order);
+
         internal Seq<T> Project<T>(Func<double, float, T> sample)
             => toSeq(Range(0, rule.Order)).Map(index => sample(rule.GetAbscissa(index), (float)rule.GetWeight(index)));
 
@@ -147,7 +150,7 @@ public closed record CoordinateMap {
 
     public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, int order, Func<LensDistortion, CoordinateMap> map)
         => from valid in Fault.Unless(order is 2 or 4 or 6, ImagingReason.Range, order)
-           let panel = rule is { IntervalBegin: 0d, IntervalEnd: 1d } ? rule : new GaussLegendreRule(0d, 1d, rule.Order)
+           let panel = rule.On(0d, 1d)
            let nodes = Seq(-1d, 0d).Bind(start => panel.Project((position, weight) => (Shift: position + start, Weight: weight)))
            from samples in nodes.Traverse(node => {
                double delta = node.Shift * dispersion / 4d;

@@ -4,9 +4,9 @@
     "net11.0": {
       "AWSSDK.Core": {
         "type": "Direct",
-        "requested": "[4.1.100.1, )",
-        "resolved": "4.1.100.1",
-        "contentHash": "Vk0P1tLZk7osNBXxKJlgAhw1veapfX+XN4wD8MqU4LS6E8Z0vOB5Q4Pa7I/hoCNUZGRCT2big09GbFOJCrK99w==",
+        "requested": "[4.1.100.2, )",
+        "resolved": "4.1.100.2",
+        "contentHash": "RFr59X/zFZuhAVDdUOY3O/WKTobh0DYDGwm4XTQojYEMbXKkkdAfIWBXYC60TIRsFJp7GS1cLKErPpRwB/86SQ==",
         "dependencies": {
           "AWSSDK.Extensions.Numerics": "[4.1.100, 5.0.0)",
           "System.IO.Hashing": "11.0.0"
@@ -14,11 +14,11 @@
       },
       "AWSSDK.S3": {
         "type": "Direct",
-        "requested": "[4.1.100.1, )",
-        "resolved": "4.1.100.1",
-        "contentHash": "1LxtJe58m3UTjSXJOyg52niS+rABJ5AlxqSisghZb9fdBsAdUbyYtrAUgz/nRbxj8dQTvhsbmMoBKOBzIvYR/w==",
+        "requested": "[4.1.100.2, )",
+        "resolved": "4.1.100.2",
+        "contentHash": "taRPmS9MAKsL7mbwaeWDq/VHVcSQOUEqC7G7FgztEJP0Ihfc9DTGFUXfRmlYZRo8e1Wo53U0y/KR8WoTR4RLpQ==",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.100.1, 5.0.0)"
+          "AWSSDK.Core": "[4.1.100.2, 5.0.0)"
         }
       },
       "CsCheck": {
@@ -315,8 +315,8 @@
       },
       "RESPite": {
         "type": "Transitive",
-        "resolved": "4.0.237-alpha",
-        "contentHash": "YWiWySGienQ8YtCIdVtzwLjAZAWg7b5o2/NG6FDZeTv/jdickOArfv+y5uA8k+XrGLFGJmVV1t+eAqJ/0PoMgQ=="
+        "resolved": "4.0.0-rc1",
+        "contentHash": "lnnaNGZ/gZN1N6U4Cxz0jJhXdyKmmfJK33wWhN8SpV3ygtSMbcqfuU+/dLXygoaTBM6DURuvIpXTJ/JveCCZ3Q=="
       },
       "SharpZipLib": {
         "type": "Transitive",
@@ -433,7 +433,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "StackExchange.Redis": "[4.0.237-alpha, )",
+          "StackExchange.Redis": "[4.0.0-rc1, )",
           "Weasel.Core": "[10.2.0, )",
           "Weasel.Postgresql": "[10.2.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )",
@@ -454,8 +454,8 @@
       "rasm.s3": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.Core": "[4.1.100.1, )",
-          "AWSSDK.S3": "[4.1.100.1, )",
+          "AWSSDK.Core": "[4.1.100.2, )",
+          "AWSSDK.S3": "[4.1.100.2, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "DotNext.IO": "[6.18.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
@@ -771,11 +771,11 @@
       },
       "StackExchange.Redis": {
         "type": "CentralTransitive",
-        "requested": "[4.0.237-alpha, )",
-        "resolved": "4.0.237-alpha",
-        "contentHash": "xZUuKw1IXY09r8lE3Px+/Lhykxz/Unlq1xtUIwnUyVGhf9PQ9k9BBn/GseG8GaiM8r7yZOfnoXdn4gWoTrOsgA==",
+        "requested": "[4.0.0-rc1, )",
+        "resolved": "4.0.0-rc1",
+        "contentHash": "ddW8HTmmryq83PQopKJpWV6IhZpaZnQCzMPMkuSqxcLIClr5FQEDPeO7yM0ySB40zjz+ALftJBOEnX7XIMAj2g==",
         "dependencies": {
-          "RESPite": "4.0.237-alpha",
+          "RESPite": "4.0.0-rc1",
           "System.IO.Hashing": "10.0.16"
         }
       },

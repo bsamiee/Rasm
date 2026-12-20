@@ -39,7 +39,6 @@ public sealed partial class ClockZone {
         static at => at.ToInstant().InUtc().TimeOfDay);
 
     public string Template { get; }
-
     public Preference<ClockFormat> Format { get; }
 
     [UseDelegateFromConstructor]
@@ -60,11 +59,8 @@ public sealed record SunSite {
     }
 
     public GeoCoordinate Place { get; }
-
     public Angle North { get; }
-
     public Offset Standard { get; }
-
     public Option<NodaTime.Duration> Saving { get; }
 
     public Offset Wall => Standard + Offset.FromSeconds(Minutes * NodaConstants.SecondsPerMinute);
@@ -84,7 +80,7 @@ public sealed record SunSite {
 
     public static Fin<SunSite> Read(Sun sun)
         => from place in GeoCoordinate.From(sun.Latitude, sun.Longitude)
-           from standard in Try.lift(() => Offset.FromSeconds(int.CreateChecked(double.Round(sun.TimeZone * NodaConstants.SecondsPerHour)))).Run()
+           from standard in Try.lift(() => Offset.FromSeconds(int.CreateChecked(double.Round(sun.TimeZone * NodaConstants.SecondsPerHour, MidpointRounding.ToEven)))).Run()
            from site in Validated(place, Angle.FromDegrees(Quantities.Exact(sun.North)), standard, Conversions.Present(sun.DaylightSavingOn, NodaTime.Duration.FromMinutes(sun.DaylightSavingMinutes)))
            select site;
 

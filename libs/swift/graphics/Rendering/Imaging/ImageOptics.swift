@@ -5,16 +5,50 @@ public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+extension IrisParameters {
+    package var maximumRadius: Float { circumradius / min(1, squeeze) }
+}
+
 public enum ImageLightPath: Sendable {
     case flare(FlareLayer, spectrum: ImageColorTable, visibility: any MTLTexture)
     case visibility(FlareOcclusionParameters, depth: any MTLTexture)
     case occludedRays(RayOcclusionParameters, light: any MTLTexture, depth: any MTLTexture)
     case rays(RayMarchParameters, light: any MTLTexture, tint: ImageColorTable)
 
+    public static func measureVisibility(_ settings: FlareOcclusionParameters, depth: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
+        let diameter = (2 * Double(settings.radius)).rounded(.up)
+        let extent = switch Int(exactly: diameter) {
+        case let diameter? where diameter >= 0 && diameter < depth.device.maximumTexture2DExtent: diameter + 1
+        default: throw RenderingError(.unmet(.parameters))
+        }
+        let aperture = try ImageGPU.surface(depth, width: extent, height: extent)
+        let measured = try Self.visibility(settings, depth: depth).pass(into: aperture)
+        switch extent {
+        case 1: return (aperture, [measured])
+        default:
+            let columns = try ImageGPU.surface(aperture, height: 1)
+            let visible = try ImageGPU.surface(columns, width: 1)
+            return (
+                visible,
+                [
+                    measured, ImageGPU.kernel("image_sum_columns", into: columns, reading: [aperture]),
+                    ImageGPU.kernel("image_pyramid", into: visible, reading: [columns], buffers: [nil, ImageGPU.origin])
+                ])
+        }
+    }
+
+    public static func flare(
+        _ settings: FlareLayer, spectrum: ImageColorTable, occludedBy depth: any MTLTexture, radius: Float? = nil, into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
+        let aperture = FlareOcclusionParameters(anchor: settings.anchor, radius: radius ?? settings.hotspotSize * Float(min(target.width, target.height)))
+        let visible = try measureVisibility(aperture, depth: depth)
+        return try visible.passes + [Self.flare(settings, spectrum: spectrum, visibility: visible.texture).pass(into: target)]
+    }
+
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
         case .flare(let settings, let spectrum, let visibility):
-            try ImageGPU.requireDisjoint([visibility], from: target)
+            try ImageGPU.match([], target, sampling: [spectrum.texture, visibility])
             let spectra = settings.spectra
             let ramps = [spectra.hotspot, spectra.starburst, spectra.bar, spectra.ring, spectra.ghosts]
             try RenderingError.require(
@@ -22,18 +56,17 @@ public enum ImageLightPath: Sendable {
                     && (0...1).contains(settings.ghostVariation) && settings.ghostSoftness.isFinite && settings.ghostSoftness >= 0 && settings.starburstDensity.isFinite
                     && settings.starburstDensity >= 0 && (settings.starburstGain == 0 || (settings.starburstSharpness.isFinite && settings.starburstSharpness > 0)) && settings.fringe.isFinite
                     && settings.iris.circumradius.isFinite && settings.iris.circumradius > 0 && settings.iris.squeeze.isFinite && settings.iris.squeeze > 0 && spectrum.texture.height == 1
-                    && ramps.allSatisfy { ramp in ramp.first < spectrum.count && (1...(spectrum.count - Int(ramp.first))).contains(Int(ramp.count)) && (0...0.5).contains(ramp.offset) }, .parameters)
+                    && ramps.allSatisfy { $0.count == 0 || (UInt64($0.first) + UInt64($0.count) <= UInt64(spectrum.count) && (0...0.5).contains($0.offset)) }, .parameters)
             return ImageGPU.kernel("flare_layer", into: target, reading: [spectrum.texture, visibility], buffers: [.value(settings), ImageGPU.origin])
         case .visibility(let settings, let depth):
-            try ImageGPU.requireDisjoint([depth], from: target)
+            try ImageGPU.match([], target, sampling: [depth])
             try RenderingError.require(settings.radius.isFinite && settings.radius >= 0, .parameters)
             return ImageGPU.kernel("flare_occlusion", into: target, reading: [depth], buffers: [.value(settings)])
         case .occludedRays(let settings, let light, let depth):
-            try ImageGPU.match([light], target)
-            try ImageGPU.requireDisjoint([depth], from: target)
+            try ImageGPU.match([light], target, sampling: [depth])
             return ImageGPU.kernel("ray_occlusion", into: target, reading: [light, depth], buffers: [.value(settings)])
         case .rays(let settings, let light, let tint):
-            try ImageGPU.match([light], target)
+            try ImageGPU.match([light], target, sampling: [tint.texture])
             try RenderingError.require(
                 settings.samples > 0 && settings.falloff.isFinite && settings.falloff >= 0 && settings.reach.isFinite && settings.reach >= 0 && settings.gain.isFinite && settings.gain >= 0
                     && (0...1).contains(settings.jitter), .parameters)

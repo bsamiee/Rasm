@@ -50,7 +50,8 @@ public:
         const CDisplayPipelineAttributes& attributes,
         std::optional<const ObjectArray&> subjects = std::nullopt,
         std::span<const ON_PlaneEquation> sections = {},
-        std::optional<const rhino_frame_mask&> mask = std::nullopt) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
+        std::optional<const rhino_frame_mask&> mask = std::nullopt,
+        std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> capture = {}) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
 
 private:
     CRhinoViewport target_{};
@@ -77,9 +78,21 @@ auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 
 auto drawable(ON_2iSize size) -> bool;
 
+inline auto active_viewport_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<const CRhinoViewport&> {
+    const auto* const detail = pipeline.InDetailViewDraw();
+    return values::borrowed(detail != nullptr ? &detail->Viewport() : pipeline.GetRhinoVP());
+}
+
+inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_frame_screen_port> {
+    rhino_frame_screen_port port{};
+    return viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top, &port.near_depth, &port.far_depth) ? std::optional{port} : std::nullopt;
+}
+
+auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
+
 auto capture_viewport(const CRhinoDoc& doc, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
 
-auto deliver_image(CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
+auto deliver_image(const CRhinoDib& image, const rhino_rows& receiver, std::optional<ON_2iSize> size = std::nullopt) -> std::expected<void, values::Rhino_error>;
 
 auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& request)
     -> std::expected<void, values::Rhino_error>;

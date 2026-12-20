@@ -16,8 +16,9 @@ struct Surface_moments {
     float height;
     float energy;
 
-    static auto depression(const Disc_moments disk, const float radius, const float curvature, const float4 pigment,
-        const float2 stretch = float2(1.0F), const metal::float2x2 frame = metal::float2x2(1.0F)) -> Surface_moments {
+    static auto depression(
+        const Disc_moments disk, const float radius, const float curvature, const float4 pigment, const float2 stretch = float2(1.0F), const metal::float2x2 frame = metal::float2x2(1.0F))
+        -> Surface_moments {
         const float height = -curvature * metal::max(0.0F, metal::fma(radius * radius, disk.area, -disk.radial_second()));
         const float2 scale = 2.0F * curvature * stretch;
         return {pigment * disk.area, float3(disk.area, 0.0F, 0.0F), (disk.first * scale) * frame, height, metal::dot(disk.squares, scale * scale)};
@@ -56,9 +57,9 @@ struct Aggregate_stock {
 
     static auto graded(const float2 sizes, const float density, const float pitch_limit, const float angularity, const float cover, const float2 clustering, const uint seed, const uint priority)
         -> Aggregate_stock {
-        const float volume = Aggregate_particle::volume(sizes, angularity);
-        const float pitch = metal::min(pitch_limit, metal::powr(volume, 1.0F / 3.0F));
-        return {sizes, pitch, density * safe_div(pitch * pitch * pitch, volume), angularity, cover, clustering, seed, priority};
+        const float volume = Aggregate_particle::volume(sizes / sizes.y, angularity);
+        const float pitch = metal::min(pitch_limit / sizes.y, metal::powr(volume, 1.0F / 3.0F));
+        return {sizes, sizes.y * pitch, density * (pitch * pitch * pitch / volume), angularity, cover, clustering, seed, priority};
     }
 
     struct Hit {
@@ -75,17 +76,19 @@ struct Aggregate_stock {
         auto area() const -> float { return span.y - span.x; }
 
         auto precedes(const Hit other) const -> bool {
-            return order.x > other.order.x || (order.x == other.order.x && (priority > other.priority || (priority == other.priority && order.y > other.order.y)));
+            return order.x > other.order.x
+                   || (order.x == other.order.x && (priority > other.priority || (priority == other.priority && (order.y > other.order.y || (order.y == other.order.y && grade < other.grade)))));
         }
 
         auto wider(const Hit other) const -> bool { return area() > other.area() || (area() == other.area() && precedes(other)); }
+
+        auto coincides(const Hit other) const -> bool { return priority == other.priority && grade == other.grade && metal::all(order == other.order); }
     };
 
     struct Section {
         Hit front;
         Hit widest;
         Hit second;
-        float crossed;
 
         auto operator+(const Section other) const -> Section {
             const Hit nearest = other.front.precedes(front) ? other.front : front;
@@ -93,7 +96,7 @@ struct Aggregate_stock {
             const Hit top = first ? widest : other.widest;
             const Hit runner = first ? other.widest : widest;
             const Hit alternate = second.wider(other.second) ? second : other.second;
-            return {nearest, top, runner.wider(alternate) ? runner : alternate, crossed + other.crossed};
+            return {nearest, top, runner.wider(alternate) ? runner : alternate};
         }
     };
 
@@ -142,7 +145,7 @@ struct Aggregate_stock {
             const auto slice = [&] {
                 const float3 middle = metal::fma(axis, 0.5F * (bounds.x + bounds.y), local);
                 const auto center = wall.w <= 0.0F ? profile(local, wall, bounds) : Hit{};
-                return Section{center, profile(middle, body.edge(middle), bounds), Hit{}, bounds.y - bounds.x};
+                return Section{center, profile(middle, body.edge(middle), bounds), Hit{}};
             };
             return bounds.y > bounds.x ? slice() : Section{};
         };
@@ -159,7 +162,7 @@ struct Aggregate_stock {
             const float3 gradient = float(shoulder) * float3(rise * direction.xy, 1.0F);
             const float ordering = metal::select(-z, -safe_div(1.0F, z, FLT_MAX), loose);
             const Hit hit{float4(metal::fma(ray, z, local), float(shoulder && !loose)), float4(gradient, -z), mark, float2(ordering, order), float2(-0.5F, 0.5F), radius, grade, priority, loose};
-            return visible ? Section{hit, hit, Hit{}, hit.area()} : Section{};
+            return visible ? Section{hit, hit, Hit{}} : Section{};
         };
         const auto cut = [&] { return sweep > 0.0F || loose ? exposed() : ground(); };
         return point.z - offset.z - front >= cover ? held + cut() : held;
@@ -222,7 +225,7 @@ struct Aggregate_stock {
         const float h = radius * support;
         const float clearance = metal::max(treatment.x, treatment.y * treatment.y * h);
         const float lift = clearance / h;
-        const float intensity = wall * Aggregate_particle::volume(sizes, angularity) * concentration(at.point, at.footprint()) / (pitch * pitch * pitch);
+        const float intensity = wall * Aggregate_particle::volume(sizes / pitch, angularity) * concentration(at.point, at.footprint());
         const float reach = intensity * (1.0F + 0.75F * lift);
         const float loss = metal::saturate(0.21F * treatment.y + 0.16F * treatment.x / h);
         const float solid = reach * (1.0F - loss);
@@ -236,84 +239,74 @@ struct Aggregate_stock {
 template <size_t Grades, typename Color, typename Mean>
 static inline auto aggregate_section(const metal::array<Aggregate_stock, Grades> stocks, const Surface_location at, const float2 treatment, const float relief, const Color color, const Mean pigment)
     -> Surface_moments {
-    struct Grade {
-        float detail;
-        Surface_moments mean;
-    };
-
     const float width = at.footprint();
-    const auto grades = fold(0U, Grades, 1U, metal::array<Grade, Grades>{}, [&](const uint index, metal::array<Grade, Grades> held) {
+    const float top = at.point.z + 0.5F * (metal::abs(at.dx.z) + metal::abs(at.dy.z));
+    const auto detail = fold(0U, Grades, 1U, metal::array<float, Grades>{}, [&](const uint index, metal::array<float, Grades> held) {
         const auto stock = stocks[index];
-        const bool active = stock.loading > 0.0F && at.point.z + 0.5F * (metal::abs(at.dx.z) + metal::abs(at.dy.z)) > stock.cover;
-        const auto visible = [&] {
-            const float detail = detail_weight(0.5F * width / metal::max(stock.pitch, stock.sizes.y));
-            return Grade{detail, detail < 1.0F ? stock.mean(at, treatment, relief, pigment(index), index) : Surface_moments{}};
-        };
-        held[index] = active ? visible() : Grade{};
+        held[index] = stock.loading > 0.0F && top > stock.cover ? detail_weight(0.5F * width / metal::max(stock.pitch, stock.sizes.y)) : -1.0F;
         return held;
     });
+    const bool ground = metal::all(treatment == 0.0F);
+    const auto coarse = [&](const uint i) { return detail[i] >= 0.0F && detail[i] < 1.0F; };
+    const metal::array<Surface_moments, 2> empty{};
+    const auto population = [&] {
+        const auto colors = pigment();
+        return fold(0U, Grades, 1U, empty, [&](const uint i, metal::array<Surface_moments, 2> held) {
+            const uint layer = uint(ground && stocks[i].priority != 0U);
+            held[layer] = coarse(i) ? held[layer] + stocks[i].mean(at, treatment, relief, colors[i], i) * (1.0F - detail[i]) : held[layer];
+            return held;
+        });
+    };
+    const auto layers = fold(0U, Grades, 1U, false, [&](const uint i, const bool found) { return found || coarse(i); }) ? population() : empty;
+    const float2 candidates(metal::dot(layers[0].coverage, float3(1.0F)), metal::dot(layers[1].coverage, float3(1.0F)));
+    const auto transmission = [&](const float2 rank) {
+        const float2 occlusion = candidates * rank;
+        const float2 clear = metal::exp(-occlusion);
+        const float2 mass = safe_div(float2(optical_coverage(occlusion.x), optical_coverage(occlusion.y)), candidates, rank);
+        return metal::float2x2(mass * float2(clear.y, 1.0F), clear);
+    };
+    const auto conditional = [&](const float2 mass) { return layers[0] * mass.x + layers[1] * mass.y; };
+    const auto background = conditional(transmission(float2(1.0F))[0]);
     const bool across = metal::length_squared(at.dx) >= metal::length_squared(at.dy);
     const float3 along = metal::select(at.dy, at.dx, across);
     const float3 transverse = metal::select(at.dx, at.dy, across);
-    const bool ground = metal::all(treatment == 0.0F);
     const float3 line = 0.5F * along * float(ground);
     const auto chart = metal::transpose(surface_chart(at));
+    const auto contrast = [&](const Aggregate_stock::Hit grain) {
+        const float2 slope = (chart * grain.normal_height.xyz).xy;
+        const float3 phase = float3(!grain.loose && grain.grade == 0U, !grain.loose && grain.grade != 0U, grain.loose);
+        const float4 tint = grain.loose ? float4(0.0F) : color(grain.grade, grain.mark, grain.point.xyz, width / grain.radius, grain.point.w);
+        const Surface_moments surface{tint, phase, slope, grain.normal_height.w, metal::length_squared(slope)};
+        const float rank = 1.0F - grain.order.y;
+        const auto cover = transmission(ground && grain.priority != 0U ? float2(0.0F, rank) : float2(rank, 1.0F));
+        return surface * (cover[1].x * cover[1].y) + conditional(cover[0]) + background * -1.0F;
+    };
     const auto filtered = [&](const float3 point) {
-        const auto rays = fold(0U, Grades, 1U, metal::array<Aggregate_stock::Section, Grades>{}, [&](const uint index, metal::array<Aggregate_stock::Section, Grades> held) {
-            held[index] = grades[index].detail > 0.0F ? stocks[index].sampled(point, line, width, treatment, relief, index) : Aggregate_stock::Section{};
-            return held;
+        const auto section = fold(0U, Grades, 1U, Aggregate_stock::Section{}, [&](const uint i, const Aggregate_stock::Section held) {
+            return detail[i] > 0.0F ? held + stocks[i].sampled(point, line, width, treatment, relief, i) : held;
         });
-        return fold(0U, 1U << Grades, 1U, Surface_moments{}, [&](const uint mask, const Surface_moments held) {
-            const auto exact = [&](const uint index) { return (mask & (1U << index)) != 0U; };
-            const float share =
-                fold(0U, Grades, 1U, 1.0F, [&](const uint index, const float weight) { return weight * metal::select(1.0F - grades[index].detail, grades[index].detail, exact(index)); });
-            const auto mixture = [&] {
-                const auto section =
-                    fold(0U, Grades, 1U, Aggregate_stock::Section{}, [&](const uint index, const Aggregate_stock::Section front) { return exact(index) ? front + rays[index] : front; });
-                const auto means = fold(0U, Grades, 1U, metal::array<Surface_moments, 2>{}, [&](const uint index, metal::array<Surface_moments, 2> sum) {
-                    const uint layer = stocks[index].priority * uint(ground);
-                    sum[layer] = sum[layer] + grades[index].mean * float(!exact(index));
-                    return sum;
-                });
-                const float2 candidates(metal::dot(means[0].coverage, float3(1.0F)), metal::dot(means[1].coverage, float3(1.0F)));
-                const auto range = [&](const float2 rank) {
-                    const float2 occlusion = candidates * rank;
-                    const float2 clear = metal::exp(-occlusion);
-                    const float2 mass = safe_div(float2(optical_coverage(occlusion.x), optical_coverage(occlusion.y)), candidates, rank);
-                    return metal::float2x2(mass * float2(clear.y, 1.0F), clear);
-                };
-                const auto conditional = [&](const float2 mass) { return means[0] * mass.x + means[1] * mass.y; };
-                const auto background = conditional(range(float2(1.0F))[0]);
-                const auto contrast = [&](const Aggregate_stock::Hit grain) {
-                    const float2 slope = (chart * grain.normal_height.xyz).xy;
-                    const float3 phase = float3(!grain.loose && grain.grade == 0U, !grain.loose && grain.grade != 0U, grain.loose);
-                    const float4 tint = color(grain.grade, grain.mark, grain.point.xyz, width / grain.radius, grain.point.w) * float(!grain.loose);
-                    const Surface_moments surface{tint, phase, slope, grain.normal_height.w, metal::length_squared(slope)};
-                    const float rank = 1.0F - grain.order.y;
-                    const auto cover = range(metal::select(float2(rank, 1.0F), float2(0.0F, rank), ground && grain.priority != 0U));
-                    return surface * (cover[1].x * cover[1].y) + conditional(cover[0]) + background * -1.0F;
-                };
-                const auto contribution = [&](const Aggregate_stock::Hit grain, const float weight) { return weight > 0.0F ? contrast(grain) * weight : Surface_moments{}; };
-                const float2 area(section.widest.area(), section.second.area());
-                const float2 common(metal::max(section.widest.span.x, section.second.span.x), metal::min(section.widest.span.y, section.second.span.y));
-                const bool second_first = section.second.precedes(section.widest);
-                const float2 exclusive = area - metal::fdim(common.y, common.x) * float2(second_first, !second_first);
-                const float overlap = metal::smoothstep(0.0F, 0.18F, section.crossed - area.x - area.y);
-                const auto exposed = background + contribution(section.widest, exclusive.x * (1.0F - overlap)) + contribution(section.second, exclusive.y * (1.0F - overlap));
-                return exposed + contribution(section.front, overlap * float(section.front.area() > 0.0F));
-            };
-            return share > 0.0F ? held + mixture() * share : held;
-        });
+        const auto intersect = [](const float2 a, const float2 b) { return float2(metal::max(a.x, b.x), metal::min(a.y, b.y)); };
+        const auto length = [](const float2 span) { return metal::fdim(span.y, span.x); };
+        const auto front = section.front.coincides(section.widest) || section.front.coincides(section.second) ? Aggregate_stock::Hit{} : section.front;
+        const auto contribution = [&](const Aggregate_stock::Hit grain, const Aggregate_stock::Hit a, const Aggregate_stock::Hit b) {
+            const float2 first = intersect(grain.span, a.span);
+            const float2 second = intersect(grain.span, b.span);
+            const float2 visibility = metal::max(float2(detail[a.grade], detail[b.grade]), 0.0F) * float2(a.precedes(grain), b.precedes(grain));
+            const float blocked = metal::dot(visibility, float2(length(first), length(second))) - visibility.x * visibility.y * length(intersect(first, second));
+            const float weight = metal::max(detail[grain.grade], 0.0F) * metal::fdim(grain.area(), blocked);
+            return weight > 0.0F ? contrast(grain) * weight : Surface_moments{};
+        };
+        return contribution(front, section.widest, section.second) + contribution(section.widest, front, section.second) + contribution(section.second, front, section.widest);
     };
-    const float detail = fold(0U, Grades, 1U, 0.0F, [&](const uint index, const float held) { return metal::max(grades[index].detail, held); });
-    const uint samples = width > 0.0F && detail > 0.0F ? 4U : 1U;
-    const auto integrate = [&](const uint index, const Surface_moments held) {
-        constexpr float tap = 0.288675135F;
-        const float2 offset(0.5F * float(index & 1U) - 0.25F, tap * (2.0F * float(index >> 1U) - 1.0F));
-        const float3 displacement = (along * offset.x + transverse * offset.y) * float(samples > 1U);
-        return held + filtered(at.point + displacement);
+    const auto integrate = [&] {
+        return fold(0U, 4U, 1U, Surface_moments{}, [&](const uint index, const Surface_moments held) {
+            constexpr float tap = 0.288675135F;
+            const float2 offset(0.5F * float(index & 1U) - 0.25F, tap * (2.0F * float(index >> 1U) - 1.0F));
+            return held + filtered(at.point + along * offset.x + transverse * offset.y);
+        }) * 0.25F;
     };
-    return fold(0U, samples, 1U, Surface_moments{}, integrate) * (1.0F / float(samples));
+    const bool sampled = fold(0U, Grades, 1U, false, [&](const uint i, const bool found) { return found || detail[i] > 0.0F; });
+    return sampled ? background + (width > 0.0F ? integrate() : filtered(at.point)) : background;
 }
 
 #endif

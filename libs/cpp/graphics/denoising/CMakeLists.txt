@@ -13,8 +13,9 @@ project(rasm-denoising VERSION 0.1.0 DESCRIPTION "OpenImageDenoise and MetalFX n
 find_package(OpenImageDenoise CONFIG REQUIRED GLOBAL)
 include(GNUInstallDirs)
 
-get_target_property(oidn_library OpenImageDenoise::OpenImageDenoise LOCATION)
-get_target_property(oidn_include OpenImageDenoise::OpenImageDenoise INTERFACE_INCLUDE_DIRECTORIES)
+set(oidn_api OpenImageDenoise::OpenImageDenoise)
+get_target_property(oidn_library ${oidn_api} LOCATION)
+get_target_property(oidn_include ${oidn_api} INTERFACE_INCLUDE_DIRECTORIES)
 cmake_path(GET oidn_include PARENT_PATH oidn_prefix)
 cmake_path(GET oidn_include FILENAME oidn_includedir)
 cmake_path(GET oidn_library PARENT_PATH oidn_libdir)
@@ -22,7 +23,8 @@ cmake_path(RELATIVE_PATH oidn_libdir BASE_DIRECTORY "${oidn_prefix}")
 cmake_path(RELATIVE_PATH OpenImageDenoise_DIR BASE_DIRECTORY "${oidn_prefix}" OUTPUT_VARIABLE oidn_configdir)
 cmake_path(GET oidn_configdir PARENT_PATH oidn_licensedir)
 cmake_path(APPEND oidn_licensedir oidn)
-cmake_path(RELATIVE_PATH oidn_libdir BASE_DIRECTORY "${CMAKE_INSTALL_LIBDIR}" OUTPUT_VARIABLE oidn_rpath)
+cmake_path(ABSOLUTE_PATH oidn_libdir BASE_DIRECTORY "${CMAKE_INSTALL_PREFIX}" OUTPUT_VARIABLE oidn_rpath)
+cmake_path(RELATIVE_PATH oidn_rpath BASE_DIRECTORY "${CMAKE_INSTALL_FULL_LIBDIR}")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -33,7 +35,7 @@ target_sources(
     INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap Denoising.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES errors.hpp
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE OpenImageDenoise::OpenImageDenoise)
+target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api})
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")
@@ -42,7 +44,7 @@ endif()
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
-install(IMPORTED_RUNTIME_ARTIFACTS OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core OpenImageDenoise::OpenImageDenoise_device_metal LIBRARY DESTINATION "${oidn_libdir}")
+install(IMPORTED_RUNTIME_ARTIFACTS ${oidn_api} ${oidn_api}_core ${oidn_api}_device_metal LIBRARY DESTINATION "${oidn_libdir}")
 install(DIRECTORY "${OpenImageDenoise_DIR}/" DESTINATION "${oidn_configdir}")
 install(DIRECTORY "${oidn_include}/OpenImageDenoise" DESTINATION "${oidn_includedir}")
 install(FILES "${oidn_prefix}/${oidn_licensedir}/copyright" DESTINATION "${oidn_licensedir}")

@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Projections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
@@ -13,16 +13,16 @@ public sealed class QuantityProjectionTests : CSharpRuleTest<IntermediateValueRu
 
         internal static class Survey {
             internal static QuantityValue Width(Length length, LengthUnit unit) =>
-                {|TRZ3055:length.ToUnit(unit).Value|};
+                {|TNET0209:length.ToUnit(unit).Value|};
 
             internal static QuantityValue Distance(Length length, UnitSystem system) =>
-                {|TRZ3055:length.ToUnit(system).Value|};
+                {|TNET0209:length.ToUnit(system).Value|};
 
             internal static QuantityValue TemperatureIn(UnitConverter converter, Temperature measure, TemperatureUnit unit) =>
-                {|TRZ3055:converter.ConvertToUnit(measure, unit).Value|};
+                {|TNET0209:converter.ConvertToUnit(measure, unit).Value|};
 
             internal static QuantityValue Custom(UnitConverter converter, Angle angle, AngleUnit unit) =>
-                {|TRZ3055:angle.ToUnit(unit, converter).Value|};
+                {|TNET0209:angle.ToUnit(unit, converter).Value|};
         }
         """,
             """

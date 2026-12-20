@@ -1,3 +1,4 @@
+using Rasm.Skia.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging;
 using Rasm.RhinoCommon.Commands;
@@ -19,7 +20,10 @@ namespace Darkroom.Looks;
 // --- [COMMANDS] ------------------------------------------------------------------------
 
 internal static class DarkroomCommands {
-    public static Seq<CommandDefinition> All { get; } = [
+    public static Seq<CommandDefinition> All { get; }
+
+    static DarkroomCommands() {
+        All = [
         new("DarkroomEffect", new CommandInput.Document(static run => Worked(run, "Command.Effect",
             ("Add", from kind in Chosen(run.Document, "Command.Which", EffectCatalog.Standard.Kinds, static kind => kind.Name)
                     from stack in ReadStack(run.Document)
@@ -50,7 +54,34 @@ internal static class DarkroomCommands {
                     Edited(command, library, new LookEdit.Renamed(look.Id, name))).As()))),
             ("Delete", Looking(run, WritableLooks, static (command, library, look) =>
                 Edited(command, library, new LookEdit.Deleted(look.Id))))))),
-    ];
+        ];
+
+        static IO<Unit> Set(CommandRun run)
+            => Target(run.Document).Bind(target => target.Effect.Read(new Settings(run.Document))
+                .Bind(changed => Written(run, target.Stack, new EffectEdit.Replace(changed.Effect), Some(changed.Said))));
+
+        static IO<Unit> Preset(CommandRun run)
+            => from target in Target(run.Document)
+               from looks in LookLibrary.Read(run.Document)
+               from look in Chosen(run.Document, "Command.WhichLook", looks.Fitting(target.Effect.Kind), LookChoice)
+               from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id, DarkroomWords.AppliedLook(look.Name, LocalText.Culture))
+               select applied;
+
+        static IO<Unit> Kept(CommandRun run)
+            => from current in LookLibrary.ReadWithGrade(run.Document)
+               let id = Guid.CreateVersion7()
+               from name in Named(run.Document)
+               from place in Chosen(run.Document, "Command.Place", current.Looks.SavePlaces, static place => DarkroomWords.Place(place, LocalText.Culture))
+               from kept in Edited(run, current.Looks, new LookEdit.Saved(new Look.Stack(id, name, place, current.Grade.Stack)))
+               select kept;
+
+        static IO<Unit> Imported(CommandRun run)
+            => from file in LookFile(run.Document, FileChoice.Open)
+               from look in LookStorage.Import(file)
+               from library in LookLibrary.Read(run.Document)
+               from kept in Edited(run, library, new LookEdit.Saved(look))
+               select kept;
+    }
 
     // --- [EFFECTS]
 
@@ -62,25 +93,14 @@ internal static class DarkroomCommands {
     private static IO<Unit> Editing(CommandRun run, Func<RhinoDoc, EffectChain, Effect, IO<EffectEdit>> edit)
         => Target(run.Document).Bind(target => edit(run.Document, target.Stack, target.Effect).Bind(changed => Written(run, target.Stack, changed)));
 
-    private static IO<Unit> Set(CommandRun run)
-        => Target(run.Document).Bind(target => target.Effect.Read(new Settings(run.Document))
-            .Bind(changed => Written(run, target.Stack, new EffectEdit.Replace(changed.Effect), Some(changed.Said))));
-
-    private static IO<Unit> Preset(CommandRun run)
-        => from target in Target(run.Document)
-           from looks in LookLibrary.Read(run.Document)
-           from look in Chosen(run.Document, "Command.WhichLook", looks.Fitting(target.Effect.Kind), LookChoice)
-           from applied in LookLibrary.Apply(run.Document, look, target.Effect.Id, DarkroomWords.AppliedLook(look.Name, LocalText.Culture))
-           select applied;
-
     private static IO<Coverage> Where(RhinoDoc doc) {
         IO<Seq<ObjRef>> Find(string key) => Prompt.Of(DarkroomWords.Write(LocalText.Culture, key),
             new ObjectRequest(ObjectType.AnyObject) { End = new SelectionEnd.OnEnter() }).Ask(doc);
 
         return Chosen(doc, "Command.Where", [
             .. Coverage.Named.Map(static named => (named.Name, Then: IO.pure(named.Place))),
-            (nameof(CoverageSource.Objects), Find("Command.Objects").Map(static selected => (Coverage)new CoverageSource.Objects(selected.Map(static item => item.ObjectId).Distinct()))),
-            (nameof(CoverageSource.Materials), Find("Command.Materials").Bind(static selected => IO.lift(selected
+            (Name: nameof(CoverageSource.Objects), Then: Find("Command.Objects").Map(static selected => (Coverage)new CoverageSource.Objects(selected.Map(static item => item.ObjectId).Distinct()))),
+            (Name: nameof(CoverageSource.Materials), Then: Find("Command.Materials").Bind(static selected => IO.lift(selected
                 .Choose(static item => Optional(item.Object()?.GetRenderMaterial(item.GeometryComponentIndex)).Map(static material => material.Id))
                 .Distinct() is { IsEmpty: false } ids
                 ? Fin.Succ<Coverage>(new CoverageSource.Materials(ids))
@@ -117,21 +137,6 @@ internal static class DarkroomCommands {
 
     private static IO<Unit> AppliedLook(CommandRun run, LookLibrary _, Look look)
         => LookLibrary.Apply(run.Document, look, DarkroomWords.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture));
-
-    private static IO<Unit> Kept(CommandRun run)
-        => from current in LookLibrary.ReadWithGrade(run.Document)
-           let id = Guid.CreateVersion7()
-           from name in Named(run.Document)
-           from place in Chosen(run.Document, "Command.Place", current.Looks.SavePlaces, static place => DarkroomWords.Place(place, LocalText.Culture))
-           from kept in Edited(run, current.Looks, new LookEdit.Saved(new Look.Stack(id, name, place, current.Grade.Stack)))
-           select kept;
-
-    private static IO<Unit> Imported(CommandRun run)
-        => from file in LookFile(run.Document, FileChoice.Open)
-           from look in LookStorage.Import(file)
-           from library in LookLibrary.Read(run.Document)
-           from kept in Edited(run, library, new LookEdit.Saved(look))
-           select kept;
 
     internal static IO<Unit> Export(RhinoDoc doc, Look look)
         => from file in LookFile(doc, FileChoice.Save)

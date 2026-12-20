@@ -57,24 +57,23 @@ internal sealed class StyleEnvironment(
 
     internal static IO<StyleEnvironment> Of(Option<Rasm.Skia.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
         LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
-        return IO.lift(() => (Face: WidgetStyle.DefaultFace(theme), Culture: theme.Map(static held => held.Host.Format.Culture)
-            .IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier)))).Bind(text =>
-                prior.Filter(held => held.Choices == choices && held.Culture.Equals(text.Culture) && string.Equals(held.Face, text.Face, StringComparison.Ordinal)).Match(
+        return IO.lift(() => (Face: WidgetStyle.DefaultFace(theme), Pickbox: ModelAidSettings.MousePickboxRadius,
+            Culture: theme.Map(static held => held.Host.Format.Culture).IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier)))).Bind(current =>
+                prior.Filter(held => held.Choices == choices && held.Culture.Equals(current.Culture) && held.PickboxRadius == current.Pickbox
+                    && string.Equals(held.Face, current.Face, StringComparison.Ordinal)).Match(
                     Some: static held => IO.pure(held),
                     None: () => from palette in RhinoTheme.HostPalette
                                 from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
                                 select new StyleEnvironment(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)), view,
-                                    s_grounds(!ColorModifier.IsDark(view)), choices, ModelAidSettings.MousePickboxRadius, text.Face, text.Culture)));
+                                    s_grounds(!ColorModifier.IsDark(view)), choices, current.Pickbox, current.Face, current.Culture)));
     }
 
-    internal IO<Seq<(BoxShadow Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles)
+    internal IO<Seq<(BoxShadow Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, IO<double> density)
         => from begun in IO.lift(() => _colors.Advance().Return(_rasters.Advance()))
            from shadows in Choices.Contains(DisplayChoice.LessTransparency)
                ? IO.pure(Seq<BoxShadow>()) : IO.lift(styles.Traverse(Shadowed).As().Map(static found => found.Somes().Distinct().Strict()))
-           from drawn in shadows.IsEmpty ? IO.pure(Seq<(BoxShadow Key, DisplayImage Image)>()) : IO.lift(() => {
-               double scale = NSScreen.Screens.Select(static screen => (double)screen.BackingScaleFactor).DefaultIfEmpty(1d).Max();
-               return shadows.Map(shadow => (Key: shadow, Image: (DisplayImage)_rasters.At((shadow, scale), static key => Blurred(key.Shadow, key.Scale)))).Strict();
-           })
+           from drawn in shadows.IsEmpty ? IO.pure(Seq<(BoxShadow Key, DisplayImage Image)>()) : density.Map(scale =>
+               shadows.Map(shadow => (Key: shadow, Image: (DisplayImage)_rasters.At((shadow, scale), static key => Blurred(key.Shadow, key.Scale)))).Strict())
            select drawn;
 
     internal Fin<Option<BoxShadow>> Shadowed(WidgetStyle style)

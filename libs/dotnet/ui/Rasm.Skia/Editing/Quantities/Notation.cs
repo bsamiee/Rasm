@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using System.Text.RegularExpressions;
 using NCalc;
 using NCalc.Exceptions;
@@ -13,45 +14,114 @@ namespace Rasm.Skia.Editing.Quantities;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record Notation {
+    private static readonly FrozenDictionary<int, UnitInfo> s_spatial = ((QuantityInfo[])[
+        UnitsNet.Length.Info, UnitsNet.Area.Info, UnitsNet.Volume.Info, UnitsNet.AreaMomentOfInertia.Info, UnitsNet.WarpingMomentOfInertia.Info,
+        UnitsNet.ReciprocalLength.Info, UnitsNet.ReciprocalArea.Info,
+    ]).ToFrozenDictionary(static quantity => quantity.BaseDimensions.Length, static quantity => quantity.BaseUnitInfo);
+
+    public Seq<UnitKey> Subunits { get; init; }
+
     public Option<UnitInfo> UnitInfo
         => this switch {
             Angle { Unit: var unit } => Registered(UnitKey.ForUnit(unit)),
             Physical { Unit: var unit } => Registered(unit),
-            Spatial { Power: 1 } => UnitsNet.Length.Info.BaseUnitInfo,
-            Spatial { Power: 2 } => UnitsNet.Area.Info.BaseUnitInfo,
-            Spatial { Power: 3 } => Volume.Info.BaseUnitInfo,
+            Spatial { Power: var power } when s_spatial.TryGetValue(power, out UnitInfo? unit) => Some(unit),
             Time => UnitsNet.Duration.Info.BaseUnitInfo,
             Spatial or Number => None,
         };
 
-    private static Option<UnitInfo> Registered(UnitKey unit) => UnitsNetSetup.Default.Quantities.TryGetUnitInfo(unit, out UnitInfo? info) ? Some(info) : None;
+    public Seq<UnitInfo> CompatibleUnits => UnitInfo.Map(static info => toSeq(info.QuantityInfo.UnitInfos)).IfNone([]);
+
+    internal Seq<UnitInfo> Components
+        => UnitInfo.Map(main => Additive(main)
+            ? main.Cons(Subunits.Choose(Registered).Filter(part => part.QuantityInfo.QuantityType == main.QuantityInfo.QuantityType && Additive(part)))
+            : Seq(main)).IfNone([]);
+
+    public static Notation Of<TUnit>(TUnit unit) where TUnit : struct, Enum
+        => Of(UnitKey.ForUnit(unit));
+
+    internal static Notation Of(UnitKey unit)
+        => unit.UnitEnumType == typeof(AngleUnit) ? new Angle(unit.ToUnit<AngleUnit>()) : new Physical(unit);
+
+    public Option<Notation> In(UnitKey unit)
+        => from current in UnitInfo
+           from target in Registered(unit)
+           where target.QuantityInfo.QuantityType == current.QuantityInfo.QuantityType
+           select (this switch {
+               Angle angle => (Notation)(angle with { Unit = unit.ToUnit<AngleUnit>() }),
+               Spatial spatial => new Physical(unit) { Places = spatial.Places, CoordinatePower = spatial.Power },
+               Physical physical => physical with { Unit = unit },
+               Number or Time => new Physical(unit),
+           }) with { Subunits = [] };
+
+    public double FromBase(double value) => Converted(value, UnitInfo, fromBase: true);
+
+    public double ToBase(double value) => Converted(value, UnitInfo, fromBase: false);
+
+    public double DeltaFromBase(double delta, double around = 0d) => Converted(delta, UnitInfo, fromBase: true, around);
+
+    public double DeltaToBase(double delta, double around = 0d) => Converted(delta, UnitInfo, fromBase: false, around);
+
+    internal double ZeroBase => ToBase(0d) is var zero && double.IsFinite(zero) ? zero : 0d;
+
+    internal bool Uniform => UnitInfo.ForAll(static unit => unit.ConversionToBase is { Exponent: 1, NestedFunction: null });
+
+    internal static bool Additive(UnitInfo unit) => QuantityValue.IsZero(unit.ConversionToBase.Evaluate(QuantityValue.Zero));
+
+    private static Option<UnitInfo> Registered(UnitKey unit)
+        => UnitsNetSetup.Default.Quantities.TryGetUnitInfo(unit, out UnitInfo? info) ? Some(info) : None;
+
+    internal static QuantityValue Converted(QuantityValue value, UnitInfo unit, bool fromBase = false, Option<QuantityValue> around = default)
+        => (fromBase ? unit.ConversionFromBase : unit.ConversionToBase) switch {
+            var conversion when around.IsNone => conversion.Evaluate(value),
+            { Exponent: 1, NestedFunction: null, Coefficient: var slope } => slope * value,
+            _ => around.Map(at => fromBase
+                ? Converted(at + value, unit, fromBase: true) - Converted(at, unit, fromBase: true)
+                : Converted(Converted(at, unit, fromBase: true) + value, unit) - at).IfNone(QuantityValue.NaN),
+        };
+
+    private static double Converted(double value, Option<UnitInfo> unit, bool fromBase, Option<double> around = default)
+        => double.IsFinite(value)
+            ? unit.Filter(static held => held.UnitKey != held.QuantityInfo.BaseUnitInfo.UnitKey)
+                .Map(held => BinaryValue(Converted(DecimalValue(value), held, fromBase, around.Map(DecimalValue)))).IfNone(value)
+            : value;
+
+    internal static QuantityValue DecimalValue(double value)
+        => double.IsFinite(value) ? QuantityValue.Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture) : value;
+
+    internal static double BinaryValue(QuantityValue value)
+        => value.ToDouble() is var number && (double.IsNormal(number) || QuantityValue.IsZero(value) || !QuantityValue.IsFinite(value))
+            ? number : double.Parse(value.ToString("G17", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+
+    internal static double Shortest(double value)
+        => double.Parse(value.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) is var nearby
+            && double.Abs(value - nearby) <= 2d * double.Abs(value - double.BitDecrement(value)) ? nearby : value;
 
     internal double Raised(double factor)
         => this switch {
             Spatial { Power: var power } => double.Pow(factor, power),
-            Number or Angle or Time or Physical => 1d,
+            Physical { CoordinatePower: var power } => double.Pow(factor, power),
+            Number or Angle or Time => 1d,
         };
 
-    internal Notation Stepped(double step)
-        => this is Time or Spatial { Places.IsSome: true } or Angle { Places.IsSome: true } or Physical { Places.IsSome: true }
-            || step is not (> 0d and < double.PositiveInfinity)
-            ? this
-            : UnitInfo.Map(info => info.ConversionFromBase switch {
-                { Exponent: 1, NestedFunction: null, Coefficient: var slope } => (slope * step).ToDouble(),
-                var conversion => (conversion.Evaluate(step) - conversion.Evaluate(0)).ToDouble(),
-            }).IfNone(step) switch {
-                > 0d and < double.PositiveInfinity and var shown =>
-                    toSeq(Range(0, 16)).Find(places => double.Abs(double.Round(shown, places, MidpointRounding.ToEven) - shown)
-                            <= 2d * (shown - double.BitDecrement(shown)))
-                        .Map(places => this switch {
-                            Number number => number with { Decimals = places },
-                            Spatial spatial => spatial with { Places = places },
-                            Angle angle => angle with { Places = places },
-                            Physical unit => unit with { Places = places },
-                            Time => this,
-                        }).IfNone(this),
-                _ => this,
-            };
+    internal Notation Stepped(double step) => step > 0d ? Precise(Converted(step, Components.Last, fromBase: true, around: 0d)) : this;
+
+    internal Notation Precise(double shown) {
+        return double.Abs(shown) is > 0d and < double.PositiveInfinity and var step && DecimalPlaces(step) is var places
+            ? this switch {
+                Number number => number with { Decimals = places },
+                Spatial { Places.IsNone: true } spatial => spatial with { Places = places },
+                Angle { Places.IsNone: true } angle => angle with { Places = places },
+                Physical { Places.IsNone: true } physical => physical with { Places = places },
+                Spatial or Angle or Physical or Time => this,
+            } : this;
+
+        static int DecimalPlaces(double step) {
+            string[] parts = Shortest(step).ToString("R", CultureInfo.InvariantCulture).Split('E');
+            return int.Max(0, parts[0].Length - 1 - (parts[0].IndexOf('.', StringComparison.Ordinal) is >= 0 and var point ? point : parts[0].Length - 1)
+                - (parts is [_, var exponent] ? int.Parse(exponent, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) : 0));
+        }
+    }
 
     public sealed record Number(int Decimals = 2) : Notation {
         public bool Signed { get; init; }
@@ -73,15 +143,14 @@ public closed record Notation {
 
     public sealed record Physical(UnitKey Unit) : Notation {
         public Option<int> Places { get; init; }
+        internal int CoordinatePower { get; init; }
     }
 }
 
 public sealed partial record QuantityFormat(CultureInfo Culture) {
     private static readonly ExpressionConfiguration s_expressionConfig = ExpressionConfiguration.FromOptions(
-        ExpressionOptions.IgnoreCaseAtBuiltInFunctions
-        | ExpressionOptions.OverflowProtection
-        | ExpressionOptions.NoStringTypeCoercion
-        | ExpressionOptions.DisallowSingleEquals);
+        ExpressionOptions.IgnoreCaseAtBuiltInFunctions | ExpressionOptions.OverflowProtection
+        | ExpressionOptions.NoStringTypeCoercion | ExpressionOptions.DisallowSingleEquals);
 
     private static readonly FrozenDictionary<string, object?> s_constants = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) {
         ["pi"] = double.Pi,
@@ -89,30 +158,22 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         ["tau"] = double.Tau,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly Func<CultureInfo, DurationPattern> s_time = memo<CultureInfo, DurationPattern>(static culture => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", culture));
+    private DurationPattern TimePattern => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", Culture);
 
     public Func<Notation, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Notation, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 
     private double SpatialFactor { get; init; } = 1d;
 
-    public QuantityFormat Rescaled(double factor) => factor is 1d ? this : this with { SpatialFactor = SpatialFactor * factor };
+    public QuantityFormat Rescaled(double factor)
+        => SpatialFactor * factor is > 0d and < double.PositiveInfinity and var combined && combined != SpatialFactor
+            ? this with { SpatialFactor = combined } : this;
+
+    // --- [WRITING]
 
     public string Write(Notation notation, double value) {
         (string figure, Option<string> unit) = Parts(notation, value);
-        return unit.Fold(figure, (text, label) => label switch {
-            ['°' or '′' or '″' or '\'' or '"'] => string.Concat(text, label),
-            "%" or "٪" => PercentText(text),
-            "‰" => string.Concat(text, label),
-            _ => string.Join(' ', text, label),
-        });
-    }
-
-    private string PercentText(string number) {
-        string sign = Culture.NumberFormat.NegativeSign;
-        bool negative = sign.Length > 0 && number.StartsWith(sign, StringComparison.Ordinal);
-        double example = negative ? -Scale.Percent.Step : Scale.Percent.Step;
-        return example.ToString("P0", Culture).Replace(1.ToString(Culture), negative ? number[sign.Length..] : number, StringComparison.Ordinal);
+        return unit.Fold(figure, Joined);
     }
 
     internal string Write(Notation notation, Seq<double> values)
@@ -121,198 +182,337 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     public (string Figure, Option<string> Unit) Parts(Notation notation, double value) {
         double amount = value / notation.Raised(SpatialFactor);
         return Written(notation, amount).IfNone(() => notation switch {
-            Notation.Number number => (string.Concat(number.Signed && amount > 0d ? Culture.NumberFormat.PositiveSign : "", Figure(amount, number.Decimals), number.Suffix), None),
-            Notation.Time { Smallest: var smallest } => (s_time(Culture).Format(Rounded(NodaTime.Duration.FromSeconds(amount), smallest)), None),
-            Notation.Spatial { Places: var places } => Labeled(notation, amount, places),
-            Notation.Angle { Places: var places } => Labeled(notation, amount, places),
-            Notation.Physical { Places: var places } => Labeled(notation, amount, places),
+            Notation.Number number => (string.Concat(Figure(amount, number.Decimals, number.Signed), number.Suffix), None),
+            Notation.Time { Smallest: var smallest } => (TimeText(smallest), None),
+            Notation.Spatial spatial => Labeled(spatial, amount, spatial.Places),
+            Notation.Angle angle => Labeled(angle, amount, angle.Places),
+            Notation.Physical physical => Labeled(physical, amount, physical.Places),
         });
+
+        string TimeText(NodaTime.Duration smallest)
+            => amount > NodaTime.Duration.MinValue.TotalSeconds && amount < NodaTime.Duration.MaxValue.TotalSeconds
+                ? TimePattern.Format(NodaTime.Duration.FromSeconds(amount) is var span && smallest > NodaTime.Duration.Zero
+                    ? NodaTime.Duration.FromNanoseconds(BigInteger.Clamp(
+                        QuantityValue.Round((QuantityValue)span.ToBigIntegerNanoseconds() / (QuantityValue)smallest.ToBigIntegerNanoseconds(), MidpointRounding.ToEven)
+                            * smallest.ToBigIntegerNanoseconds(),
+                        NodaTime.Duration.MinValue.ToBigIntegerNanoseconds(), NodaTime.Duration.MaxValue.ToBigIntegerNanoseconds()))
+                    : span)
+                : Figure(amount, None);
     }
 
-    public Fin<double> Read(Notation notation, double whole, string text)
-        => ReadAmount(notation, whole, text.Trim(), text);
+    private (string Figure, Option<string> Unit) Labeled(Notation notation, double value, Option<int> places) {
+        Seq<UnitInfo> components = notation.Components;
+        return components.Last.Filter(_ => components.Count > 1 && double.IsFinite(value)).Match(
+            Some: finest => (Mixed(finest), Option<string>.None),
+            None: () => (Figure(notation.FromBase(value), places), components.Head.Bind(Label)));
+
+        string Mixed(UnitInfo finest) {
+            QuantityValue exact = Notation.Converted(Notation.DecimalValue(value), finest, fromBase: true);
+            QuantityValue total = places.Map(count => QuantityValue.Round(exact, int.Max(0, count), MidpointRounding.AwayFromZero))
+                .IfNone(() => Notation.DecimalValue(Notation.Shortest(Notation.BinaryValue(exact))));
+            string text = string.Join(' ', components.Fold((Remaining: Notation.Converted(QuantityValue.Abs(total), finest), Written: Seq<string>()), (held, unit) => {
+                bool last = unit.UnitKey == finest.UnitKey;
+                QuantityValue amount = Notation.Converted(held.Remaining, unit, fromBase: true);
+                QuantityValue shown = last ? amount : QuantityValue.Round(amount, MidpointRounding.ToZero);
+                return (held.Remaining - Notation.Converted(shown, unit),
+                    held.Written.Add(Label(unit).Fold(Figure(Notation.BinaryValue(shown), last ? places : Some(0)), Joined)));
+            }).Written);
+            return QuantityValue.IsNegative(total) ? string.Concat(Culture.NumberFormat.NegativeSign, text) : text;
+        }
+    }
+
+    private Option<string> Label(UnitInfo unit)
+        => UnitAbbreviationsCache.Default.GetUnitAbbreviations(unit, Culture) is [{ Length: > 0 } label, ..]
+            ? Some(label switch {
+                "%" when Culture.NumberFormat.PercentSymbol is { Length: > 0 } percent => percent,
+                "‰" when Culture.NumberFormat.PerMilleSymbol is { Length: > 0 } perMille => perMille,
+                _ => label,
+            }) : None;
+
+    private string Joined(string figure, string label) {
+        return Plain(label) switch {
+            "%" => PercentText(),
+            "°" or "'" or "″" or "‰" => string.Concat(figure, label),
+            _ => string.Join(' ', figure, label),
+        };
+
+        string PercentText() {
+            NumberFormatInfo format = Culture.NumberFormat;
+            bool negative = format.NegativeSign.Length > 0 && figure.StartsWith(format.NegativeSign, StringComparison.Ordinal);
+            NumberFormatInfo layout = new() {
+                NegativeSign = "\u001e", PercentSymbol = "\u001f",
+                PercentPositivePattern = format.PercentPositivePattern, PercentNegativePattern = format.PercentNegativePattern,
+            };
+            double sample = negative ? -Scale.Percent.Step : Scale.Percent.Step;
+            string template = sample.ToString("P0", layout).Replace("1", "{0}", StringComparison.Ordinal)
+                .Replace(layout.PercentSymbol, "{1}", StringComparison.Ordinal).Replace(layout.NegativeSign, "{2}", StringComparison.Ordinal);
+            return string.Format(CultureInfo.InvariantCulture, template, negative ? figure[format.NegativeSign.Length..] : figure, label, format.NegativeSign);
+        }
+    }
+
+    private string Figure(double value, Option<int> places, bool signed = false) {
+        string format = places.Map(static count => string.Create(CultureInfo.InvariantCulture, $"F{int.Clamp(count, 0, -double.ILogB(double.Epsilon))}")).IfNone("G");
+        string text = (value is 0d ? 0d : value).ToString(format, Culture);
+        return (signed || double.IsNegative(value)) && double.TryParse(text, NumberStyles.Float, Culture, out double shown) && double.IsFinite(shown)
+            ? shown switch {
+                0d when text.StartsWith(Culture.NumberFormat.NegativeSign, StringComparison.Ordinal) => text[Culture.NumberFormat.NegativeSign.Length..],
+                > 0d when signed => string.Concat(Culture.NumberFormat.PositiveSign, text),
+                _ => text,
+            } : text;
+    }
+
+    // --- [READING]
+
+    public Fin<double> Read(Notation notation, double whole, string text) => ReadAmount(notation, whole, text);
+
+    public Fin<double> ReadDelta(Notation notation, double current, string text) => ReadAmount(notation, current, text, Some(1));
 
     public Fin<double> Read(Scale scale, double current, string text)
-        => (text.Trim() switch {
-            ['+', '=', .. var amount] => Delta(scale.Notation, current, amount).Map(delta => current + delta),
-            ['-', '=', .. var amount] => Delta(scale.Notation, current, amount).Map(delta => current - delta),
-            ['*', '=', .. var amount] => Read(Scale.Free.Notation, 1d, amount).Map(factor => current * factor),
-            ['/', '=', .. var amount] => Read(Scale.Free.Notation, 1d, amount).Map(factor => current / factor),
-            var amount when scale.Whole.IsNone && !scale.Endless && Percent(amount).IsSome && !IsRatio(scale.Notation)
-                => Read(Scale.Free.Notation, 1d, amount).Map(scale.AtShare),
-            var amount => ReadAmount(scale.Notation, scale.Whole.IfNone(current), amount, text),
+        => (Plain(text.Trim()) switch {
+            [('+' or '-') and var sign, '=', .. var amount]
+                => ReadAmount(scale.Notation, current, amount, Some(sign is '-' ? -1 : 1)).Map(delta => current + delta),
+            [('*' or '/') and var sign, '=', .. var amount]
+                => Read(Scale.Free.Notation, 1d, amount).Map(factor => sign is '*' ? current * factor : current / factor),
+            var amount when scale.Whole.IsNone && !scale.Endless && Percent(amount).IsSome && PercentUnit(scale.Notation).IsNone
+                => Read(Scale.Free.Notation, 1d, text).Map(scale.AtShare),
+            _ => Read(scale.Notation, scale.Whole.IfNone(current), text),
         }).Bind(value => Finite(value, text));
 
-    internal Fin<Seq<double>> Read(Scale scale, Seq<double> current, string text) {
-        Seq<string> parts = current.Count is 1 ? [text.Trim()] : toSeq(text.Split(Culture.TextInfo.ListSeparator, StringSplitOptions.TrimEntries));
-        return Fault.Unless(parts.Count == current.Count, SkiaReason.Unreadable, text)
-            .Bind(_ => parts.Zip(current).TraverseM(part => Read(scale, part.Second, part.First)).As());
+    internal Fin<Seq<double>> Read(Scale scale, Seq<double> current, string text, bool expand = false) {
+        Seq<string> parts = current.Count is 1 ? [text] : Components(Plain(text));
+        Seq<double> basis = expand && current.IsEmpty ? parts.Map(_ => scale.Origin) : current;
+        return Fault.Unless(parts.Count == basis.Count, SkiaReason.Unreadable, text)
+            .Bind(_ => parts.Zip(basis).TraverseM(part => Read(scale, part.Second, part.First)).As());
+
+        Seq<string> Components(string plain) {
+            (int cursor, Seq<string> entries) = Lexemes(plain)
+                .Filter(static token => token.TopLevel && token.Match.Groups["separator"].Success)
+                .Fold((Cursor: 0, Parts: Seq<string>()), (held, token) => (
+                    token.Match.Index + token.Match.Length, held.Parts.Add(plain[held.Cursor..token.Match.Index])));
+            return entries.Add(plain[cursor..]);
+        }
     }
 
-    private Fin<double> Delta(Notation notation, double current, string text)
-        => Read(notation, current, text).Map(entered => Percent(text.Trim()).IsSome ? entered : entered
-            - notation.UnitInfo.Map(unit => ConvertToBase(0d, unit) * notation.Raised(SpatialFactor)).IfNone(0d));
-
-    private Fin<double> ReadAmount(Notation notation, double whole, string text, string original) {
-        double factor = notation.Raised(SpatialFactor);
-        Option<UnitInfo> unit = notation.UnitInfo;
-        return text switch {
+    private Fin<double> ReadAmount(Notation notation, double whole, string original, Option<int> direction = default) {
+        string trimmed = original.Trim();
+        string held = notation is Notation.Number number ? number.Bare(trimmed) : trimmed;
+        string text = Plain(held);
+        int sign = direction.IfNone(1);
+        QuantityValue factor = Notation.DecimalValue(notation.Raised(SpatialFactor));
+        Option<QuantityValue> around = direction.Map(_ => Notation.DecimalValue(whole) / factor);
+        Fin<QuantityValue> amount = text switch {
             [] => Fault.Of(SkiaReason.Unreadable, original),
-            _ when notation is Notation.Time && s_time(Culture).Parse(text).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span)
-                => Finite(span.TotalSeconds, original),
+            _ when notation is Notation.Time && TimePattern.Parse(text).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span)
+                => Notation.DecimalValue(span.TotalSeconds) * sign,
             _ => Percent(text).Match(
-                Some: amount => EvaluateNumeric(amount, original).Bind(value => Finite(value * Scale.Percent.Step * (IsRatio(notation) ? 1d : whole), original)),
-                None: () => ParsedOrEvaluated(notation, unit, notation is Notation.Number number ? number.Bare(text) : text, original)
-                    .Bind(value => Finite(value * factor, original))),
+                Some: share => Evaluated(share, original).Map(value => PercentUnit(notation)
+                    .Map(unit => Notation.Converted(value * sign, unit, around: around) * factor)
+                    .IfNone(() => Ratio.FromPercent(value * sign).DecimalFractions * Notation.DecimalValue(whole))),
+                None: () => Based(notation, held, text, original, around, sign).Map(value => value * factor)),
         };
+        return amount.Bind(value => Finite(Notation.BinaryValue(value), original));
     }
 
-    private static bool IsRatio(Notation notation) => notation.UnitInfo.Exists(static unit => unit.QuantityInfo.QuantityType == typeof(Ratio));
+    private Option<UnitInfo> PercentUnit(Notation notation) => notation.UnitInfo.Bind(unit => MatchedUnit(unit, "%"));
 
-    private Option<string> Percent(string text) {
-        string sign = Culture.NumberFormat.NegativeSign;
-        return Seq(Culture.NumberFormat.PercentSymbol, "%", "٪").Choose(symbol =>
-            symbol.Length is 0 ? None
-                : text.EndsWith(symbol, StringComparison.Ordinal) ? Some(text[..^symbol.Length].TrimEnd())
-                : text.StartsWith(symbol, StringComparison.Ordinal) ? Some(text[symbol.Length..].TrimStart())
-                : sign.Length > 0 && text.StartsWith(sign + symbol, StringComparison.Ordinal)
-                    ? Some(sign + text[(sign.Length + symbol.Length)..].TrimStart())
-                    : None).Head.Map(number => sign.Length > 0 && number.EndsWith(sign, StringComparison.Ordinal)
-                        ? sign + number[..^sign.Length].TrimEnd()
-                        : number);
+    private static Option<string> Percent(string text)
+        => (text switch {
+            [('+' or '-') and var sign, '%', .. var number] => Some($"{sign}{number.Trim()}"),
+            ['%', .. var number] => Some(number.Trim()),
+            [.. var number, '%'] => Some(number.Trim()),
+            _ => None,
+        }).Map(static number => number is [.. var magnitude, '-'] ? $"-{magnitude.TrimEnd()}" : number)
+            .Filter(static number => !number.Contains('%', StringComparison.Ordinal));
+
+    // --- [MEASUREMENTS]
+
+    private Fin<QuantityValue> Based(Notation notation, string input, string text, string original, Option<QuantityValue> around, int sign) {
+        Option<UnitInfo> info = notation.UnitInfo;
+        Option<Fin<double>> offered = around.IsNone || info.ForAll(Notation.Additive) ? Parsed(notation, input) : None;
+        return offered.Filter(static result => result.IsSucc).Map(Signed)
+            .IfNone(() => info.Bind(unit => Measured(unit, text, original, around, sign))
+                .IfNone(() => Evaluated(text, original).Bind(Hosted)));
+
+        Fin<QuantityValue> Hosted(QuantityValue value)
+            => (offered.IsSome && notation is not Notation.Number ? Parsed(notation, Notation.BinaryValue(value).ToString("R", Culture)) : None)
+                .Map(Signed).IfNone(() => info.Map(unit => Notation.Converted(value * sign, unit, around: around)).IfNone(value * sign));
+
+        Fin<QuantityValue> Signed(Fin<double> result) => result.Map(value => Notation.DecimalValue(value) * sign);
     }
 
-    // --- [EVALUATION]
-
-    private Fin<double> ParsedOrEvaluated(Notation notation, Option<UnitInfo> unit, string text, string original)
-        => Parsed(notation, text).Match(
-            Some: result => result.BindFail(_ => EvaluateSeparated(notation, unit, text, original, forwardScalarToHost: true)),
-            None: () => EvaluateSeparated(notation, unit, text, original, forwardScalarToHost: false));
-
-    private Fin<double> EvaluateSeparated(Notation notation, Option<UnitInfo> unit, string text, string original, bool forwardScalarToHost)
-        => unit.Bind(info => ParsedQuantity(info, text)
-            || SplitTrailingUnit(info, text).Bind(pair => EvaluateNumeric(pair.Expression, original).ToOption().Map(number => Fin.Succ(ConvertToBase(number, pair.Matched))))
-            || EvaluatedUnits(info, text, original)).IfNone(() => EvaluateNumeric(text, original).Bind(number => {
-                double converted = unit.Map(info => ConvertToBase(number, info)).IfNone(number);
-                return forwardScalarToHost && notation is not Notation.Number
-                    ? Parsed(notation, number.ToString("R", Culture)).IfNone(() => converted)
-                    : converted;
-            }));
-
-    private Option<Fin<double>> ParsedQuantity(UnitInfo info, string text)
-        => Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, text, out IQuantity? parsed)
-            ? Some(Finite(UnitConverter.Default.ConvertValue(parsed.Value, parsed.UnitKey, info.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble(), text))
-            : None;
-
-    private Option<Fin<double>> EvaluatedUnits(UnitInfo info, string text, string original) {
-        string plain = NormalizeExpression(text);
-        string converted = Literals.Replace(plain, match =>
-            MatchedUnit(info, match.Groups["unit"].Value).Map(unit =>
-                UnitConverter.Default.ConvertValue(double.Parse(match.Groups["amount"].ValueSpan, CultureInfo.InvariantCulture), unit.UnitKey, info.UnitKey)
-                    .ToDouble().ToString("R", CultureInfo.InvariantCulture)).IfNone(match.Value));
-        return string.Equals(plain, converted, StringComparison.Ordinal)
-            ? None
-            : Some(EvaluateNCalc(converted, original).Map(value => ConvertToBase(value, info)));
-    }
-
-    private Option<(string Expression, UnitInfo Matched)> SplitTrailingUnit(UnitInfo info, string text)
-        => TrailingUnit.Match(text) is { Success: true } match && match.Index > 0
-            ? MatchedUnit(info, match.Value).Map(unit => (text[..match.Index].TrimEnd(), unit))
-            : None;
-
-    private Option<UnitInfo> MatchedUnit(UnitInfo info, string text)
-        => UnitParser.Default.TryParse(text, info.QuantityInfo.UnitType, Culture, out Enum? parsed)
-            ? Optional(info.QuantityInfo.UnitInfos.FirstOrDefault(candidate => candidate.Value.Equals(parsed)))
-            : None;
-
-    private static double ConvertToBase(double value, UnitInfo unit)
-        => UnitConverter.Default.ConvertValue(value, unit.UnitKey, unit.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble();
-
-    private Fin<double> EvaluateNumeric(string text, string original)
-        => text.Trim() switch {
-            [] => Fault.Of(SkiaReason.Unreadable, original),
-            var plain when double.TryParse(plain, NumberStyles.Float | NumberStyles.AllowThousands, Culture, out double direct)
-                && ProperGrouping(plain) => Finite(direct, original),
-            var plain => EvaluateNCalc(NormalizeExpression(plain), original),
+    private Option<Fin<QuantityValue>> Measured(UnitInfo display, string text, string original, Option<QuantityValue> around, int sign) {
+        Type unitType = display.UnitKey.UnitEnumType;
+        string alternatives = string.Join('|', UnitAbbreviationsCache.Default.GetAllUnitAbbreviationsForQuantity(unitType, Culture)
+            .Concat(UnitAbbreviationsCache.Default.GetAllUnitAbbreviationsForQuantity(unitType, CultureInfo.InvariantCulture)).Select(Plain)
+            .Where(static label => label.Length > 0).Distinct(StringComparer.Ordinal).OrderByDescending(static label => label.Length)
+            .Select(static label => Superscripts.Replace(Regex.Escape(label), static match =>
+                    $@"(?:{match.Value}|\^{string.Concat(match.Value.Select(static digit => digit is '⁻' ? '-' : (char)('0' + char.GetNumericValue(digit))))})")
+                .Replace("·", "[·*]", StringComparison.Ordinal))
+            .Select(static label => label.StartsWith("1/", StringComparison.Ordinal) ? $"1?{label.AsSpan(1)}" : label));
+        string units = alternatives.Length is 0 ? "(?!)" : $"(?:{alternatives})";
+        string term = $$"""(?<amount>{{AmountPattern()}}(?:\s+{{RationalPattern}})?|{{RationalPattern}})\s*(?<unit>{{units}})(?![\p{L}_])""";
+        string literal = $$"""(?:(?:^|(?<=[(+*/,^=<>!&|;\-]))\s*(?<sign>[+-])\s*)?(?<![\p{L}\p{N}_.]|{{Point}})(?:{{term}})(?:(?:(?<=')-|\s*)(?:{{term}}))*""";
+        const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
+        MatchCollection matches = Regex.Matches(text, literal, Options);
+        return matches switch {
+            [{ Index: 0 } entire] when entire.Length == text.Length => Some(Measurement(entire, display, original, around, sign)),
+            _ when (matches.Count is 0 || (matches is [var last] && last.Groups["unit"].Captures.Count is 1))
+                && Regex.Match(text, $$"""(?<![\p{L}_]){{units}}$""", Options) is { Success: true, Index: > 0 } suffix
+                => Some(from value in Evaluated(text[..suffix.Index], original)
+                        from unit in MatchedUnit(display, suffix.Value).ToFin(Fault.Of(SkiaReason.Unreadable, original))
+                        select Notation.Converted(value * sign, unit, around: around)),
+            { Count: > 0 } => Some(Compound()),
+            _ => None,
         };
 
-    private bool ProperGrouping(string number) {
-        NumberFormatInfo format = Culture.NumberFormat;
-        string separator = format.NumberGroupSeparator;
-        string whole = number.Split([format.NumberDecimalSeparator, "e", "E"], 2, StringSplitOptions.None)[0];
-        string[] groups = whole.Replace(format.NegativeSign, "", StringComparison.Ordinal)
-            .Replace(format.PositiveSign, "", StringComparison.Ordinal).Split(separator);
-        int[] sizes = format.NumberGroupSizes;
-        return separator.Length is 0 || groups.Length is 1
-            || (sizes.Length > 0 && groups.Reverse().Select((value, index) => (value.Length, index))
-                .All(row => sizes[int.Min(row.index, sizes.Length - 1)] is var size
-                    && (row.index == groups.Length - 1 ? row.Length > 0 && (size is 0 || row.Length <= size) : row.Length == size)));
+        Fin<QuantityValue> Compound()
+            => from fragments in toSeq(matches).TraverseM(match =>
+                       from based in Measurement(match, display, original, around, direction: 1)
+                       let shown = Notation.BinaryValue(Notation.Converted(based, display, fromBase: true, around: around))
+                       from value in Finite(shown, original)
+                       select (match.Index, match.Length, Name: string.Create(CultureInfo.InvariantCulture, $"quantity{match.Index}"), Value: value)).As()
+               let expression = Substituted(text, fragments.Map(static atom => (atom.Index, atom.Length, atom.Name)))
+               let parameters = s_constants.Concat(fragments.Select(static atom => KeyValuePair.Create(atom.Name, (object?)atom.Value)))
+                   .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase)
+               from result in Evaluated(expression, original, parameters)
+               select Notation.Converted(result * sign, display, around: around);
     }
 
-    private static Fin<double> EvaluateNCalc(string expression, string original)
-        => Try.lift(() => new Expression(expression, s_expressionConfig, new ExpressionContext(s_constants), CultureInfo.InvariantCulture).Evaluate(CancellationToken.None))
+    private Fin<QuantityValue> Measurement(Match match, UnitInfo display, string original, Option<QuantityValue> around, int direction) {
+        CaptureCollection amounts = match.Groups["amount"].Captures;
+        int sign = match.Groups["sign"].ValueSpan is ['-'] ? -direction : direction;
+        return toSeq(amounts).Zip(toSeq(match.Groups["unit"].Captures)).FoldM(QuantityValue.Zero, (sum, part) => Added(sum, part.First.Value, part.Second.Value)).As();
+
+        Fin<QuantityValue> Added(QuantityValue sum, string amount, string label)
+            => from unit in MatchedUnit(display, label).ToFin(Fault.Of(SkiaReason.Unreadable, original))
+               from valid in Fault.Unless(amounts.Count is 1 || around.IsSome || Notation.Additive(unit), SkiaReason.Unreadable, original)
+               from value in Evaluated(amount, original)
+               select sum + Notation.Converted(value * sign, unit, around: around.Map(at => at + sum));
+    }
+
+    private Option<UnitInfo> MatchedUnit(UnitInfo display, string token)
+        => UnitParser.Default.TryGetUnitFromAbbreviation(display.QuantityInfo.QuantityType, token is ['/', ..] ? $"1{token}" : token, Culture, out UnitInfo? matched)
+            ? Some(matched) : None;
+
+    // --- [EXPRESSIONS]
+
+    private Fin<QuantityValue> Evaluated(string text, string original, FrozenDictionary<string, object?>? parameters = null) {
+        Seq<(Match Match, bool TopLevel, bool InCall)> tokens = Lexemes(text);
+        return from valid in Fault.Unless(Culture.NumberFormat.NumberDecimalSeparator is "." || tokens.ForAll(static token => !token.Match.Groups["dot"].Success),
+                   SkiaReason.Unreadable, original)
+               let expression = Substituted(text, tokens.Map(token => (token.Match.Index, token.Match.Length, Normalize(token.Match, token.InCall))))
+                   .Replace('×', '*').Replace('·', '*').Replace('÷', '/').Replace("^", "**", StringComparison.Ordinal)
+               from amount in QuantityValue.TryParse(expression, NumberStyles.Float, CultureInfo.InvariantCulture, out QuantityValue literal)
+                   ? literal : EvaluateNCalc(expression, original, parameters ?? s_constants)
+               select amount;
+
+        string Normalize(Match match, bool inCall) {
+            Group number = match.Groups["number"];
+            Group fraction = match.Groups["fraction"];
+            return (number.Success, fraction.Success, match.Groups["separator"].Success) switch {
+                (true, true, _) => $"({InvariantNumber(number.Value, inCall)}+{fraction.Value})",
+                (true, _, _) => InvariantNumber(number.Value, inCall),
+                (_, _, true) => ",",
+                _ => match.Value,
+            };
+        }
+    }
+
+    private static Fin<QuantityValue> EvaluateNCalc(string expression, string original, FrozenDictionary<string, object?> parameters)
+        => Try.lift(() => new Expression(expression, s_expressionConfig, new ExpressionContext(parameters), CultureInfo.InvariantCulture).Evaluate(CancellationToken.None))
             .Run()
             .MapFail(error => error.ToException() switch {
                 OverflowException or DivideByZeroException or NCalcEvaluationException { InnerException: OverflowException or DivideByZeroException }
                     => Fault.Of(SkiaReason.Range, original, inner: error),
                 _ => Fault.Of(SkiaReason.Unreadable, original, inner: error),
             })
-            .Bind(evaluated => evaluated switch {
-                double number => Finite(number, original),
-                float number => Finite(number, original),
-                decimal number => Finite((double)number, original),
-                sbyte number => number,
-                byte number => number,
-                short number => number,
-                ushort number => number,
-                int number => number,
-                uint number => number,
-                long number => number,
-                ulong number => number,
+            .Bind<QuantityValue>(evaluated => evaluated switch {
+                double number => Notation.DecimalValue(Notation.Shortest(number)),
+                float number => Notation.DecimalValue(number),
+                sbyte or byte or short or ushort or int or uint or long or ulong or decimal => new QuantityValue(Convert.ToDecimal(evaluated, CultureInfo.InvariantCulture)),
+                BigInteger number => new QuantityValue(number),
                 _ => Fault.Of(SkiaReason.Unreadable, original),
             });
 
-    // --- [NORMALIZATION]
-
-    [GeneratedRegex("""(?:(?<![\p{L}0-9_.])(?<amount>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(?<unit>[\p{L}°′″'"²³]+(?:[/·][\p{L}°′″'"²³]+)*))""", RegexOptions.CultureInvariant)]
-    private static partial Regex Literals { get; }
-
-    [GeneratedRegex("""[\p{L}°′″'"²³]+(?:[/·][\p{L}°′″'"²³]+)*$""", RegexOptions.CultureInvariant)]
-    private static partial Regex TrailingUnit { get; }
-
-    [GeneratedRegex(@"[^\u0000-\u007F]", RegexOptions.CultureInvariant)]
-    private static partial Regex NonAscii { get; }
-
-    private string NormalizeExpression(string text) {
+    private string InvariantNumber(string text, bool inCall) {
         NumberFormatInfo format = Culture.NumberFormat;
-        string signs = text.Replace(format.NegativeSign, "-", StringComparison.Ordinal).Replace(format.PositiveSign, "+", StringComparison.Ordinal);
-        return NonAscii.Replace(signs, static match => match.ValueSpan[0] switch {
+        string group = format.NumberGroupSeparator;
+        string point = format.NumberDecimalSeparator;
+        string ungrouped = string.Equals(group, point, StringComparison.Ordinal) ? text : Replaced(text, group,
+            inCall && string.Equals(group, Culture.TextInfo.ListSeparator, StringComparison.Ordinal) ? "," : "");
+        return string.Join(',', Replaced(ungrouped, point, ".").Split(',').Select(static number =>
+            number.AsSpan().IndexOfAny(".eE") < 0 ? $"{number}.0" : number));
+    }
+
+    private Seq<(Match Match, bool TopLevel, bool InCall)> Lexemes(string text) {
+        string separator = Regex.Escape(Culture.TextInfo.ListSeparator);
+        string number = $$"""(?<![\p{L}\p{N}_.])(?<number>{{AmountPattern()}})(?!\p{L})(?:\s+(?<fraction>{{RationalPattern}}))?""";
+        string pattern = $$"""(?<call>[\p{L}_][\p{L}\p{N}_]*\s*\()|{{number}}|(?<separator>{{separator}})|(?<dot>\.)|[()]""";
+        return toSeq(Regex.Matches(text, pattern, RegexOptions.CultureInvariant))
+            .Fold((Scopes: default(Stck<bool>), Tokens: Seq<(Match, bool, bool)>()), static (held, token) => (
+                token.Groups["call"].Success ? held.Scopes.Push(value: true) : token.ValueSpan switch {
+                    ['('] => held.Scopes.Push(value: false),
+                    [')'] => held.Scopes.TryPop().Stack,
+                    _ => held.Scopes,
+                }, held.Tokens.Add((token, held.Scopes.IsEmpty, held.Scopes.TryPeek().Exists(identity))))).Tokens;
+    }
+
+    private string Point => Regex.Escape(Culture.NumberFormat.NumberDecimalSeparator);
+
+    private string RationalPattern => $"[0-9]+/[0-9]+(?![0-9]|{Point}[0-9])";
+
+    private string AmountPattern() {
+        NumberFormatInfo format = Culture.NumberFormat;
+        string separator = Regex.Escape(format.NumberGroupSeparator);
+        int[] sizes = format.NumberGroupSizes;
+        string integral = separator.Length is 0 || string.Equals(separator, Point, StringComparison.Ordinal) || sizes is [] or [0]
+            ? "[0-9]+" : Grouped();
+        return $"(?:{integral}(?:{Point}[0-9]*)?|{Point}[0-9]+)(?:[eE][+-]?[0-9]+)?(?![0-9])";
+
+        string Grouped() {
+            (string suffix, Seq<string> patterns) = sizes.TakeWhile(static size => size > 0)
+                .Aggregate((Suffix: "", Patterns: Seq<string>()), (held, size) => (
+                    separator + Digits(size) + held.Suffix, held.Suffix.Length is 0 ? held.Patterns : held.Patterns.Add(Leading(size) + held.Suffix)));
+            string largest = sizes[^1] is 0 ? "[0-9]+" : $"{Leading(sizes[^1])}(?:{separator}{Digits(sizes[^1])})*";
+            return $"(?:{largest}{suffix}|{string.Join('|', patterns.Rev().Add("[0-9]+"))})";
+        }
+
+        static string Leading(int size) => string.Create(CultureInfo.InvariantCulture, $"[0-9]{{1,{size}}}");
+        static string Digits(int size) => string.Create(CultureInfo.InvariantCulture, $"[0-9]{{{size}}}");
+    }
+
+    private static string Substituted(string text, IEnumerable<(int Index, int Length, string Value)> fragments) {
+        (int cursor, Seq<string> pieces) = fragments.Aggregate((Cursor: 0, Parts: Seq<string>()), (held, fragment) => (
+            fragment.Index + fragment.Length, held.Parts.Add(string.Concat(text.AsSpan(held.Cursor, fragment.Index - held.Cursor), fragment.Value))));
+        return string.Concat(pieces.Add(text[cursor..]));
+    }
+
+    private string Plain(string text) {
+        NumberFormatInfo format = Culture.NumberFormat;
+        string signed = Replaced(Replaced(text, format.NegativeSign, "-"), format.PositiveSign, "+");
+        return LocalCharacters.Replace(Replaced(Replaced(signed, format.PercentSymbol, "%"), format.PerMilleSymbol, "‰"), static match => match.ValueSpan[0] switch {
             '−' or '–' => "-",
-            '×' or '⋅' => "*",
-            '÷' => "/",
+            '٪' => "%",
+            '؉' => "‰",
+            '′' => "'",
+            '⋅' => "·",
+            'μ' => "µ",
+            'Δ' => "∆",
+            '\u200E' or '\u200F' or '\u061C' => "",
             char digit when CharUnicodeInfo.GetDecimalDigitValue(digit) is >= 0 and var value => ((char)('0' + value)).ToString(),
             _ => match.Value,
-        })
-            .Replace(format.NumberDecimalSeparator, ".", StringComparison.Ordinal)
-            .Replace(Culture.TextInfo.ListSeparator, ",", StringComparison.Ordinal);
+        }).Replace('"', '″');
     }
+
+    private static string Replaced(string text, string before, string after)
+        => before.Length is 0 || string.Equals(before, after, StringComparison.Ordinal) ? text : text.Replace(before, after, StringComparison.Ordinal);
 
     private static Fin<double> Finite(double value, string original)
         => double.IsFinite(value) ? value : Fault.Of(SkiaReason.Range, original);
 
-    private (string Figure, Option<string> Unit) Labeled(Notation notation, double value, Option<int> places)
-        => notation.UnitInfo
-            .Map(unit => (
-                Figure(UnitConverter.Default.ConvertValue(value, unit.QuantityInfo.BaseUnitInfo.UnitKey, unit.UnitKey).ToDouble(), places),
-                Some(UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, Culture)).Filter(static abbreviation => abbreviation.Length > 0)))
-            .IfNone(() => (Figure(value, places), None));
+    [GeneratedRegex("[^\u0000-\u007F]", RegexOptions.CultureInvariant)]
+    private static partial Regex LocalCharacters { get; }
 
-    private string Figure(double value, Option<int> places)
-        => places.Map(held => value.ToString(string.Create(CultureInfo.InvariantCulture, $"F{held}"), Culture)).IfNone(() => value.ToString(Culture));
-
-    private static NodaTime.Duration Rounded(NodaTime.Duration span, NodaTime.Duration smallest)
-        => smallest.TotalTicks switch {
-            > 0d => smallest * double.Round(span / smallest, MidpointRounding.ToEven),
-            _ => span,
-        };
+    [GeneratedRegex("⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", RegexOptions.CultureInvariant)]
+    private static partial Regex Superscripts { get; }
 }

@@ -158,7 +158,7 @@
 
     <Target Name="BuildBackground" BeforeTargets="AssignTargetPaths" Inputs="background.m;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)libbackground.dylib" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == '' and '$(DesignTimeBuild)' != 'true'">
         <MakeDir Directories="$(IntermediateOutputPath)" />
-        <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; background.m" />
+        <Exec Command="xcrun clang -std=c23 -dynamiclib -fobjc-arc -fobjc-arc-exceptions -O2 -Wall -Werror -framework AppKit -framework ApplicationServices -o &quot;$(IntermediateOutputPath)libbackground.dylib&quot; background.m" />
         <ItemGroup>
             <FileWrites Include="$(IntermediateOutputPath)libbackground.dylib" />
         </ItemGroup>

@@ -1,3 +1,4 @@
+using Taraz.CSharp;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
@@ -16,8 +17,8 @@ public sealed class LeaseIdentityTests : CSharpRuleTest<EffectReleaseRule> {
 
                 internal static class Leases {
                     internal static IO<nuint> Merged()
-                        => {|TRZ1033:use(static () => new NSMutableDictionary())|}
-                            .Bind(static first => {|TRZ1033:use(static () => new NSDictionary())|}.Map(second => first.Count + second.Count))
+                        => {|TNET0908:use(static () => new NSMutableDictionary())|}
+                            .Bind(static first => {|TNET0908:use(static () => new NSDictionary())|}.Map(second => first.Count + second.Count))
                             .Bracket();
 
                     internal static IO<nuint> Counted() => use(static () => new NSMutableDictionary()).Map(static map => map.Count).Bracket();

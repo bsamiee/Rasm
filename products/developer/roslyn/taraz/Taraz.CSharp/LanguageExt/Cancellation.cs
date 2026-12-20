@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Taraz.CSharp.ControlFlow;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
@@ -33,7 +35,7 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
                 || factory.Arguments.Any(argument => argument.ArgumentKind is not ArgumentKind.DefaultValue
                     && IsOneOf(argument.Parameter?.Type, envSources) && flow.ReachingDefinitions(argument.Value).Any(IsLiveValue)));
         IInvocationOperation? EnclosingStep(IOperation run)
-            => CallGraph.EnclosingFunction(run) is IAnonymousFunctionOperation function && SourceOperations.DelegateArgument(function) is { Parent: IInvocationOperation step }
+            => CallGraph.EnclosingFunction(run) is IAnonymousFunctionOperation function && DeclaredOperations.DelegateArgument(function) is { Parent: IInvocationOperation step }
                 ? package.IsEffect(step.TargetMethod.ContainingType) || package.IsEffect(Receiver(step)?.Type)
                     || (InAssemblyOf(step.TargetMethod, package.Prelude) && package.IsEffect(step.Type)) ? step
                     : package.IsResult(Receiver(step)?.Type) ? EnclosingStep(step)
@@ -45,6 +47,8 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
         ImmutableArray<ISymbol> assertions = host.Members("O:Xunit.Assert.True");
         ISymbol? cancelled = host.Members("F:LanguageExt.Common.Errors.Cancelled").FirstOrDefault();
         ImmutableArray<ISymbol> runs = host.Members("O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync");
+        ImmutableArray<IMethodSymbol> tried = GetMethods(package.IO, "Try");
+        ImmutableArray<ISymbol> finRuns = host.Members("P:LanguageExt.FinT`2.runFin", "O:LanguageExt.FinTExtensions.Run");
         ImmutableArray<IMethodSymbol> cancel = GetMethods(source, nameof(CancellationTokenSource.Cancel), "CancelAsync", nameof(CancellationTokenSource.CancelAfter));
         ImmutableArray<IMethodSymbol> link = GetMethods(source, nameof(CancellationTokenSource.CreateLinkedTokenSource));
         ImmutableArray<IMethodSymbol> delayed = GetMethods(source, nameof(CancellationTokenSource.CancelAfter));
@@ -70,7 +74,7 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
         bool CancelsToken(IOperation value, DataFlow flow)
             => TokenSource(value, flow) is { } first && TraverseBreadthFirst([first], current =>
                     flow.ReachingDefinitions(current) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, link)
-                        ? SourceOperations.ExpandedArguments(factory).Select(argument => TokenSource(argument, flow)).OfType<IOperation>()
+                        ? DeclaredOperations.ExpandedArguments(factory).Select(argument => TokenSource(argument, flow)).OfType<IOperation>()
                         : [])
                 .Any(read => Variable(read) is { } variable && References(read, variable).Any(use => Signalled(use) && flow.SameOrigin(read, use, static _ => false)));
         IOperation? Result(IOperation origin) => origin switch {
@@ -79,6 +83,13 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
             IPropertyReferenceOperation { Instance: { } result } reference when IsSame(reference.Type, package.Error) && InheritsFrom(result.Type, package.Fin) => result,
             _ => null,
         };
+        bool RunsObservedResult(IInvocationOperation run, DataFlow flow)
+            => IsOneOf(run.TargetMethod, runs)
+            || (IsOneOf(run.TargetMethod, package.Runs) && Receiver(run) is { } effect
+                && flow.ReachingDefinitions(effect, package.NarrowedOperand) is [var inner] && IsOneOf(TargetSymbol(inner), finRuns)
+                && (inner is IInvocationOperation unwrapped ? Receiver(unwrapped) : CallGraph.Instance(inner)) is { } wrapped
+                && flow.ReachingDefinitions(wrapped, package.NarrowedOperand) is [IInvocationOperation lifted]
+                && IsOneOf(lifted.TargetMethod, tried));
         return [
             new AnalyzerAction.MemberReference(package.Runs, (operation, analysis) =>
                 operation is IInvocationOperation run && EnclosingStep(run) is { } step
@@ -89,7 +100,7 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
                 operation is IInvocationOperation { Instance: { } error, Arguments: [{ Value: var expected }] } test && Asserted(test)
                 && IsSame(TargetSymbol(SkipConversions(expected)), cancelled)
                 && host.Flow(test, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                && flow.ReachingDefinitions(error, Result) is [IInvocationOperation run] && IsOneOf(run.TargetMethod, runs)
+                && flow.ReachingDefinitions(error, Result) is [IInvocationOperation run] && RunsObservedResult(run, flow)
                 && Environments(run, flow) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, package.EnvIOFactories)
                 && factory.Arguments.Any(input => IsSame(input.Parameter?.Type, tokenType) && CancelsToken(input.Value, flow))
                     ? [Diagnostic.Create(Descriptors.CancelledRun, NameLocation(run), run.Syntax)]
@@ -208,7 +219,7 @@ public sealed class CancellationRule() : CompilationStartAnalyzer(Descriptors.Ea
             => flow.ReachingDefinitions(value) switch {
                 [IAnonymousFunctionOperation function] => (function.Symbol.Parameters.FirstOrDefault(), function.Body),
                 [IMethodReferenceOperation { Method.OriginalDefinition: var method }] when IsNonVirtual(method)
-                    && SourceOperations.Block(host.Declaration(method, token)) is { } body => (method.Parameters.FirstOrDefault(), body),
+                    && DeclaredOperations.Block(host.Declaration(method, token)) is { } body => (method.Parameters.FirstOrDefault(), body),
                 _ => null,
             };
         bool HasEffect(ITypeSymbol? type) => package.IsEffect(type) || (type is INamedTypeSymbol named && named.TypeArguments.Any(HasEffect));

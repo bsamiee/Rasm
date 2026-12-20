@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NodaTime;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
@@ -31,7 +32,7 @@ public closed record ValkeyMode {
     }
 }
 
-public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string KeyPrefix = "") : StoreAddress {
+public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string KeyPrefix = "") : StoreAddress, IHostedStoreAddress {
     public Option<Action<ConfigurationOptions>> ConfigureConnection { get; init; }
 
     public ValkeyEvictionCheck EvictionCheck { get; init; } = ValkeyEvictionCheck.RequireKnown;
@@ -47,6 +48,16 @@ public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string
     internal Option<ILoggerFactory> Loggers { get; init; }
 
     internal Option<StackExchangeRedisInstrumentation> Tracing { get; init; }
+
+    TelemetryPlan IHostedStoreAddress.Telemetry
+        => new(Redis: true, CacheTraces: Signals, CacheMetrics: Signals);
+
+    private Option<CacheLevels> Signals => Mode is ValkeyMode.Cache ? Some(new CacheLevels(Memory: false, Distributed: true, Backplane: false)) : None;
+
+    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with {
+        Loggers = Optional(provider.GetService<ILoggerFactory>()),
+        Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
+    };
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(

@@ -45,20 +45,13 @@ internal static class PngBands {
     // --- [COLOR]
 
     public static Option<ColorEncoding> Encoding(Stream stream) {
-        Span<byte> signature = stackalloc byte[s_detector.HeaderSize];
-        stream.Position = 0;
-        int count = stream.ReadAtLeast(signature, signature.Length, throwOnEndOfStream: false);
-        return s_detector.TryDetectFormat(signature[..count], out _)
-            ? toSeq(Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data)).Strict() switch {
-                var chunks when chunks.Exists(static chunk => chunk.Name == s_standard && chunk.Length is 1) => Some(ColorEncoding.Srgb),
-                var chunks => (
-                    Stated(stream, chunks, s_primaries, 8).Bind(static at => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption()),
-                    Stated(stream, chunks, s_gamma, 1).Bind(static stated => Decoding(stated[0]))) switch {
-                        ( { IsNone: true }, { IsNone: true }) => None,
-                        var (gamut, transfer) => Some(new ColorEncoding(gamut.IfNone(Gamut.StandardRgb), transfer.IfNone(Transfer.Gamma.Srgb))),
-                    },
-            }
-            : None;
+        Seq<(uint Name, long Data, uint Length)> chunks = toSeq(Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data)).Strict();
+        if (chunks.Exists(static chunk => chunk.Name == s_standard && chunk.Length is 1)) return Some(ColorEncoding.Srgb);
+
+        Option<Gamut> gamut = Stated(stream, chunks, s_primaries, 8)
+            .Bind(static at => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption());
+        Option<Transfer> transfer = Stated(stream, chunks, s_gamma, 1).Bind(static stated => Decoding(stated[0]));
+        return gamut.IsNone && transfer.IsNone ? None : Some(new ColorEncoding(gamut.IfNone(Gamut.StandardRgb), transfer.IfNone(Transfer.Gamma.Srgb)));
     }
 
     private static Option<Seq<double>> Stated(Stream stream, Seq<(uint Name, long Data, uint Length)> chunks, uint name, int count)

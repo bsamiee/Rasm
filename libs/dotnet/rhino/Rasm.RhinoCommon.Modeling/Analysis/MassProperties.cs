@@ -49,7 +49,7 @@ public sealed record MassProperties<T> where T : class, IDisposable {
         => (from accepted in IO.lift(Calls.Each(subjects, static (subject, index) =>
                 Fault.Unless(subject.Density is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, subject.Density, index)
                     .Bind(_ => Fault.Unless(subject.Placements.ForAll(static placement => placement.IsValid), RhinoReason.Invalid, subject.Placements, index))))
-            from parts in Shapes.Captured(Scopes.Transfer(subjects.Map((subject, index) => Calls.OnGeometry([subject.Source], Placed(conditions.Tolerances, subject, index)))),
+            from parts in Scopes.Captured(Scopes.Transfer(subjects.Map((subject, index) => Calls.OnGeometry([subject.Source], Placed(conditions.Tolerances, subject, index)))),
                 static groups => groups.Flatten().AsEnumerable())
             let weights = subjects.Zip(parts).Bind(static row => row.Second.Map(_ => row.First.Density)).Strict()
             from total in weights.Exists(static weight => weight > 0d)

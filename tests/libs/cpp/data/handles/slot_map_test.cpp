@@ -163,10 +163,12 @@ TEST_CASE("a value's destructor finds its own entry gone and inserts without reu
         removed_during = slots.remove(*key);
         inserted_during = slots.emplace(97, nullptr);
     };
-    const auto placed = slots.emplace(53, std::shared_ptr<Handle<>>{&doomed, release});
+    const auto placed = slots.add([&](Handle<> key) {
+        doomed = key;
+        return Pinned{53, std::shared_ptr<Handle<>>{&doomed, release}};
+    });
     REQUIRE(placed.has_value());
-    doomed = *placed;
-    REQUIRE(slots.remove(doomed).has_value());
+    CHECK(slots.take(*placed, [](const Pinned& pinned) static noexcept { return pinned.value; }) == 53);
     CHECK(removed_during == std::unexpected{Slot_error::missing});
     REQUIRE(inserted_during.has_value());
     CHECK(*inserted_during == Handle<>{.index = 2U, .generation = 1U, .pool = 17U});

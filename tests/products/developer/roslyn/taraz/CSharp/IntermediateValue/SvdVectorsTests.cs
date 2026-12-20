@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Projections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
@@ -13,10 +13,10 @@ public sealed class SvdVectorsTests : CSharpRuleTest<IntermediateValueRule> {
         using MathNet.Numerics.LinearAlgebra.Factorization;
 
         internal static class Spectra {
-            internal static double Norm(DenseMatrix matrix) => matrix.{|TRZ3055:Svd(true)|}.L2Norm;
+            internal static double Norm(DenseMatrix matrix) => matrix.{|TNET0209:Svd(true)|}.L2Norm;
 
             internal static (int, double) Measure(Matrix<double> matrix) {
-                Svd<double> decomposition = matrix.{|TRZ3055:Svd(computeVectors: true)|};
+                Svd<double> decomposition = matrix.{|TNET0209:Svd(computeVectors: true)|};
                 _ = nameof(decomposition.U);
                 return (decomposition.Rank, decomposition.ConditionNumber);
             }
@@ -47,17 +47,17 @@ public sealed class SvdVectorsTests : CSharpRuleTest<IntermediateValueRule> {
         using LanguageExt;
 
         internal static class Spectra {
-            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{|TRZ3055:Svd()|}).Rank;
+            internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{|TNET0209:Svd()|}).Rank;
 
             internal static Fin<double> Condition(Fin<Matrix<double>> source) =>
                 from matrix in source
-                let spectrum = matrix.{|TRZ3055:Svd()|}
+                let spectrum = matrix.{|TNET0209:Svd()|}
                 from _ in Prelude.guard<LanguageExt.Common.Error>(spectrum.Rank is 3, LanguageExt.Common.Error.New("Rank"))
                 select spectrum.ConditionNumber;
 
             internal static Finite<int> Record(Finite<Matrix<double>> matrices) =>
                 from matrix in matrices
-                let decomposition = matrix.{|TRZ3055:Svd()|}
+                let decomposition = matrix.{|TNET0209:Svd()|}
                 select decomposition.Rank;
         }
 

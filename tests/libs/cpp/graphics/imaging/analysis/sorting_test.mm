@@ -46,13 +46,12 @@ TEST_CASE("Hue intervals close at both ends and reverse their seam order when so
     const auto [start, finish] = GENERATE(table<int, int>({{5, 1}, {1, 3}, {2, 2}}));
     const auto alpha = GENERATE(0.25F, 1.0F);
     CAPTURE(start, finish, descending, alpha);
-    constexpr std::array<std::array<float, 3>, 6> wheel{{{1, 0, 1}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 1, 1}, {0, 0, 1}}};
     const auto premultiply = [alpha](const auto& primary) { return std::array{alpha * primary[0], alpha * primary[1], alpha * primary[2], alpha}; };
-    const auto input = wheel | std::views::transform(premultiply) | std::ranges::to<std::vector>();
-    constexpr auto sectors = std::ssize(wheel);
+    const auto input = hue_wheel | std::views::transform(premultiply) | std::ranges::to<std::vector>();
+    constexpr auto sectors = std::ssize(hue_wheel);
     const auto hue = [](std::ptrdiff_t sector) static { return static_cast<float>(sector) / sectors; };
     const auto actual = keyed_spans(input, {.x = 1, .y = 0, .z = 0}, hue(start), hue(finish), descending);
-    REQUIRE(actual.size() == wheel.size());
+    REQUIRE(actual.size() == hue_wheel.size());
     std::ranges::for_each(std::views::enumerate(actual), [&](const auto& item) {
         const auto& [sector, key] = item;
         const bool included = (sector - start + sectors) % sectors <= (finish - start + sectors) % sectors;
@@ -83,9 +82,8 @@ TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and 
     const auto color = [&](std::size_t column, std::size_t row) { return std::array{static_cast<float>(column), static_cast<float>(row), -static_cast<float>(row * width + column), 0.5F}; };
     with_image(width, rows, [&](const Image& image) {
         const auto network = std::bit_ceil(std::max(2UZ, width));
-        const auto actual = test::metal::rgba32f_pass(image.gpu,
+        const auto actual = image.pass(
             {.entry = "sort_rows",
-                .grid = image.extent,
                 .buffers = {{.index = 0, .buffer = image.uniform(channel)}},
                 .textures = {{.index = 1, .texture = image.plane(width, rows, color)}, {.index = 2, .texture = image.plane(width, rows, key)}},
                 .threadgroup_memory = {{.index = 0, .length = network * 2 * sizeof(std::uint32_t)}},

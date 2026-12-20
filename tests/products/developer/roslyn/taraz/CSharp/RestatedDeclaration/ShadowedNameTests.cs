@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
@@ -26,9 +27,9 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
             internal static {|#3:System.Collections.Immutable.ImmutableArray<int>|} TypeShadow => [];
         }
         """,
-            Diagnostic("TRZ3009").WithLocation(0).WithArguments("Prelude.unit", "int unit"),
-            Diagnostic("TRZ3009").WithLocation(1).WithArguments("Prelude.unit", "int unit"),
-            Diagnostic("TRZ3009").WithLocation(3).WithArguments("System.Collections.Immutable.ImmutableArray<int>", "ImmutableArray<T>"));
+            Diagnostic("TNET0103").WithLocation(0).WithArguments("Prelude.unit", "int unit"),
+            Diagnostic("TNET0103").WithLocation(1).WithArguments("Prelude.unit", "int unit"),
+            Diagnostic("TNET0103").WithLocation(3).WithArguments("System.Collections.Immutable.ImmutableArray<int>", "ImmutableArray<T>"));
 
     [Fact]
     public Task ReportsAnImportedNameAndAGlobalQualifierAProjectTypeHides()
@@ -52,8 +53,8 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
             }
         }
         """,
-            Diagnostic("TRZ3009").WithLocation(0).WithArguments("System.DateTime", "DateTime"),
-            Diagnostic("TRZ3009").WithLocation(1).WithArguments("global::System", "System"));
+            Diagnostic("TNET0103").WithLocation(0).WithArguments("System.DateTime", "DateTime"),
+            Diagnostic("TNET0103").WithLocation(1).WithArguments("global::System", "System"));
 
     [Fact]
     public Task KeepsReferencedTypesThatClashAndMembersNoImportReaches()
@@ -102,7 +103,7 @@ public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
             using static System.Math;
 
             internal static partial class Bounds {
-                internal static double Top(int PI) => {|TRZ3009:Math.PI|} + PI;
+                internal static double Top(int PI) => {|TNET0103:Math.PI|} + PI;
             }
             """),
                 ("/Plain.cs", """

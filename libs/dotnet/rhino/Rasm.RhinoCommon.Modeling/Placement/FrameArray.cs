@@ -1,8 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 
@@ -19,7 +19,12 @@ public closed record FrameArray {
 
     public sealed record Grid(Plane Start, Seq<(Vector3d Step, int Count)> Axes) : FrameArray;
 
-    public sealed record Polar(Plane Start, Line Axis, [property: Range(1, int.MaxValue)] int Count, double Sweep) : FrameArray;
+    public sealed record Polar(Plane Start, Line Axis, [property: Range(1, int.MaxValue)] int Count, double Sweep) : FrameArray {
+        internal Plane At(double angle) {
+            Plane frame = Start;
+            return frame.Rotate(angle, Axis.UnitTangent, Axis.From) ? frame : Plane.Unset;
+        }
+    }
 
     public sealed record Along(Rail Rail, Spacing Spacing) : FrameArray;
 
@@ -48,12 +53,10 @@ public closed record FrameArray {
             Polar polar =>
                 from validSweep in Fault.Unless(polar.Count > 0 && RhinoMath.IsValidDouble(polar.Sweep), RhinoReason.OutOfRange, polar)
                 from valid in Fault.Unless(polar.Axis.IsValid && polar.Start.IsValid, RhinoReason.Invalid, polar)
-                let divisions = double.Abs(polar.Sweep) >= double.Tau - RhinoMath.ZeroTolerance ? polar.Count : polar.Count - 1
+                let closed = double.Abs(polar.Sweep) >= double.Tau - tolerances.Angle && tolerances.Matches(polar.Start, polar.At(polar.Sweep % double.Tau))
+                let divisions = closed ? polar.Count : polar.Count - 1
                 let turn = divisions > 0 ? polar.Sweep / divisions : 0d
-                from stations in Indexed(toSeq(Range(0, polar.Count)).Map(index => {
-                    Plane frame = polar.Start;
-                    return frame.Rotate(turn * index, polar.Axis.UnitTangent, polar.Axis.From) ? frame : Plane.Unset;
-                }).Strict())
+                from stations in Indexed(toSeq(Range(0, polar.Count)).Map(index => polar.At(turn * index)).Strict())
                 select stations,
             Along { Rail: var rail, Spacing: var spacing } =>
                 from at in spacing.Normalized(tolerances, rail.Path)
@@ -82,8 +85,6 @@ public sealed record Arrayed(FrameArray Frames, Plane Basis) : IOperation<Geomet
 
     public IO<Shapes<T>> Run<T>(Conditions conditions, Seq<T> subjects) where T : GeometryBase
         => Calls.OnGeometry([.. subjects, .. Frames.Guides],
-            from placements in IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
-            let steps = placements.Map(static placed => Step.Transformed<T>(placed.Xform))
-            from copies in Scopes.Transfer(steps.Bind(step => subjects.Map(subject => Recipe<T>.Apply(subject, step))))
-            select new Shapes<T>(copies) { Sources = steps.Bind(_ => subjects.Map(static (_, index) => Seq(index))).Strict() });
+            IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
+                .Bind(placements => Transformed.Copies(subjects, placements.Map(static placed => placed.Xform))));
 }

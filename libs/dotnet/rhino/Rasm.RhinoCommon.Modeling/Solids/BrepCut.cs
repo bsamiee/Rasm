@@ -73,12 +73,11 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             ByPlane or IntoPieces or AtEdges => [brep],
         }, this switch {
             ByBreps { Trim: true, Cutters: var cutters } => Shapes.Successive((Kept: Seq(brep), Away: Seq<Brep>()), toSeq(cutters), (held, cutter) =>
-                Shapes.Captured(
-                    (from flipped in Scopes.Acquired(Calls.Copied(cutter, static copy => copy.Flip()))
-                     from parts in Scopes.Transfer(Seq(cutter, flipped).Map(side =>
-                         Scopes.Transfer(held.Kept.Map(piece => Calls.Many(() => piece.Trim(side, conditions.Tolerances.Absolute), minimum: 0)))
-                             .Map(static pieces => pieces.Flatten().Strict())))
-                     select parts).Bracket(), static parts => parts[1].AsEnumerable())
+                Scopes.Captured(
+                    Scopes.Acquired(Calls.Copied(cutter, static copy => copy.Flip())).Bind(flipped =>
+                        Scopes.Transfer(Seq(cutter, flipped).Map(side =>
+                            Scopes.Transfer(held.Kept.Map(piece => Calls.Many(() => piece.Trim(side, conditions.Tolerances.Absolute), minimum: 0)))
+                                .Map(static pieces => pieces.Flatten().Strict())))).Bracket(), static parts => parts[1].AsEnumerable())
                     .Map(parts => (Kept: parts[0], Away: held.Away + parts[1])), static prior => prior.Kept.AsEnumerable())
                 .Map(static held => new BrepPieces(held.Kept) { CutAway = held.Away }),
             ByBreps { Cutters: var cutters } => toSeq(cutters) switch {
@@ -94,7 +93,7 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             ByProjection { Cutters: var cutters, Normal: var normal, PlanView: var plan } =>
                 Calls.Many(() => brep.Split(cutters, normal, plan, conditions.Tolerances.Absolute), minimum: 0).Map(static pieces => new BrepPieces(pieces)),
             ByWire { Cutter: var cutter, Direction: var direction, SplitKinkyFaces: var kinky } =>
-                (from cut in Shapes.Captured(() => cutter switch {
+                (from cut in Scopes.Captured(() => cutter switch {
                     WireCutter.Closed closed => (
                         Accepted: brep.WireCut(
                             closed.Curves, direction, Conversions.Unset(closed.Depth.Map(static depth => depth.Depth)), closed.Depth.Exists(static depth => depth.BothSides),

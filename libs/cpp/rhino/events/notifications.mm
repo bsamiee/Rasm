@@ -1,17 +1,16 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <vector>
+#include <utility>
 
-#include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/identities.h"
 
 namespace rhino::events {
 
@@ -36,71 +35,97 @@ auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> E
     const auto selected = objects(parameters.m_object_selected_list, parameters.m_object_selected_count);
     const auto deselected = objects(parameters.m_object_deselected_list, parameters.m_object_deselected_count);
     const auto present = std::views::transform(values::borrowed<const CRhinoObject>) | std::views::join;
-    auto changed = std::views::concat(selected, deselected) | present;
-    const auto first = changed.begin();
-    Event event{.document = first == changed.end() ? CRhinoDoc::NullRuntimeSerialNumber : (*first).DocumentRuntimeSerialNumber()};
     const auto count = selected.size() + deselected.size();
-    event.numbers.reserve(count);
-    event.ids.reserve(count);
-    const auto append = [&event](const CRhinoObject& object) {
-        event.numbers.push_back(object.RuntimeSerialNumber());
-        event.ids.push_back(std::bit_cast<rhino_uuid>(object.ModelObjectId()));
+    Event_objects changed{};
+    changed.serials.reserve(count);
+    changed.ids.reserve(count);
+    std::optional<Document_origin> document;
+    const auto append = [&](const CRhinoObject& object) {
+        const auto identity = values::identity_of(object);
+        if (!document || document->serial != identity.document) {
+            const auto origin = Document_origin::from(object);
+            document = document.transform([origin](Document_origin held) { return held.combined_with(origin); }).value_or(origin);
+        }
+        changed.serials.push_back(object.RuntimeSerialNumber());
+        changed.ids.push_back(identity.id);
     };
     std::ranges::for_each(selected | present, append);
-    event.split = event.ids.size();
+    changed.split = changed.ids.size();
     std::ranges::for_each(deselected | present, append);
-    return event;
+    return {.rows = std::move(changed), .document = document.value_or(Document_origin{})};
 }
 
 auto encode(const CRhinoDisplayModeSettingsChanged::CParameters& parameters) -> Event { return {.id = std::bit_cast<rhino_uuid>(parameters.m_changed_display_mode_id)}; }
 
-auto encode(const CRhinoOnBeforePostReadViewUpdate::CParameters& parameters) -> Event {
-    return {.document = parameters.m_fro == nullptr ? 0U : parameters.m_fro->DestinationDocumentSerialNumber(), .flag = parameters.m_fro != nullptr && parameters.m_fro->Merge()};
+auto encode_file(std::optional<const CRhinoFileReadOptions&> options, std::uint32_t document) -> Event {
+    const auto live = options.transform(&CRhinoFileReadOptions::DestinationDocument).and_then(values::borrowed<CRhinoDoc>);
+    const auto origin = live && live->RuntimeSerialNumber() == document ? Document_origin::from(*live) : Document_origin::from(document);
+    return {.document = origin, .flag = options.transform(&CRhinoFileReadOptions::Merge).value_or(false)};
 }
 
-auto encode(const CRhinoModelessUserInterfaceDocChanged::CParameters& parameters) -> Event { return {.document = parameters.m_previous_modeless_ui_rhino_doc_sn, .headless_document = false}; }
+auto encode(const CRhinoOnBeforePostReadViewUpdate::CParameters& parameters) -> Event {
+    const auto options = values::borrowed(parameters.m_fro);
+    return encode_file(options, options.transform(&CRhinoFileReadOptions::DestinationDocumentSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber));
+}
 
-auto encode(const CRhinoTargetDocChanged::CParameters& parameters) -> Event { return {.document = parameters.m_previous_target_rhino_doc_sn, .headless_document = false}; }
+auto encode(const CRhinoOnAfterPostReadViewUpdate::CParameters& parameters, unsigned int document) -> Event {
+    return encode_file(values::borrowed(parameters.m_fro), document);
+}
 
-auto encode(const CRhinoUiFileEvent::CParameters& parameters, const ON_UUID& event_id) -> std::optional<Event> {
-    return parameters.EventId() == event_id ? std::optional{Event{.ids = {std::bit_cast<rhino_uuid>(parameters.ItemId())}, .id = std::bit_cast<rhino_uuid>(parameters.FileId())}} : std::nullopt;
+auto encode(const CRhinoModelessUserInterfaceDocChanged::CParameters& parameters) -> Event {
+    const auto current = CRhinoDoc::ModelessUserInterfaceDocSerialNumber();
+    return {.document = Document_origin::from(current), .reported_document = parameters.m_previous_modeless_ui_rhino_doc_sn, .value = current};
+}
+
+auto encode(const CRhinoTargetDocChanged::CParameters& parameters) -> Event {
+    const auto current = CRhinoDoc::TargetDocSerialNumber();
+    return {.document = Document_origin::from(current), .reported_document = parameters.m_previous_target_rhino_doc_sn, .value = current};
+}
+
+auto encode(const CRhinoUiFileEvent::CParameters& parameters) -> Event {
+    return {.rows = Event_objects{.ids = {std::bit_cast<rhino_uuid>(parameters.ItemId())}}, .id = std::bit_cast<rhino_uuid>(parameters.FileId())};
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-template <typename Notification>
-constexpr bool sdk_headless = !std::same_as<Notification, CRhinoModelessUserInterfaceDocChanged> && !std::same_as<Notification, CRhinoUiFileEvent>;
-
-template <typename Notification, rhino_event_kind Kind, const ON_UUID*... Identity>
+template <typename Notification, rhino_event_kind Kind, const ON_UUID* Identity = nullptr, typename... Prefix>
 class Notification_watcher final : public Sdk_watcher<Notification> {
 public:
     explicit Notification_watcher(const ON_UUID& product)
-        requires sdk_headless<Notification>
+        requires(!std::same_as<Notification, CRhinoModelessUserInterfaceDocChanged> && Identity == nullptr)
         : Sdk_watcher<Notification>{product, true, true} {}
 
     explicit Notification_watcher(const ON_UUID& product)
-        requires(!sdk_headless<Notification>)
-        : Sdk_watcher<Notification>{product, *Identity...} {}
+        requires std::same_as<Notification, CRhinoModelessUserInterfaceDocChanged>
+        : Sdk_watcher<Notification>{product} {}
 
-    auto Notify(const Notification::CParameters& parameters) -> void override {
-        this->deliver(Kind, [&] { return encode(parameters, *Identity...); });
+    explicit Notification_watcher(const ON_UUID& product)
+        requires(Identity != nullptr)
+        : Sdk_watcher<Notification>{product, *Identity} {}
+
+    auto Notify(Prefix... prefix, const Notification::CParameters& parameters) -> void override {
+        this->deliver(Kind, [&] { return encode(parameters, prefix...); });
     }
 };
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-template <typename Notification, rhino_event_kind Kind, const ON_UUID*... Identity>
-auto notification() -> Watch_source {
-    return {.kinds = bit_for(Kind), .start = [](const ON_UUID& product) static -> std::shared_ptr<Watcher> { return Watcher::shared<Notification_watcher<Notification, Kind, Identity...>>(product); }};
-}
-
-}
-
-auto watch_sources() -> std::vector<Watch_source> {
+template <typename Notification, rhino_event_kind Kind, const ON_UUID* Identity = nullptr, typename... Prefix>
+constexpr auto notification() -> Watch_source {
     return {
+        .kinds = bit_for(Kind),
+        .start = [](const ON_UUID& product) static -> std::shared_ptr<Watcher> { return Watcher::shared<Notification_watcher<Notification, Kind, Identity, Prefix...>>(product); }
+    };
+}
+
+}
+
+auto watch_sources() noexcept -> std::span<const Watch_source> {
+    static constexpr std::array sources{
         notification<CRhinoOnChangeObjectSelectState, rhino_event_kind_change_object_select_state>(),
         notification<CRhinoDisplayModeSettingsChanged, rhino_event_kind_display_mode_written>(),
         notification<CRhinoOnBeforePostReadViewUpdate, rhino_event_kind_before_post_read_view_update>(),
+        notification<CRhinoOnAfterPostReadViewUpdate, rhino_event_kind_after_post_read_view_update, nullptr, unsigned int>(),
         notification<CRhinoModelessUserInterfaceDocChanged, rhino_event_kind_modeless_user_interface_doc_changed>(),
         notification<CRhinoTargetDocChanged, rhino_event_kind_target_doc_changed>(),
         notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_open, &RHINO_UI_FILE_OPEN_EVENT>(),
@@ -108,9 +133,14 @@ auto watch_sources() -> std::vector<Watch_source> {
         notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_new, &RHINO_UI_FILE_MACRO_NEW_EVENT>(),
         notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_delete, &RHINO_UI_FILE_MACRO_DELETE_EVENT>(),
         notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_modified, &RHINO_UI_FILE_MACRO_MODIFIED_EVENT>(),
-        {.kinds = application_kinds, .start = [](const ON_UUID&) static -> std::shared_ptr<Watcher> { return Watchers::application(); }},
-        {.kinds = rendering_kinds, .start = [](const ON_UUID&) static { return rendering_watcher(); }}
+        Watch_source{
+            .kinds =
+                bits_between(rhino_event_kind_update_object_mesh, rhino_event_kind_object_replaced) | bit_for(rhino_event_kind_clear_object_selection) | bit_for(rhino_event_kind_document_closing),
+            .start = [](const ON_UUID&) static -> std::shared_ptr<Watcher> { return Watchers::application(); }
+        },
+        Watch_source{.kinds = rendering_kinds, .start = [](const ON_UUID&) static { return rendering_watcher(); }}
     };
+    return sources;
 }
 
 }

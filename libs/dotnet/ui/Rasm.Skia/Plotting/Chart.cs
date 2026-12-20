@@ -7,6 +7,7 @@ using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -18,14 +19,16 @@ namespace Rasm.Skia.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record SampleIdentity(Key Series, int SampleIndex, Vector2 Data);
+public sealed record SampleIdentity(Key Series, int SampleIndex, Vector2 Data) {
+    public Option<Key> Key { get; init; }
+}
 
 public sealed record PlotProbe(Vector2 Data, Option<PlotChannel> Channel = default, Option<SampleIdentity> Sample = default) {
     public bool Compatible(PlotPlane plane, Option<PlotChannel> targetChannel)
         => Figure.Placeable(Data)
             && Channel.Match(
                 Some: channel => channel.Compatible(plane, targetChannel),
-                None: () => targetChannel.IsNone && plane.Dimensions.Exists(held => held.Axis.Domain.Contains(held.Along.Of(Data))));
+                None: () => targetChannel.IsNone && plane.Dimensions.ForAll(held => held.Axis.Contains(held.Axis.Domain, held.Along.Of(Data))));
 }
 
 public sealed record LinkedBrush(AxisRange Range, PlotChannel Channel) {
@@ -51,11 +54,13 @@ public sealed record ChartTable(string Title, PlotPlane Plane, Seq<SeriesTable> 
 public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
     public Option<Bound<AxisRange>> Filter { get; init; }
 
+    internal Option<(Axis Axis, AxisRange Range)> Window => Filter.Bind(static filter => filter.Value).Map(range => (Axis, range));
+
+    internal static bool Shows(Option<(Axis Axis, AxisRange Range)> filter, Option<double> value)
+        => filter.ForAll(window => value.ForAll(held => window.Axis.Contains(window.Range, (float)held)));
+
     internal static DataSeries Series(Option<ColorAxis> color, uint ordinal, Option<ColorValue> fixedColor, Option<double> value)
         => new(ordinal) { Color = fixedColor, Value = value.Map(held => color.Map(axis => (double)axis.Axis.Fraction((float)held)).IfNone(held)) };
-
-    internal static bool Shows(Option<ColorAxis> color, Option<double> value)
-        => color.ForAll(axis => value.ForAll(held => axis.Filter.Bind(static filter => filter.Value).ForAll(range => axis.Axis.Contains(range, (float)held))));
 
     internal static StyleSheet Sheet(Option<ColorAxis> color)
         => color.Map(static axis => new StyleSheet(HashMap((StyleRole.Series, ViewStyle.Empty with { Scale = axis.Ramp })))).IfNone(StyleSheet.Empty);
@@ -81,8 +86,8 @@ public closed record Legend : View.Component {
             return new Flex(PhysicalAxis.Vertical, Series.Map((held, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
                 new Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, new Mark(held.Figure switch {
                     Figure.Points points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
+                    Figure.Curve { Fill.IsSome: true } or Figure.Path { Closed: true } or Figure.Region or Figure.Bars or Figure.Box or Figure.Field => s_area,
                     Figure.Path or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Label => s_line,
-                    Figure.Region or Figure.Bars or Figure.Box or Figure.Field => s_area,
                 }) {
                     Style = new(held.Role | Some(StyleRole.Series)) { Series = ColorAxis.Series(None, (uint)ordinal, held.Color, held.Value) },
                 })) {
@@ -96,7 +101,9 @@ public closed record Legend : View.Component {
                 Style = new(StyleRole.Panel),
                 Behavior = Behavior.None with {
                     Part = Toggled.Map(edited => (Part)new Part.Choose(keys,
-                        new Bound<Selection>(new Key.Path(keys), context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)), visible, edited))),
+                        new Bound<Selection>(new Key.Path(keys), context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)), visible, edited) {
+                            Settable = true,
+                        }) { Toggles = true }),
                 },
             };
         }
@@ -128,19 +135,18 @@ public closed record Legend : View.Component {
 public sealed record Brush(Bound<PlotPlane> Value) {
     internal View Drawn(PlotPlane plane) {
         PlotPlane brush = Value.Value.IfNone(plane);
-        return new Part.Drag<PlotPlane>(Value, Grips.Fixed(brush.Dimensions.Bind(held => AxisRange.Ends.Map(end => End(plane, held.Along, end)))) with {
-            Placed = (current, at, _) => Snapped(plane, current, at),
+        Grips<PlotPlane> ends = Grips.Fixed(brush.Dimensions.Bind(held => AxisRange.Ends.Map(end => End(plane, held.Along, end))));
+        return new Part.Drag<PlotPlane>(Value, ends with {
+            Placed = (current, at, nearest, modifiers) => (
+                from bands in Some(current.Dimensions.Choose(held => plane.Ruler(held.Along).Bands.Map(axis => (held.Along, Axis: axis))).Strict())
+                where !bands.IsEmpty && !modifiers.HasFlag(KeyModifiers.Shift)
+                from banded in bands.FoldM(current, (held, band) => band.Axis.BandAt(band.Along.Of(at)).Bind(range => held.WithDomain(band.Along, range))).As()
+                select (Value: banded, Key: (Key)new Key.Ordinal(1u))) || ends.Placed(current, at, nearest, modifiers),
         }) { Ground = CursorShape.Crosshair }.Drawn(plane, new View.Mark(new Figure.Region {
             First = brush.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain),
             Second = brush.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain),
         }) { Style = new(StyleRole.Selection) }).Grown();
     }
-
-    private static Option<(PlotPlane Value, Key Key)> Snapped(PlotPlane plane, PlotPlane brush, Vector2 at)
-        => from bands in Some(brush.Dimensions.Choose(held => plane.Ruler(held.Along).Bands.Map(axis => (held.Along, Axis: axis))).Strict())
-           where !bands.IsEmpty
-           from banded in bands.FoldM(brush, (current, band) => band.Axis.BandAt(band.Along.Of(at)).Bind(range => current.WithDomain(band.Along, range))).As()
-           select (banded, (Key)new Key.Ordinal(1u));
 
     private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, Lens<AxisRange, float> end)
         => Lens<PlotPlane, Vector2>.New(
@@ -156,6 +162,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     private static readonly Func<Reach, Fin<Axis>> s_fitted = static reach => new Axis.Linear(reach.Rounded);
     private static readonly FastConcurrentLru<LayoutKey, Fin<(PlotPlane Plane, Seq<Series> Arranged)>> s_layoutCache = new(capacity: 128);
+    private static readonly Messages s_messages = Messages.Of(typeof(Chart).Assembly);
     private static readonly Grips<Vector2> s_scrubGrip = Grips.Fixed([Lens.identity<Vector2>()]);
 
     public Option<string> Title { get; init; }
@@ -166,6 +173,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Option<Seq<Guide>> Guides { get; init; }
     public Seq<Guide> AdditionalGuides { get; init; }
     public Stacking Stacking { get; init; } = Stacking.Overlap;
+    public HiddenSeriesPolicy HiddenSeries { get; init; } = HiddenSeriesPolicy.Collapse;
     public Option<ColorAxis> Color { get; init; }
     public bool ShowLegend { get; init; } = true;
     public UnitPoint LegendAlign { get; init; } = UnitPoint.TopTrailing;
@@ -192,14 +200,16 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     public Fin<ChartTable> Tabular(QuantityFormat format) {
         Selection visible = Swatches.Visible;
+        Option<(Axis Axis, AxisRange Range)> filter = ColorFilter;
         return from laid in Laid(visible)
                let plane = Viewport(laid.Plane, Navigator)
                let rows = from held in laid.Arranged
-                          where Shows(held, visible)
+                          where Shows(held, visible, filter)
                           let layer = held.Plane.IfNone(plane)
                           select new SeriesTable(held.Key, held.Label, held.Unit || layer.Dimension(PhysicalAxis.Vertical).Bind(static axis => axis.Unit),
-                              held.Figure.Summarize(held.Label, layer, format), held.Figure.Tabular(layer, format), held.HistogramInfo)
-               select new ChartTable(Caption(format), plane, rows.Strict(), ActiveProbe(plane));
+                              held.Figure.Summarize(held.Label, layer, format),
+                              held.Figure.Tabular(layer, format).Map(row => row with { Key = held.Keys.At(row.Index) }).Strict(), held.HistogramInfo)
+               select new ChartTable(Caption(format), plane, rows.Strict(), ActiveProbe(plane, laid.Arranged));
     }
 
     private Legend.Swatches Swatches => new(Series) { Shown = Shown, Toggled = Toggled };
@@ -211,27 +221,28 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     private string Caption(QuantityFormat format) => Title.IfNone(() => format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)));
 
-    private sealed record LayoutKey(Seq<Series> Series, Option<PlotPlane> Plane, Stacking Stacking, Selection Visible, Func<Reach, Fin<Axis>> X, Func<Reach, Fin<Axis>> Y);
+    private sealed record LayoutKey(Seq<Series> Series, Option<PlotPlane> Plane, Stacking Stacking,
+        Option<Selection> Visible, Option<(Axis Axis, AxisRange Range)> Filter, Func<Reach, Fin<Axis>> X, Func<Reach, Fin<Axis>> Y);
+
+    private Option<(Axis Axis, AxisRange Range)> ColorFilter => Color.Bind(static axis => axis.Window);
 
     private Fin<(PlotPlane Plane, Seq<Series> Arranged)> Laid(Selection visible)
-        => s_layoutCache.GetOrAdd(new LayoutKey(Series, Plane, Stacking, visible, X, Y), static key => {
-            Seq<Series> primary = key.Series.Filter(static held => held.Plane.IsNone).Strict();
-            Fin<PlotPlane> Given(Func<Fin<PlotPlane>> fit) => key.Plane.Match(Some: static plane => plane, None: fit);
-            return from horizontal in Given(() => key.X(Reached(primary, PhysicalAxis.Horizontal, key.Visible))
-                       .Map(static axis => (PlotPlane)new PlotPlane.Track(PhysicalAxis.Horizontal, axis)))
-                   from arranged in key.Stacking.Arranged(primary, horizontal)
-                   from plane in Given(() => key.Y(Reached(arranged, PhysicalAxis.Vertical, key.Visible))
-                       .Map(axis => (PlotPlane)new PlotPlane.Cartesian(horizontal.Ruler(PhysicalAxis.Horizontal), axis)))
-                   select (Plane: plane, Arranged: Merged(key.Series, arranged));
-        });
+        => s_layoutCache.GetOrAdd(new LayoutKey(Series, Plane, Stacking, HiddenSeries.ReservesLayout ? None : Some(visible),
+            HiddenSeries.ReservesLayout ? None : ColorFilter, X, Y), static key => {
+                Seq<Series> primary = key.Series.Filter(static held => held.Plane.IsNone).Strict();
+                Seq<Series> active = primary.Filter(held => Shows(held, key.Visible, key.Filter)).Strict();
+                Fin<PlotPlane> Given(Func<Fin<PlotPlane>> fit) => key.Plane.Match(Some: static plane => plane, None: fit);
+                return from horizontal in Given(() => key.X(Reached(active, PhysicalAxis.Horizontal))
+                           .Map(static axis => (PlotPlane)new PlotPlane.Track(PhysicalAxis.Horizontal, axis)))
+                       from arranged in key.Stacking.Arranged(active, horizontal)
+                       from plane in Given(() => key.Y(Reached(arranged, PhysicalAxis.Vertical))
+                           .Map(axis => (PlotPlane)new PlotPlane.Cartesian(horizontal.Ruler(PhysicalAxis.Horizontal), axis)))
+                       let updated = toHashMap(arranged.Map(static held => (held.Key, held)))
+                       select (Plane: plane, Arranged: key.Series.Map(held => held.Plane.IsNone ? updated.Find(held.Key).IfNone(held) : held).Strict());
+            });
 
-    private static Seq<Series> Merged(Seq<Series> original, Seq<Series> arrangedPrimary) {
-        HashMap<Key, Series> updated = toHashMap(arrangedPrimary.Map(static held => (held.Key, held)));
-        return original.Map(held => held.Plane.IsNone ? updated.Find(held.Key).IfNone(held) : held).Strict();
-    }
-
-    private static Reach Reached(Seq<Series> series, PhysicalAxis along, Selection visible)
-        => series.Filter(held => visible.Holds(held.Key)).Fold(Reach.Empty, (reach, held) => reach.Joined(held.Figure.Reached(along)));
+    private static Reach Reached(Seq<Series> series, PhysicalAxis along)
+        => series.Fold(Reach.Empty, (reach, held) => reach.Joined(held.Figure.Reached(along)));
 
     // --- [DRAWING]
 
@@ -247,16 +258,18 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         PlotPlane plane = Viewport(fitted, navigation);
         Selection visible = swatches.Visible;
         string title = Caption(context.Format);
-        Seq<Series> visibleSeries = arranged.Filter(held => Shows(held, visible)).Strict();
+        Option<(Axis Axis, AxisRange Range)> filter = ColorFilter;
+        Seq<(Series Series, int Ordinal, bool Shown)> entries = arranged.Map((held, ordinal) => (held, ordinal, Shows(held, visible, filter))).Strict();
+        Seq<Series> visibleSeries = entries.Filter(static entry => entry.Shown).Map(static entry => entry.Series);
         Seq<Key> keys = visibleSeries.Map(static held => held.Key).Strict();
-        Seq<Pinned> marks = arranged.Map((held, ordinal) => new Pinned(plane.Center,
-            Layer(held.Plane, Marked(held, ordinal, Shows(held, visible))))).Strict();
+        Seq<Pinned> marks = entries.Filter(entry => entry.Shown || HiddenSeries.DrawsMuted)
+            .Map(entry => Layered(entry.Series, new Pinned(entry.Series.Plane.IfNone(plane).Center, Marked(entry.Series, entry.Ordinal, entry.Shown)))).Strict();
         Option<View> linkedBrushView = Brush.Map(brush => brush.Drawn(plane))
             || (from bound in LinkedRange
                 from range in bound.Value.Bind(identity)
                 where range.Compatible(plane, Channel)
                 select range.Drawn(plane, bound));
-        Option<PlotProbe> activeProbe = ActiveProbe(plane);
+        Option<PlotProbe> activeProbe = ActiveProbe(plane, arranged);
         Option<View> linkedProbeOverlay = activeProbe.Map(probe => Readout.Match(
             Some: render => render(plane, probe),
             None: () => CrosshairView(plane, probe.Data, [probe.Sample.Match(
@@ -268,13 +281,11 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             + References
             + Annotations
             + Selected.Map(selected => Seq(new Pinned(plane.Center, new Plotted(plane, marks) {
-                Behavior = Behavior.None with { Part = new Part.Choose(keys, new Bound<Selection>(new Key.Path(keys), title, Selection, selected)) },
+                Behavior = Behavior.None with {
+                    Part = new Part.Choose(keys, new Bound<Selection>(new Key.Path(keys), title, Selection, selected) { Settable = true }),
+                },
             }.Grown()))).IfNone(marks)
-            + visibleSeries.Choose(held => held.LabelAt.Map(at => {
-                Text label = new(held.Label) { Role = TypeRole.Label };
-                return held.Plane.Map(alternate => new Pinned(plane.Center, new Plotted(alternate, new Pinned(at, label) { Align = UnitPoint.Center }).Grown()))
-                    .IfNone(new Pinned(at, label) { Align = UnitPoint.Center });
-            }))
+            + visibleSeries.Choose(held => held.LabelAt.Map(at => Layered(held, new Pinned(at, new Text(held.Label) { Role = TypeRole.Label }) { Align = UnitPoint.Center })))
             + linkedBrushView.Map(view => new Pinned(plane.Center, view)).ToSeq()
             + linkedProbeOverlay.Map(view => new Pinned(plane.Center, view)).ToSeq();
         Seq<Guide> guides = Guides.IfNone(() => plane.Dimensions.Map(static held => new Guide(held.Along))) + AdditionalGuides;
@@ -306,28 +317,43 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Pointed = pointed,
             Crosshair = Probe.Map<Func<Nearest, View>>(probe => nearest => probe(plane, nearest))
                 || Readout.Map<Func<Nearest, View>>(render => nearest => ProbeOf(plane, arranged, nearest).Map(probe => render(plane, probe)).IfNone(static () => new Layers()))
-                || Some<Func<Nearest, View>>(nearest => Crossed(plane, arranged, nearest, context.Format)),
+                || Some<Func<Nearest, View>>(nearest => {
+                    Seq<(Series Series, (int Index, Vector2 Value) Datum)> read = Readings(arranged, nearest);
+                    return read.Head.Map(first => CrosshairView(
+                        plane,
+                        Positioned(plane, first.Series, first.Datum.Value, nearest.Position),
+                        read.Map(held => (held.Series.Label, held.Series.Figure.Spoken(held.Series.Plane.IfNone(plane), held.Datum, context.Format))).Strict()))
+                        .IfNone(static () => new Layers());
+                }),
         };
         return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome)).Filter(_ => ShowLegend)
             .Map(legend => (View)new Layers(plot, new Flex(PhysicalAxis.Vertical, legend) { Align = LegendAlign }.Grown()))
             .IfNone(plot);
+
+        Pinned Layered(Series series, Pinned held) => series.Plane.Map(alternate => new Pinned(plane.Center, new Plotted(alternate, held).Grown())).IfNone(held);
     }
 
-    private Option<PlotProbe> ActiveProbe(PlotPlane plane)
-        => LinkedProbe.Bind(static bound => bound.Value).Bind(identity).Filter(probe => probe.Compatible(plane, Channel))
+    private Option<PlotProbe> ActiveProbe(PlotPlane plane, Seq<Series> arranged)
+        => LinkedProbe.Bind(static bound => bound.Value).Bind(identity).Bind(probe => (
+                from sample in probe.Sample
+                from key in sample.Key
+                from series in arranged.Find(held => held.Key == sample.Series)
+                where probe.Channel.Match(Some: channel => channel.Compatible(plane, Channel), None: () => Channel.IsNone)
+                from index in series.Keys.Position(key)
+                from datum in series.Figure.Data.Find(held => held.Index == index)
+                select new PlotProbe(Positioned(plane, series, datum.Value, None), Channel || series.Channel, sample with { SampleIndex = index, Data = datum.Value }))
+                || Some(probe).Filter(held => held.Compatible(plane, Channel)))
             || Scrub.Bind(static scrub => scrub.Value).Filter(Figure.Placeable).Map(at => new PlotProbe(plane.Constrained(at), Channel));
-
-    private static View Layer(Option<PlotPlane> alternate, View view)
-        => alternate.Map(plane => new Plotted(plane, new Pinned(plane.Center, view)).Grown()).IfNone(view);
 
     private Option<PlotProbe> ProbeOf(PlotPlane plane, Seq<Series> arranged, Nearest nearest) {
         Option<(Series Series, (int Index, Vector2 Value) Datum)> reading = Readings(arranged, nearest).Head;
-        return (reading.Map(held => ProbePosition(plane, nearest, held.Series, held.Datum.Value)) || nearest.Position)
-            .Map(at => new PlotProbe(at, Channel || nearest.Channel,
-                reading.Map(static held => new SampleIdentity(held.Series.Key, held.Datum.Index, held.Datum.Value))));
+        return (reading.Map(held => Positioned(plane, held.Series, held.Datum.Value, nearest.Position)) || nearest.Position)
+            .Map(at => new PlotProbe(at, Channel || reading.Bind(static held => held.Series.Channel) || nearest.Channel,
+                reading.Map(static held => new SampleIdentity(held.Series.Key, held.Datum.Index, held.Datum.Value) { Key = held.Series.Keys.At(held.Datum.Index) })));
     }
 
-    private bool Shows(Series series, Selection visible) => visible.Holds(series.Key) && ColorAxis.Shows(Color, series.Value);
+    private static bool Shows(Series series, Option<Selection> visible, Option<(Axis Axis, AxisRange Range)> filter)
+        => visible.ForAll(selection => selection.Holds(series.Key)) && ColorAxis.Shows(filter, series.Value);
 
     private Mark Marked(Series series, int ordinal, bool shown)
         => new(series.Figure) {
@@ -340,23 +366,14 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             },
         };
 
-    private static View Crossed(PlotPlane plane, Seq<Series> arranged, Nearest nearest, QuantityFormat format) {
-        Seq<(Series Series, (int Index, Vector2 Value) Datum)> read = Readings(arranged, nearest);
-        return read.Head.Map(first => CrosshairView(
-            plane,
-            ProbePosition(plane, nearest, first.Series, first.Datum.Value),
-            read.Map(held => (held.Series.Label, held.Series.Figure.Spoken(held.Series.Plane.IfNone(plane), held.Datum, format))).Strict()))
-            .IfNone(static () => new Layers());
-    }
-
     private static Seq<(Series Series, (int Index, Vector2 Value) Datum)> Readings(Seq<Series> arranged, Nearest nearest)
         => arranged.Choose(held => nearest.Data.Find(held.Key).Map(datum => (Series: held, Datum: datum))).Strict();
 
-    private static Vector2 ProbePosition(PlotPlane plane, Nearest nearest, Series series, Vector2 at)
-        => series.Plane.Fold(at, (_, alternate) => nearest.Position.Filter(_ => alternate.Aspect != plane.Aspect)
+    private static Vector2 Positioned(PlotPlane plane, Series series, Vector2 at, Option<Vector2> pointer)
+        => series.Plane.Fold(at, (_, alternate) => pointer.Filter(_ => alternate.Aspect != plane.Aspect)
             .IfNone(() => plane.Value(alternate.ProjectedUnit(at))));
 
-    internal static View CrosshairView(PlotPlane plane, Vector2 raw, Seq<(string Label, string Value)> rows) {
+    private static View CrosshairView(PlotPlane plane, Vector2 raw, Seq<(string Label, string Value)> rows) {
         Vector2 at = plane.Constrained(raw);
         Seq<Pinned> lines = from dimension in plane.Dimensions
                             where plane is PlotPlane.Track or PlotPlane.Polar || dimension.Along == PhysicalAxis.Horizontal
@@ -377,21 +394,17 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             guides.Filter(guide => guide.Along == held.Along && guide.Axis.IsNone).Choose(static guide => guide.Title).Head || held.Axis.Name,
             held.Axis) { Along = held.Along })
             + guides.Choose(static guide => guide.Axis.Map(axis => new AxisDescription(guide.Title || axis.Name, axis) { Along = guide.Along }));
-        Seq<string> seriesNotes = arranged.Map(held => {
-            string summary = held.Figure.Summarize(held.Label, held.Plane.IfNone(plane), format).Description;
-            return held.HistogramInfo.Fold(summary, (text, info) => {
-                (int under, int over, int invalid) = (info.Underflow.Count, info.Overflow.Count, info.Invalid.Count);
-                string outliers = string.Create(format.Culture, $"{under} underflow, {over} overflow, {invalid} invalid");
-                return info.State.Switch((Text: text, Outliers: outliers, Count: under + over + invalid),
-                    missing: static state => $"{state.Text} (missing data)", empty: static state => $"{state.Text} (empty: {state.Outliers})",
-                    populated: static state => state.Count > 0 ? $"{state.Text} ({state.Outliers})" : state.Text);
-            });
-        }).Strict();
-        Option<string> probeNote = activeProbe.Map(probe => $"Probe at {plane.Spoken(probe.Data, format)}");
-        Seq<string> notes = seriesNotes + probeNote.ToSeq();
+        Seq<string> notes = arranged.Map(held => format.Culture.TextInfo.Listed(
+                Seq(held.Figure.Describe(held.Label, held.Plane.IfNone(plane), format).Description) + held.HistogramInfo.Map(Outside).IfNone([])))
+            + activeProbe.Map(probe => s_messages.Write(format.Culture, "Chart.Probe", ("position", plane.Spoken(probe.Data, format)))).ToSeq();
         return new(title, axes, arranged.Map(static held => new SeriesDescription(held.Label, held.Figure))) {
             Summary = notes.IsEmpty ? None : string.Join("; ", notes),
         };
+
+        Seq<string> Outside(HistogramSummary histogram)
+            => histogram.State.Map<Option<string>>(missing: "Chart.Missing", empty: "Chart.Empty", populated: None).Map(key => s_messages.Write(format.Culture, key)).ToSeq()
+                + Seq<(string Key, int Count)>(("Chart.Underflow", histogram.Underflow.Count), ("Chart.Overflow", histogram.Overflow.Count), ("Chart.Invalid", histogram.Invalid.Count))
+                    .Filter(static held => held.Count > 0).Map(held => s_messages.Write(format.Culture, held.Key, ("count", held.Count)));
     }
 }
 

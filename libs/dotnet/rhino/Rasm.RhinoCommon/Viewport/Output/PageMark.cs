@@ -61,12 +61,12 @@ public closed record PdfSource {
         => this switch {
             Captured { Source: var source, Marks: var marks } => source.Pages(doc).Bind(pages =>
                 pages.IterM(page => (from settings in page.Decorated(output.Text)
-                                    from added in IO.lift(() => {
-                                        pdf.LayersAsOptionalContentGroups = output.Layers && !settings.RasterMode;
-                                        return new PdfPage(pdf, pdf.AddPage(settings), settings.Resolution, settings.MediaSize.Height, page.Format);
-                                    })
-                                    from drawn in added.Draw(marks)
-                                    select drawn).Bracket())).Bracket(),
+                                     from added in IO.lift(() => {
+                                         pdf.LayersAsOptionalContentGroups = output.Layers && !settings.RasterMode;
+                                         return new PdfPage(pdf, pdf.AddPage(settings), settings.Resolution, settings.MediaSize.Height, page.Format);
+                                     })
+                                     from drawn in added.Draw(marks)
+                                     select drawn).Bracket())).Bracket(),
             Blank { Sheet: var sheet, Density: var density, Marks: var marks } =>
                 from extent in IO.lift(() => sheet.Extent)
                 from size in IO.lift(CaptureRequest.Pixels(extent.Width.Inches.ToDouble(), extent.Height.Inches.ToDouble(), density, MidpointRounding.ToEven))

@@ -61,13 +61,11 @@ public sealed class PassEncoder : IDisposable {
     private static readonly Dictionary<ulong, PassEncoder> s_encoders = [];
     private static readonly Lock s_gate = new();
 
-    private readonly HeldResource<IMTLCommandQueue> _digests;
     private bool _disposed;
 
     private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) {
         Device = device;
         Queue = queue;
-        _digests = new HeldResource<IMTLCommandQueue>(() => Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)));
         Pipelines = new PipelineCache(device);
         Textures = new TexturePool(device);
         MpsKernels = new MpsKernelCache(device);
@@ -104,8 +102,8 @@ public sealed class PassEncoder : IDisposable {
     }
 
     public static Fin<TextureLease> Mapped(TextureLease source)
-        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind(static held =>
-            held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? Fin.Succ(held)
+        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind<TextureLease>(static held =>
+            held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? held
             : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(encoder => encoder.Staged(copy))).Bracket().RunSafe());
 
     private IO<TextureLease> Staged(TextureLease source)
@@ -126,7 +124,7 @@ public sealed class PassEncoder : IDisposable {
             select (MPSCommandBuffer)buffer).BracketFail();
 
     public static IO<Unit> Completed(IMTLCommandBuffer command)
-        => IO.liftAsync(environment => CommandStream.SubmitAsync(command).WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
+        => IO.liftAsync(environment => CommandStream.SubmitAsync(command, environment.Token)).Bind(static outcome => IO.lift(outcome));
 
     public static Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured(MPSCommandBuffer encoded)
         => encoded switch {
@@ -210,11 +208,10 @@ public sealed class PassEncoder : IDisposable {
         };
 
     private unsafe IO<HashMap<UInt128, UInt128>> Digested(Seq<(Seq<UInt128> Keys, IMTLTexture Texture)> bound)
-        => (from queue in IO.lift(() => _digests.Value)
-            from pipeline in use(IO.lift(() => Pipelines.Kernel(typeof(PassEncoder).Assembly, "texture_digest")))
+        => (from pipeline in use(IO.lift(() => Pipelines.Kernel(typeof(PassEncoder).Assembly, "texture_digest")))
             from sums in use(IO.lift(() => Optional(Device.CreateBuffer((nuint)(bound.Count * Unsafe.SizeOf<UInt128>()), MTLResourceOptions.StorageModeShared))
                 .ToFin(Fault.Of(MetalReason.Refused, bound.Count))))
-            from buffer in use(IO.lift(() => CommandStream.Opened(queue)))
+            from buffer in use(IO.lift(() => CommandStream.Opened(Queue)))
             from dispatched in CommandStream.Encoded(() => buffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent), pass => {
                 new Span<UInt128>((void*)sums.Contents, bound.Count).Clear();
 
@@ -288,6 +285,14 @@ public sealed class PassEncoder : IDisposable {
             from done in Completed(buffer)
             from value in collect(buffer, pending)
             select value).Bracket();
+
+    public IO<Unit> Present(IMTLTexture source, IMTLTexture destination, Option<Rectangle> region = default,
+        Option<(ColorMetadata Source, ColorMetadata Destination)> color = default)
+        => (from stream in use(Opened())
+            from transfer in IO.lift(() => stream.Transfer(source, destination, region, color, Pipelines))
+            from copied in transfer
+            from completed in Completed(stream).Uninterrupted
+            select completed).Bracket();
 
     public IO<Unit> HeightNormals(IMTLTexture heights, Vector2 texelSizeInMeters, IMTLTexture destination, Option<(WrapMode Across, WrapMode Down)> edges = default)
         => from metric in IO.lift(() => Fault.Unless(float.IsNormal(texelSizeInMeters.X) && texelSizeInMeters.X > 0f
@@ -395,7 +400,7 @@ public sealed class PassEncoder : IDisposable {
 
     private Unit DisposeResources() {
         using NSAutoreleasePool pool = new();
-        return Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, _digests, Queue)
+        return Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue)
             .Map(static resource => Try.lift(resource.Dispose).Run()).Strict().Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
     }
 

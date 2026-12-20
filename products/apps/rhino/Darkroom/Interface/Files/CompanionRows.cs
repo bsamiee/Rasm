@@ -26,10 +26,10 @@ internal static class CompanionRows {
         Option<DeliveryPlan> plan = room.Delivery.Plan;
         (Bound<bool> Toggle, bool Table)[] options = [
             (Property.Of(static (DarkroomState state) => state.Queue.Output.ExportLut).In(form.State) with {
-                Name = DarkroomWords.Write("Files.Lut", ("look", FileRows.LookName(room))), Settable = editable,
+                Name = DarkroomWords.Write(LocalText.Culture, "Files.Lut", ("look", FileRows.LookName(room))), Settable = editable,
             }, true),
             (Property.Of(static (DarkroomState state) => state.Queue.Output.ExportStMap).In(form.State) with {
-                Name = DarkroomWords.Write("Files.LensMap"), Settable = editable,
+                Name = DarkroomWords.Write(LocalText.Culture, "Files.LensMap"), Settable = editable,
             }, false),
         ];
         Seq<PlannedFile.Auxiliary> files = plan.Map(static held => toSeq(held.Files.OfType<PlannedFile.Auxiliary>()).Strict()).IfNone([]);
@@ -39,14 +39,14 @@ internal static class CompanionRows {
         }));
         Seq<Bound<bool>> toggles = toSeq(options).Map(static option => option.Toggle);
         Key key = new Key.Named(nameof(OutputExport));
-        string title = DarkroomWords.Write("Files.Include");
+        string title = DarkroomWords.Write(LocalText.Culture, "Files.Include");
         Selection selection = new Selection.One(toggles.Find(option => families[option.Key].Status.Writing).Map(static option => option.Key));
         return PanelLayout.Section(title, [new CollectionView<Bound<bool>>(new Bound<Seq<Bound<bool>>>(key, title, Some(toggles),
             edit => edit.Phase == EditPhase.Commit
                 ? IO.lift(edit.Change(toggles)).Bind(next => next.Filter(option => !toggles.Exists(held => held.Key == option.Key && held.Value == option.Value))
                     .MapM(static option => option.Write(EditPhase.Commit, option.Value.Exists(static on => on))).Map(unit))
                 : unitIO) { Settable = editable }, option => {
-                var family = families[option.Key];
+                (bool Table, Seq<PlannedFile.Auxiliary> Files, FileProgress<PlannedFile.Auxiliary> Status) family = families[option.Key];
                 return Face(room, plan, option, family.Table, family.Files, family.Status);
             }, static option => option.Key) {
             Arrangement = PanelLayout.Thumbnails(54f, 36f),
@@ -60,9 +60,9 @@ internal static class CompanionRows {
         Seq<PlannedFile.Auxiliary> files, FileProgress<PlannedFile.Auxiliary> status) {
         Option<Error> error = status.Failure.Map(static failure => failure.Error);
         Seq<string> excluded = table ? room.Picture.LutOmitted.Map(static effect => effect.Kind.Name).Distinct().Strict() : [];
-        string detail = table ? excluded.IsEmpty ? DarkroomWords.Write("Files.LutPointColor") : DarkroomWords.LutOmitted(excluded, LocalText.Culture)
-            : DarkroomWords.Write("Files.Coordinates");
-        Option<string> unavailable = plan.Filter(held => !table && held.Unmapped > 0).Map(held => DarkroomWords.Write("Files.MapUnavailable", ("count", held.Unmapped)));
+        string detail = table ? excluded.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Files.LutPointColor") : DarkroomWords.LutOmitted(excluded, LocalText.Culture)
+            : DarkroomWords.Write(LocalText.Culture, "Files.Coordinates");
+        Option<string> unavailable = plan.Filter(held => !table && held.Unmapped > 0).Map(held => DarkroomWords.Write(LocalText.Culture, "Files.MapUnavailable", ("count", held.Unmapped)));
         Option<ItemPicture> picture = table
             ? room.Picture.Frame.Map<ItemPicture>(_ => new ItemPicture.Live((option.Key, room.Picture.SourceId, room.Picture.Revision, room.Stack, room.Picture.LutOmitted),
                 size => RenderPicture.Frame(PictureCache.Of(room.Document), room,
@@ -74,16 +74,16 @@ internal static class CompanionRows {
             Picture = picture,
             Omitted = !option.Value.Exists(static on => on),
             On = Some(s_included with { Name = option.Name }),
-            Reading = Some(status.Count > 1 ? DarkroomWords.Write("Files.Count", ("count", status.Count))
+            Reading = Some(status.Count > 1 ? DarkroomWords.Write(LocalText.Culture, "Files.Count", ("count", status.Count))
                 : table ? LutFormat.Cube.Extension : OutputTarget.Exr.Suffix.To()),
             Note = Some(string.Join(" · ", status.Reading.ToSeq().Add(detail) + unavailable.ToSeq() + error.Map(static failure => failure.Message).ToSeq())),
             Progress = status.Indicator(error),
-            Actions = plan.Map(held => status.Actions<Bound<bool>>(room, held.Key, error)).IfNone([])
+            Actions = plan.Map(held => status.Actions<Bound<bool>>(room, held, error)).IfNone([])
                 + (from held in plan
                    from first in files.Head
                    where !table && status.Written.IsEmpty
-                   select (Command<Bound<bool>>)Row.Run<Bound<bool>>(DarkroomWords.Write("Files.Proof.Inspect"),
-                       _ => OutputProof.Select(room, first.Destination, held.Key))).ToSeq(),
+                   select (Command<Bound<bool>>)Row.Run<Bound<bool>>(DarkroomWords.Write(LocalText.Culture, "Files.Proof.Inspect"),
+                       _ => OutputProof.Select(room, held, first))).ToSeq(),
         };
     }
 }

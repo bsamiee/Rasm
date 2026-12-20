@@ -33,7 +33,7 @@ INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_
     const auto jittered = [&]() __attribute__((always_inline)) {
         const float sum = fold(0U, tap_count, 1U, 0.0F, [&](const uint tap, const float held) {
             const int row = line + int(tap) - half_taps;
-            return metal::fma(taps.read(uint2(tap, 0U)).x, normal_draws(int4(0, row, 0, 0), jitter_stream).x, held);
+            return metal::fma(taps.read(uint2(tap, 0U)).x, normal_quantile(unit_draws(int4(0, row, 0, 0), jitter_stream).x), held);
         });
         return parameters.jitter * sum;
     };
@@ -46,10 +46,8 @@ INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_
     const float wrinkle = parameters.wrinkle_band > 0.0F ? parameters.wrinkle * metal::saturate(1.0F - distance / parameters.wrinkle_band) : 0.0F;
     const float jitter = parameters.jitter != 0.0F ? line_jitter() : 0.0F;
     const auto switching = [&] {
-        const float band = (height - y) / parameters.switch_band;
-        const float peak = parameters.head_peak;
-        const float2 fade = safe_div(float2(band, 1.0F - band), float2(peak, 1.0F - peak), float2(1.0F));
-        return metal::saturate(metal::min(fade.x, fade.y));
+        const float width = parameters.switch_band;
+        return width * pulse_area((height - y + float2(-0.5F, 0.5F)) / width, metal::saturate(parameters.head_peak));
     };
     const float head = parameters.switch_band > 0.0F && parameters.switching != 0.0F ? switching() : 0.0F;
     const float shift = ((line & 1) == 0 ? 0.0F : parameters.interlace) + jitter + wrinkle + parameters.switching * head;

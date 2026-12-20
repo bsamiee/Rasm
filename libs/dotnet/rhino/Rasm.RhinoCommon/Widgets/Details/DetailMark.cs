@@ -2,7 +2,9 @@ using Rasm.Drafting.Annotation;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.Skia.Plotting;
 using Rasm.Skia.Typography;
+using Rhino;
 using Rhino.DocObjects;
 using SkiaSharp;
 
@@ -11,6 +13,8 @@ namespace Rasm.RhinoCommon.Widgets.Details;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record DetailMark {
+    internal const double PixelTolerance = 0.25d;
+
     private static readonly TerminatorShape.Path s_tick = new([(0d, -0.5d), (0d, 0.5d)], Filled: false);
 
     public sealed record Path(Seq<Point2d> Through, ColorBinding Stroke, double Width) : DetailMark {
@@ -19,6 +23,7 @@ public closed record DetailMark {
         public Option<(double Pitch, double Width, ColorBinding Ink)> Hatch { get; init; }
         public Seq<Seq<Point2d>> Holes { get; init; }
         public bool Closed { get; init; }
+        public Interpolation Interpolation { get; init; } = Interpolation.Linear;
         public SKStrokeCap Cap { get; init; } = SKStrokeCap.Butt;
         public SKStrokeJoin Join { get; init; } = SKStrokeJoin.Round;
         public double HatchAngle { get; init; } = -double.Pi / 4d;
@@ -50,35 +55,41 @@ public closed record DetailMark {
         internal Seq<DetailMark> Lines(Option<DetailDimensionStyle> drafting) {
             Vector2d span = To - From;
             double length = span.Length;
-            return From.IsValid && To.IsValid && length is > 0d and < double.PositiveInfinity && double.IsFinite(Offset) ? Measured(span / length) : [];
+            return length is > 0d and < double.PositiveInfinity && From.IsValid && To.IsValid && double.IsFinite(Offset)
+                ? Dimensioned(drafting, span / length, length) : [];
+        }
 
-            Seq<DetailMark> Measured(Vector2d tangent) {
-                Vector2d normal = Normal(tangent);
-                Vector2d shift = normal * Offset;
-                double side = double.CopySign(1d, Offset);
-                double size = Caption.Map(static label => label.Size).IfNone(0d);
-                Option<DetailDimensionStyle> style = drafting.Filter(_ => size is > 0d and < double.PositiveInfinity);
-                double gap = style.Map(held => double.Min(double.Abs(Offset), held.ExtensionOffset * size)).IfNone(Witness.Gap);
-                double overrun = style.Map(held => held.ExtensionOverrun * size).IfNone(Witness.Overrun);
-                double arrow = style.Map(held => double.Min(length / 3d, held.ArrowLength * size)).IfNone(0d);
-                Seq<(Point2d Point, bool Hidden)> witnesses = [(From, style.Exists(static held => held.SuppressExtension1)), (To, style.Exists(static held => held.SuppressExtension2))];
-                return Seq<DetailMark>(new Path([From + shift, To + shift], Ink, Width) { Dash = Dash })
-                    + (Offset is not 0d && Witness.Weight > 0d && double.Abs(Offset) + overrun > gap
-                        ? witnesses.Filter(static end => !end.Hidden).Map<DetailMark>(end => new Path([end.Point + normal * (side * gap),
-                            end.Point + shift + normal * (side * overrun)], Witness.Ink.IfNone(Ink), Witness.Weight * Width)) : [])
-                    + Arrow(From, tangent, Start, StartTerminator, style.Bind(static held => held.Start), Ink)
-                    + Arrow(To, -tangent, End, EndTerminator, style.Bind(static held => held.End), Accent)
-                    + Caption.Map(caption => (DetailMark)new Label(From + shift + span / 2d + normal * (side * CaptionGap.IfNone(
-                            () => style.Map(held => (0.5d + held.TextGap) * size).IfNone(size))), caption.Text, CaptionInk.IfNone(Ink), caption.Size) {
-                        Angle = CaptionAngle.IfNone(() => double.Atan2(span.Y, span.X)), Face = CaptionFace,
-                    }).ToSeq();
+        private Seq<DetailMark> Dimensioned(Option<DetailDimensionStyle> drafting, Vector2d tangent, double length) {
+            double height = Caption.Map(static words => words.Size).IfNone(0d);
+            Option<DetailDimensionStyle> style = drafting.Filter(_ => height is > 0d and < double.PositiveInfinity);
+            Vector2d normal = Normal(tangent);
+            Vector2d outward = normal * double.CopySign(1d, Offset);
+            Vector2d shift = normal * Offset;
+            Point2d middle = From + tangent * (length / 2d) + shift;
+            double reach = double.Abs(Offset);
+            double gap = style.Map(held => double.Min(reach, double.Max(held.ExtensionOffset * height,
+                held.FixedExtension.Map(fixedLength => reach - fixedLength * height).IfNone(0d)))).IfNone(Witness.Gap);
+            double overrun = style.Map(held => held.ExtensionOverrun * height).IfNone(Witness.Overrun);
+            double arrow = style.Map(held => double.Min(length / 3d, held.ArrowLength * height)).IfNone(0d);
+            bool first = !style.Exists(static held => held.SuppressLine1);
+            bool last = !style.Exists(static held => held.SuppressLine2);
+            Seq<DetailMark> rule = first || last ? [new Path([first ? From + shift : middle, last ? To + shift : middle], Ink, Width) { Dash = Dash }] : [];
+            return rule + Seq((Point: From, Hidden: style.Exists(static held => held.SuppressExtension1)),
+                    (Point: To, Hidden: style.Exists(static held => held.SuppressExtension2)))
+                .Filter(end => !end.Hidden && reach > 0d && Witness.Weight > 0d && reach + overrun > gap)
+                .Map<DetailMark>(end => new Path([end.Point + outward * gap, end.Point + shift + outward * overrun], Witness.Ink.IfNone(Ink), Width * Witness.Weight))
+                + (first ? Arrow(From, tangent, Start, StartTerminator, style.Bind(static held => held.Start), Ink) : [])
+                + (last ? Arrow(To, -tangent, End, EndTerminator, style.Bind(static held => held.End), Accent) : [])
+                + Caption.Map<DetailMark>(words => new Label(middle + outward * CaptionGap.IfNone(
+                    () => style.Map(held => (0.5d + held.TextGap) * height).IfNone(height)), words.Text, CaptionInk.IfNone(Ink), words.Size) {
+                    Angle = CaptionAngle.IfNone(() => double.Atan2(tangent.Y, tangent.X)), Face = CaptionFace,
+                }).ToSeq();
 
-                Seq<DetailMark> Arrow(Point2d at, Vector2d direction, (double Length, double Weight, Option<ColorBinding> Ink) ends,
-                    Option<Terminator> explicitForm, Option<TerminatorShape> standard, ColorBinding color) {
-                    (double extent, TerminatorShape shape) = explicitForm.Map(form => (ends.Length, form.Shape))
-                        .IfNone(() => standard.Map(form => (arrow, form)).IfNone((ends.Length, s_tick)));
-                    return Terminated(at + shift, direction, extent, ends.Weight * Width, ends.Ink.IfNone(color), shape);
-                }
+            Seq<DetailMark> Arrow(Point2d at, Vector2d direction, (double Length, double Weight, Option<ColorBinding> Ink) end,
+                Option<Terminator> authored, Option<TerminatorShape> standard, ColorBinding ink) {
+                (double extent, TerminatorShape shape) = authored.Map(form => (end.Length, form.Shape))
+                    .IfNone(() => standard.Map(form => (arrow, form)).IfNone((end.Length, s_tick)));
+                return Terminated(at + shift, direction, extent, end.Weight * Width, end.Ink.IfNone(ink), shape);
             }
         }
     }
@@ -104,10 +115,16 @@ public closed record DetailMark {
                 double last = first + Sweep;
                 Interval span = new(first, last);
                 double sign = double.Sign(Sweep);
-                double step = 4d * double.Asin(double.Sqrt(double.Min(0.5d, resolution / (2d * Radius))));
-                int segments = (int)double.Clamp(double.Ceiling(angle / step), 1d, 4096d);
+                Vector2d radial = Direction(first);
+                Vector2d transverse = Normal(radial) * sign;
+                Plane plane = new(new Point3d(Center.X, Center.Y, 0d), new Vector3d(radial.X, radial.Y, 0d), new Vector3d(transverse.X, transverse.Y, 0d));
+                using ArcCurve arc = new(new Arc(plane, Radius, angle));
+                using PolylineCurve? sampled = arc.ToPolyline(resolution, RhinoMath.DefaultAngleTolerance, 0d, 0d);
+                Seq<DetailMark> curve = sampled is not null && sampled.TryGetPolyline(out Polyline polyline)
+                    ? [new Path(toSeq(polyline).Map(static at => new Point2d(at)), Ink, Width) { Dash = Dash, Closed = angle == double.Tau }]
+                    : [];
                 Point2d At(double radians, double distance) => Center + Direction(radians) * distance;
-                return Seq<DetailMark>(new Path(toSeq(Range(0, segments + 1)).Map(index => At(span.ParameterAt((double)index / segments), Radius)), Ink, Width) { Dash = Dash })
+                return curve
                     + Witness.Filter(static reach => reach.IsIncreasing && reach.T0 >= 0d && double.IsFinite(reach.T1)).Map(reach =>
                         Seq(first, last).Map<DetailMark>(radians => new Path([At(radians, reach.T0), At(radians, reach.T1)], Ink, Width))).IfNone([])
                     + Seq((At: first, Sign: sign, Form: Start), (At: last, Sign: -sign, Form: End)).Bind(held => held.Form.Map(terminal =>
@@ -138,9 +155,9 @@ public closed record DetailMark {
             Seq<DetailMark> Spaced() {
                 double stride = double.Clamp(double.Ceiling(divisions * MinimumSpacing / double.Min(length, 2d * radius)), 1d, divisions);
                 Vector2d normal = Normal(along) / length;
-                int count = int.Max(0, (int)double.Ceiling(divisions / stride - 1e-9d) - 1);
-                return toSeq(Range(1, count))
-                    .Map(index => (At: From + along * (index * stride / divisions), Mark: Appearance((int)(index * stride))))
+                int count = (int)double.Ceiling(divisions / stride) - 1;
+                return toSeq(Range(1, count)).Map(index => index * stride).TakeWhile(at => at < divisions)
+                    .Map(at => (At: From + along * (at / divisions), Mark: Appearance((int)at)))
                     .Filter(static tick => double.IsFinite(tick.Mark.Length) && tick.Mark.Length is not 0d && tick.Mark.Width is > 0d and < double.PositiveInfinity)
                     .Map(tick => (DetailMark)new Path([tick.At, tick.At + normal * tick.Mark.Length], tick.Mark.Ink, tick.Mark.Width));
             }
@@ -187,7 +204,7 @@ public closed record DetailMark {
     internal Seq<DetailMark> Drafted(double radius, double dpi, Option<DetailDimensionStyle> drafting)
         => this switch {
             Dimension dimension => dimension.Lines(drafting),
-            Angular angular => angular.Lines(0.25d / dpi),
+            Angular angular => angular.Lines(PixelTolerance / dpi),
             Graduated scale => scale.Ticks(radius),
             Grid grid => grid.Ruled(radius),
             Path or Dot or Label => [this],
@@ -197,39 +214,32 @@ public closed record DetailMark {
 public sealed record DetailDimensionStyle(
     double ArrowLength, double TextGap, double ExtensionOffset, double ExtensionOverrun, Option<TerminatorShape> Start, Option<TerminatorShape> End) {
     private static readonly TerminatorShape.Blank s_blank = new();
-    private static readonly TerminatorShape.Path s_shortArrow = new([(0.75d, -0.35d), (0d, 0d), (0.75d, 0.35d)], Filled: true);
-    private static readonly TerminatorShape.Path s_longArrow = new([(1.25d, -0.2d), (0d, 0d), (1.25d, 0.2d)], Filled: true);
-    private static readonly TerminatorShape.Path s_longerArrow = new([(1.5d, -0.15d), (0d, 0d), (1.5d, 0.15d)], Filled: true);
-    private static readonly TerminatorShape.Path s_datumTriangle = new([(0.866d, -0.5d), (0d, 0d), (0.866d, 0.5d)], Filled: true);
-    private static readonly TerminatorShape.Path s_rectangle = new([(0d, -0.25d), (1d, -0.25d), (1d, 0.25d), (0d, 0.25d)], Filled: true);
+    private static readonly Lazy<HashMap<DimensionStyle.ArrowType, TerminatorShape>> s_arrows = new(static () => toHashMap(toSeq(Enum.GetValues<DimensionStyle.ArrowType>())
+        .Choose(static type => Arrowhead.GetPoints(type) is { Length: > 0 } points
+            ? Some((type, (TerminatorShape)new TerminatorShape.Path(toSeq(points).Map(static point => (Along: -point.X, Across: point.Y)).Strict(), Filled: true)))
+            : None)));
 
     public bool SuppressExtension1 { get; init; }
     public bool SuppressExtension2 { get; init; }
+    public bool SuppressLine1 { get; init; }
+    public bool SuppressLine2 { get; init; }
+    public Option<double> FixedExtension { get; init; }
 
     public static Option<DetailDimensionStyle> From(DimensionStyle style)
-        => from height in (style.TextHeight is > 0d and < double.PositiveInfinity and var value ? Some(value) : None)
+        => from height in style.TextHeight is > 0d and < double.PositiveInfinity and var value ? Some(value) : None
            let arrow = style.ArrowLength / height
            let gap = style.TextGap / height
            let offset = style.ExtensionLineOffset / height
            let overrun = style.ExtensionLineExtension / height
+           let fixedLength = style.FixedExtensionLength / height
            where Seq(arrow, gap, offset, overrun).ForAll(static value => value is >= 0d and < double.PositiveInfinity)
            select new DetailDimensionStyle(arrow, gap, offset, overrun,
                style.SuppressArrow1 ? Some<TerminatorShape>(s_blank) : Shape(style.ArrowType1), style.SuppressArrow2 ? Some<TerminatorShape>(s_blank) : Shape(style.ArrowType2)) {
                SuppressExtension1 = style.SuppressExtension1, SuppressExtension2 = style.SuppressExtension2,
+               SuppressLine1 = style.SuppressDimensionLine1, SuppressLine2 = style.SuppressDimensionLine2,
+               FixedExtension = style.FixedExtensionOn && fixedLength is >= 0d and < double.PositiveInfinity ? Some(fixedLength) : None,
            };
 
     private static Option<TerminatorShape> Shape(DimensionStyle.ArrowType type)
-        => type switch {
-            DimensionStyle.ArrowType.None => s_blank,
-            DimensionStyle.ArrowType.SolidTriangle => Terminator.ClosedArrow.Shape,
-            DimensionStyle.ArrowType.ShortTriangle => s_shortArrow,
-            DimensionStyle.ArrowType.LongTriangle => s_longArrow,
-            DimensionStyle.ArrowType.LongerTriangle => s_longerArrow,
-            DimensionStyle.ArrowType.SolidDatumTriangle => s_datumTriangle,
-            DimensionStyle.ArrowType.OpenArrow => Terminator.OpenArrow.Shape,
-            DimensionStyle.ArrowType.Tick => Terminator.Oblique.Shape,
-            DimensionStyle.ArrowType.Dot => Terminator.Dot.Shape,
-            DimensionStyle.ArrowType.Rectangle => s_rectangle,
-            DimensionStyle.ArrowType.UserBlock => None,
-        };
+        => type is DimensionStyle.ArrowType.None ? Some<TerminatorShape>(s_blank) : s_arrows.Value.Find(type);
 }

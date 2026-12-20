@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino;
 
 namespace Rasm.Grasshopper.Parameters;
@@ -147,7 +146,7 @@ internal sealed class GripDrag<T>(
 
     private Fin<T> ValueAt(Point3d at)
         => Conversions.Required(Optional(pressed.Pears[site]), subject: site)
-            .Bind(original => at.Equals(anchor) ? Fin.Succ(original.Item) : edit.Move(at));
+            .Bind(original => at.Equals(anchor) ? original.Item : edit.Move(at));
 
     private Fin<Tree<T>> Proposed(Tree<T> current, Point3d at)
         => from valid in Fault.Unless(at.IsValid, RhinoReason.Invalid, at)

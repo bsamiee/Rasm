@@ -5,7 +5,6 @@ using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Typography;
 using SkiaSharp;
-using SuperLinq;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -19,16 +18,18 @@ internal sealed record RoleStyle {
 
     private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
-    private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<(ColorValue Ink, Option<ColorValue> Data), Option<SKColorF>>> s_inks = [];
+    private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<(ColorValue Ink, Option<ColorValue> Data), Option<(Unicolour Pigment, Lazy<SKColorF> Color)>>> s_inks = [];
+
+    private readonly int _hash;
 
     // --- [CONSTRUCTION]
 
-    internal RoleStyle(SolvedTheme theme, PaneColors colors, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing, Option<Angle> tint,
-        Option<MotionLevel> motion, Option<TypeRole> type) {
-        (Solved, Colors, Role, Enclosing) = (theme, colors, role, enclosing);
-        Accent = (tint || enclosing.Map(static held => held.Accent)).IfNone(() => Angle.FromDegrees(theme.Theme.Palette.Accent.Oklch.H));
+    internal RoleStyle(SolvedTheme theme, PaneColors colors, PaneColors beneath, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing,
+        Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type, SKColorF background, bool ownsRole = true) {
+        (Solved, Colors, Beneath, Role, Enclosing, Background, Basis) = (theme, colors, beneath, role, enclosing, background, sheet.Resolve(role));
+        Accent = tint.Filter(static angle => double.IsFinite(angle.Degrees)) || enclosing.Bind(static held => held.Accent);
         MotionLevel inherited = enclosing.Map(static over => over.Motion).IfNone(theme.Motion);
-        Motion = motion.Map(level => level.Lower(inherited)).IfNone(inherited);
+        Motion = inherited.Lower(motion.IfNone(MotionLevel.Full)).Lower(stated.Contains(StyleState.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         States = stated
             .Union(enclosing.Map(static held => held.States.Filter(static state => state.Inherited)).IfNone([]))
             .Union(theme.Host.Choices.Map(static choice => choice.Map(
@@ -38,38 +39,52 @@ internal sealed record RoleStyle {
                 withoutColor: StyleState.WithoutColor)))
             .Union(colors.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>())
             .Union(Motion == MotionLevel.Full ? HashSet<StyleState>() : HashSet(StyleState.LessMotion));
-        ViewStyle row = Monoid.combine(role.Lineage.Rev().Choose(sheet.Styles.Find));
-        bool under = enclosing.Exists(static held => held.Faded);
-        HashSet<StyleState> fading = toHashSet(Seq(StyleState.Disabled, StyleState.Muted).Filter(state => States.Contains(state)
-            && (state != StyleState.Muted || !States.Contains(StyleState.MoreContrast)) && (under || !row.States.ContainsKey(state))));
-        bool dims = !under && !fading.IsEmpty;
-        Faded = under || dims;
         Phase = Phase.Of(States);
-        Shown = Phase.Of(States.Except(fading));
-        Seq<StyleState> ranked = toSeq(StyleState.Items).Filter(Shown.Has).Strict();
-        ViewStyle combined = Monoid.combine(toSeq(SuperEnumerable.TraverseBreadthFirst(row, style => ranked.Choose(style.States.Find).AsEnumerable())));
-        Cascaded = States.Contains(StyleState.LessTransparency)
-            ? combined with { Backdrop = combined.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()) }
-            : combined;
-        Opacity = (dims ? (float)theme.Theme.Palette.Faint : 1f) * (float)Cascaded.Opacity.IfNone(Fraction.MaxValue);
-        Fills = Cascaded.Fills.IfNone([]).Map(fill => fill switch {
-            Material.Solid { Color: ColorValue.Fixed fixedColor } when States.Contains(StyleState.LessTransparency)
-                && (float)fixedColor.Alpha > 0f && fixedColor.Color.Alpha.A > 0d
-                => new Material.Solid(fixedColor with { Alpha = Fraction.MaxValue, Color = fixedColor.Color.WithAlpha(1d) }),
-            _ => fill,
-        }).Strict();
-        Strokes = Cascaded.Strokes.IfNone([]);
-        Lengths = toHashMap(toSeq(StyleLength.Items).Map(length => (length, Measured(length))));
+        (ViewStyle active, HashSet<StyleState> matched) = Basis.For(Phase);
+        bool disabled = Phase.Tone == StyleState.Disabled && !matched.Contains(StyleState.Disabled);
+        bool muted = Phase.Has(StyleState.Muted) && !Phase.Has(StyleState.MoreContrast) && !matched.Contains(StyleState.Muted);
+        bool under = enclosing.Exists(static held => held.Faded);
+        bool dims = !under && (disabled || muted);
+        Faded = under || dims;
+        Shown = disabled ? Phase.With(StyleState.Rest) : Phase;
+        Cascaded = Accessible(disabled ? Basis.For(Shown).Style : active);
+        Opacity = (dims ? (float)theme.Theme.Palette.Faint : 1f)
+            * (float)(ownsRole || !enclosing.Exists(held => held.Cascaded.Opacity == Cascaded.Opacity) ? Cascaded.Opacity.IfNone(Fraction.MaxValue) : Fraction.MaxValue);
+        Lengths = enclosing.Map(static held => held.Lengths.Filter(static (length, _) => length.Inherited)).IfNone([])
+            .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
-        Solid = Fills.Choose(Painted).Head;
+        Solid = Channel.Fill.Colors(Cascaded).Head;
         HalfStroke = Strokes.IsEmpty ? 0f : this[StyleLength.Stroke] / 2f;
         FilterInputs = PaintInputs.Of(Filters.Map(static filter => filter.Inputs));
         BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
-        Inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs)
+        PaintInputs inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs)
             + [FilterInputs, BackdropInputs, new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])]);
-        Overhang = float.Max(HalfStroke, Shadow.Outset(Shadows));
+        Inputs = inputs with { Timed = inputs.Timed && Motion == MotionLevel.Full };
+        StrokeOffset = role == StyleRole.FocusRing ? this[StyleLength.Gap] + HalfStroke : -HalfStroke;
+        Overhang = float.Max(Shadow.Outset(Shadows), Strokes.Map(stroke => {
+            using SKPaint paint = new() {
+                Style = SKPaintStyle.Stroke, StrokeWidth = this[StyleLength.Stroke], StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, StrokeMiter = stroke.MiterLimit,
+            };
+            return stroke.Patterns.Add([]).Map(pattern => {
+                using SKPathEffect? effect = PathEffect.Compose(pattern, paint.StrokeWidth, clock: 0f).ValueUnsafe();
+                paint.PathEffect = effect;
+                return paint.GetFastBounds(SKRect.Empty, out SKRect reach)
+                    ? float.Max(float.Max(-reach.Left, reach.Right), float.Max(-reach.Top, reach.Bottom)) : HalfStroke;
+            }).Max(HalfStroke) + float.Max(0f, StrokeOffset);
+        }).Max(0f));
+        _hash = HashCode.Combine(role, Phase.Tone, Phase.Marks.Count, Accent, Motion, Opacity, Type, background);
     }
+
+    public bool Equals([NotNullWhen(true)] RoleStyle? other)
+        => ReferenceEquals(this, other)
+            || (other is not null && _hash == other._hash && ReferenceEquals(Role, other.Role)
+                && Faded == other.Faded && Motion == other.Motion && Accent == other.Accent && Opacity.CompareTo(other.Opacity) is 0
+                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face
+                && Basis == other.Basis && Background == other.Background && Colors == other.Colors && Beneath == other.Beneath
+                && Solved == other.Solved && Enclosing == other.Enclosing);
+
+    public override int GetHashCode() => _hash;
 
     // --- [RESOLVED]
 
@@ -81,147 +96,153 @@ internal sealed record RoleStyle {
     internal SolvedType Type { get; }
     internal TextFace Face { get; }
     internal Option<TimingCurve> Transition => (Cascaded.Transition || Solved.Timing.For(Role)).Filter(_ => Motion != MotionLevel.None)
-        .Map(curve => Motion == MotionLevel.Full || !curve.Animates ? curve : Solved.Timing.Fade);
-    internal TimingCurve StateTransition(TimingCurve fallback) => Transition.IfNone(() => Motion == MotionLevel.None ? new TimingCurve.Instant() : fallback);
+        .Map(curve => Motion == MotionLevel.Less && curve.Animates ? Solved.Timing.Fade.Reduced() : curve);
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
     internal float HalfStroke { get; }
+    internal float StrokeOffset { get; }
     private bool Faded { get; }
     private Phase Shown { get; }
+    private ViewStyle Basis { get; }
+    internal SKColorF Background { get; }
+    internal PaneColors Colors { get; }
+    private PaneColors Beneath { get; }
     private SolvedTheme Solved { get; }
-    private PaneColors Colors { get; }
-    private Angle Accent { get; }
-    private HashMap<StyleLength, Option<float>> Lengths { get; }
+    private Option<Angle> Accent { get; }
+    private HashMap<StyleLength, Metric> Lengths { get; }
 
     // --- [CHANNELS]
 
-    internal Seq<Material> Fills { get; }
-    internal Seq<Stroke> Strokes { get; }
+    internal Seq<Material> Fills => Cascaded.Fills.IfNone([]);
+    internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone([]);
     internal ColorValue Text => Cascaded.Text.IfNone(s_inherited);
     internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
     internal Seq<Filter> Filters => Cascaded.Filters.IfNone([]);
     internal Shape Shape => Cascaded.Shape.IfNone(s_rounded);
     internal CornerCurve Curve => Cascaded.Curve.IfNone(Solved.Theme.Rounding.Curve);
+    internal bool Covers => Shape is Shape.Rounded or Shape.Capsule
+        || (Shape is Shape.Placed { Inner: Shape.Rounded or Shape.Capsule, Unit: var unit } && unit.Contains(SKRect.Create(1f, 1f)));
     internal Option<Backdrop> Backdrop => Cascaded.Backdrop;
     internal Option<ColorValue> Solid { get; }
     internal PaintInputs Inputs { get; }
     internal PaintInputs FilterInputs { get; }
     internal PaintInputs BackdropInputs { get; }
 
+    private ViewStyle Accessible(ViewStyle style)
+        => Phase.Has(StyleState.LessTransparency) ? style with {
+            Backdrop = style.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()),
+            Fills = style.Fills.Map(static fills => fills.Map(static Material (fill) => fill switch {
+                Material.Solid { Color: ColorValue.Fixed fixedColor } when (float)fixedColor.Alpha is > 0f && fixedColor.Color.Alpha.A is > 0d
+                    => new Material.Solid(fixedColor with { Alpha = Fraction.MaxValue, Color = fixedColor.Color.WithAlpha(1d) }),
+                Material.Solid { Color: ColorValue.Ground ground } when (float)ground.Alpha is > 0f => new Material.Solid(ground with { Alpha = Fraction.MaxValue }),
+                _ => fill,
+            }).Strict()),
+        } : style;
+
     // --- [LENGTHS]
 
-    internal float this[StyleLength length] => Lengths[length].IfNone(0f);
+    internal float this[StyleLength length] => Resolved(length).IfNone(0f);
 
-    internal Option<float> Resolved(StyleLength length) => Lengths[length];
-
-    private Option<float> Measured(StyleLength length)
-        => Cascaded.Lengths.Find(length).Map(Scaled)
-            || Enclosing.Filter(_ => length.Inherited).Map(held => held[length])
-            || (length == StyleLength.Extent && Shape.Weighted ? Measured(StyleLength.Icon) : None)
-            || length.Default.Map(Scaled);
-
-    private float Scaled(Metric length)
-        => Solved.Points(length) * (length, States.Contains(StyleState.Compact)) switch {
-            (Metric.Gaps or Metric.Controls or Metric.Icons, true) => (float)Solved.Theme.Metrics.Compact,
-            (Metric.Gaps or Metric.Controls or Metric.Icons or Metric.Stems or Metric.Points, _) => 1f,
-        };
+    internal Option<float> Resolved(StyleLength length)
+        => (Lengths.Find(length)
+            || (length == StyleLength.Extent && Shape.Weighted ? Lengths.Find(StyleLength.Icon) || StyleLength.Icon.Default : None)
+            || length.Default)
+            .Map(metric => Solved.Points(metric) * (Phase.Has(StyleState.Compact) && metric is Metric.Gaps or Metric.Controls or Metric.Icons
+                ? (float)Solved.Theme.Metrics.Compact : 1f));
 
     // --- [COLORS]
 
     internal Option<SKColorF> Color(ColorValue value) => Color(value, None);
 
     internal Option<SKColorF> Color(ColorValue value, Option<ColorValue> data)
-        => s_inks.GetValue(this, static _ => new FastConcurrentLru<(ColorValue, Option<ColorValue>), Option<SKColorF>>(capacity: 64))
-            .GetOrAdd((value, data), static (input, style) => style.Color(input.Ink, input.Data, []), this);
+        => Resolved(value, data).Map(static held => held.Color.Value);
 
-    private Option<SKColorF> Color(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path)
-        => path.Exists(held => ReferenceEquals(held, value)) ? None : ResolvedColor(value, data, value.Cons(path));
+    internal Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data = default)
+        => Resolved(value, data).Map(static held => held.Pigment);
 
-    private Option<SKColorF> ResolvedColor(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path)
-        => (value switch {
-            ColorValue.Fixed { Color: var color } => Some(color.Mapped(Solved.Theme.Palette.Gamut)),
-            ColorValue.Ground => Some(Colors.Ground.ToSKColorF().WithAlpha((float)Colors.Opacity)),
-            ColorValue.Ink { Level: var level } => Some(Colors.Inked(level).ToSKColorF()),
-            ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(Shown.Tone)).ToSKColorF()),
-            ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent).ToSKColorF()),
-            ColorValue.Current current => CurrentColor(current.Channel, current.State, data, path),
-            ColorValue.Data => data.Bind(color => Color(color, None, path)),
-            ColorValue.Mixed mixed => from start in Color(mixed.From, data, path)
-                                      from end in Color(mixed.To, data, path)
-                                      select start.ToUnicolour().Mix(end.ToUnicolour(), mixed.Space, (float)mixed.Amount, mixed.Turn).Mapped(Solved.Theme.Palette.Gamut),
-            ColorValue.Contrasting contrasting
-                => Color(contrasting.Over, data, path).Bind(over => toSeq(contrasting.Candidates.Choose(candidate => Color(candidate, data, path))
-                    .MaxItemsBy(candidate => candidate.Contrast(over))).Head),
-            ColorValue.Relative relative => Color(relative.From, data, path).Map(origin => relative.Shifted(origin.ToUnicolour()).Mapped(Solved.Theme.Palette.Gamut)),
-        } || value.Fallback.Bind(fallback => Color(fallback, data, path))
-            || (value is ColorValue.Current { Channel: var channel } && channel == Channel.Text ? Some(Colors.Inked(Type.Ink).ToSKColorF()) : None))
-            .Map(color => color.WithAlpha(color.Alpha * (float)value.Alpha));
+    private Option<(Unicolour Pigment, Lazy<SKColorF> Color)> Resolved(ColorValue value, Option<ColorValue> data)
+        => s_inks.GetValue(this, static _ => new(capacity: 64)).GetOrAdd((value, data), static (input, style) =>
+            style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.Palette.Gamut)))), this);
 
-    private Option<SKColorF> CurrentColor(Channel channel, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path)
-        => channel.Switch(state.Bind(Cascaded.States.Find).Map(Cascaded.Combine).IfNone(Cascaded),
-                fill: static held => held.Fills.IfNone([]).Choose(Painted),
-                stroke: static held => held.Strokes.IfNone([]).Map(static stroke => stroke.Color),
-                text: static held => held.Text.ToSeq())
-            .Choose(candidate => Color(candidate, data, path)).Head
-            || Enclosing.Filter(_ => channel.Inherited).Bind(enclosing => enclosing.CurrentColor(channel, None, data, []));
+    private Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
+        Seq<ColorValue> next = value.Cons(path);
+        return path.Exists(held => held == value) ? None : value.Resolved(
+            candidate => Pigment(candidate, data, next, phase),
+            Context,
+            over => over.Blend(Background.ToUnicolour(over.Configuration).WithAlpha(1d), BlendMode.Normal),
+            value is ColorValue.Current { Channel: var channel } && channel == Channel.Text ? Some(Beneath.Inked(Type.Ink)) : None);
 
-    private static Option<ColorValue> Painted(Material fill)
-        => fill switch {
-            Material.Solid { Color: var color } => Some(color),
-            Material.Gradient or Material.Drawn or Material.Hatch or Material.Skin or Material.Noise or Material.Image or Material.Art => None,
+        Option<Unicolour> Context(ColorValue source) => source switch {
+            ColorValue.Ground => Some(Colors.Ground.WithAlpha(phase.Has(StyleState.LessTransparency) ? 1d : (float)Colors.Opacity)),
+            ColorValue.Ink { Level: var level } => Some(Colors.Inked(level)),
+            ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(phase.Tone))),
+            ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent)),
+            ColorValue.Current current => CurrentColor(current.Channel, current.State, data, next, phase),
+            ColorValue.Data => data.Bind(color => Pigment(color, None, next, phase)),
+            ColorValue.Fixed or ColorValue.Mixed or ColorValue.Contrasting or ColorValue.Relative => None,
         };
+    }
+
+    private Option<Unicolour> CurrentColor(Channel channel, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
+        Phase active = state.Fold(phase, static (held, mark) => held.With(mark));
+        return channel.Colors(active == Shown ? Cascaded : Accessible(Basis.For(active).Style))
+            .Choose(candidate => Pigment(candidate, data, path, active)).Head
+            || Enclosing.Filter(_ => channel == Channel.Text).Bind(enclosing => enclosing.CurrentColor(channel, state, data, [], enclosing.Shown));
+    }
 }
 
 internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
-    private const int CacheCapacity = 512;
+    private const int RootCapacity = 64;
+    private const int ScopeCapacity = 1024;
 
-    private readonly FastConcurrentLru<(StyleRole Role, HashSet<StyleState> States, Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type),
-        RoleStyle> _resolved = new(CacheCapacity);
-    private readonly FastConcurrentLru<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs, Option<Angle> Tint, Option<MotionLevel> Motion,
-        Option<TypeRole> Type), Cascade> _entered = new(CacheCapacity);
-
-    private Cascade(Cascade original)
-        => (Theme, Colors, Sheet, Enclosing, Background, _resolved, _entered)
-            = (original.Theme, original.Colors, original.Sheet, original.Enclosing, original.Background, new(CacheCapacity), new(CacheCapacity));
+    private static readonly ConditionalWeakTable<SolvedTheme, FastConcurrentLru<(PaneColors Colors, Tier Tier), Cascade>> s_roots = [];
+    private static readonly ConditionalWeakTable<SolvedTheme, FastConcurrentLru<(Cascade Scope, Option<StyleRole> Role, HashSet<StyleState> States, Option<Fraction> Surface,
+        Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), Cascade>> s_entered = [];
 
     public bool Equals([NotNullWhen(true)] Cascade? other)
         => ReferenceEquals(this, other)
-            || (other is not null && Background == other.Background && Theme == other.Theme && Colors == other.Colors && Enclosing == other.Enclosing && Sheet == other.Sheet);
+            || (other is not null && Background == other.Background && Enclosing == other.Enclosing && Colors == other.Colors && Sheet == other.Sheet && Theme == other.Theme);
 
-    public override int GetHashCode() => HashCode.Combine(Background, Enclosing.Role, Theme.Host.Format.Culture, Theme.Host.Choices.Count, Theme.Motion, Colors.Ground);
+    public override int GetHashCode() => HashCode.Combine(Background, Enclosing, Colors.Ground, Sheet.Styles.Count);
 
-    internal static Cascade Root(SolvedTheme theme, PaneColors colors, Tier tier) {
-        StyleSheet sheet = theme.Sheet;
-        return new(theme, colors, sheet, new RoleStyle(theme, colors, sheet, tier.Role, [], None, None, None, None), colors.Ground.ToSKColorF().WithAlpha((float)colors.Opacity));
+    internal static Cascade Root(SolvedTheme theme, PaneColors colors, Tier tier)
+        => s_roots.GetValue(theme, static _ => new(RootCapacity)).GetOrAdd((colors, tier), static (key, solved) => {
+            SKColorF background = key.Colors.Ground.ToSKColorF().WithAlpha((float)key.Colors.Opacity);
+            return new(solved, key.Colors, solved.Sheet, new(solved, key.Colors, key.Colors, solved.Sheet, key.Tier.Role, [], None, None, None, None, background), background);
+        }, theme);
+
+    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states)
+        => Entered(Some(role).Filter(named => named != Enclosing.Role), states, None, None, None, None).Enclosing;
+
+    internal Cascade Entered(View node) {
+        Look look = node.Style;
+        StyleSheet sheet = Sheet.Combine(look.Rules);
+        Cascade scope = ReferenceEquals(Sheet, sheet) ? this : this with { Sheet = sheet };
+        Option<TypeRole> type = node.Case<View.Text>().Bind(static text => text.Role);
+        return look is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } && type.IsNone ? scope : scope.Entered(
+            look.Role, node.InheritsStates ? look.States.Union(Enclosing.States) : look.States,
+            look.Role.IsSome && node.AcceptsBackground ? Some(look.Opacity) : None, look.Tint, look.Motion, type);
     }
 
-    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states) => Resolved(role, states, None, None, None);
-
-    internal Cascade Entered(View node)
-        => (Sheeted: node.Style.Rules.Styles.IsEmpty ? this : this with { Sheet = Sheet.Combine(node.Style.Rules) },
-            Key: (node.Style.Role, node.Style.States, Inherits: node.InheritsStates, Backs: node.AcceptsBackground, node.Style.Tint, node.Style.Motion,
-                Type: node.Case<View.Text>().Bind(static text => text.Role))) switch {
-                    (var sheeted, { Type.IsNone: true }) when node.Style is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } => sheeted,
-                    (var sheeted, var key) => sheeted._entered.GetOrAdd(key, static (entry, scope) => (entry.Role.IsSome, entry.Backs,
-                            scope.Resolved(entry.Role.IfNone(scope.Enclosing.Role), entry.Inherits ? entry.States.Union(scope.Enclosing.States) : entry.States, entry.Tint, entry.Motion,
-                                entry.Type)) switch {
-                                    (false, _, var style) => scope with { Enclosing = style },
-                                    (true, var backs, var style) => scope with {
-                                        Sheet = style.Cascaded.Within switch {
-                                            { IsEmpty: true } => scope.Sheet,
-                                            var within => scope.Sheet.Combine(new StyleSheet(within)),
-                                        },
-                                        Enclosing = style,
-                                        Background = backs
-                                            ? style.Solid.Bind(style.Color).Map(color => color.ToUnicolour().Blend(scope.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF())
-                                                .IfNone(scope.Background)
-                                            : scope.Background,
-                                    },
-                                }, sheeted),
-                };
-
-    private RoleStyle Resolved(StyleRole role, HashSet<StyleState> states, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)
-        => _resolved.GetOrAdd((role, states, tint, motion, type),
-            static (key, scope) => new RoleStyle(scope.Theme, scope.Colors, scope.Sheet, key.Role, key.States, scope.Enclosing, key.Tint, key.Motion, key.Type), this);
+    private Cascade Entered(Option<StyleRole> role, HashSet<StyleState> states, Option<Fraction> surface, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)
+        => s_entered.GetValue(Theme, static _ => new(ScopeCapacity)).GetOrAdd((this, role, states, surface, tint, motion, type), static entry => {
+            Cascade scope = entry.Scope;
+            (PaneColors own, SKColorF ground) = entry.Role.IsSome ? (scope.Colors, scope.Background) : (scope.Enclosing.Colors, scope.Enclosing.Background);
+            RoleStyle style = new(scope.Theme, own, scope.Colors, scope.Sheet, entry.Role.IfNone(scope.Enclosing.Role), entry.States, scope.Enclosing,
+                entry.Tint, entry.Motion, entry.Type, ground, entry.Role.IsSome);
+            HashMap<StyleRole, ViewStyle> within = style.Cascaded.Within;
+            Configuration gamut = scope.Theme.Theme.Palette.Gamut;
+            (PaneColors colors, SKColorF background) = entry.Surface.Filter(_ => style.Covers)
+                .Map(amount => Channel.Fill.Colors(style.Cascaded).Choose(style.Color).Map(pigment => pigment.WithAlpha(pigment.Alpha * (float)amount * style.Opacity).ToUnicolour(gamut)))
+                .IfNone([])
+                .Fold((scope.Colors, scope.Background), (under, fill)
+                    => (under.Colors.On(fill), fill.Blend(under.Background.ToUnicolour(gamut), BlendMode.Normal).ToSKColorF()));
+            return scope with {
+                Colors = colors,
+                Sheet = within.IsEmpty || (entry.Role.IsNone && within == scope.Enclosing.Cascaded.Within) ? scope.Sheet : scope.Sheet.Combine(new StyleSheet(within)),
+                Enclosing = style,
+                Background = background,
+            };
+        });
 }

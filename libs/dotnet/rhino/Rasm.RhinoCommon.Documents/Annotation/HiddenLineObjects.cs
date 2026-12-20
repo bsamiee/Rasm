@@ -152,8 +152,22 @@ public static class HiddenLineObjects {
 
     private static IO<Seq<GeometryPair>> Sectioned(
         SectionStyle style, Option<int> solidPattern, Seq<Curve> cuts, double tolerance, Transform placement, ObjectAttributes attributes)
-        => from fill in Filled(style, solidPattern, attributes)
-           from areas in fill.Traverse(filled => Hatched(filled, style, cuts, tolerance, placement)).As()
+        => from held in use(attributes.Duplicate)
+           let background = style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor
+           let pattern = Conversions.Present(style.HatchIndex).Match(
+               Some: index => {
+                   ApplyHatchStyle(held, style);
+                   if (background)
+                       (held.HatchBackgroundFillColor, held.HatchBackgroundFillPrintColor) = (style.BackgroundFillColor, style.BackgroundFillPrintColor);
+                   return Some(index);
+               },
+               None: () => !background ? None : solidPattern.Map(solid => {
+                   (held.ColorSource, held.ObjectColor, held.PlotColorSource, held.PlotColor) = (
+                       ObjectColorSource.ColorFromObject, style.BackgroundFillColor,
+                       style.BackgroundFillPrintColor.IsEmpty ? ObjectPlotColorSource.PlotColorFromDisplay : ObjectPlotColorSource.PlotColorFromObject, style.BackgroundFillPrintColor);
+                   return solid;
+               }))
+           from areas in pattern.Traverse(index => Hatched((index, held), style, cuts, tolerance, placement)).As()
            select areas.IfNone(Seq<GeometryPair>());
 
     private static IO<Seq<GeometryPair>> Hatched((int Pattern, ObjectAttributes Attributes) filled, SectionStyle style, Seq<Curve> cuts, double tolerance, Transform placement)
@@ -165,28 +179,6 @@ public static class HiddenLineObjects {
                >> IO.lift(() => hatch.ScalePattern(placement))
                >> IO.pure(new GeometryPair(hatch, Some(filled.Attributes))))
            select transformed;
-
-    private static IO<Option<(int Pattern, ObjectAttributes Attributes)>> Filled(SectionStyle style, Option<int> solidPattern, ObjectAttributes attributes)
-        => from held in use(attributes.Duplicate)
-           from pattern in (Conversions.Present(style.HatchIndex), style.BackgroundFillMode) switch {
-               ( { IsSome: true } hatched, SectionBackgroundFillMode.SolidColor) => IO.lift(() => {
-                   ApplyHatchStyle(held, style);
-                   (held.HatchBackgroundFillColor, held.HatchBackgroundFillPrintColor) = (style.BackgroundFillColor, style.BackgroundFillPrintColor);
-                   return hatched;
-               }),
-               ( { IsSome: true } hatched, _) => IO.lift(() => {
-                   ApplyHatchStyle(held, style);
-                   return hatched;
-               }),
-               (_, SectionBackgroundFillMode.SolidColor) => IO.lift(() => solidPattern.Map(solid => {
-                   (held.ColorSource, held.ObjectColor, held.PlotColorSource, held.PlotColor) = (
-                       ObjectColorSource.ColorFromObject, style.BackgroundFillColor,
-                       style.BackgroundFillPrintColor.IsEmpty ? ObjectPlotColorSource.PlotColorFromDisplay : ObjectPlotColorSource.PlotColorFromObject, style.BackgroundFillPrintColor);
-                   return solid;
-               })),
-               _ => IO.pure(Option<int>.None),
-           }
-           select pattern.Map(index => (index, held));
 
     private static void ApplyHatchStyle(ObjectAttributes held, SectionStyle style) {
         if (!style.HatchPatternColor.IsEmpty)

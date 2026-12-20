@@ -3,6 +3,7 @@
 #include "graphics/effects/surface.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/imaging/procedural/relief.h"
+#include "graphics/shading/aperture.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
@@ -27,14 +28,30 @@ struct Height_fit {
     float3 metric;
     float2 response;
 
+    auto determinant() const -> float { return metal::fma(metric.x, metric.z, -metric.y * metric.y); }
+
+    auto full_rank(const float determinant) const -> bool { return determinant > FLT_EPSILON * (metric.x + metric.z) * (metric.x + metric.z); }
+
+    auto added(const float2 offset, const float rise, const float coverage) const -> Height_fit {
+        const float reach = metal::max(metal::abs(offset.x), metal::abs(offset.y));
+        const float speed = reach > FLT_MIN ? rise / reach : INFINITY;
+        const auto fitted = [&]() -> Height_fit {
+            const float2 axis = offset / reach;
+            const float weight = coverage / metal::length_squared(axis);
+            return {metric + weight * float3(axis.x * axis, axis.y * axis.y), metal::fma(float2(weight * speed), axis, response)};
+        };
+        return present(speed) ? fitted() : *this;
+    }
+
     auto normal() const -> float3 {
         const auto [xx, xy, yy] = metric;
         const float trace = xx + yy;
-        const float determinant = metal::fma(xx, yy, -xy * xy);
+        const float det = determinant();
         const float scale = metal::max3(1.0F, metal::abs(response.x), metal::abs(response.y));
         const float2 gradient = -response / scale;
-        const float2 numerator = float2(yy, xx) * gradient - xy * gradient.yx;
-        return relief_normal(determinant > FLT_EPSILON * trace * trace ? float3(numerator, determinant / scale) : float3(gradient, trace / scale));
+        const float3 solved(float2(yy, xx) * gradient - xy * gradient.yx, det / scale);
+        const float3 projected(float2(xx, yy) * gradient + xy * gradient.yx, trace * trace / scale);
+        return relief_normal(full_rank(det) ? solved : projected);
     }
 };
 
@@ -66,9 +83,9 @@ inline auto lens_height(const float3 cell) -> float {
     };
     const auto filtered = [&] {
         constexpr float2 nodes(-0.7745966692F, 0.7745966692F);
-        const float2 half = nodes * (0.5F * cell.z);
-        const auto row = [&](const float y) { return (5.0F * (lens(float2(half.x, y)) + lens(float2(half.y, y))) + 8.0F * lens(float2(0.0F, y))) / 18.0F; };
-        return (5.0F * (row(half.x) + row(half.y)) + 8.0F * row(0.0F)) / 18.0F;
+        const float2 taps = nodes * (0.5F * cell.z);
+        const auto row = [&](const float y) { return (5.0F * (lens(float2(taps.x, y)) + lens(float2(taps.y, y))) + 8.0F * lens(float2(0.0F, y))) / 18.0F; };
+        return (5.0F * (row(taps.x) + row(taps.y)) + 8.0F * row(0.0F)) / 18.0F;
     };
     constexpr float mean = M_PI_F / 6.0F;
     return cell.z >= 1.0F ? mean : metal::mix(filtered(), mean, metal::smoothstep(0.5F, 1.0F, cell.z));
@@ -114,28 +131,28 @@ inline auto lens_height(const float3 cell) -> float {
             const auto connected = same_chart(charts, pixel);
             const int2 center = int2(pixel);
             const int2 extent = int2(texture_extent(positions));
-            const auto sample = [&](const uint tap, const Height_fit fit) {
-                const int2 axis = tap < 2U ? int2(1, 0) : int2(0, 1);
-                const int2 at = center + ((tap & 1U) != 0U ? axis : -axis);
+            const auto sample = [&](const int2 offset, const Height_fit fit) {
+                const int2 at = center + offset;
                 const auto joined = [&] {
                     const uint2 neighbor = uint2(at);
                     const float4 location = positions.read(neighbor);
-                    const float3 offset = location.xyz - point.xyz;
-                    const float2 lateral(metal::dot(offset, tangent), metal::dot(offset, bitangent));
-                    const float reach = metal::max(metal::abs(lateral.x), metal::abs(lateral.y));
                     const auto informed = [&] {
-                        const float2 axis = lateral / reach;
-                        const float rise = (heights.read(neighbor).r - center_height) / reach;
-                        const float weight = metal::saturate(location.w) / metal::length_squared(axis);
-                        const float3 metric(axis.x * axis.x, axis.x * axis.y, axis.y * axis.y);
-                        return present(rise) ? Height_fit{fit.metric + weight * metric, fit.response + (weight * rise) * axis} : fit;
+                        const float3 step = location.xyz - point.xyz;
+                        return fit.added(float2(metal::dot(step, tangent), metal::dot(step, bitangent)), heights.read(neighbor).r - center_height, metal::saturate(location.w));
                     };
-                    return location.w > 0.0F && present(location) && present(lateral) && reach > FLT_MIN ? informed() : fit;
+                    return location.w > 0.0F && present(location) ? informed() : fit;
                 };
                 const bool inside = metal::all(at >= 0) && metal::all(at < extent);
                 return inside && connected(uint2(at)) ? joined() : fit;
             };
-            return float4(fold(0U, 4U, 1U, Height_fit{}, sample).normal(), metal::saturate(point.w));
+            const auto adjacent = [&](const uint tap, const Height_fit fit) {
+                const int2 axis = tap < 2U ? int2(1, 0) : int2(0, 1);
+                return sample((tap & 1U) != 0U ? axis : -axis, fit);
+            };
+            const auto diagonal = [&](const uint tap, const Height_fit fit) { return sample(2 * int2(uint2(tap & 1U, tap >> 1U)) - 1, fit); };
+            const Height_fit cross = fold(0U, 4U, 1U, Height_fit{}, adjacent);
+            const Height_fit fit = cross.full_rank(cross.determinant()) ? cross : fold(0U, 4U, 1U, cross, diagonal);
+            return float4(fit.normal(), metal::saturate(point.w));
         };
         return valid ? shaded() : flat;
     };
@@ -150,56 +167,45 @@ inline auto lens_height(const float3 cell) -> float {
     const float2 at = pixel_offset(position, extent) * pixel;
     const metal::float2x2 spin = rotation(parameters.direction + M_PI_2_F);
     const float length = parameters.trails > 0.0F ? metal::max(1.0F, parameters.length) : 1.0F;
-    const auto axes_of = metal::transpose(spin);
-    const float2 row0 = axes_of[0];
-    const float2 row1 = axes_of[1];
+    const auto axes = metal::transpose(spin);
     const metal_scatter_parameters scatter = parameters.elements;
-    const float jitter = 1.0F - scatter.evenness;
-    const auto read = varied_across(extent);
+    const float edge = M_SQRT1_2_F * pixel;
     const auto beaded = [&](const float4 held, const Scattered drop, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) {
-        const float radius = drop.size * (1.0F - parameters.variation * drop.draw.w);
+        const float radius = metal::max(0.0F, drop.size * (1.0F - parameters.variation * drop.draw.w));
         const float filtered_radius = metal::max(radius, pixel);
         const float2 local = spin * offset / filtered_radius;
         const float footprint = pixel / filtered_radius;
         const float width = metal::clamp(parameters.softness, footprint, 1.0F);
         const float distance = metal::fast::length(local);
-        const float bead = 1.0F - metal::smoothstep(1.0F - width, 1.0F, distance);
         const float lag = metal::saturate(-local.y / length);
         const float taper = 1.0F - metal::smoothstep(0.0F, 1.0F, lag);
         const float trail = parameters.trails * taper * metal::smoothstep(0.0F, 1.0F, -local.y) * metal::saturate(1.0F - metal::abs(local.x) * 2.0F / metal::max(taper, footprint));
-        const float ratio = metal::saturate(radius / pixel);
-        const float alpha = metal::saturate(drop.share * drop.gain * ratio * ratio * metal::max(bead, trail));
+        const float ratio = radius / pixel;
+        const float resolved = 1.0F - metal::smoothstep(1.0F - width, 1.0F, distance);
+        const auto integrated = [&] {
+            const float2 center = offset / pixel;
+            const float coverage = iris_disc_mass(ratio, float4(center - 0.5F, center + 0.5F));
+            return metal::mix(coverage, resolved, metal::smoothstep(0.5F, 1.0F, ratio));
+        };
+        const float bead = ratio < 1.0F ? integrated() : resolved;
+        const float track = trail * metal::min(1.0F, ratio * ratio);
+        const float alpha = metal::saturate(drop.share * drop.gain * metal::max(bead, track));
         const float dome = metal::fast::sqrt(metal::saturate(1.0F - distance * distance));
         const float2 shift = -(1.0F + parameters.lens) * side * offset * (1.0F + dome) * bead;
-        return alpha > held.w ? float4(shift, trail * (1.0F - bead), alpha) : held;
+        return alpha > held.w ? float4(shift, track * (1.0F - bead), alpha) : held;
     };
     const auto planned = [&](const int level) __attribute__((always_inline)) {
         const Scatter_lattice lattice = scatter_lattice(scatter, level);
-        const float2 most = scatter_attribute_bound(scatter, lattice);
-        const float max_size = metal::max(most.x, pixel);
-        const float half_cell = 0.5F * jitter * lattice.cell;
-        const float2 center = at + (0.5F * (length - 1.0F) * max_size) * row1;
-        const float2 half_box = max_size * (metal::abs(row0) + 0.5F * (length + 1.0F) * metal::abs(row1));
-        const float2 point = (center - lattice.origin) / lattice.cell - 0.5F;
-        const float2 spread = half_box / lattice.cell + 0.5F * jitter;
-        const int2 first = int2(metal::ceil(point - spread));
-        const int2 last = int2(metal::floor(point + spread));
-        const bool x_major = metal::abs(row1.x) >= metal::abs(row1.y);
-        const float dm = x_major ? row1.x : row1.y;
-        const float dn = x_major ? row1.y : row1.x;
-        const float across = (max_size + half_cell * (metal::abs(row0.x) + metal::abs(row0.y))) / (metal::abs(dm) * lattice.cell);
-        const float4 axes = x_major ? float4(lattice.origin, at) : float4(lattice.origin.yx, at.yx);
-        const int4 cells = x_major ? int4(first.x, last.x, first.y, last.y) : int4(first.y, last.y, first.x, last.x);
-        return Scatter_band{axes, cells, lattice, dn / dm, across, max_size, x_major, length > 1.0F};
+        const float radius = metal::max(scatter_attribute_bound(scatter, lattice).x, pixel);
+        const float2 center = (0.5F * (length - 1.0F) * radius) * axes[1];
+        const float2 half_box = radius * (metal::abs(axes[0]) + 0.5F * (length + 1.0F) * metal::abs(axes[1])) + edge;
+        return scatter_window(lattice, at, float4(center - half_box, center + half_box), scatter_jitter(scatter), length > 1.0F ? axes[1] : float2(0.0F), radius + edge, radius);
     };
     const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
         const float2 local = spin * (at - site);
-        return metal::abs(local.x) <= plan.reach && local.y <= plan.reach && local.y >= -length * plan.reach;
+        return metal::abs(local.x) <= plan.reach + edge && local.y <= plan.reach + edge && local.y >= -length * plan.reach - edge;
     };
-    output.write(scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
-                     ? float4(0.0F)
-                     : scatter_swept(scatter, at, pixel, read, float4(0.0F), planned, near, beaded, scatter_start(scatter), int(scatter.levels) - 1),
-        position);
+    output.write(scatter_swept(scatter, at, 0.0F, varied_across(extent), float4(0.0F), planned, near, beaded, scatter_start(scatter), scatter_end(scatter)), position);
 }
 
 template <auto& Height>

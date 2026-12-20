@@ -23,6 +23,8 @@ public interface IPaneHost : IDisposable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public sealed record PaneApplyRestored(IPaneHost Host, Error Cause) : Expected(Cause.Message, Cause.Code, Cause);
+
 public closed record HostSignal {
     public sealed record Received(Key Pane, InputEvent Event) : HostSignal;
 
@@ -51,4 +53,5 @@ public sealed record HostAppearance(Palette Palette, TextFace Face, float TextSi
     public HashSet<DisplayChoice> Choices { get; init; }
     public float Headroom { get; init; } = 1f;
     public TextFace CodeFace { get; init; } = TextFace.Tabular;
+    public ModifierConvention Modifiers { get; init; } = ModifierConvention.Current;
 }

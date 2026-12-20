@@ -19,13 +19,13 @@ public sealed class MemberPathMappingTests : CSharpRuleTest<MappingDeclarationRu
 
             [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
             internal static partial class Listing {
-                [MapPropertyFromSource(nameof(Row.Text), Use = "label")]
+                [MapPropertyFromSource(target: nameof(Row.Text), Use = "label")]
                 internal static partial Row Map(Entry source);
 
                 [NamedMapping("label")]
                 private static string Project(Entry source) {
                     Name label = source.Label;
-                    return {|TRZ1301:label.Value|};
+                    return {|TNET1201:label.Value|};
                 }
 
                 internal static string Read(Entry source) => source.Label.Value;
@@ -46,7 +46,7 @@ public sealed class MemberPathMappingTests : CSharpRuleTest<MappingDeclarationRu
 
             [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
             internal static partial class Listing {
-                [MapProperty(nameof(@Entry.Label.Value), nameof(Row.Text))]
+                [MapProperty(nameof(@Entry.Label.Value), target: nameof(Row.Text))]
                 internal static partial Row Map(Entry source);
 
                 internal static string Read(Entry source) => source.Label.Value;

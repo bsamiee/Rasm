@@ -25,7 +25,7 @@ public sealed class TextureLease : IDisposable {
 
     public Option<TextureLease> Retain() => Optional(Volatile.Read(ref _allocation)).Filter(static held => held.Acquire()).Map(held => new TextureLease(Texture, Shape, held));
 
-    public IMTLTexture Reading(IMTLCommandQueue queue)
+    public IMTLTexture Reading(IMTLCommandQueue? queue = null)
         => Optional(Volatile.Read(ref _allocation)).Bind(held => held.Reading(queue))
             .IfNone(static () => throw new ObjectDisposedException(nameof(TextureLease)));
 
@@ -43,36 +43,48 @@ public sealed class TextureLease : IDisposable {
     public void Dispose() => Interlocked.Exchange(ref _allocation, value: null)?.Release();
 
     private sealed class Allocation(IMTLTexture texture, Func<IMTLTexture, bool, Unit>? returned) {
-        private readonly Atom<(int Prior, int Current, Seq<IMTLCommandQueue> Readers)> _state = Atom((0, 1, Seq<IMTLCommandQueue>()));
+        private readonly Atom<(int Prior, int Current, Seq<IMTLCommandQueue> Readers, bool Reusable)> _state = Atom((0, 1, Seq<IMTLCommandQueue>(), true));
 
         internal bool Acquire()
             => _state.Swap(static state => state.Current is > 0 and < int.MaxValue
-                ? (state.Current, state.Current + 1, state.Readers)
-                : (0, state.Current, state.Readers)).Prior > 0;
+                ? state with { Prior = state.Current, Current = state.Current + 1 }
+                : state with { Prior = 0 }).Prior > 0;
 
         internal void Release()
-            => ignore(_state.Swap(static state => (state.Current, state.Current - 1, state.Readers))
-                is { Prior: 1, Readers: var readers } && returned is not null
-                ? readers.IsEmpty ? returned(texture, true) : Drained(readers, returned)
+            => ignore(_state.Swap(static state => state with { Prior = state.Current, Current = state.Current - 1 })
+                is { Prior: 1, Readers: var readers, Reusable: var reusable } && returned is not null
+                ? readers.IsEmpty ? returned(texture, reusable) : Drained(readers, reusable, returned)
                 : unit);
 
-        internal Option<IMTLTexture> Reading(IMTLCommandQueue queue)
-            => _state.Swap(state => state.Current > 0 && returned is not null && !state.Readers.Exists(reader => reader.Handle == queue.Handle)
-                ? state with { Readers = state.Readers.Add(queue) }
-                : state).Current > 0 ? Some(texture) : None;
+        internal Option<IMTLTexture> Reading(IMTLCommandQueue? queue)
+            => _state.Swap(state => queue switch {
+                null => state with { Reusable = false },
+                { } known when state.Current > 0 && returned is not null && !state.Readers.Exists(reader => reader.Handle == known.Handle)
+                    => state with { Readers = state.Readers.Add(known) },
+                _ => state,
+            }).Current > 0 ? Some(texture) : None;
 
-        private Unit Drained(Seq<IMTLCommandQueue> readers, Func<IMTLTexture, bool, Unit> complete) {
+        private Unit Drained(Seq<IMTLCommandQueue> readers, bool reusable, Func<IMTLTexture, bool, Unit> complete) {
             int pending = readers.Count;
-            int missed = 0;
-            return readers.Iter(queue => Try.lift(() => {
-                using IMTLCommandBuffer marker = queue.CommandBuffer() ?? throw new ObjectDisposedException(nameof(IMTLCommandQueue));
-                marker.AddCompletedHandler(_ => Settled());
-                marker.Commit();
-                return unit;
-            }).Run().IfFail(_ => {
-                Volatile.Write(ref missed, 1);
-                return Settled();
-            }));
+            int missed = reusable ? 0 : 1;
+            return readers.Iter(queue => {
+                int signaled = 0;
+                Fin<Unit> submitted = Try.lift(() => {
+                    using IMTLCommandBuffer marker = queue.CommandBuffer() ?? throw new ObjectDisposedException(nameof(IMTLCommandQueue));
+                    marker.AddCompletedHandler(_ => Signal());
+                    marker.Commit();
+                    return unit;
+                }).Run();
+                if (submitted.IsFail) {
+                    Volatile.Write(ref missed, 1);
+                    Signal();
+                }
+
+                void Signal() {
+                    if (Interlocked.Exchange(ref signaled, 1) is 0)
+                        _ = Settled();
+                }
+            });
 
             Unit Settled() => Interlocked.Decrement(ref pending) is 0 ? complete(texture, Volatile.Read(ref missed) is 0) : unit;
         }

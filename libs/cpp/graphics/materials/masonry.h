@@ -7,13 +7,13 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto mortar_tool(const Rectangular_patch patch, const float2 half_size, const float gap, const float crown) -> float {
+static inline auto mortar_tool(const Chart_footprint patch, const float2 half_size, const float gap, const float crown) -> float {
     const float2 module = 2.0F * half_size;
-    const float2 phase = patch.local / module + 0.5F;
-    const float2 span = patch.span / module;
+    const auto chart = patch / module;
+    const float2 phase = chart.center + 0.5F;
     const float2 radius = metal::min(gap / module, 0.5F);
-    const float bed = Band_profile{radius.y}(phase.y, float2(span.y, 0.0F)).y;
-    const float head = Band_profile{radius.x}(phase.x, float2(span.x, 0.0F)).y;
+    const float bed = Band_profile{radius.y}(phase.y, float2(chart.dx.y, chart.dy.y)).y;
+    const float head = Band_profile{radius.x}(phase.x, float2(chart.dx.x, chart.dy.x)).y;
     return crown * (bed + (1.0F - bed) * head);
 }
 
@@ -92,11 +92,16 @@ struct Masonry {
         const float2 extent = metal::max(unit.half_size - inset, 0.0F);
         const float radius = metal::min3(record.arris * (0.75F + 0.5F * laid.w), extent.x, extent.y);
         const Arris shape{extent, radius};
-        const Rectangular_patch patch{unit.local, span};
-        const float coverage = shape.coverage(patch);
-        const auto joint = [&](const Rectangular_patch window) { return record.mortar_crown != 0.0F ? mortar_tool(window, unit.half_size, gap, record.mortar_crown) : 0.0F; };
+        const float2 share = safe_div(span, at.span().xy, float2(1.0F));
+        const Surface_location site{
+            float3(unit.local, at.point.z), mean ? float3(span.x, 0.0F, 0.0F) : float3(share * at.dx.xy, at.dx.z), mean ? float3(0.0F, span.y, 0.0F) : float3(share * at.dy.xy, at.dy.z)
+        };
+        const auto footprint = chart_footprint(site);
+        const auto portion = footprint.clipped(site, -extent, extent);
+        const float coverage = shape.coverage(footprint, portion.area);
+        const auto joint = [&](const Chart_footprint window) { return record.mortar_crown != 0.0F ? mortar_tool(window, unit.half_size, gap, record.mortar_crown) : 0.0F; };
         const auto clay = [&] {
-            const auto inside = patch.clipped(extent);
+            const Rectangular_patch inside{portion.at.point.xy, portion.at.span().xy};
             const float2 axes = Layout == Bond::herringbone && unit.half_size.y > unit.half_size.x ? float2(-direction.y, direction.x) : direction;
             const auto frame = metal::transpose(rotation(axes));
             const float2 place = inside.local / unit.half_size;
@@ -105,8 +110,7 @@ struct Masonry {
             const float stretch = metal::max(record.face_stretch, 1.0F);
             const float thrown = 1.0F - 1.0F / stretch;
             const float2 scale = float2(stretch, 1.0F) * record.face_pitch;
-            const float2 share = safe_div(inside.span, at.span().xy, float2(1.0F));
-            const float2 reach = safe_div(metal::abs(frame * (share * at.dx.xy)) + metal::abs(frame * (share * at.dy.xy)), scale);
+            const float2 reach = safe_div(metal::abs(frame * portion.at.dx.xy) + metal::abs(frame * portion.at.dy.xy), scale);
             const float visible = mean || record.face_pitch <= 0.0F ? 0.0F : detail_weight(metal::max(reach.x, reach.y));
             const float2 tool_point = safe_div(frame * inside.local, scale);
             const float drag = visible > 0.0F ? visible * gradient_noise(tool_point, branch(seed, 2U)) : 0.0F;
@@ -117,7 +121,7 @@ struct Masonry {
             const float relief = record.face_relief;
             const float bow = laid.z - 0.5F + metal::dot(laid.xy - 0.5F, square - 1.0F / 3.0F) + (laid.w - 0.5F) * place.y;
             const float grain_pitch = 0.25F * record.face_pitch;
-            const Chart_footprint grains{inside.local, share * at.dx.xy, share * at.dy.xy};
+            const auto grains = chart_footprint(portion.at);
             const float4 grit = grain_pitch > 0.0F ? masonry_grit(grains / float2(grain_pitch), branch(seed, 4U), mean) : float4(0.0F);
             const float lip = radius > 0.0F ? shape.lip(inside, radius) : 0.0F;
             const float contact = (1.0F - thrown) * lip;
@@ -128,7 +132,7 @@ struct Masonry {
             const float intact = coverage - fracture;
             const float tint = intact * firing + fracture * metal::mix(0.14F, 0.47F, batch);
             const float face = record.depth - radius * lip + relief * bow + grit_relief * grit.y + tooling * drag;
-            const float height = coverage * (face - chip.y - joint(inside));
+            const float height = coverage * (face - chip.y - joint(grains));
             const float marking = 1.0F + 0.20F * grit.x - 0.095F * contact + 0.12F * thrown * drag;
             const float4 pigment = (premultiply(record.light, coverage - tint) + premultiply(record.dark, tint)) * float4(float3(marking), 1.0F);
             const float rough = record.finish.roughness + 0.1F * (0.5F - firing) + 0.12F * grit.w;
@@ -139,7 +143,7 @@ struct Masonry {
             const float spread = metal::dot(float2(intact, fracture), roughness_variance(phases)) + coverage * variance;
             return metal::float3x4(float4(coverage, tint, fracture, height), pigment, float4(spread, intact * axial_moment(axes), 0.0F));
         };
-        return (coverage > 0.0F ? clay() : metal::float3x4(0.0F)) + metal::float3x4(float4(0.0F, 0.0F, 0.0F, joint(patch)), float4(0.0F), float4(0.0F));
+        return (coverage > 0.0F ? clay() : metal::float3x4(0.0F)) + metal::float3x4(float4(0.0F, 0.0F, 0.0F, joint(footprint)), float4(0.0F), float4(0.0F));
     }
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
@@ -193,20 +197,25 @@ struct Masonry {
                 const float start = point.y / record.module.y - 0.5F * rows;
                 const float first = metal::floor(start);
                 const float offset = start - first;
+                const float covered = metal::ceil(rows + offset);
+                const float tolerance = metal::max3(span.x, record.mortar_width, center.minimum_run * metal::sqrt(FLT_EPSILON));
+                const uint search = uint(metal::min(covered, metal::ceil(center.minimum_run / tolerance)));
                 const auto period = [&](const uint i, const uint previous) {
                     const float phase = float(i) * (record.stagger - metal::rint(record.stagger));
                     return metal::select(previous, i, metal::abs(phase - metal::rint(phase)) <= metal::abs(phase) * FLT_EPSILON);
                 };
-                const uint covered = uint(metal::ceil(rows + offset));
-                const uint repeat = Layout == Bond::patterned ? record.courses : fold(1U, covered, 1U, 0U, period, [](const uint result) { return result == 0U; });
-                const uint count = repeat > 0U ? metal::min(repeat, covered) : covered;
-                const float cycles = metal::floor(rows / float(count));
-                const float end = offset + metal::fmod(rows, float(count));
-                const auto course = [&](const uint i, const metal::float3x4 sum) {
-                    const float width = cycles + metal::saturate(end - float(i)) + metal::saturate(end - float(i + count)) - offset * float(i == 0U);
-                    return sum + width * row((first + float(i) + 0.5F) * record.module.y, record.module.y, true);
+                const uint repeat = Layout == Bond::patterned ? record.courses : fold(1U, search + 1U, 1U, 0U, period, [](const uint result) { return result == 0U; });
+                const auto courses = [&] {
+                    const uint count = repeat > 0U ? uint(metal::min(float(repeat), covered)) : search;
+                    const float cycles = metal::floor(rows / float(count));
+                    const float end = offset + metal::fmod(rows, float(count));
+                    const auto course = [&](const uint i, const metal::float3x4 sum) {
+                        const float width = cycles + metal::saturate(end - float(i)) + metal::saturate(end - float(i + count)) - offset * float(i == 0U);
+                        return sum + width * row((first + float(i) + 0.5F) * record.module.y, record.module.y, true);
+                    };
+                    return fold(0U, count, 1U, metal::float3x4(0.0F), course) * (1.0F / rows);
                 };
-                return fold(0U, count, 1U, metal::float3x4(0.0F), course) * (1.0F / rows);
+                return repeat > 0U || float(search) >= covered ? courses() : course_mean(center, 0.0F, record.module.y, half_module.y);
             };
             const auto mean_columns = [&] {
                 return periodic_cells(

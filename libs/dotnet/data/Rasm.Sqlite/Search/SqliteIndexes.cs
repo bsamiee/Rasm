@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB;
@@ -20,7 +21,10 @@ internal sealed record SqliteLexical(string Name, Seq<(ColumnDescriptor Column, 
 
     internal Expression<Func<IndexRow, double>> Score { get; } = Scored(Columns);
 
-    internal string Rebuild => $"INSERT INTO {Name.Quoted()}({Name.Quoted()}) VALUES('rebuild')";
+    internal string Command(string command, Option<int> rank = default)
+        => rank.Match(
+            Some: value => string.Create(CultureInfo.InvariantCulture, $"INSERT INTO {Name.Quoted()}({Name.Quoted()}, rank) VALUES({command.Quoted('\'')}, {value})"),
+            None: () => $"INSERT INTO {Name.Quoted()}({Name.Quoted()}) VALUES({command.Quoted('\'')})");
 
     internal ITable<IndexRow> Rows(DataConnection db) => db.GetTable<IndexRow>().TableName(Name);
 
@@ -35,18 +39,17 @@ internal sealed record SqliteLexical(string Name, Seq<(ColumnDescriptor Column, 
 
 internal sealed record SqliteVector(string Name, ColumnDescriptor Column, int Dimensions, VectorMetric Metric, string Distance) {
     internal Seq<string> Refill(string table, string rowId)
-        => [
-            $"DELETE FROM {Name.Quoted()}",
-            $"INSERT INTO {Name.Quoted()}(rowid, embedding) SELECT {rowId.Quoted()}, {Column.ColumnName.Quoted()} "
-            + $"FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL",
-        ];
+        => [$"DELETE FROM {Name.Quoted()}", $"INSERT INTO {Name.Quoted()}(rowid, embedding) {Source(table, rowId)}"];
 
     internal string MembershipFindings(string table, string rowId)
         => $"""
             SELECT {Name.Quoted('\'')}, 'row ' || rowid || ' of ' || {table.Quoted('\'')} || ' is not indexed'
-            FROM (SELECT {rowId.Quoted()} AS rowid FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL EXCEPT SELECT rowid FROM {Name.Quoted()})
+            FROM (SELECT rowid FROM ({Source(table, rowId)}) EXCEPT SELECT rowid FROM {Name.Quoted()})
             UNION ALL
             SELECT {Name.Quoted('\'')}, 'row ' || rowid || ' has no vector in ' || {table.Quoted('\'')}
-            FROM (SELECT rowid FROM {Name.Quoted()} EXCEPT SELECT {rowId.Quoted()} FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL)
+            FROM (SELECT rowid FROM {Name.Quoted()} EXCEPT SELECT rowid FROM ({Source(table, rowId)}))
             """;
+
+    private string Source(string table, string rowId)
+        => $"SELECT {rowId.Quoted()} AS rowid, {Column.ColumnName.Quoted()} FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL";
 }

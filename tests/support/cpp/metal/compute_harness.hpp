@@ -40,40 +40,34 @@ auto checked(std::expected<Value, Compute_error> result, std::source_location so
 inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vector<Step> leading = {}) -> std::expected<std::vector<std::array<float, 4>>, Compute_error> {
     const auto extent = pass.grid;
     constexpr NSUInteger output_slot = 0U;
+    constexpr std::array<std::uint32_t, 4> unwritten{0x7FC0'0001U, 0x7FC0'0002U, 0x7FC0'0003U, 0x7FC0'0004U};
+    constexpr auto sentinel = std::bit_cast<std::array<float, 4>>(unwritten);
     const auto make_output = [&] -> std::expected<id<MTLTexture>, Compute_error> {
         const bool image = extent.width != 0U && extent.height != 0U && extent.depth == 1U;
+        const auto initialized = [&] {
+            const std::vector texels(extent.width * extent.height, sentinel);
+            return harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{texels}));
+        };
         return !image ? failure(Compute_failure::texture, std::format("{} requires a nonempty 2D RGBA32Float output, received {} × {} × {}", pass.entry, extent.width, extent.height, extent.depth))
                : std::ranges::contains(pass.textures, output_slot, &Texture_binding::index)
                    ? failure(Compute_failure::binding, std::format("{} reserves texture slot {} for its RGBA32Float output", pass.entry, output_slot))
                : extent.width > std::vector<std::array<float, 4>>{}.max_size() / extent.height
                    ? failure(Compute_failure::texture, std::format("{} RGBA32Float output extent {} × {} exceeds host storage", pass.entry, extent.width, extent.height))
-                   : harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite);
+                   : initialized();
     };
 
     return make_output().and_then([&](id<MTLTexture> output) {
-        constexpr std::array<std::uint32_t, 4> unwritten{0x7FC0'0001U, 0x7FC0'0002U, 0x7FC0'0003U, 0x7FC0'0004U};
-        constexpr auto sentinel = std::bit_cast<std::array<float, 4>>(unwritten);
-        [output replaceRegion:MTLRegionMake2D(0U, 0U, extent.width, extent.height)
-                  mipmapLevel:0U
-                    withBytes:std::vector(extent.width * extent.height, sentinel).data()
-                  bytesPerRow:extent.width * sizeof(sentinel)];
         pass.textures.push_back(Texture_binding{.index = output_slot, .texture = output});
-        const auto submit = [&, entry = pass.entry](std::span<const Step> steps) {
-            return harness.run(steps)
-                .and_then([&](const Commit_timing&) { return harness.read_texture<std::array<float, 4>>(output); })
-                .and_then([&](std::vector<std::array<float, 4>> pixels) -> std::expected<std::vector<std::array<float, 4>>, Compute_error> {
-                    const auto missing = std::ranges::find(pixels, unwritten, [](const std::array<float, 4>& pixel) static { return std::bit_cast<std::array<std::uint32_t, 4>>(pixel); });
-                    const auto index = static_cast<std::size_t>(missing - pixels.begin());
-                    return missing == pixels.end()
-                               ? std::expected<std::vector<std::array<float, 4>>, Compute_error>{std::move(pixels)}
-                               : failure(Compute_failure::readback, std::format("{} left RGBA32Float output unwritten at ({}, {})", entry, index % extent.width, index / extent.width));
-                });
-        };
-        const auto batch = [&] {
-            leading.emplace_back(std::move(pass));
-            return submit(leading);
-        };
-        return leading.empty() ? submit(std::array{Step{std::move(pass)}}) : batch();
+        const auto entry = pass.entry;
+        leading.emplace_back(std::move(pass));
+        return harness.run(leading)
+            .and_then([&](const Commit_timing&) { return harness.read_texture<std::array<float, 4>>(output); })
+            .and_then([&](std::vector<std::array<float, 4>> pixels) -> std::expected<std::vector<std::array<float, 4>>, Compute_error> {
+                const auto missing = std::ranges::find(pixels, unwritten, [](const std::array<float, 4>& pixel) static { return std::bit_cast<std::array<std::uint32_t, 4>>(pixel); });
+                const auto index = static_cast<std::size_t>(missing - pixels.begin());
+                return missing == pixels.end() ? std::expected<std::vector<std::array<float, 4>>, Compute_error>{std::move(pixels)}
+                                               : failure(Compute_failure::readback, std::format("{} left RGBA32Float output unwritten at ({}, {})", entry, index % extent.width, index / extent.width));
+            });
     });
 }
 

@@ -80,25 +80,20 @@ internal sealed class TemplateReplacement(IMethodSymbol owner, IAnonymousFunctio
         }
 
         ImmutableArray<(TextSpan Span, string Text, string Display, Location? Operand, ITypeSymbol? Type)> parts = [.. _body.Slots.Select(Part)];
-        string Write(bool display, ImmutableArray<TextSpan> grouped)
-            => _body.Text.WithChanges(parts.Select(part => {
-                string text = display ? part.Display : part.Text;
-                return new TextChange(part.Span, grouped.Contains(part.Span) ? $"({text})" : text);
-            })).ToString();
-
-        string body = Write(display: true, []);
+        string body = _body.Text.WithChanges(parts.Select(static part => new TextChange(part.Span, part.Display))).ToString();
         SyntaxNode parsed = _isExpression ? SyntaxFactory.ParseExpression(body) : SyntaxFactory.ParseStatement(body);
         ImmutableArray<TextSpan> parentheses = [
             .. from placement in TextChanges.Place(parts.Select(static part => (part, part.Span, part.Display.Length)))
                where placement.Item.Operand is not null && !parsed.DescendantNodesAndSelf(placement.Span).Any(node => node.Span == placement.Span)
                select placement.Item.Span,
         ];
+        TextChange Change(TextSpan span, string text) => new(span, parentheses.Contains(span) ? $"({text})" : text);
         return (
-            new(site.GetLocation(), (declaredType is null ? prefix : $"{Edit.Operand}{prefix}") + Write(display: false, parentheses) + suffix,
+            new(site.GetLocation(), (declaredType is null ? prefix : $"{Edit.Operand}{prefix}") + TextChanges.Recipe(_body.Text, [.. parts.Select(part => Change(part.Span, part.Text))]) + suffix,
                 [.. declaredType is null ? [] : new[] { declaredType.GetLocation() }, .. parts.Select(static part => part.Operand).OfType<Location>()]) {
                 Members = _referencedMembers,
                 Types = [.. parts.Select(static part => part.Type).OfType<ITypeSymbol>()],
             },
-            $"{declaredType}{prefix}{(parentheses.IsEmpty ? body : Write(display: true, parentheses))}{suffix}");
+            $"{declaredType}{prefix}{(parentheses.IsEmpty ? body : _body.Text.WithChanges(parts.Select(part => Change(part.Span, part.Display))).ToString())}{suffix}");
     }
 }

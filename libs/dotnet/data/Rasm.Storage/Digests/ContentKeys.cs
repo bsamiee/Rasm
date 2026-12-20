@@ -10,6 +10,8 @@ namespace Rasm.Storage.Digests;
 public static class ContentKeys {
     public static UInt128 Of(string scope, Func<XxHash128, XxHash128> fields) => fields(new XxHash128().Text(scope)).GetCurrentHashAsUInt128();
 
+    public static UInt128 Of(string scope, ReadOnlySpan<byte> bytes) => new XxHash128().Text(scope).Bytes(bytes).GetCurrentHashAsUInt128();
+
     extension(UInt128 value) {
         public Guid Id {
             get {

@@ -70,7 +70,14 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
     internal override IO<T> Shown(Option<RhinoDoc> owner)
         => Kind switch {
             ValueKind<T>.File file => Browsed(file, owner).Bind(paths => IO.lift(file.Made(paths))),
-            ValueKind<T>.Range range => Ranged(range, owner),
+            ValueKind<T>.Range range =>
+                from doc in IO.lift(() => owner.ToFin(Fault.Of(RhinoReason.Missing, typeof(RhinoDoc))))
+                from units in DocumentUnits.Read(doc)
+                let start = Initial.Map(value => range.Read(value, units)).IfNone((Min: 0d, Max: 1d))
+                from chosen in use(() => new RangeDialog(start.Min, start.Max, units.Precision, units.Precision, range.Ends.Min, range.Ends.Max) { Title = Title.Local })
+                    .Bind(dialog => StockDialog.Presented(dialog, owner).Bind(ok => IO.lift(Conversions.Present(ok, (dialog.Min, dialog.Max)).ToFin(Errors.Cancelled))))
+                    .Bracket()
+                select range.Made(chosen, units),
             ValueKind<T>.Color color => StockDialog.Answered(() => {
                 Color4f held = Initial.Map(color.Read).IfNone(Color4f.White);
                 OnColorChangedEvent? preview = Preview.Map(write =>
@@ -90,8 +97,26 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
                         [.. list.Names], [.. list.Names.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First)])))
                         .Map(picked => list.Names.Map(toHashSet(picked).Contains))
                 select list.Made(picks),
-            ValueKind<T>.Number { Scale: var scale } => Numbered(scale, owner),
-            ValueKind<T>.Fields { Properties: var fields } => Properties(fields, owner),
+            ValueKind<T>.Number { Scale: var scale } =>
+                from length in IO.lift(() => owner.Map(static doc => Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))).IfNone(LengthUnit.Meters))
+                from accepted in StockDialog.Answered(() => {
+                    Notation notation = scale.Notation;
+                    double start = notation.Shown(Initial.Bind(Domain.Number).IfNone(() => double.Clamp(0d, scale.Low, scale.High)), length);
+                    string caption = notation.Symbol(length).Fold(Said, static (message, label) => $"{message} ({label})");
+                    return ShowNumberBox(Title.Local, caption, ref start, notation.Shown(scale.Low, length), notation.Shown(scale.High, length))
+                        ? Some(notation.Based(start, length))
+                        : None;
+                })
+                from value in IO.lift(() => Domain.Numbered(Initial, accepted).IfNone(() => Fault.Of(RhinoReason.Mismatched, typeof(T))))
+                select value,
+            ValueKind<T>.Fields { Properties: var fields } =>
+                from initial in IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
+                from values in StockDialog.Modal(owner, () => new PropertyListBoxDialog(Title.Local, Said,
+                    fields.Map(static field => field.Name).ToArray(), [.. fields.Map(field => Conversions.Unset(field.Read(initial)))]), static dialog => dialog.Values)
+                from valid in IO.lift(() => Fault.Unless(values.Length == fields.Count, RhinoReason.Mismatched, (values.Length, fields.Count)))
+                from written in fields.Zip(toSeq(values)).FoldM(initial, static IO<T> (T state, (Property<T, string> First, string Second) pair) =>
+                    IO.lift(() => pair.First.Written(state, pair.Second)))
+                select written,
             ValueKind<T>.State state => IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
                 .Bind(initial => StockDialog.Suppressing(state.Suppression, initial, box => Stated(state, initial, owner, box))),
         };
@@ -99,43 +124,12 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
     private IO<T> Listed(Seq<T> items)
         => StockDialog.Answered(() => {
             Seq<Picked<T>> rows = items.Map(static item => new Picked<T>(item, Item.Named(unit, item).Name)).Strict();
-            return Form.Exists(static form => form == ControlForm.Menu) && rows.DistinctBy(static row => row.Name, StringComparer.Ordinal).Count() == rows.Count
+            return Form.Exists(static form => form == ControlForm.Menu) && toSeq(rows.DistinctBy(static row => row.Name, StringComparer.Ordinal)).Count == rows.Count
                 ? Optional(ShowComboListBox(Title.Local, Said, rows.Map(static row => row.Name).ToArray()))
                     .Bind(name => rows.Find(row => StringComparer.Ordinal.Equals(row.Name, name))).Map(static row => row.Value)
                 : ShowListBox(Title.Local, Said, rows.ToArray(), Initial.Bind(value => rows.Find(row => System.Collections.Generic.EqualityComparer<T>.Default.Equals(row.Value, value)))
                     .ValueUnsafe()) is Picked<T> selected ? Some(selected.Value) : None;
         });
-
-    private IO<T> Numbered(Scale scale, Option<RhinoDoc> owner)
-        => from length in IO.lift(() => owner.Map(static doc => Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))).IfNone(LengthUnit.Meters))
-           from accepted in StockDialog.Answered(() => {
-               Notation notation = scale.Notation;
-               double start = notation.Shown(Initial.Bind(Domain.Number).IfNone(() => double.Clamp(0d, scale.Low, scale.High)), length);
-               string caption = notation.Symbol(length).Fold(Said, static (message, label) => $"{message} ({label})");
-               return ShowNumberBox(Title.Local, caption, ref start, notation.Shown(scale.Low, length), notation.Shown(scale.High, length))
-                   ? Some(notation.Based(start, length))
-                   : None;
-           })
-           from value in IO.lift(() => Domain.Numbered(Initial, accepted).IfNone(() => Fault.Of(RhinoReason.Mismatched, typeof(T))))
-           select value;
-
-    private IO<T> Ranged(ValueKind<T>.Range range, Option<RhinoDoc> owner)
-        => from doc in IO.lift(() => owner.ToFin(Fault.Of(RhinoReason.Missing, typeof(RhinoDoc))))
-           from units in DocumentUnits.Read(doc)
-           let start = Initial.Map(value => range.Read(value, units)).IfNone((Min: 0d, Max: 1d))
-           from chosen in use(() => new RangeDialog(start.Min, start.Max, units.Precision, units.Precision, range.Ends.Min, range.Ends.Max) { Title = Title.Local })
-               .Bind(dialog => StockDialog.Presented(dialog, owner).Bind(ok => IO.lift(Conversions.Present(ok, (dialog.Min, dialog.Max)).ToFin(Errors.Cancelled))))
-               .Bracket()
-           select range.Made(chosen, units);
-
-    private IO<T> Properties(Seq<Property<T, string>> fields, Option<RhinoDoc> owner)
-        => from initial in IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
-           from values in StockDialog.Modal(owner, () => new PropertyListBoxDialog(Title.Local, Said,
-               fields.Map(static field => field.Name).ToArray(), [.. fields.Map(field => Conversions.Unset(field.Read(initial)))]), static dialog => dialog.Values)
-           from valid in IO.lift(() => Fault.Unless(values.Length == fields.Count, RhinoReason.Mismatched, (values.Length, fields.Count)))
-           from written in fields.Zip(toSeq(values)).FoldM(initial, static IO<T> (T state, (Property<T, string> First, string Second) pair) =>
-               IO.lift(() => pair.First.Written(state, pair.Second)))
-           select written;
 
     private IO<T> Edited(ValueKind<T>.Text text, Option<RhinoDoc> owner)
         => from valid in IO.lift(() => Fault.Unless(!text.Rules.Secret || text.Rules.Lines is 1, RhinoReason.Unsupported, text.Rules.Lines))
@@ -179,9 +173,10 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
                 .Map(extensions => new FileTypeRow(None, kind.Name, extensions))).As())
             let initial = Conversions.Unset(Initial.Bind(file.Current).Map(static path => path.To()))
             from dialog in use(() => file.Rules.Choice.Switch(
-                open: CommonDialog () => new OpenFileDialog { Title = Title.Local, MultiSelect = file.MultiSelect, FileName = initial },
-                save: CommonDialog () => new SaveFileDialog { Title = Title.Local, FileName = initial },
-                folder: CommonDialog () => new SelectFolderDialog { Title = Title.Local, Directory = file.InitialFolder.Map(static path => path.To()).IfNone(initial) }))
+                (Title: Title.Local, file.MultiSelect, Initial: initial, Folder: file.InitialFolder),
+                open: static CommonDialog (state) => new OpenFileDialog { Title = state.Title, MultiSelect = state.MultiSelect, FileName = state.Initial },
+                save: static CommonDialog (state) => new SaveFileDialog { Title = state.Title, FileName = state.Initial },
+                folder: static CommonDialog (state) => new SelectFolderDialog { Title = state.Title, Directory = state.Folder.Map(static path => path.To()).IfNone(state.Initial) }))
             from configured in IO.lift(() => Optional(dialog as FileDialog).Iter(picker => {
                 file.InitialFolder.Iter(path => picker.Directory = new Uri(path.To()));
                 kinds.Iter(kind => picker.Filters.Add(new FileFilter(kind.Description, [.. kind.Extensions.Map(static extension => extension.To())])));

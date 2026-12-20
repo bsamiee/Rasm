@@ -1,11 +1,18 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Input.Gumballs;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.Traversals;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
@@ -23,7 +30,68 @@ internal enum PointerObservation { None, Viewport, Position }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, IO<Unit>> Ran);
+public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>> Invoke) {
+    public StateEdit(Func<Seq<ObjRef>, Point3d, IO<Unit>> run) : this((picked, at, _) => run(picked, at)) { }
+
+    public IO<Unit> Ran(Seq<ObjRef> picked, Point3d at) => Invoke(picked, at, None);
+
+    public static StateEdit Enter<T>(RhinoDoc document, Bound<T> field) where T : notnull
+        => new((_, _) =>
+            from _ in Writable(field)
+            let basis = field.InBaseCoordinates()
+            from entered in Prompt.Of(field.Name, new ValueRequest<T>(basis.Domain) { Default = basis.Value }).Ask(document)
+            from written in entered.GotDefault ? unitIO : basis.Write(EditPhase.Commit, entered.Value)
+            select written);
+
+    public static StateEdit Gumball<T>(RhinoDoc document, Bound<T> field, Func<T, IO<GumballRequest>> request, Func<T, GumballMove, Fin<T>> change,
+        Option<Func<T, Widget>> preview = default) where T : notnull
+        => new((_, _, viewport) =>
+            from _ in Writable(field)
+            from initial in IO.lift(field.Value.ToFin(Fault.Of(RhinoReason.Missing, field.Key)))
+            from asked in request(initial)
+            let scoped = InViewport(asked, viewport) with {
+                Preview = preview.Map<Func<GumballMove, Widget>>(show => move => asked.Preview.Map(draw => draw(move)).IfNone(Widget.Empty)
+                    + change(initial, move).Map(show).IfFail(Widget.Empty)) | asked.Preview,
+            }
+            from moved in Prompt.Of(field.Name, scoped).Ask(document)
+            from written in moved.Resting ? unitIO : field.Edited(new Edit<T>(EditPhase.Commit, current =>
+                EqualityComparer<T>.Default.Equals(current, initial) ? change(initial, moved) : Fault.Of(RhinoReason.Taken, field.Key)))
+            select written);
+
+    public static StateEdit ControlPoints(RhinoDoc document, string name, IO<Seq<GripReference>> source,
+        GripCommit publication = GripCommit.InPlace, Option<Func<GripObject, IO<GumballRequest>>> request = default,
+        Option<Func<Committed<GripPublication>, IO<Unit>>> published = default)
+        => new((_, _, viewport) => (
+            from references in source
+            from addresses in Grips.Capture(document, references)
+            from primary in IO.lift(addresses.Head.ToFin(Fault.Of(RhinoReason.Missing, name)))
+            from same in IO.lift(() => Fault.Unless(addresses.ForAll(address => address.OwnerSerial == primary.OwnerSerial), RhinoReason.Mismatched, references))
+            from grips in addresses.MapM(address => address.Find(document))
+            let origins = grips.Map(static grip => grip.CurrentLocation).Strict()
+            let grip = grips[0]
+            from asked in request.Match(Some: prepare => prepare(grip), None: () => GumballRequest.ForGrip(grip))
+            from move in Prompt.Of(name, InViewport(asked, viewport)).Ask(document)
+            from transform in IO.lift(() => move switch { { Resting: true } or { Relocating: true } => Fin.Succ(Option<Transform>.None),
+                {
+                    Action: GumballAction.Translate or GumballAction.Rotate or GumballAction.Scale,
+                    Delta: { IsValid: true } affine, Edits: GumballEdits.None or GumballEdits.Copy
+                } => Conversions.Present(!affine.IsIdentity, affine),
+                _ => Fault.Of(RhinoReason.Unsupported, (move.Action, move.Edits)),
+            })
+            let mode = publication is GripCommit.InPlace && move.Edits is GumballEdits.Copy ? GripCommit.Copies : publication
+            from written in transform.Traverse(affine => (
+                from receipt in Grips.PublishMotion(document, addresses.Map<GripReference>(static address => address), affine,
+                    GripOrigin.Current, mode, name, new Redraw.AllViews(), expectedCurrent: Some(origins))
+                from sent in published.Map(send => send(receipt)).IfNone(unitIO)
+                from accepted in receipt.Value.Refusal.Match(Some: IO.fail<Unit>, None: () => unitIO)
+                select accepted).Uninterrupted).As()
+            select unit).OnMainThread);
+
+    private static GumballRequest InViewport(GumballRequest asked, Option<Guid> viewport)
+        => asked with { Viewport = viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)) | asked.Viewport };
+
+    private static IO<Unit> Writable(Bound field) => IO.lift(Fault.Unless(field.Settable, RhinoReason.Declined, field.Key));
+}
 
 internal sealed class WidgetHistory {
     private sealed record Timeline(HashMap<Key, object> Current, HashMap<uint, HashMap<Key, object>> Before, Seq<UndoRecordEntry> Undoable);
@@ -58,39 +126,50 @@ internal sealed class WidgetHistory {
 
 internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.Duration> time = default, bool keyframed = false) {
     private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start);
+    private sealed record Transition<T>(TimingCurve Curve, Morph<T> Morph) where T : notnull, IInterpolated<T>;
+    private (HashMap<Key, object> Channels, LanguageExt.HashSet<Key> Moving) _drawn;
 
-    internal HashMap<Key, object> Channels { get; private set; }
-    internal bool Moving { get; private set; }
+    internal HashMap<Key, object> Channels => _drawn.Channels;
+    internal bool Moving => !_drawn.Moving.IsEmpty;
     internal NodaTime.Duration Now => time.IfNone(NodaTime.Duration.Zero);
     internal bool Keyframed { get; } = keyframed;
 
-    internal T Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default) where T : notnull, IInterpolated<T>
-        => Keyframed ? target : (at | time).Map(now => Retargeted(key, target, now, curve)).IfNone(target);
+    internal MotionSample<T> Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at, Func<T, bool>? accepts) where T : notnull, IInterpolated<T>
+        => (Keyframed ? None : at | time).Match(
+            Some: now => Retargeted(key, target, now, curve, at.IsNone, accepts),
+            None: () => new MotionSample<T>(key, target, NodaTime.Duration.Zero, 0d));
+
+    internal static MotionSample<T> Sample<T>(Key key, Morph<T> motion, NodaTime.Duration at) where T : notnull, IInterpolated<T>
+        => at < motion.Start ? new(key, motion.From, NodaTime.Duration.Zero, 0d)
+            : new(key, motion.At(at), motion.Elapsed(at), motion.Velocity(at));
 
     internal Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T>
-        => prior.Find(key).Bind(static held => Optional(held as Morph<T>)).Map(static held => held.To);
+        => Previous<Transition<T>>(key).Map(static held => held.Morph.To);
 
-    private T Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T> {
-        Morph<T> motion = curve is TimingCurve.Instant
-            ? new(target, target, now, curve)
-            : prior.Find(key).Bind(static held => Optional(held as Morph<T>))
-                .Map(held => held.Retargeted(target, now, curve)).IfNone(() => new Morph<T>(target, target, now, curve));
-        Channels = Channels.AddOrUpdate(key, motion);
-        Moving |= time.IsSome && !motion.From.Equals(motion.To) && !motion.Settled(now);
-        return motion.At(now);
+    private MotionSample<T> Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve, bool followClock, Func<T, bool>? accepts) where T : notnull, IInterpolated<T> {
+        Morph<T> motion = Previous<Transition<T>>(key).Map(held => held.Morph.Retargeted(target, now, curve, retime: held.Curve != curve))
+            .Filter(moved => accepts?.Invoke(Sample(key, moved, now).Value) is not false).IfNone(() => new Morph<T>(target, target, now, curve));
+        if (followClock)
+            Keep(key, new Transition<T>(curve, motion), !motion.Settled(now));
+        return Sample(key, motion, now);
     }
 
     internal Option<Fraction> Sample(Key key, MotionCycle cycle, Option<NodaTime.Duration> at = default)
-        => Keyframed ? cycle.At(Now) : (at | time).Bind(now => Progressed(key, cycle, now));
+        => Keyframed ? cycle.At(at.IfNone(Now)) : (at | time).Bind(now => Progressed(key, cycle, now, at.IsNone));
 
-    private Option<Fraction> Progressed(Key key, MotionCycle cycle, NodaTime.Duration now) {
-        RunningCycle running = prior.Find(key).Bind(static held => Optional(held as RunningCycle))
+    private Option<Fraction> Progressed(Key key, MotionCycle cycle, NodaTime.Duration now, bool followClock) {
+        RunningCycle running = Previous<RunningCycle>(key)
             .Filter(held => held.Cycle == cycle).IfNone(() => new RunningCycle(cycle, now));
         Option<Fraction> progress = cycle.At(now - running.Start);
-        Channels = Channels.AddOrUpdate(key, running);
-        Moving |= time.IsSome && progress.IsSome;
+        if (followClock)
+            Keep(key, running, progress.IsSome);
         return progress;
     }
+
+    private Option<T> Previous<T>(Key key) where T : class => prior.Find(key).Bind(static held => held is T channel ? Some(channel) : None);
+
+    private void Keep(Key key, object channel, bool moving)
+        => _drawn = (Channels.AddOrUpdate(key, channel), time.IsSome && moving ? _drawn.Moving.TryAdd(key) : _drawn.Moving.Remove(key));
 }
 
 public sealed record WidgetState<TState> where TState : notnull {
@@ -117,10 +196,16 @@ public sealed record WidgetState<TState> where TState : notnull {
         : this(snapshot, write, identity, document, units, theme, hovered, session, history, shaping, Atom((State: false, Pointer: PointerObservation.None))) { }
 
     internal WidgetMotion Transitions { get; init; } = new(default);
+    internal Widget Echo { get; init; } = Widget.Empty;
+    private Option<Key> TransitionScope { get; init; }
 
-    public Option<Key> Hovered { get; }
+    public Option<Key> Hovered { get; private init; }
 
     public Option<Key> Captured { get; internal init; }
+
+    public Option<(Guid Viewport, Key Target)> Focus { get; internal init; }
+
+    public Option<(Guid Viewport, Key Target)> Field { get; internal init; }
 
     internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
 
@@ -149,27 +234,46 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Option<SolvedTheme> Theme { get; }
 
+    public WidgetPresence Presence { get; internal init; } = WidgetPresence.Shown;
+
     public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
 
-    public T Sampled<T>(Key key, T target, TimingCurve curve) where T : notnull, IInterpolated<T>
-        => Sampled(key, target, curve, None);
+    internal WidgetState<TState> InViewport(Guid viewport, Option<Guid> hoveredIn)
+        => this with {
+            Pointer = Pointer.Filter(point => point.Viewport == viewport),
+            Hovered = Hovered.Filter(_ => hoveredIn == Some(viewport)),
+            Focus = Focus.Filter(focused => focused.Viewport == viewport),
+            Field = Field.Filter(field => field.Viewport == viewport),
+            TransitionScope = Some<Key>(new Key.Named(viewport.ToString())),
+        };
 
-    public T Sampled<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
-        => Sampled(key, target, curve, Some(now));
+    private Key TransitionKey(Key key) {
+        Key property = _keyed(key);
+        return TransitionScope.Map(property.Under).IfNone(property);
+    }
 
-    private T Sampled<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at) where T : notnull, IInterpolated<T>
-        => Transitions.Sample(_keyed(key), target, Theme.Exists(static theme => theme.Motion != MotionLevel.Full) ? s_instant : curve, at);
+    public T Sampled<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, bool fades = false) where T : notnull, IInterpolated<T>
+        => Sample(key, target, curve, at, fades: fades).Value;
 
-    public Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T> => Transitions.Destination<T>(_keyed(key));
+    public MotionSample<T> Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, Func<T, bool>? accepts = null, bool fades = false)
+        where T : notnull, IInterpolated<T>
+        => Transitions.Sample(TransitionKey(key), target, Theme.Map(theme => theme.Motion.Map(
+            full: curve,
+            less: (fades, curve) switch {
+                (false, _) => s_instant,
+                (true, TimingCurve.Spring or TimingCurve.Decay) => theme.Timing.Fade,
+                (true, _) => curve,
+            },
+            none: s_instant)).IfNone(curve), at, accepts);
 
-    public Option<Fraction> Sampled(Key key, MotionCycle cycle) => Sampled(key, cycle, None);
+    public MotionSample<T> Sample<T>(Key key, Morph<T> track, NodaTime.Duration at) where T : notnull, IInterpolated<T>
+        => WidgetMotion.Sample(TransitionKey(key), track, at);
 
-    public Option<Fraction> Sampled(Key key, MotionCycle cycle, NodaTime.Duration now)
-        => Sampled(key, cycle, Some(now));
+    public Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T> => Transitions.Destination<T>(TransitionKey(key));
 
-    private Option<Fraction> Sampled(Key key, MotionCycle cycle, Option<NodaTime.Duration> at)
-        => Transitions.Keyframed || Theme.Exists(static theme => theme.Motion == MotionLevel.Full)
-            ? Transitions.Sample(_keyed(key), cycle, at)
+    public Option<Fraction> Sampled(Key key, MotionCycle cycle, Option<NodaTime.Duration> at = default)
+        => Transitions.Keyframed || Theme.ForAll(static theme => theme.Motion == MotionLevel.Full)
+            ? Transitions.Sample(TransitionKey(key), cycle, at)
             : None;
 
     public double Width(string text, double size, Font.FontWeight weight)
@@ -224,7 +328,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public StateEdit Press<T>(Property<TState, T> property, Func<T, T> change) where T : notnull {
         Bound<T> bound = (property with { Key = _keyed(property.Key) }).In(_snapshot, primary: true);
-        return new((_, _) => bound.Value.Map(value => bound.Write(EditPhase.Commit, change(value))).IfNone(unitIO));
+        return new((_, _) => bound.Value.Map(shown => bound.Edited(new Edit<T>(EditPhase.Commit, current => change(bound.Mixed ? shown : current)) { Value = shown }))
+            .IfNone(unitIO));
     }
 
     public StateEdit Run(string name, Func<TState, IO<TState>> work) => new((_, _) => Worked(name, work));
@@ -242,22 +347,41 @@ public sealed record WidgetState<TState> where TState : notnull {
     // --- [COMPOSITION]
 
     public Seq<WidgetState<TItem>> Each<TItem>(Func<TState, Seq<TItem>> read, Func<TState, Seq<TItem>, Fin<TState>> write) where TItem : notnull
-        => read(Value).Map((_, index) => Focused(state => read(state).At(index),
-            (TState state, TItem item) => write(state, read(state).Map((held, at) => at == index ? item : held).Strict()),
-            Some<Key>(new Key.Ordinal((uint)index))));
+        => read(Value).Map((_, index) => Item(read, write, new Key.Ordinal((uint)index), items => items.At(index).Map(_ => index), static _ => true));
+
+    public Seq<WidgetState<TItem>> Each<TItem>(Func<TState, Seq<TItem>> read, Func<TState, Seq<TItem>, Fin<TState>> write, Func<TItem, Key> identity) where TItem : notnull
+        => toSeq(read(Value).AsEnumerable().GroupBy(identity).Where(static group => !group.Skip(1).Any()).Select(static group => group.Key))
+            .Map(key => Item(read, write, key, items => items.AsEnumerable().Select((item, index) => (item, index))
+                .Where(row => identity(row.item) == key).Take(2).ToArray() is [var current] ? Some(current.index) : None,
+                item => identity(item) == key)).Strict();
+
+    private WidgetState<TItem> Item<TItem>(Func<TState, Seq<TItem>> read, Func<TState, Seq<TItem>, Fin<TState>> write,
+        Key key, Func<Seq<TItem>, Option<int>> locate, Func<TItem, bool> accepts) where TItem : notnull {
+        return Focused(state => At(read(state)), (state, item) => Replaced(state, read(state), item), Some(key));
+
+        Option<TItem> At(Seq<TItem> items) => locate(items).Bind(index => items.At(index));
+
+        Fin<TState> Replaced(TState state, Seq<TItem> items, TItem item)
+            => from index in locate(items).ToFin(Fault.Of(RhinoReason.Missing, key))
+               from accepted in Fault.Unless(accepts(item), RhinoReason.Mismatched, key)
+               from updated in write(state, items.Take(index) + item.Cons(items.Skip(index + 1)))
+               select updated;
+    }
 
     public WidgetState<TInner> Under<TInner>(Func<TState, Option<TInner>> read, Func<TState, TInner, Fin<TState>> write) where TInner : notnull
         => Focused(read, write, None);
 
+    public Option<WidgetState<TInner>> Under<TInner>(Key key, Func<TState, Option<TInner>> read, Func<TState, TInner, Fin<TState>> write) where TInner : notnull
+        => Observing(_snapshot.Targets.Head.Bind(read)).Map(_ => Focused(read, write, Some(key)));
+
     private WidgetState<TInner> Focused<TInner>(Func<TState, Option<TInner>> read, Func<TState, TInner, Fin<TState>> write, Option<Key> prefix) where TInner : notnull
         => new(
-            new Snapshot<TInner>(_snapshot.Targets.Choose(read), (property, edit) => _snapshot.Edited(property.Under(read, write), edit.In(read, write))) {
-                Default = _snapshot.Default.Bind(read), Held = _snapshot.Held, Locked = _snapshot.Locked, Format = _snapshot.Format, Refused = _snapshot.Refused,
-            },
+            _snapshot.In(read, write),
             commit => _write(new Commit<TState>(commit.Name, outer =>
                 read(outer).ToFin(Fault.Of(RhinoReason.Missing, typeof(TInner))).Bind(commit.Change).Bind(next => write(outer, next)))),
             key => _keyed(prefix.Map(key.Under).IfNone(key)),
             Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) {
-            Inspecting = Inspecting, Pointer = Pointer, Captured = Captured, Transitions = Transitions,
+            Inspecting = Inspecting, Pointer = Pointer, Captured = Captured, Focus = Focus, Field = Field,
+            Presence = Presence, Transitions = Transitions, TransitionScope = TransitionScope,
         };
 }

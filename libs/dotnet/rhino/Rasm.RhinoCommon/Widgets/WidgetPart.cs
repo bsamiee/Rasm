@@ -69,12 +69,15 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<WidgetPart> Group { get; init; }
     public Option<(Scalar Count, ScalarPoint Offset, Scalar Rotation)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
+    public bool Output { get; init; }
     internal object Identity { get; init; } = new();
     internal Option<Guid> Viewport { get; init; }
+    internal bool IsMenu { get; init; }
+    internal WidgetStyleSheet StyleScope { get; init; } = WidgetStyleSheet.Empty;
 
     internal Seq<Bound> Fields
         => (toSeq(Primitives.OfType<Primitive.Label>().Select(static label => label.Readout)) + Readout.ToSeq())
-            .Bind(static readout => toSeq(readout.Runs.OfType<ReadoutRun.Field>().Select(static field => field.Of)));
+            .Bind(static readout => toSeq(readout.Runs.OfType<ReadoutRun.Field>().Select(static target => target.Of)));
 
     public static WidgetPart Anchored(Point3d at) => new() { Frame = new PartFrame.Model(new Plane(at, Vector3d.ZAxis)) };
 
@@ -94,6 +97,11 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     public WidgetPart While(Scalar shown) => this with { Shown = Some(Shown.Map(held => held * shown).IfNone(shown)) };
 
+    public WidgetPart In(Key occurrence) => this with {
+        HoverInstance = Some(Occurrence.Map(child => child.Under(occurrence)).IfNone(occurrence)),
+        FocusKey = FocusKey.Map(focus => focus.Under(occurrence)),
+    };
+
     public Scalar In(WidgetStyleState state) => new Scalar.State(this) { Test = Some(state) };
 
     public static Widget operator +(WidgetPart left, Widget right) => (Widget)left + right;
@@ -101,10 +109,10 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     // --- [PLACEMENT]
 
     internal Fin<Transform> Placed(ScalarScope scope)
-        => Motions.FoldM(Transform.Identity, (outer, motion) => motion.Placed(scope).Map(inner => outer * inner)).As().Map(moved => Frame switch {
-            PartFrame.Model { Plane: var plane } => moved * Transform.PlaneToPlane(Plane.WorldXY, plane),
-            PartFrame.Sized { Plane: var plane } => moved * Transform.PlaneToPlane(Plane.WorldXY, plane),
-            PartFrame.Facing { Origin: var origin } => moved * Transform.Translation(origin.Value(scope) - Point3d.Origin),
+        => Motion.Placement(scope, Motions).Map(moved => moved * Frame switch {
+            PartFrame.Model { Plane: var plane } => Transform.PlaneToPlane(Plane.WorldXY, plane),
+            PartFrame.Sized { Plane: var plane } => Transform.PlaneToPlane(Plane.WorldXY, plane),
+            PartFrame.Facing { Origin: var origin } => Transform.Translation(origin.Value(scope) - Point3d.Origin),
         });
 
     internal Point3d Anchor(ScalarScope scope)
@@ -117,8 +125,11 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     private Option<Drag> Dragged => Input is PartInput.Hold hold ? hold.Drag : None;
 
     internal IO<Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)>> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
-        Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default)
-        => Dragged.Traverse(drag => drag.Requested(doc, scope, Anchor(scope), moment, together, theme, feedback)).As();
+        Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,
+        Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> contact = default, Option<Point3d> anchor = default)
+        => Dragged.Traverse(drag =>
+            IO.lift(anchor.Match(Some: Fin.Succ, None: () => Placed(scope).Map(placed => Anchor(scope, placed))))
+                .Bind(at => drag.Requested(doc, scope, at, moment, together, theme, feedback, contact: contact, carriers: Motions))).As();
 
     internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default)
         => Dragged.Map(drag => drag.Moved(scope, Anchor(scope), to, phase, feedback: feedback)).IfNone(unitIO);
@@ -126,21 +137,21 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     internal Option<Key> Keyed
         => (Input is PartInput.Press press ? press.Key : None) || (Input.Held || Step).Map(static bound => bound.Key);
 
-    internal Option<Key> StableTarget
-        => FocusKey || (Keyed || (Scroll || Fields.Head).Map(static field => field.Key))
-            .Map(key => HoverInstance.Map(instance => instance.Under(key)).IfNone(key)) || HoverInstance;
+    private Option<Key> Occurrence => HoverInstance || Group.Bind(static group => group.HoverInstance);
 
-    internal Option<Key> HoverKey {
-        get {
-            Option<Key> instance = HoverInstance | Group.Bind(static group => group.HoverInstance);
-            return (Keyed | Group.Bind(static group => group.Keyed)).Map(key => instance.Map(part => part.Under(key)).IfNone(key)) | instance;
-        }
-    }
+    internal Option<Key> StableTarget
+        => FocusKey || (Keyed || (Scroll || Fields.Head).Map(static target => target.Key))
+            .Map(key => Occurrence.Map(instance => instance.Under(key)).IfNone(key)) || Occurrence;
+
+    internal Option<Key> HoverKey
+        => (Keyed || Group.Bind(static group => group.Keyed)).Map(key => Occurrence.Map(part => part.Under(key)).IfNone(key)) || Occurrence;
 
     internal bool SharesTarget(WidgetPart next)
-        => (FocusKey | next.FocusKey).IsSome ? FocusKey == next.FocusKey : HoverKey == next.HoverKey && ((Input, next.Input) switch {
-            (PartInput.Choose first, PartInput.Choose second) => first.Of.Key == second.Of.Key && first.Value.Equals(second.Value),
-            (PartInput.Press first, PartInput.Press second) => first.Key.IsSome || second.Key.IsSome ? first.Key == second.Key : first.Run == second.Run,
-            _ => ReferenceEquals(Identity, next.Identity) || (Input == next.Input && Secondary == next.Secondary && Click == next.Click),
-        });
+        => Viewport == next.Viewport && FocusKey == next.FocusKey && StableTarget == next.StableTarget && Keyed == next.Keyed
+            && (Input, next.Input) switch {
+                (PartInput.Choose first, PartInput.Choose second) => first.Of.Key == second.Of.Key && first.Value.Equals(second.Value),
+                (PartInput.Press first, PartInput.Press second) => (FocusKey | first.Key).IsSome || first.Run == second.Run,
+                _ => ((FocusKey.IsSome || ReferenceEquals(Identity, next.Identity)) && Input.GetType() == next.Input.GetType())
+                    || (Input == next.Input && Secondary == next.Secondary && Click == next.Click),
+            };
 }

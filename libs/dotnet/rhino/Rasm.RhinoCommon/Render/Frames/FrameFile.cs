@@ -7,6 +7,7 @@ using System.Text;
 using System.Xml.Linq;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using Microsoft.VisualStudio.Threading;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -19,7 +20,13 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effects) : IRenderedFrame {
+public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects) : IRenderedFrame, IDisposable {
+    private readonly AsyncSemaphore _gate = new(1);
+    private FileStream? Source { get; init; }
+    private DateTime Written { get; init; }
+    public FilePath Path { get; } = path;
+    public Size Size { get; } = size;
+    public Seq<EffectEntry> Effects { get; } = effects;
 
     // --- [CONSTANTS]
 
@@ -40,34 +47,33 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     public Seq<RenderWindow.StandardChannels> Available
         => RenderChannel.Standards
-            .Filter(channel => !channel.Wireframe && channel.Components.ForAll(component => Planes.ContainsKey(RenderWindow.ChannelId(component))))
+            .Filter(channel => !channel.Wireframe && channel.ComponentIds.ForAll(Planes.ContainsKey))
             .Map(static channel => channel.Channel)
             .Strict();
 
     IO<Size> IRenderedFrame.Size => IO.pure(Size);
 
-    IO<FrameChannels> IRenderedFrame.Channels
-        => IO.lift(() => Available.Map(RenderWindow.ChannelId).Strict()).Map(static channels => new FrameChannels(channels, toHashSet(channels), None));
+    IO<FrameChannels> IRenderedFrame.Channels => IO.lift(() => FrameChannels.Of(Available.Map(RenderWindow.ChannelId).Strict()));
 
     public IO<Unit> Write(FrameSave save, FilePath path)
         => save switch {
-            FrameSave.Frame => FilePublication.Write(path, target => use(() => File.OpenRead(Path))
-                .Bind(source => IO.liftAsync(scope => source.CopyToAsync(target, scope.Token).ToUnit())).Bracket(), FileWriteMode.CreateNew),
-            FrameSave.Encoded encoded => encoded.Written(this, path),
-            FrameSave.Image => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (save, path))),
+            FrameSave.Frame => FilePublication.Write(path, target => OnFile(source => IO.liftAsync(scope => {
+                source.Position = 0;
+                return source.CopyToAsync(target, scope.Token).ToUnit();
+            })), FileWriteMode.CreateNew),
+            _ => save.Written(this, path),
         };
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => OnFile(Path, file => {
-            Rectangle area = region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, Size));
+        => OnFile(file => IO.lift(() => {
             RenderChannel.Standard row = new(channel);
-            return from inside in Fault.Unless(RenderRegion.Fits(area, Size), RhinoReason.OutOfRange, (area, Size))
+            return from area in RenderRegion.Within(Size, region)
                    from supported in Fault.Unless(!row.Wireframe && !row.Components.IsEmpty, RhinoReason.Unsupported, channel)
-                   from planes in row.Components.Map(RenderWindow.ChannelId).Traverse(id =>
+                   from planes in row.ComponentIds.Traverse(id =>
                        Planes.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(at => (Id: id, At: at))).As()
                    from pixels in Samples(file, planes, area)
                    select pixels;
-        });
+        }));
 
     private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes, Rectangle region) {
         int count = checked(region.Width * region.Height);
@@ -95,7 +101,8 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
     // --- [FILES]
 
     public static IO<FrameFile> Open(FilePath path)
-        => OnFile(path, file => {
+        => Scopes.Transfer(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.RandomAccess), file => IO.lift(() => {
+            DateTime written = File.GetLastWriteTimeUtc(file.SafeFileHandle);
             Span<byte> lead = stackalloc byte[StartMark.Length + 2 * sizeof(int)];
             file.ReadExactly(lead);
             int version = BinaryPrimitives.ReadInt32LittleEndian(lead[StartMark.Length..]);
@@ -107,21 +114,29 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
                     using MemoryOwner<byte> header = MemoryOwner<byte>.Allocate(length + trailer);
                     file.ReadExactly(header.Span);
                     return Fault.Unless(Ascii.Equals(header.Span[^BodyMark.Length..], BodyMark), RhinoReason.Missing, BodyMark)
-                        .Bind(_ => Decoded(path, XElement.Parse(Encoding.Unicode.GetString(header.Span[..length])), file.Position));
+                        .Bind(Fin<FrameFile> (Unit _) => Decoded(path, XElement.Parse(Encoding.Unicode.GetString(header.Span[..length])), file, written));
                 });
-        });
+        })).MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, path, inner: error) : error);
 
-    private static IO<T> OnFile<T>(FilePath path, Func<FileStream, Fin<T>> read)
-        => use(() => File.OpenRead(path)).Bind(file => IO.lift(() => read(file)))
-            .MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, path, inner: error) : error)
-            .Bracket();
+    private IO<T> OnFile<T>(Func<FileStream, IO<T>> read)
+        => (from entered in use(IO.liftAsync(scope => _gate.EnterAsync(scope.Token)))
+            from file in Source is { } held ? IO.pure(held) : use(() => File.OpenRead(Path))
+            from result in read(file)
+            from current in IO.lift(() => Fault.Unless(Source is null || File.GetLastWriteTimeUtc(file.SafeFileHandle) == Written, RhinoReason.Unreadable, Path))
+            select result).Bracket().MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, Path, inner: error) : error);
+
+    public void Dispose() {
+        _gate.Dispose();
+        Source?.Dispose();
+    }
 
     // --- [XML]
 
-    private static Fin<FrameFile> Decoded(FilePath path, XElement xml, long body)
+    private static Fin<FrameFile> Decoded(FilePath path, XElement xml, FileStream file, DateTime written)
         => from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
            from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
            from effects in Optional(xml.Element("post-effects-new")).Traverse(Stages).As().Map(static found => found.IfNone([]))
+           let body = file.Position
            from planes in Calls.Each(
                toSeq(xml.Element("channels")?.Elements("channel")),
                (channel, index) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start"))
@@ -129,6 +144,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
                    .Bind(plane => Fault.Unless(plane.Start >= 0 && plane.Start <= long.MaxValue - body, RhinoReason.OutOfRange, plane, index)
                        .Map(_ => (plane.Id, At: body + plane.Start))))
            select new FrameFile(path, size, effects.Map(static row => row.Effect)) {
+               Source = file, Written = written,
                Parameters = toHashMap(effects.Map(static row => (row.Effect.Id, row.Fields))),
                Planes = toHashMap(planes),
            };

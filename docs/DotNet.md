@@ -83,7 +83,7 @@ Sources of each tool and variable:
 |  [05]   | Flake slice `cpp-llvm`        | `clang++` binding targets probe                                                             |
 |  [06]   | Flake slice `base`            | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                |
 |  [07]   | Flake slice `dotnet` on macOS | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release          |
-|  [08]   | Forge Home Manager            | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY` |
+|  [08]   | Forge Home Manager            | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches                                  |
 |  [09]   | Forge system environment      | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
 
 Shells and workloads:

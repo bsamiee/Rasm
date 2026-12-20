@@ -274,16 +274,12 @@ public static class Work {
     }
 
     internal static Operation<LeaseOutcome> Update(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action)
-        => Change(queue, id, token, action, static (target, queue, id, token, held) => target.UpdateLease(queue, id, token, held));
+        => Apply(queue, id, token, action).Map(static transition => transition.Outcome);
 
     internal static Operation<LeaseTransition> Apply(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action)
-        => Change(queue, id, token, action, static (target, queue, id, token, held) => target.ApplyLease(queue, id, token, held));
-
-    private static Operation<TResult> Change<TResult>(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action,
-        Func<StoreInterpreter, string, WorkId, DeliveryToken, LeaseAction, Fin<IO<IO<TResult>>>> change)
         => action.Bind(held => Fault.Unless(held.IsValid, StorageReason.Invalid, (Queue: queue, Id: id, Action: held)).Map(_ => held))
             .Writing(action.Exists(static held => held is LeaseAction.Checkpoint { Extension.IsNone: true }) ? Replay.Idempotent : Replay.Atomic,
-                (target, held) => change(target, queue, id, token, held));
+                (target, held) => target.ApplyLease(queue, id, token, held));
 
     public static Operation<bool> Release(string queue, WorkId id, ReleaseAction action)
         => Fault
@@ -351,8 +347,10 @@ public static class Work {
 
     private static IO<long> RunWorkerCore<TData, TCheckpoint>(Store store, Operation<Option<Lease<TData, TCheckpoint>>> claim,
         Operation<bool> pending, LeaseRunnerOptions options, Func<Lease<TData, TCheckpoint>, EnvIO, ValueTask<Unit>> process) {
-        IO<Option<Option<Lease<TData, TCheckpoint>>>> take = store.Run(claim).Map(Some)
-            | @catch(StorageReason.Contended.IsCauseOf, static _ => IO.pure(Option<Option<Lease<TData, TCheckpoint>>>.None));
+        IO<Option<Option<Lease<TData, TCheckpoint>>>> attempt = store.Run(claim).Map(Some);
+        IO<Option<Option<Lease<TData, TCheckpoint>>>> take = claim.Replay is Replay.Once ? attempt : attempt
+            | @catch(static error => StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
+                static _ => IO.pure(Option<Option<Lease<TData, TCheckpoint>>>.None));
         return IO.lift(options.Validated()).Bind(_ => IO.liftVAsync(RunLoopAsync));
 
         async ValueTask<long> RunLoopAsync(EnvIO env) {
@@ -502,12 +500,15 @@ public static class Work {
                 .Map(_ => Next.Loop<(int Attempt, NodaTime.Duration Delay), T>(
                     (state.Attempt + 1, NodaTime.Duration.Min(options.MaxBusyRetryDelay, state.Delay + state.Delay))));
 
-        return Monad.recur<IO, (int Attempt, NodaTime.Duration Delay), T>(
-            (0, options.BusyRetryDelay),
-            state => store.Run(operation).Bind(result => outcome(result) is LeaseOutcome.Busy && state.Attempt < options.MaxBusyRetries
-                ? Backoff(state)
-                : IO.pure(Next.Done<(int Attempt, NodaTime.Duration Delay), T>(result)))
-                | @catch(error => state.Attempt < options.MaxBusyRetries && StorageReason.Contended.IsCauseOf(error), _ => Backoff(state))).As();
+        IO<T> run = store.Run(operation);
+        return operation.Replay is Replay.Once ? run : Monad.recur<IO, (int Attempt, NodaTime.Duration Delay), T>(
+                (0, options.BusyRetryDelay),
+                state => run.Bind(result => outcome(result) is LeaseOutcome.Busy && state.Attempt < options.MaxBusyRetries
+                    ? Backoff(state)
+                    : IO.pure(Next.Done<(int Attempt, NodaTime.Duration Delay), T>(result)))
+                    | @catch(error => state.Attempt < options.MaxBusyRetries && StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
+                        _ => Backoff(state)))
+            .As();
     }
 
     private static Fin<WorkFilter> ValidFilter(string queue, WorkFilter where)

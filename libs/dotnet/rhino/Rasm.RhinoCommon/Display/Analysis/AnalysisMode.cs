@@ -144,7 +144,7 @@ public record AnalysisMode(Guid Id) {
             doc.Objects.FindId(item.ObjectId) is { IsDeleted: false } current
                 && current.RuntimeSerialNumber == item.RuntimeSerialNumber && current.InVisualAnalysisMode(mode)
                 ? Fault.Unless(current.EnableVisualAnalysisMode(mode, enable: false), RhinoReason.Declined, item, index)
-                : Fin.Succ(unit))).Map(unit));
+                : unit)).Map(unit));
 
     public IO<Seq<AnalysisObjectId>> Active(RhinoDoc doc)
         => Calls.Of(() => VisualAnalysisMode.Find(Id))

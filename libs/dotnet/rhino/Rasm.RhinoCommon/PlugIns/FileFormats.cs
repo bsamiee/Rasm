@@ -57,9 +57,6 @@ public sealed record FileDefinition<TOptions> where TOptions : class {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>> formats) where TOptions : class {
-    private readonly Atom<(HashMap<int, FileFormat<TOptions>> Files, HashMap<(string Description, string Extension), FileFormat<TOptions>> Dialogs)> _listed =
-        Atom((HashMap<int, FileFormat<TOptions>>(), HashMap<(string, string), FileFormat<TOptions>>()));
-
     internal PlugInBody PlugIn { get; } = body;
 
     internal bool HasDialogs { get; } = formats.Exists(static format => format.HasOptions);
@@ -83,15 +80,14 @@ file sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>>
              let dialogs = added.Filter(static row => row.Format.HasOptions).Bind(row => row.Format.Extensions.ToSeq().Map(extension =>
                  (Key: (row.Description, extension.Name.ToUpperInvariant()), Value: row.Format)))
              from unique in IO.lift(Conversions.Unique(dialogs, static row => row.Key))
-             let catalog = (toHashMap(added.Map(static row => (row.Index, row.Format))), toHashMap(unique))
-             from published in _listed.SwapIO(_ => catalog)
              select list).OnMainThread,
             $"{nameof(FileTypeList)}.{nameof(FileTypeList.AddFileType)}")
             .IfFail(static _ => new FileTypeList());
 
     internal WriteFileResult Run(string filename, int index, RhinoDoc doc, TOptions options, Func<string, string> tableName)
         => PlugIn.Owner.Run(
-            (from format in IO.lift(() => _listed.Value.Files.Find(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
+            (from format in IO.lift(() => (index >= 0 ? formats.Filter(item => item.Supports(options)).Strict().At(index) : Option<FileFormat<TOptions>>.None)
+                 .ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
              from path in IO.lift(FilePath.From(filename))
              from ran in format.Run(new FileRun<TOptions>(path, doc, options, tableName))
              select WriteFileResult.Success)
@@ -102,7 +98,13 @@ file sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptions>>
         => ignore(PlugIn.Owner.Run(
             (from attended in HostLifecycle.Interactive
              from wanted in IO.lift(extension.StartsWith('.') ? FileExtension.From(extension) : FileExtension.Named(extension))
-             from format in IO.lift(_listed.Value.Dialogs.Find((description, wanted.Name.ToUpperInvariant())).ToFin(Fault.Of(RhinoReason.Missing, (description, extension))))
+             from format in IO.lift(Fin<FileFormat<TOptions>> () => formats.Filter(item => item.HasOptions
+                     && string.Equals(LocalText.Of(item.Description).Local, description, StringComparison.Ordinal)
+                     && toSeq(item.Extensions).Exists(ext => string.Equals(ext.Name, wanted.Name, StringComparison.OrdinalIgnoreCase))).Strict() switch {
+                         [] => Fault.Of(RhinoReason.Missing, (description, extension)),
+                         [var only] => only,
+                         _ => Fault.Of(RhinoReason.Repeated, (description, extension)),
+                     })
              from shown in format.OptionsDialog.Match(
                  Some: show => show(new FileOptionsDialog(parentWindowHandle, description, wanted)),
                  None: () => format.Options.Match(

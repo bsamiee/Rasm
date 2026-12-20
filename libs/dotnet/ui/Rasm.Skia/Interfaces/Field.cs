@@ -1,4 +1,4 @@
-using System.Globalization;
+using NodaTime;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
@@ -19,21 +19,24 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
 
     internal abstract Option<ControlForm> Form { get; }
 
-    internal virtual Seq<Row<TState>> Supplemental
+    internal override Seq<Row<TState>> Children
         => [.. Folded.ToSeq(), .. Actions, .. Action.Map(static action => action.Command).ToSeq()];
 
     public abstract TResult Read<TResult>(FieldReader<TState, TResult> reader);
 
-    private protected TField Nested<TOuter, TField>(TField field, Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        where TOuter : notnull where TField : Field<TOuter>
-        => (TField)(((Field<TOuter>)Lifted(this, field, read)) with {
-            Folded = Folded.Map(group => group.Under(read, write)),
-            Actions = Actions.Map(action => action.Under(read, write)),
-            Steps = Steps.Map<(int, Func<TOuter, Option<ItemPicture>>)>(steps => (steps.Count, outer => read(outer).Bind(steps.Picture))),
-            Action = Action.Map<(Command<TOuter>, Func<TOuter, bool>)>(action => (action.Command.Under(read, write), outer => read(outer).Exists(action.Active))),
-        });
+    public abstract override Field<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
 
-    internal abstract Field<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
+    private protected TField Nested<TOuter, TField>(TField field, StateScope<TOuter, TState> scope)
+        where TOuter : notnull where TField : Field<TOuter>
+        => Lifted(field with {
+            Folded = Folded.Map(group => group.Under(scope)),
+            Actions = Actions.Map(action => action.Under(scope)),
+            Steps = Steps.Map<(int, Func<TOuter, Option<ItemPicture>>)>(steps => (steps.Count, outer => scope.Read(outer).Bind(steps.Picture))),
+            Action = Action.Map<(Command<TOuter>, Func<TOuter, bool>)>(action => (action.Command.Under(scope), outer => scope.Read(outer).Exists(action.Active))),
+        }, scope);
+
+    private protected Property<TOuter, T> Labeled<TOuter, T>(Property<TState, T> member, StateScope<TOuter, TState> scope) where TOuter : notnull where T : notnull
+        => scope.Lift(member with { Name = Name.IfNone(member.Name), Help = Help });
 }
 
 public abstract record FieldReader<TState, TResult> where TState : notnull {
@@ -57,25 +60,19 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
 
     public override TResult Read<TResult>(FieldReader<TState, TResult> reader) => reader.Read(this);
 
-    internal override Field<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => Nested(new Field<TOuter, T>(Member.Under(read, write)) {
+    public override Field<TOuter, T> Under<TOuter>(StateScope<TOuter, TState> scope)
+        => Nested(new Field<TOuter, T>(Labeled(Member, scope)) {
             Control = Control,
-            Face = Faced(Face, read),
-            Presets = Presets,
-        }, read, write);
+            Face = Faced(Face, scope),
+            Presets = Presets.Map(preset => (scope.Worded(preset.Name), preset.Value)),
+        }, scope);
 }
 
 public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<TState> where TState : notnull where T : notnull {
-    private static readonly Option<Func<T, Key>> s_identity = StateShape.Of<T>() switch {
-        StateShape.Record { Members: var members } => members.Find(static member => member.Identifies)
-            .Bind(static member => member is StateMember<T> owned ? owned.Read(new Identifier()) : None),
-        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => None,
-    };
-
     public Option<ControlForm> Control { get; init; }
     public Func<TState, T, bool> Holds { get; init; } = static (_, _) => true;
     public Func<TState, T, Item<T>> Face { get; init; } = Item.Named;
-    public Option<Func<T, Key>> Identity { get; init; } = s_identity;
+    public Option<Func<T, Key>> Identity { get; init; } = Item<T>.Identifier;
     public Option<Field<TState>> Selected { get; init; }
     public Option<Command<TState>> Added { get; init; }
     public Option<Func<TState, T, float>> Weight { get; init; }
@@ -90,35 +87,29 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
 
     internal override Option<ControlForm> Form => Control;
 
-    internal override Seq<Row<TState>> Supplemental => [.. base.Supplemental, .. Selected.ToSeq(), .. Added.ToSeq()];
+    internal override Seq<Row<TState>> Children => [.. base.Children, .. Selected.ToSeq(), .. Added.ToSeq()];
 
     public override TResult Read<TResult>(FieldReader<TState, TResult> reader) => reader.Read(this);
 
-    private sealed record Identifier : IMemberReader<T, Option<Func<T, Key>>> {
-        public Option<Func<T, Key>> Read<TMember>(StateMember<T, TMember> member) where TMember : notnull
-            => Some<Func<T, Key>>(item => member.Get(item).Map(static value => value switch {
-                Key key => key,
-                var other => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{other}")),
-            }).IfNone(static () => new Key.Path([])));
-    }
-
-    internal override Items<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) {
-        IO<TState> Owner(TOuter outer) => IO.lift(read(outer).ToFin(Fault.Of(SkiaReason.Missing, Member.Key)));
-        return Nested(new Items<TOuter, T>(Member.Under(read, write)) {
+    public override Items<TOuter, T> Under<TOuter>(StateScope<TOuter, TState> scope) {
+        IO<TState> Owner(TOuter outer) => IO.lift(scope.Require(outer));
+        Option<Func<TOuter, TInput, IO<Unit>>> Lift<TInput>(Option<Func<TState, TInput, IO<Unit>>> effect)
+            => effect.Map<Func<TOuter, TInput, IO<Unit>>>(run => (outer, input) => Owner(outer).Bind(state => run(state, input)));
+        return Nested(new Items<TOuter, T>(Labeled(Member, scope)) {
             Control = Control,
-            Holds = (outer, item) => read(outer).Exists(state => Holds(state, item)),
-            Face = Faced(Face, read),
+            Holds = (outer, item) => scope.Read(outer).Exists(state => Holds(state, item)),
+            Face = Faced(Face, scope),
             Identity = Identity,
-            Weight = Weight.Map<Func<TOuter, T, float>>(weight => (outer, item) => read(outer).Map(state => weight(state, item)).IfNone(0f)),
-            Hovered = Hovered.Map<Func<TOuter, Option<T>, IO<Unit>>>(hovered => (outer, item) => Owner(outer).Bind(state => hovered(state, item))),
-            Activated = Activated.Map<Func<TOuter, T, IO<Unit>>>(activated => (outer, item) => Owner(outer).Bind(state => activated(state, item))),
+            Weight = Weight.Map<Func<TOuter, T, float>>(weight => (outer, item) => scope.Read(outer).Map(state => weight(state, item)).IfNone(0f)),
+            Hovered = Lift(Hovered),
+            Activated = Lift(Activated),
             Renamed = Renamed.Map<Func<TOuter, T, Edit<string>, IO<Unit>>>(renamed => (outer, item, edit) => Owner(outer).Bind(state => renamed(state, item, edit))),
-            Viewed = Viewed.Map<Func<TOuter, HashSet<Key>, IO<Unit>>>(viewed => (outer, keys) => Owner(outer).Bind(state => viewed(state, keys))),
-            Selected = Selected.Map(field => field.Under(read, write)),
-            Added = Added.Map(command => command.Under(read, write)),
+            Viewed = Lift(Viewed),
+            Selected = Selected.Map(field => field.Under(scope)),
+            Added = Added.Map(command => command.Under(scope)),
             Ordered = Ordered,
             Removable = Removable,
-        }, read, write);
+        }, scope);
     }
 }
 
@@ -128,7 +119,7 @@ public sealed partial class ControlForm {
     private static readonly Func<StateShape, bool> s_series = static shape => Measured(shape) || (shape is StateShape.Sequence { Element: var element } && Measured(element));
     private static readonly Func<StateShape, bool> s_point = static shape => Numbers(shape, 2, 3) || Holds<UnitPoint>(shape);
     private static readonly Func<StateShape, bool> s_offered = static shape => shape is StateShape.Choice or StateShape.Cases or StateShape.Value or StateShape.Record
-        or StateShape.Sequence { Element: StateShape.Choice };
+        or StateShape.Maybe or StateShape.Sequence { Element: StateShape.Choice };
     private static readonly Func<StateShape, bool> s_color = Holds<Unicolour>;
     private static readonly Func<StateShape, bool> s_text = Holds<string>;
 
@@ -136,8 +127,9 @@ public sealed partial class ControlForm {
     public static readonly ControlForm Check = new(s_flag);
     public static readonly ControlForm Momentary = new(s_flag);
     public static readonly ControlForm Button = new(s_flag);
-    public static readonly ControlForm Bar = new(static shape => s_series(shape) || Numbers(shape, 2, int.MaxValue));
-    public static readonly ControlForm Scrub = new(Measured);
+    public static readonly ControlForm Bar = new(static shape => CalendarField(shape) || s_series(shape) || Numbers(shape, 2, int.MaxValue)
+        || s_color(shape) || Holds<ColorRamp>(shape) || Holds<ToneCurve>(shape));
+    public static readonly ControlForm Scrub = new(static shape => CalendarField(shape) || Measured(shape));
     public static readonly ControlForm Stepper = new(Measured);
     public static readonly ControlForm Dial = new(Measured);
     public static readonly ControlForm Meter = new(Measured);
@@ -149,7 +141,7 @@ public sealed partial class ControlForm {
     public static readonly ControlForm Ring = new(s_offered);
     public static readonly ControlForm Wheel = new(s_color);
     public static readonly ControlForm Swatches = new(s_color);
-    public static readonly ControlForm Entry = new(s_text);
+    public static readonly ControlForm Entry = new(static shape => CalendarField(shape) || s_text(shape));
     public static readonly ControlForm Paragraph = new(s_text);
     public static readonly ControlForm Search = new(s_text);
     public static readonly ControlForm Secret = new(s_text);
@@ -164,6 +156,9 @@ public sealed partial class ControlForm {
     public Func<StateShape, bool> Takes { get; }
 
     private static bool Holds<T>(StateShape shape) => shape.Type == typeof(T);
+
+    private static bool CalendarField(StateShape shape)
+        => Holds<YearMonth>(shape) || Holds<LocalDate>(shape) || Holds<LocalDateTime>(shape) || Holds<LocalTime>(shape) || Holds<DateInterval>(shape);
 
     private static bool Measured(StateShape shape) => shape is StateShape.Value { Notation.IsSome: true };
 

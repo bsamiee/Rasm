@@ -26,7 +26,7 @@ public sealed class OptionalFailureFieldTests : CSharpRuleTest<OptionalFailureFi
 
         internal sealed class Receipt(Option<Error> failure, Option<Error> previous) {
             internal readonly Option<Error> Failure = failure;
-            internal readonly bool Printed {|TRZ1020:= failure.IsNone|};
+            internal readonly bool Printed {|TNET0813:= failure.IsNone|};
             internal readonly bool PreviouslyPrinted = previous.IsNone;
         }
 
@@ -79,6 +79,6 @@ public sealed class OptionalFailureFieldTests : CSharpRuleTest<OptionalFailureFi
             }
         }
         """,
-            Diagnostic("TRZ1020").WithLocation(0).WithArguments("Failure", "Completed", "a `Fin<T>` or a union with one case per result state"),
-            Diagnostic("TRZ1020").WithLocation(1).WithArguments("Transfer", "Paid", "a `Fin<T>` or a union with one case per result state"));
+            Diagnostic("TNET0813").WithLocation(0).WithArguments("Failure", "Completed", "a `Fin<T>` or a union with one case per result state"),
+            Diagnostic("TNET0813").WithLocation(1).WithArguments("Transfer", "Paid", "a `Fin<T>` or a union with one case per result state"));
 }

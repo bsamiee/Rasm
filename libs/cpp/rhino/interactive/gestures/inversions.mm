@@ -6,6 +6,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <flat_map>
 #include <functional>
 #include <numbers>
@@ -21,6 +22,7 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/errors.hpp"
 
 namespace rhino::interactive::gestures {
 
@@ -49,14 +51,13 @@ struct Solving {
 
     auto frame() const -> const Frame& { return pressed.get().frame; }
 
-    auto transformed() const -> bool { return transform && !transform->IsTranslation(ON_ZERO_TOLERANCE); }
-
     auto mapped(std::size_t index, std::span<const double> values) const -> double { return motion_value_of(reader, motion, index, values[index]); }
 };
 
 struct Solution {
     std::size_t count{};
     std::array<double, scene::plane_components> values{};
+    std::optional<Rail_position> rail{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,16 +65,7 @@ struct Solution {
 // --- [AXES]
 
 auto value_of(const Solving& solving, std::size_t index, double placed) -> double {
-    const scene::Rows& rows = solving.reader.rows();
-    const rhino_motion& motion = solving.motion;
-    const std::span<const rhino_scalar> spans = scene::slice(rows.scalars, motion.spans);
-    const auto ranged = [&] {
-        const rhino_component& component = rows.components[motion.components.first + index];
-        const ON_Interval reach{evaluate(solving.reader, spans[2U * index]), evaluate(solving.reader, spans[(2U * index) + 1U])};
-        return std::isnormal(reach.Length()) ? scene::scale_of(component).value_at(reach.NormalizedParameterAt(placed)).value_or(solving.current[index]) : solving.current[index];
-    };
-    const double value = !ON_IsValid(placed) ? solving.current[index] : spans.empty() ? placed : ranged();
-    return ON_IsValid(value) ? value : solving.current[index];
+    return motion_input_of(solving.reader, solving.motion, index, placed).value_or(solving.current[index]);
 }
 
 auto solve_axes(const Solving& solving, std::invocable<std::size_t, std::size_t> auto solve) -> Solution {
@@ -123,8 +115,7 @@ auto rotation_of(const ON_Xform& transform) -> std::optional<ON_Xform> {
     ON_3dVector translation;
     double dilation{};
     ON_Xform rotation;
-    const bool preserves = transform.DecomposeSimilarity(translation, dilation, rotation, ON_ZERO_TOLERANCE) > 0;
-    return preserves && (transform.IsIdentity(ON_ZERO_TOLERANCE) || !rotation.IsIdentity(ON_ZERO_TOLERANCE)) ? std::optional{rotation} : std::nullopt;
+    return transform.DecomposeSimilarity(translation, dilation, rotation, ON_ZERO_TOLERANCE) > 0 ? std::optional{rotation} : std::nullopt;
 }
 
 auto twist_of(const Solving& solving) -> std::optional<double> {
@@ -145,9 +136,8 @@ auto free_turn_of(const Solving& solving) -> std::optional<ON_Xform> {
         };
         return from.IsValid() && to.IsValid() && !from.IsTiny() && !to.IsTiny() ? std::optional{turned()} : std::nullopt;
     };
-    return solving.transform.and_then(rotation_of).or_else([&] { return solving.rolled.and_then([&](const auto& vectors) { return arc(vectors[0], vectors[1]); }); }).or_else([&] {
-        return arc(solving.start - origin, solving.pointer - origin);
-    });
+    return solving.transform ? solving.transform.and_then(rotation_of)
+                             : solving.rolled.and_then([&](const auto& vectors) { return arc(vectors[0], vectors[1]); }).or_else([&] { return arc(solving.start - origin, solving.pointer - origin); });
 }
 
 auto angles_near(const ON_Plane& frame, const ON_Xform& target, const std::array<double, scene::coordinates>& reference) -> std::optional<std::array<double, scene::coordinates>> {
@@ -180,7 +170,8 @@ auto solve_rotation(const Solving& solving) -> Solution {
             const ON_3dPoint grabbed = motion_of(solving.reader, solving.motion, solving.current) * (solving.pressed.get().inverse * solving.start);
             return turn_between(frame, grabbed - origin, solving.pointer - origin);
         };
-        const auto turn = twist_of(solving).transform([&](double twist) { return std::remainder(solving.mapped(0U, solving.initial) + twist - held, 2.0 * std::numbers::pi); }).or_else(dragged);
+        const auto turn =
+            solving.transform ? twist_of(solving).transform([&](double twist) { return std::remainder(solving.mapped(0U, solving.initial) + twist - held, 2.0 * std::numbers::pi); }) : dragged();
         return Solution{.count = 1U, .values = {turn.transform([&](double angle) { return value_of(solving, 0U, held + angle); }).value_or(solving.current[0])}};
     };
     const auto many_axes = [&] {
@@ -210,7 +201,7 @@ auto turn_plane(const Solving& solving, double step) -> std::optional<ON_Plane> 
 auto shift_rotation(const Solving& solving, CRhinoGumballFrame& dragged) -> bool {
     const Frame& frame = solving.frame();
     const ON_3dPoint& origin = frame.plane.origin;
-    const auto turn = twist_of(solving).or_else([&] { return turn_between(frame, solving.start - origin, solving.pointer - origin); });
+    const auto turn = twist_of(solving);
     return turn && dragged.m_plane.Rotate(*turn, frame.directions[frame.slots.front()], origin);
 }
 
@@ -241,7 +232,7 @@ auto solve_scale(const Solving& solving, double step) -> Solution {
         const ON_3dVector& direction = uniform ? radial : frame.directions[axis];
         const double travel = uniform ? radius : start * direction;
         const auto projected = [&] { return std::fabs(travel) > ON_ZERO_TOLERANCE ? std::optional{((solving.pointer - origin) * direction) / travel} : std::nullopt; };
-        return solving.transformed() ? std::optional{transformed_ratio(axis)} : projected();
+        return solving.transform ? std::optional{transformed_ratio(axis)} : projected();
     };
     const auto scaled_plane = [&] {
         std::array factors{1.0, 1.0, 1.0};
@@ -259,30 +250,69 @@ auto solve_scale(const Solving& solving, double step) -> Solution {
 
 // --- [SLIDING]
 
-auto solve_along(const Solving& solving) -> double {
-    const rhino_motion& motion = solving.motion;
-    const rhino_rail& rail = solving.reader.rows().rails[motion.rail];
-    const Motion_start& pressed = solving.pressed;
-    const ON_3dPoint pointer = solving.sample.get().snapped || !pressed.station.IsValid() ? solving.pointer : pressed.station + (solving.pointer - solving.start);
-    double parameter{};
-    return (pressed.rail && pressed.rail->GetClosestPoint(pointer, &parameter) ? std::optional{parameter} : std::nullopt)
-        .and_then([&](double at) {
-            const ON_Interval domain = pressed.rail->Domain();
-            const auto length_fraction = [&](double whole) -> std::optional<double> {
-                const ON_Interval head{domain.Min(), at};
-                double reached{};
-                return head.IsIncreasing() && !pressed.rail->GetLength(&reached, 1.0e-8, &head) ? std::nullopt : std::optional{reached / whole};
+auto continue_on(const ON_Curve& curve, const ON_3dPoint& target, double seed, bool closed) -> std::optional<double> {
+    const ON_Interval domain = curve.Domain();
+    const double half = domain.Length() / 2.0;
+    const ON_Interval window{seed - half, seed + half};
+    const ON_Interval bounded{std::max(window.Min(), domain.Min()), std::min(window.Max(), domain.Max())};
+    const auto local = [&](double from, const ON_Interval& limit) {
+        double parameter{};
+        return limit.IsIncreasing() && curve.GetLocalClosestPoint(target, from, &parameter, &limit) && limit.Includes(parameter) ? std::optional{parameter} : std::nullopt;
+    };
+    return local(seed, bounded).transform([&](double found) {
+        const auto across = [&](double edge, double over, const ON_Interval& span) {
+            double lower{};
+            double upper{};
+            const bool seam = !std::islessgreater(found, edge) || (curve.GetParameterTolerance(edge, &lower, &upper) && ON_Interval{lower, upper}.Includes(found));
+            const auto nearer = [&](double next) -> std::optional<double> {
+                return target.DistanceToSquared(curve.PointAt(next)) < target.DistanceToSquared(curve.PointAt(found)) ? std::optional{next} : std::nullopt;
             };
-            return magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length) ? pressed.length.and_then(length_fraction) : std::optional{domain.NormalizedParameterAt(at)};
-        })
-        .and_then([&](double along) {
-            const scene::Scale scale{.range = ON_Interval{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)}, .curve = rail.curve};
-            const double current = solving.mapped(0U, solving.current);
-            const double turn = pressed.rail->IsClosed() ? std::round(scale.fraction_of(current) - along) : 0.0;
-            return scale.value_at(along + turn);
-        })
-        .transform([&](double along) { return value_of(solving, 0U, along); })
-        .value_or(solving.current[0]);
+            return seam ? local(over, span).and_then(nearer) : std::nullopt;
+        };
+        return !closed ? found
+               : window.Min() < domain.Min() ? across(domain.Min(), domain.Max(), {window.Min() + domain.Length(), domain.Max()}).value_or(found)
+               : window.Max() > domain.Max() ? across(domain.Max(), domain.Min(), {domain.Min(), window.Max() - domain.Length()}).value_or(found)
+                                            : found;
+    });
+}
+
+auto measure_on(const Motion_start& pressed, double parameter, double previous) -> std::optional<Rail_position> {
+    const scene::Track& track = *pressed.track;
+    const ON_Curve& curve = *track.curve;
+    const ON_Interval domain = curve.Domain();
+    const auto measure = [&](double length) {
+        const ON_Interval traveled{domain.Min(), parameter};
+        double reached{};
+        return !traveled.IsIncreasing() || curve.GetLength(&reached, 1.0e-8, &traveled) ? std::optional{reached / length} : std::nullopt;
+    };
+    const auto fraction = track.by_length ? pressed.length.and_then(measure) : std::optional{domain.NormalizedParameterAt(parameter)};
+    return fraction.and_then([&](double turn) {
+        const double unwrapped = track.closed ? turn + std::round(previous - turn) : turn;
+        return ON_IsValid(unwrapped) ? std::optional{Rail_position{.parameter = parameter, .fraction = unwrapped}} : std::nullopt;
+    });
+}
+
+auto solve_along(const Solving& solving) -> Solution {
+    const Motion_start& pressed = solving.pressed;
+    const auto place = [&](const scene::Track& track) {
+        const bool reacquire = solving.sample.get().reacquire;
+        const ON_3dPoint pointer = reacquire ? solving.pointer : pressed.station + (solving.pointer - solving.start);
+        const auto nearest = [&] {
+            double parameter{};
+            const ON_Interval domain = track.curve->Domain();
+            return track.curve->GetClosestPoint(pointer, &parameter, 0.0, &domain) && domain.Includes(parameter) ? std::optional{parameter} : std::nullopt;
+        };
+        const auto continuation = [&](const Rail_position& prior) { return continue_on(*track.curve, pointer, prior.parameter, track.closed); };
+        const auto parameter = reacquire ? nearest() : pressed.rail_position.and_then(continuation);
+        return parameter
+            .and_then([&](double at) { return measure_on(pressed, at, pressed.rail_position.transform(&Rail_position::fraction).value_or(track.curve->Domain().NormalizedParameterAt(at))); })
+            .and_then([&](const Rail_position& at) {
+                return track.station_at(at.fraction)
+                    .and_then([&](double station) { return motion_input_of(solving.reader, solving.motion, 0U, station); })
+                    .transform([&](double value) { return Solution{.count = 1U, .values = {value}, .rail = at}; });
+            });
+    };
+    return pressed.track.and_then(place).value_or(Solution{});
 }
 
 // --- [KINDS]
@@ -300,8 +330,8 @@ auto solve_plane(const Solving& solving,
             ON_Line ray = sample.ray;
             ON_3dPoint target = solving.pointer;
             ON_Line direction;
-            const bool projected = !sample.constrained && ray.Transform(solving.into) && gumball.GetDragToPoint(mode, solving.pointer, ray, target);
-            return gumball.DragTo(mode, CRhinoGumballDragSettings{}, solving.start, projected ? target : solving.pointer, after, direction);
+            const bool ready = sample.constrained || (ray.IsValid() && ray.Transform(solving.into) && gumball.GetDragToPoint(mode, solving.pointer, ray, target));
+            return ready && gumball.DragTo(mode, CRhinoGumballDragSettings{}, solving.start, target, after, direction);
         };
         const bool placed = solving.transform ? shift(solving, after) : dragged();
         return placed ? place(solving.frame(), gumball, after, step) : std::nullopt;
@@ -326,7 +356,7 @@ auto solve(const Solving& solving, const std::flat_map<std::uint32_t, double>& i
     case rhino_motion_kind_scale:
         return solve_scale(solving, step);
     case rhino_motion_kind_along:
-        return {.count = 1U, .values = {solve_along(solving)}};
+        return solve_along(solving);
     case rhino_motion_kind_outward:
         return solve_translation(solving);
     }
@@ -351,13 +381,25 @@ auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion> {
 
 // --- [INVERSES]
 
-auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments)
-    -> void {
+auto motion_input_of(const scene::Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double> {
+    const scene::Rows& rows = reader.rows();
+    const std::span<const rhino_scalar> spans = scene::slice(rows.scalars, motion.spans);
+    const auto ranged = [&] {
+        const rhino_component& component = rows.components[motion.components.first + index];
+        const ON_Interval reach{evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U])};
+        return std::isnormal(reach.Length()) ? scene::scale_of(component).value_at(reach.NormalizedParameterAt(placed)) : std::nullopt;
+    };
+    const auto valid = [](double value) static { return ON_IsValid(value) ? std::optional{value} : std::nullopt; };
+    return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged().and_then(valid);
+}
+
+auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested,
+    const std::flat_map<std::uint32_t, double>& increments, std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error> {
     const std::span<const rhino_motion> motions = scene::drag_motions(reader.rows(), reader.part());
     const ON_Xform into = placement_of(reader, drag.outer, currents).Inverse();
     Carry carry{.pointer = into, .start = into};
-    std::ranges::for_each(std::views::zip(motions, drag.motions), [&](const auto& pair) {
-        const auto& [motion, pressed] = pair;
+    const bool resolved = std::ranges::all_of(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
+        auto&& [motion, pressed, candidate] = entry;
         const Solving solving{
             .reader = reader,
             .motion = motion,
@@ -374,9 +416,15 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
         };
         const auto next = scene::slice(requested, motion.components);
         const Solution solved = solve(solving, increments);
+        if (motion.kind == rhino_motion_kind_along && !solved.rail) {
+            return false;
+        }
+        candidate = solved.rail;
         std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
         carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
+        return true;
     });
+    return resolved ? std::expected<void, values::Rhino_error>{} : std::unexpected{values::Rhino_error::declined};
 }
 
 }

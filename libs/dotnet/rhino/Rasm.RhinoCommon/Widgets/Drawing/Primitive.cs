@@ -7,6 +7,8 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
+using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI;
 using SkiaSharp;
@@ -135,11 +137,29 @@ public closed record Primitive {
         public Option<Gradient> Fill { get; init; }
         public Option<string> Texture { get; init; }
         public Option<WidgetMaterial> Material { get; init; }
+        public Option<GrasshopperDisplayMaterial> Pattern { get; init; }
         internal rhino_geometry_display Display { get; init; }
         internal double FeatureAngle { get; init; }
+
+        internal bool HasFaces => Value is Brep or Extrusion or Surface or Mesh or SubD;
+
+        public Option<Geometry> InLayers(bool wires, bool faces)
+            => (Display, wires, faces) switch {
+                (rhino_geometry_display.faces, _, true) => this,
+                (rhino_geometry_display.faces, _, false) => None,
+                (rhino_geometry_display.@default, true, true) => this,
+                (rhino_geometry_display.@default, false, true) when HasFaces => this with { Display = rhino_geometry_display.faces },
+                (rhino_geometry_display.@default, true, false) when HasFaces || Value is Curve or Hatch => this with { Display = rhino_geometry_display.edges },
+                (_, true, _) => this,
+                _ => None,
+            };
     }
 
-    public sealed record Built(object Identity, Func<Conditions, IO<Seq<GeometryBase>>> Make) : Primitive;
+    public sealed record Built(object Identity, Func<Conditions, IO<Seq<GeometryBase>>> Make) : Primitive {
+        public Fidelity Fidelity { get; init; } = Fidelity.Draft;
+        public bool RequiredForPresentation { get; init; } = true;
+        public Func<GeometryBase, Option<Primitive>> Project { get; init; } = static geometry => new Geometry(geometry);
+    }
 
     public sealed record Sector(Plane Plane, Scalar Inner, Scalar Outer, Scalar From, Scalar To) : Primitive {
         public Sector(Plane plane, Scalar radius, Scalar from, Scalar to) : this(plane, radius, radius, from, to) { }
@@ -150,9 +170,42 @@ public closed record Primitive {
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
 
-        internal Arc Swept(ScalarScope scope)
-            => new(new Circle(Plane with { Origin = Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin) }, Outer.Value(scope)),
-                new Interval(From.Value(scope), To.Value(scope)));
+        public Seq<Curve> Boundaries(ScalarScope scope, double tolerance = RhinoMath.ZeroTolerance) {
+            (Arc outer, Arc inner, bool stroke) = SweptArcs(scope);
+            return (outer.IsValid, stroke, outer.IsCircle) switch {
+                (false, _, _) => [],
+                (true, false, false) => Wedge(outer, inner, tolerance),
+                _ => (inner.IsValid ? Seq(outer, inner) : Seq(outer)).Map<Curve>(static arc => new ArcCurve(arc)).Strict(),
+            };
+        }
+
+        internal (Arc Outer, Arc Inner, bool Stroke) SweptArcs(ScalarScope scope) {
+            (double first, double last) = (From.Value(scope), To.Value(scope));
+            (double inner, double outer) = (Inner.Value(scope), Outer.Value(scope));
+            double start = double.Ieee754Remainder(first, double.Tau);
+            double sweep = double.Abs(last - first);
+            double span = sweep >= double.Tau || Scalar.Equal(sweep, double.Tau) ? double.Tau : sweep;
+            Interval angles = first > last ? new Interval(start - span, start) : new Interval(start, start + span);
+            Plane plane = Plane with { Origin = Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin) };
+            bool stroke = Scalar.Equal(outer, inner);
+            Arc rim = RhinoMath.IsValidDouble(first) && RhinoMath.IsValidDouble(last) && RhinoMath.IsValidDouble(inner) && RhinoMath.IsValidDouble(outer)
+                ? new Arc(new Circle(plane, double.Max(inner, outer)), angles) : default;
+            if (stroke && first > last) rim.Reverse();
+            double radius = double.Min(inner, outer);
+            return (rim, !stroke && radius > 0d ? rim with { Radius = radius } : default, stroke);
+        }
+
+        private static Seq<Curve> Wedge(Arc outer, Arc inner, double tolerance) {
+            using PolyCurve boundary = new();
+            bool annular = inner.IsValid;
+            if (annular) inner.Reverse();
+            return boundary.Append(outer)
+                && boundary.Append(new Line(outer.EndPoint, annular ? inner.StartPoint : outer.Center))
+                && (!annular || boundary.Append(inner))
+                && boundary.Append(new Line(boundary.PointAtEnd, outer.StartPoint))
+                && boundary.MakeClosed(tolerance)
+                ? Optional(boundary.DuplicateCurve()).ToSeq() : [];
+        }
     }
 
     public sealed record Path(params Seq<ScalarPoint> Through) : Primitive {
@@ -168,14 +221,17 @@ public closed record Primitive {
         internal Curve? CurveThrough(Seq<Point3d> points) {
             bool joined = Closed && points is [var first, .., var last] && first == last;
             Seq<Point3d> controls = joined ? points.Init : points;
-            int degree = int.Min(Degree, Closed ? controls.Count : points.Count - 1);
-            return this switch {
-                _ when points.Count < 2 => null,
-                { Degree: <= 1 } => new PolylineCurve(Closed && !joined ? points.Add(points[0]) : points),
-                { Interpolated: true } => Curve.CreateInterpolatedCurve(controls, degree, Closed ? CurveKnotStyle.UniformPeriodic : CurveKnotStyle.Uniform),
-                _ => NurbsCurve.Create(Closed, degree, controls),
+            int degree = int.Min(Degree, Closed && controls.Count >= 3 ? controls.Count : controls.Count - 1);
+            return (degree, Interpolated) switch {
+                _ when controls.Count < 2 => null,
+                ( <= 1, _) => new PolylineCurve(Closed && !joined ? points.Add(points[0]) : points),
+                (_, true) => Curve.CreateInterpolatedCurve(controls, Closed && degree > 3 && int.IsEvenInteger(degree) ? degree - 1 : degree,
+                    Closed ? CurveKnotStyle.UniformPeriodic : CurveKnotStyle.Uniform),
+                (_, false) => NurbsCurve.Create(Closed, degree, controls),
             };
         }
+
+        public Curve? CurveAt(ScalarScope scope) => CurveThrough(Through.Map(point => point.Value(scope)).Strict());
 
         public static Path Between(Seq<(Point3d Start, Point3d End)> stations, Scalar progress)
             => new(stations.Map(pair => ((ScalarPoint)pair.Start).Toward(pair.End, progress)).Strict());
@@ -257,7 +313,9 @@ public closed record Primitive {
         }
     }
 
-    public sealed record Painting(Rasm.Skia.View View, ScalarPoint At, Scalar Width) : Primitive;
+    public sealed record Painting(Rasm.Skia.View View, ScalarPoint At, Scalar Width) : Primitive {
+        public bool Interactive { get; init; } = true;
+    }
 
     public sealed record Image(DisplayImage Of, ScalarPoint At, Scalar Width, Scalar Height) : Primitive;
 
@@ -282,10 +340,26 @@ public closed record Primitive {
 
     // --- [POSITIONS]
 
+    internal T WithOutline<T>(ScalarScope scope, double tolerance, Func<Seq<Curve>, T> use, T absent) {
+        using Curve? line = this is Path path ? path.CurveAt(scope) : null;
+        Seq<Curve> loops = this is Sector sector ? sector.Boundaries(scope, tolerance) : [];
+        try {
+            return line is not null ? use([line]) : loops.IsEmpty ? absent : use(loops);
+        } finally {
+            loops.Iter(static curve => curve.Dispose());
+        }
+    }
+
+    internal static bool Contains(Seq<Curve> boundary, Point3d point, Plane plane, double tolerance) {
+        Seq<PointContainment> containment = boundary.Map(curve => curve.Contains(point, plane, tolerance)).Strict();
+        return containment.Exists(static side => side is PointContainment.Coincident)
+            || int.IsOddInteger(containment.Count(static side => side is PointContainment.Inside));
+    }
+
     internal Seq<Point3d> Positions(ScalarScope scope)
         => this switch {
-            Path { Through: var through } => through.Map(place => place.Value(scope)),
-            Sector sector => Swept(sector.Swept(scope)),
+            Path path => PathPositions(path, scope),
+            Sector sector => Swept(sector.SweptArcs(scope).Outer),
             Label { At: var at } => [at.Value(scope)],
             Field surface => new Rectangle3d(surface.Plane, surface.Bounds.X, surface.Bounds.Y) is { IsValid: true } rectangle ? toSeq(rectangle.ToPolyline()) : [],
             Burst burst => [burst.At.Value(scope)],
@@ -296,15 +370,21 @@ public closed record Primitive {
             Geometry { Value: var geometry } => Bounded(geometry, None),
             Ruler { Rail.Shape: var shape } => shape switch {
                 RailShape.Geometry { Curve: var curve } => Bounded(curve, curve is { Disposed: false, IsValid: true } ? Some(curve.PointAtStart) : None),
-                RailShape.Path { Value: var path } => path.Through.Map(place => place.Value(scope)),
+                RailShape.Path { Value: var path } => PathPositions(path, scope),
                 RailShape.Circular { Arc: var arc } => Swept(arc),
                 RailShape.Stationed { Stations: var stations } => stations.Map(static station => station.Point),
             },
             Built or Samples or Shape or Object or CameraPicture => [],
         };
 
-    private static Seq<Point3d> Bounded(GeometryBase geometry, Option<Point3d> lead)
-        => geometry is { Disposed: false } && geometry.GetBoundingBox(accurate: false) is { IsValid: true } box
+    private static Seq<Point3d> PathPositions(Path path, ScalarScope scope) {
+        Seq<Point3d> points = path.Through.Map(place => place.Value(scope));
+        using Curve? curve = path.Degree > 1 ? path.CurveThrough(points.Strict()) : null;
+        return curve is null ? points : Bounded(curve, points.Head, accurate: true);
+    }
+
+    private static Seq<Point3d> Bounded(GeometryBase geometry, Option<Point3d> lead, bool accurate = false)
+        => geometry is { Disposed: false } && geometry.GetBoundingBox(accurate) is { IsValid: true } box
             ? lead.Filter(static point => point.IsValid).ToSeq() + toSeq(box.GetCorners())
             : [];
 

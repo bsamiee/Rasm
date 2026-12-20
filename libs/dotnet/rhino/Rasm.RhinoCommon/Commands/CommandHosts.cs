@@ -114,7 +114,7 @@ public static class ActiveCommands {
 
     public static Condition<Option<RhinoDoc>> IsCurrent(CommandDefinition command)
         => new(document => IO.lift(() => (
-            HasDocument: document.ForAll(doc => doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber),
+            HasDocument: document.ForAll(doc => !doc.IsClosing && doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber),
             Id: Command.LookupCommandId(command.EnglishName, searchForEnglishName: true)))
             .Bind(target => Current.Map(current => target.HasDocument && target.Id != Guid.Empty && current == Some(target.Id))).OnMainThread) {
             Changed = static _ => Changed.Signal(),
@@ -134,7 +134,7 @@ public static class ActiveCommands {
 
     internal static IO<Unit> Track(Seq<Command> commands) {
         FrozenDictionary<Guid, SelectionHost> selectors = commands.OfType<SelectionHost>().ToFrozenDictionary(static command => command.Id);
-        return selectors.Count == 0 ? unitIO : Callbacks.Subscribe(call =>
+        return selectors.Count is 0 ? unitIO : Callbacks.Subscribe(call =>
             Optional(selectors.GetValueOrDefault(call.Args.CommandId)).Iter(host => host.FrameChanged(call.Phase))).Scoped();
     }
 
@@ -158,19 +158,21 @@ public static class ActiveCommands {
         => IO.lift(Command.InCommand).Bind(running => running ? body : Proxied(doc, body)).OnMainThread;
 
     private static IO<Unit> Proxied(RhinoDoc doc, IO<Unit> body)
-        => (from entered in Scopes.Acquired(IO.liftAsync(static environment => s_proxyGate.EnterAsync(environment.Token)))
-            from invoked in IO.lift(Command.InCommand).Bind(running => running ? body : CommandInvocation.OpenDocument(doc).Bind(open =>
-                IO.lift(Fin<Unit> (environment) => {
-                    Fin<Unit> answer = Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber);
-                    return CommandInvocation.Guarded(() => {
-                        Command.RunProxyCommand((_, _, _) => {
-                            answer = Session.Run(body.Scoped(Some(environment)));
-                            return answer.ToResult().IfFail(Result.Failure);
-                        }, open, data: null);
-                        return answer;
-                    }, open.RuntimeSerialNumber).Bind(static result => result);
-                }))).OnMainThread
-            select invoked).Bracket();
+        => Scopes.Acquired(IO.liftAsync(static environment => s_proxyGate.EnterAsync(environment.Token)))
+            .Bind(_ => IO.lift(Command.InCommand).Bind(running => running ? body : ExecuteProxy(doc, body)).OnMainThread)
+            .Bracket();
+
+    private static IO<Unit> ExecuteProxy(RhinoDoc doc, IO<Unit> body)
+        => CommandInvocation.OpenDocument(doc).Bind(open => IO.lift(Fin<Unit> (EnvIO environment) => {
+            Fin<Unit> answer = Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber);
+            return CommandInvocation.Guarded(() => {
+                Command.RunProxyCommand((_, _, _) => {
+                    answer = Session.Run(body.Scoped(Some(environment)));
+                    return answer.ToResult().IfFail(Result.Failure);
+                }, open, data: null);
+                return answer;
+            }, open.RuntimeSerialNumber).Bind(static result => result);
+        }));
 
     private static Seq<Guid> ReadStack() => Conversions.Rows(Command.GetCommandStack()).Strict();
 
@@ -228,20 +230,17 @@ public abstract class DocumentHost(CommandDefinition definition) : Command {
 public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
     private sealed record Pending(Option<uint> Document, uint Serial, SelectionAnswer Answer);
 
-    private sealed class Frame(Frame? parent) {
-        internal Frame? Parent { get; } = parent;
-        internal Pending? Selection;
-    }
+    private sealed record Frame(Option<Frame> Parent, Option<Pending> Selection);
 
-    private Frame _current = new(null);
+    private readonly Ref<Frame> _current = Ref(new Frame(None, None));
 
     internal CommandBody Body { get; } = new(definition);
 
     internal void FrameChanged(CommandPhase phase)
-        => _current = phase switch {
-            CommandPhase.Begun => new Frame(_current),
-            CommandPhase.Ended => _current.Parent ?? new Frame(null),
-        };
+        => ignore(atomic(() => _current.Swap(frame => phase switch {
+            CommandPhase.Begun => new Frame(Some(frame), None),
+            CommandPhase.Ended => frame.Parent.IfNone(static () => new Frame(None, None)),
+        })));
 
     public sealed override Guid Id => Body.Id(this, () => base.Id);
 
@@ -262,16 +261,20 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
         => Body.Definition.Input is CommandInput.Selection ? base.RunCommand(doc, mode) : Body.Run(this, doc, mode, None);
 
     protected sealed override bool SelFilter(RhinoObject rhObj) {
-        Frame frame = _current;
-        frame.Selection = null;
+        _ = atomic(() => _current.Swap(static frame => frame with { Selection = None }));
         SelectionAnswer answer = Answered(rhObj);
-        frame.Selection = answer is SelectionAnswer.Whole ? null : new(Conversions.Serial(rhObj.Document), rhObj.RuntimeSerialNumber, answer);
+        _ = atomic(() => _current.Swap(frame => frame with {
+            Selection = answer is SelectionAnswer.Whole ? None : Some(new Pending(Conversions.Serial(rhObj.Document), rhObj.RuntimeSerialNumber, answer)),
+        }));
         return answer is SelectionAnswer.Whole;
     }
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
-        SelectionAnswer answer = Interlocked.Exchange(ref _current.Selection, null) is { } prior
-            && prior.Document == Conversions.Serial(rhObj.Document) && prior.Serial == rhObj.RuntimeSerialNumber ? prior.Answer : Answered(rhObj);
+        Option<Pending> taken = atomic(() => (Held: _current.Value.Selection, Next: _current.Swap(static frame => frame with { Selection = None })).Held);
+        SelectionAnswer answer = taken
+            .Filter(prior => prior.Document == Conversions.Serial(rhObj.Document) && prior.Serial == rhObj.RuntimeSerialNumber)
+            .Map(static prior => prior.Answer)
+            .IfNone(() => Answered(rhObj));
         Seq<ComponentIndex> chosen = answer is SelectionAnswer.Subobjects selected ? selected.Indices.ToSeq().Choose(Conversions.Present).Strict() : [];
         indicesToSelect.AddRange(chosen);
         return !chosen.IsEmpty;
@@ -328,42 +331,49 @@ internal sealed class TransformationCommand(CommandDefinition definition) : Tran
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class CommandBody(CommandDefinition definition) {
-    private HostSession? _owner;
-    private Guid _id;
+    private readonly Ref<Option<(HostSession Owner, Guid Id)>> _bound = Ref(Option<(HostSession, Guid)>.None);
 
     public CommandDefinition Definition { get; } = definition;
 
     public Fin<Unit> Bind(HostSession owner, CommandDefinition declared, Guid id, Command command)
-        => Fault.Unless(_owner is null && Definition.EnglishName == declared.EnglishName && Definition.Input.GetType() == declared.Input.GetType()
+        => Fault.Unless(string.Equals(Definition.EnglishName, declared.EnglishName, StringComparison.Ordinal)
+                && Definition.Input.GetType() == declared.Input.GetType()
                 && Definition.Id.ForAll(actual => actual == id),
             RhinoReason.Mismatched, (declared.EnglishName, id, command.GetType()))
-            .Map(_ => ignore((_owner, _id) = (owner, id)));
+            .Bind(_ => Fault.Unless(
+                atomic(() => _bound.Value.IsNone && _bound.Swap(_ => Some((owner, id))).IsSome),
+                RhinoReason.Mismatched, (declared.EnglishName, id, command.GetType())));
 
-    private Fin<PlugIn> PlugInOwner => _owner?.PlugIn ?? Session.PlugIn;
+    private Option<HostSession> Owner => _bound.Value.Map(static bound => bound.Owner);
+
+    private Fin<PlugIn> PlugInOwner => Owner.Match(Some: static owner => owner.PlugIn, None: static () => Session.PlugIn);
 
     public string LocalName(Command command)
         => (Optional(command.PlugIn).Map(static plugIn => plugIn.GetType().Assembly)
-                || Optional(_owner).Map(static owner => owner.Assembly)
+                || Owner.Map(static owner => owner.Assembly)
                 || Session.Assembly.ToOption())
             .Bind(assembly => Conversions.Present(Localization.LocalizeCommandName(Definition.EnglishName, assembly)))
             .IfNone(Definition.EnglishName);
 
     public string HelpUrl
         => Conversions.Unset(Definition.Help.Map(static string (topic) => topic)
-            || (PlugInOwner.Map(static plugIn => plugIn.Id).ToOption() || Session.Product.ToOption())
+            || (PlugInOwner.Map(static plugIn => plugIn.Id).ToOption()
+                || Owner.Bind(static owner => owner.Product.ToOption())
+                || Session.Product.ToOption())
                 .Bind(static id => Conversions.Present(PlugIn.GetPlugInInfo(id)?.WebSite)));
 
     public string HelpUrlFor(HelpRequest request)
         => Definition.HelpUrl.Bind(resolve => resolve(request).Bind(Conversions.Present)).IfNone(() => HelpUrl);
 
     public Guid Id(Command command, Func<Guid> inherited)
-        => _id != Guid.Empty ? _id
-            : (Definition.Id.Bind(Conversions.Present)
-                || (Optional(command.PlugIn).Bind(static plugIn => Conversions.Present(plugIn.Id))
-                    || Session.Product.ToOption()
-                    || Conversions.Identified(command.GetType().Assembly).ToOption())
-                    .Bind(owner => Definition.ResolveId(owner).ToOption()))
-                .IfNone(inherited);
+        => (_bound.Value.Bind(static bound => Conversions.Present(bound.Id))
+            || Definition.Id.Bind(Conversions.Present)
+            || (Optional(command.PlugIn).Bind(static plugIn => Conversions.Present(plugIn.Id))
+                || Owner.Bind(static owner => owner.Product.ToOption())
+                || Session.Product.ToOption()
+                || Conversions.Identified(command.GetType().Assembly).ToOption())
+                .Bind(owner => Definition.ResolveId(owner).ToOption()))
+            .IfNone(inherited);
 
     public Unit Help()
         => ignore(Executed((Definition.Help.Map(static topic => topic.Show)
@@ -385,5 +395,7 @@ internal sealed class CommandBody(CommandDefinition definition) {
             .IfFail(Result.Failure);
 
     private Fin<T> Executed<T>(IO<T> work)
-        => _owner?.Run(work, Definition.EnglishName) ?? Session.Run(work, Definition.EnglishName);
+        => Owner.Match(
+            Some: owner => owner.Run(work, Definition.EnglishName),
+            None: () => Session.Run(work, Definition.EnglishName));
 }

@@ -31,7 +31,7 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
             Calls.Each(rows.Map((row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => RenderContentMenu.AddMenuItem(
                 product, LocalText.Of(row.Caption).Local, order, row.Separator, row.TopLevel, icon,
                 collection => Session.Run(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run).ToResult()).IfFail(Result.Failure),
-                (collection, context) => (row.Contexts.IsEmpty || row.Contexts.Contains(context))
+                (collection, context) => (row.Contexts.IsEmpty || row.Contexts.Exists(held => held == context))
                     && Session.Run(IO.lift(() => row.Scope.Covers(Conversions.Rows(collection)))).IfFail(alternative: false))))))
                 .Map(static _ => unit)).OnMainThread;
 }

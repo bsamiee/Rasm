@@ -1,12 +1,10 @@
+using Darkroom.Looks;
 using Darkroom.Interface.Picture;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing.Properties;
@@ -15,7 +13,6 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia;
 using System.Globalization;
@@ -106,7 +103,7 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
                 bool chosen = Room.View.Preview == proof;
                 bool emphasized = chosen || effect.Kind.Scale == EffectScale.Fine;
                 Option<ItemPicture> image = Room.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(_ => formation.IsSome
-                    ? RenderPicture.Thumbnail(Room, stack.Applied(new EffectEdit.Replace(effect with { On = true })))
+                    ? RenderPicture.Thumbnail(Room, stack.Through(effect.Id).Bind(prefix => prefix.Applied(new EffectEdit.Replace(effect with { On = true }))))
                     : Film.Pictured(Room, effect, emphasized, light));
                 string note = (missing || formation || effect.Kind.Strength.Filter(_ => visible && effect.On && !chosen)
                         .Map(main => EffectRows.DisplayedStrength(effect, main).Value.Said(effect, snapshot.Format)))

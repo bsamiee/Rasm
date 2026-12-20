@@ -70,11 +70,8 @@ public closed record WireEdit {
         }
 
         return this switch {
-            Between held =>
-                from source in Conversions.Required(document.Objects.FindParameter(held.Endpoints.Source), subject: held.Endpoints.Source)
-                from target in Conversions.Required(document.Objects.FindParameter(held.Endpoints.Target), subject: held.Endpoints.Target)
-                from edited in held.Edit(source, target).Apply(document, actions)
-                select edited,
+            Between held => WireGraph.Endpoints(document, held.Endpoints).ToFin(Fault.Of(RhinoReason.Missing, held.Endpoints))
+                .Bind(pair => held.Edit(pair.Source, pair.Target).Apply(document, actions)),
             Connect connect =>
                 from source in DocumentEdit.Member(document, connect.Source)
                 from target in DocumentEdit.Member(document, connect.Target)
@@ -95,7 +92,7 @@ public closed record WireEdit {
             Split split =>
                 from wire in Existing(split.Source, split.Target)
                 from free in Unwired(split.Inserted)
-                from position in split.At is { } point ? Fin.Succ(point) : Midpoint(split.Source, split.Target)
+                from position in split.At is { } point ? point : Midpoint(split.Source, split.Target)
                 from placed in DocumentEdit.PlaceObject(document, split.Inserted, position, actions)
                 from removed in Fault.Unless(wire.TryDisconnect(document, actions), RhinoReason.Declined, wire)
                 from first in Link(split.Source, split.Inserted, wire.SourceIndex, 0)
@@ -151,7 +148,7 @@ public closed record WireEdit {
 
     private static Fin<Unit> Unwired(IParameter parameter)
         => Fault.Unless(parameter.Document is null && parameter.ParentObject is null && parameter.Kind is Kind.Floating
-            && parameter.Inputs.Count == 0 && parameter.Outputs.Count == 0, RhinoReason.Invalid, parameter.InstanceId);
+            && parameter.Inputs.Count is 0 && parameter.Outputs.Count is 0, RhinoReason.Invalid, parameter.InstanceId);
 
     private static Fin<PointF> Midpoint(IParameter source, IParameter target)
         => (source.Attributes, target.Attributes) switch {

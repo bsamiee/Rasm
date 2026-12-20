@@ -32,15 +32,31 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
 
     internal bool PreservesMeaning {
         get {
-            if (edits.IsEmpty || TextChanges.HasOverlap(edits) || edits.Any(RemovesTrivia) || Trees.Any(static tree => tree.HasNewError)) return false;
+            if (edits.IsEmpty || TextChanges.HasOverlap(edits) || edits.Any(RemovesTrivia)) return false;
 
             ImmutableArray<Site> sites = [
                 .. Trees.SelectMany(tree => tree.Placements.Select(placement => Site.Of(this, tree, placement.Item, placement.Span))).OfType<Site>(),
             ];
             return sites.Length == edits.Length && sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostAfter)
                 .IsWithin(sites.Aggregate(default(SyntaxCost), static (sum, site) => sum + site.CostBefore))
-                && sites.All(static site => site.KeepsMeaning);
+                && sites.All(static site => site.KeepsMeaning)
+                && sites.GroupBy(static site => site.Scope.SyntaxTree).All(group => KeepsDiagnostics(group.Key, group));
         }
+    }
+
+    private bool KeepsDiagnostics(SyntaxTree edited, IEnumerable<Site> sites) {
+        SemanticModel after = ModelOf(edited);
+        Dictionary<SyntaxTree, ILookup<(string Id, int Start, DiagnosticSeverity Severity), Diagnostic>> original = [];
+
+        return (from scope in sites.GroupBy(static site => site.Scope.Span)
+                let compareWarnings = scope.Any(static site => site.LosesNullState)
+                from diagnostic in after.GetDiagnostics(scope.Key, token)
+                where diagnostic.Severity is DiagnosticSeverity.Error || (compareWarnings && diagnostic.Severity is DiagnosticSeverity.Warning)
+                select diagnostic).All(diagnostic => Origin(diagnostic.Location) is { SourceTree: { } tree } origin
+                    && (original.TryGetValue(tree, out ILookup<(string Id, int Start, DiagnosticSeverity Severity), Diagnostic>? diagnostics) ? diagnostics
+                        : original[tree] = ModelOf(tree).GetDiagnostics(cancellationToken: token)
+                            .ToLookup(static entry => (entry.Id, entry.Location.SourceSpan.Start, entry.Severity)))
+                        .Contains((diagnostic.Id, origin.SourceSpan.Start, diagnostic.Severity)));
     }
 
     private bool RemovesTrivia(Edit edit)
@@ -67,11 +83,10 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
         private ImmutableArray<(Edit Edit, Location Source, TextSpan Span)> Copies
             => field.IsDefault ? field = [
                 .. from placement in Placements
-                   where placement.Item is Edit.Replacement { Operands.IsEmpty: false }
-                   let replacement = (Edit.Replacement)placement.Item
-                   from copy in TextChanges.Place(Enumerable.Range(0, replacement.Text.Length).Where(index => replacement.Text[index] == Edit.Operand)
-                       .Zip(replacement.Operands, (index, operand) => (operand, new TextSpan(placement.Span.Start + index, 1), operand.SourceSpan.Length)))
-                   select (placement.Item, copy.Item, copy.Span),
+                   let replacement = placement.Item as Edit.Replacement
+                   where replacement is { Operands.IsEmpty: false }
+                   from copy in TextChanges.Copies(replacement, placement.Span.Start)
+                   select (placement.Item, copy.Source, copy.Span),
             ] : field;
 
         internal int EditedPosition(int position)
@@ -88,26 +103,16 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
             => Copies.Where(copy => ReferenceEquals(copy.Edit, edit)).All(copy => Site.NodeAt(copy.Source.SourceTree!, copy.Source.SourceSpan, Token) is null
                 || Site.NodeAt(Edited, copy.Span, Token) is not null);
 
-        internal bool HasNewError {
-            get {
-                ImmutableArray<Diagnostic> errors = [.. Edited.GetDiagnostics(Token).Where(static diagnostic => diagnostic.Severity is DiagnosticSeverity.Error)];
-                if (errors.IsEmpty) return false;
-
-                ImmutableArray<Diagnostic> existing = [.. Source.GetDiagnostics(Token).Where(static diagnostic => diagnostic.Severity is DiagnosticSeverity.Error)];
-                return errors.Any(error => Origin(error.Location.SourceSpan.Start) is not { } origin || origin.SourceTree != Source
-                    || !existing.Any(previous => string.Equals(previous.Id, error.Id, StringComparison.Ordinal) && previous.Location.SourceSpan.Start == origin.SourceSpan.Start));
-            }
-        }
     }
 
     // --- [COST]
 
     private readonly record struct SyntaxCost(int Lines, int Casts, int Parentheses, int TypeArguments, int Declarations, int Types, int Nesting) {
-        internal static SyntaxCost Of(SyntaxNode node, SemanticModel model, ImmutableArray<ITypeSymbol> exempt, CancellationToken token) {
+        internal static SyntaxCost Of(SyntaxNode node, SemanticModel model, CancellationToken token, Func<ITypeSymbol, bool>? exempt = null) {
             FileLinePositionSpan lines = node.SyntaxTree.GetLineSpan(node.Span, token);
             SyntaxCost Name(SyntaxCost cost, SimpleNameSyntax name)
                 => !name.IsVar && model.GetSymbolInfo(name, token).Symbol is ITypeSymbol type
-                    ? exempt.Contains(type, DeclarationComparer.s_shared) ? cost : cost with { Types = cost.Types + 1, TypeArguments = cost.TypeArguments + name.Arity }
+                    ? exempt?.Invoke(type) is true ? cost : cost with { Types = cost.Types + 1, TypeArguments = cost.TypeArguments + name.Arity }
                     : cost with { TypeArguments = cost.TypeArguments + name.Arity };
 
             return node.DescendantNodesAndTokensAndSelf().Aggregate(new SyntaxCost { Lines = lines.EndLinePosition.Line - lines.StartLinePosition.Line + 1 }, (cost, part) => part.AsNode() switch {
@@ -131,29 +136,39 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
 
     // --- [BINDING]
 
-    private sealed class Site(EditBinding binding, EditedTree tree, Edit edit, ImmutableArray<(SyntaxNode Before, SyntaxNode After)> path, SemanticModel? editedModel) {
+    private sealed class Site(EditBinding binding, EditedTree tree, Edit edit, ImmutableArray<(SyntaxNode Before, SyntaxNode After)> path) {
         private SemanticModel Model => binding.ModelOf(tree.Source);
+
+        private SemanticModel Edited => binding.ModelOf(tree.Edited);
+
+        internal SyntaxNode Scope => path[0].After.FirstAncestorOrSelf<MemberDeclarationSyntax>() ?? path[^1].After;
+
+        internal bool LosesNullState
+            => path.Any(pair => pair is (ExpressionSyntax before, ExpressionSyntax after)
+                && Model.GetTypeInfo(before, tree.Token).ConvertedNullability.FlowState is NullableFlowState.NotNull
+                && Edited.GetTypeInfo(after, tree.Token).ConvertedNullability.FlowState is NullableFlowState.MaybeNull);
 
         internal SyntaxCost CostBefore
             => edit is Edit.Removal
                 ? path[0].Before.ChildNodes().Where(node => edit.Target.SourceSpan.Contains(node.Span))
-                    .Aggregate(default(SyntaxCost), (sum, node) => sum + SyntaxCost.Of(node, Model, [], tree.Token))
-                : SyntaxCost.Of(path[0].Before, Model, [], tree.Token) with { Nesting = binding.DepthOf(path[0].Before) };
+                    .Aggregate(default(SyntaxCost), (sum, node) => sum + SyntaxCost.Of(node, Model, tree.Token))
+                : SyntaxCost.Of(path[0].Before, Model, tree.Token) with { Nesting = binding.DepthOf(path[0].Before) };
 
         internal SyntaxCost CostAfter
-            => edit is Edit.Replacement replacement && editedModel is not null
-                ? SyntaxCost.Of(path[0].After, editedModel, [.. replacement.Members.OfType<ITypeSymbol>().SelectMany(static type => Iterate(type, static nested => nested.ContainingType))], tree.Token)
+            => edit is Edit.Replacement replacement
+                ? SyntaxCost.Of(path[0].After, Edited, tree.Token, type => replacement.Members.OfType<ITypeSymbol>()
+                    .SelectMany(static member => Iterate(member, static nested => nested.ContainingType))
+                    .Any(member => IsSameSymbol(member.OriginalDefinition, type.OriginalDefinition)))
                     with { Nesting = binding.DepthOf(path[0].After) }
                 : default;
 
         internal bool KeepsMeaning
-            => editedModel is not { } edited
-            || edit switch {
-                Edit.Removal => path.All(pair => KeepsBinding(pair.Before, pair.After, edited)),
-                Edit.Replacement replacement => KeepsConversion(edited) && KeepsNames(replacement, edited)
-                    && edited.GetOperation(path[0].After, tree.Token)?.DescendantsAndSelf()
+            => edit switch {
+                Edit.Removal => path.All(pair => KeepsBinding(pair.Before, pair.After)),
+                Edit.Replacement replacement => KeepsConversion(replacement.Conversion) && KeepsNames(replacement)
+                    && Edited.GetOperation(path[0].After, tree.Token)?.DescendantsAndSelf()
                         .Any(static operation => operation is IInvalidOperation || operation.Type is IErrorTypeSymbol) is not true
-                    && path.Skip(1).All(pair => KeepsBinding(pair.Before, pair.After, edited)),
+                    && path.Skip(1).All(pair => KeepsBinding(pair.Before, pair.After)),
             };
 
         // --- [PLACEMENT]
@@ -165,14 +180,7 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
                     => Path(NodeAt(tree.Source, edit.Target.SourceSpan, tree.Token), NodeAt(tree.Edited, span, tree.Token)),
                 _ => [],
             };
-            if (path.IsEmpty) return null;
-
-            int container = path.Select(static (pair, index) => CanSpeculate(pair.Before) && CanSpeculate(pair.After) ? index : -1).Max();
-            SemanticModel? speculative = container >= 0 && binding.Trees.Length is 1 && tree.Placements.Length is 1
-                ? SpeculativeModel(binding.ModelOf(tree.Source), path[container].Before.SpanStart, path[container].After)
-                : null;
-            return new(binding, tree, edit, speculative is null ? path : [.. path.Take(container + 1)],
-                speculative ?? (edit is Edit.Removal && container < 0 ? null : binding.ModelOf(tree.Edited)));
+            return path.IsEmpty ? null : new(binding, tree, edit, path);
         }
 
         private static ImmutableArray<(SyntaxNode Before, SyntaxNode After)> RemovalPath(EditedTree tree, TextSpan target) {
@@ -194,41 +202,38 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
 
         // --- [BINDING]
 
-        private static bool CanSpeculate(SyntaxNode node)
-            => node is (StatementSyntax and not BlockSyntax) or ArrowExpressionClauseSyntax or EqualsValueClauseSyntax or ConstructorInitializerSyntax or AttributeSyntax;
-
-        private static SemanticModel? SpeculativeModel(SemanticModel model, int position, SyntaxNode after)
-            => after switch {
-                StatementSyntax statement when model.TryGetSpeculativeSemanticModel(position, statement, out SemanticModel? speculative) => speculative,
-                ArrowExpressionClauseSyntax body when model.TryGetSpeculativeSemanticModel(position, body, out SemanticModel? speculative) => speculative,
-                EqualsValueClauseSyntax value when model.TryGetSpeculativeSemanticModel(position, value, out SemanticModel? speculative) => speculative,
-                ConstructorInitializerSyntax initializer when model.TryGetSpeculativeSemanticModel(position, initializer, out SemanticModel? speculative) => speculative,
-                AttributeSyntax attribute when model.TryGetSpeculativeSemanticModel(position, attribute, out SemanticModel? speculative) => speculative,
-                _ => null,
-            };
-
-        private bool KeepsConversion(SemanticModel edited)
+        private bool KeepsConversion(IMethodSymbol? expected)
             => FirstExpression(path[0].Before) is not { } before || FirstExpression(path[0].After) is not { } after
             || Model.GetOperation(before, tree.Token)?.Parent is IExpressionStatementOperation
             || Model.GetTypeInfo(before, tree.Token).ConvertedType is { SpecialType: SpecialType.System_Void }
-            || (HasSameType(before, after, edited) && (edited.GetTypeInfo(after, tree.Token).ConvertedType is null || edited.GetConversion(after, tree.Token).IsImplicit));
+            || (HasSameType(before, after)
+                && Edited.GetConversion(after, tree.Token) is var conversion
+                && (Edited.GetTypeInfo(after, tree.Token).ConvertedType is null || conversion.IsImplicit)
+                && IsSameSymbol(expected ?? UserConversion(Model.GetConversion(before, tree.Token)), UserConversion(conversion)));
 
-        private bool KeepsBinding(SyntaxNode before, SyntaxNode after, SemanticModel edited)
+        private static IMethodSymbol? UserConversion(Conversion conversion) => conversion.IsUserDefined ? conversion.MethodSymbol : null;
+
+        private bool KeepsBinding(SyntaxNode before, SyntaxNode after)
             => before is not ExpressionSyntax
-            || ((before is AnonymousFunctionExpressionSyntax || IsSameSymbol(Model.GetSymbolInfo(before, tree.Token).Symbol, edited.GetSymbolInfo(after, tree.Token).Symbol))
-                && HasSameType(before, after, edited));
+            || ((before is AnonymousFunctionExpressionSyntax || KeepsTarget(Model.GetSymbolInfo(before, tree.Token), Edited.GetSymbolInfo(after, tree.Token)))
+                && HasSameType(before, after));
 
-        private bool KeepsNames(Edit.Replacement replacement, SemanticModel edited) {
+        private bool KeepsTarget(SymbolInfo before, SymbolInfo after)
+            => before.CandidateReason == after.CandidateReason && IsSameSymbol(before.Symbol, after.Symbol)
+            && before.CandidateSymbols.Length == after.CandidateSymbols.Length
+            && before.CandidateSymbols.All(symbol => after.CandidateSymbols.Any(candidate => IsSameSymbol(symbol, candidate)));
+
+        private bool KeepsNames(Edit.Replacement replacement) {
             ImmutableArray<(SimpleNameSyntax Name, ISymbol? Symbol, Location? Origin)> names = [
                 .. path[0].After.DescendantNodesAndSelf().OfType<SimpleNameSyntax>()
-                    .Select(name => (name, edited.GetSymbolInfo(name, tree.Token).Symbol, tree.Origin(name.SpanStart))),
+                    .Select(name => (name, Edited.GetSymbolInfo(name, tree.Token).Symbol, tree.Origin(name.SpanStart))),
             ];
             return names.All(name => name.Symbol is not IErrorTypeSymbol && (name.Origin is { } origin
-                ? IsSameSymbol(SymbolAt(origin), name.Symbol) || replacement.Rebound.Any(member => IsSame(member, name.Symbol))
-                : name.Symbol is not null || edited.GetOperation(name.Name.Parent!, tree.Token) is INameOfOperation))
+                ? IsSameSymbol(SymbolAt(origin), name.Symbol)
+                : name.Symbol is not null || Edited.GetOperation(name.Name.Parent!, tree.Token) is INameOfOperation))
                 && replacement.Members.All(member => names.Any(name => name.Origin is null && name.Symbol is { } symbol && (member switch {
                     IParameterSymbol parameter when symbol is IParameterSymbol target
-                        => IsSame(parameter, target) || (name.Name.Parent is not NameColonSyntax && parameter.Ordinal == target.Ordinal
+                        => IsSameSymbol(parameter, target) || (name.Name.Parent is not NameColonSyntax && parameter.Ordinal == target.Ordinal
                             && target.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction }),
                     { IsDefinition: true } => IsSame(member, symbol) || IsSameSymbol(member, symbol),
                     _ => IsSameSymbol(member, symbol),
@@ -247,14 +252,17 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
                 _ when SymbolEqualityComparer.Default.Equals(original, rewritten) => true,
                 (IMethodSymbol { ReducedFrom: not null } method, _) => IsSameSymbol(method.GetConstructedReducedFrom(), rewritten),
                 (_, IMethodSymbol { ReducedFrom: not null } method) => IsSameSymbol(original, method.GetConstructedReducedFrom()),
-                (IArrayTypeSymbol before, IArrayTypeSymbol after) => before.Rank == after.Rank && IsSameSymbol(before.ElementType, after.ElementType),
+                (IArrayTypeSymbol before, IArrayTypeSymbol after) => before.Rank == after.Rank && before.IsSZArray == after.IsSZArray && IsSameSymbol(before.ElementType, after.ElementType),
                 (IPointerTypeSymbol before, IPointerTypeSymbol after) => IsSameSymbol(before.PointedAtType, after.PointedAtType),
+                (IDiscardSymbol before, IDiscardSymbol after) => IsSameSymbol(before.Type, after.Type),
+                (IFunctionPointerTypeSymbol { Signature: var before }, IFunctionPointerTypeSymbol { Signature: var after })
+                    => before.CallingConvention == after.CallingConvention && before.RefKind == after.RefKind && IsSameSymbol(before.ReturnType, after.ReturnType)
+                    && before.UnmanagedCallingConventionTypes.Length == after.UnmanagedCallingConventionTypes.Length
+                    && before.UnmanagedCallingConventionTypes.Zip(after.UnmanagedCallingConventionTypes, IsSameSymbol).All(static same => same)
+                    && before.Parameters.Length == after.Parameters.Length
+                    && before.Parameters.Zip(after.Parameters, (left, right) => left.RefKind == right.RefKind && IsSameSymbol(left.Type, right.Type)).All(static same => same),
                 ( { } before, { } after) when before.Kind == after.Kind || (before, after) is (IRangeVariableSymbol, IParameterSymbol)
-                    => after.Locations.Where(static location => location.IsInSource)
-                        .Select(binding.Origin)
-                        .Any(origin => origin is not null
-                            && before.Locations.Any(location => location.SourceTree == origin.SourceTree && location.SourceSpan.Start == origin.SourceSpan.Start))
-                    && (before, after) switch {
+                    => SameDeclaration(before, after) && (before, after) switch {
                         (IMethodSymbol left, IMethodSymbol right) => AreSameTypes(left.TypeArguments, right.TypeArguments) && IsSameSymbol(left.ContainingType, right.ContainingType),
                         (INamedTypeSymbol left, INamedTypeSymbol right) => AreSameTypes(left.TypeArguments, right.TypeArguments) && IsSameSymbol(left.ContainingType, right.ContainingType),
                         (IFieldSymbol or IPropertySymbol or IEventSymbol, _) => IsSameSymbol(before.ContainingType, after.ContainingType),
@@ -263,10 +271,15 @@ internal sealed class EditBinding(SemanticModel model, ImmutableArray<Edit> edit
                 _ => false,
             };
 
+        private bool SameDeclaration(ISymbol before, ISymbol after)
+            => SymbolEqualityComparer.Default.Equals(before.OriginalDefinition, after.OriginalDefinition)
+            || after.Locations.Where(static location => location.IsInSource).Select(binding.Origin).Any(origin => origin is not null
+                && before.Locations.Any(location => location.SourceTree == origin.SourceTree && location.SourceSpan.Start == origin.SourceSpan.Start));
+
         private bool AreSameTypes(ImmutableArray<ITypeSymbol> left, ImmutableArray<ITypeSymbol> right) => left.Length == right.Length && left.Zip(right, IsSameSymbol).All(static same => same);
 
-        private bool HasSameType(SyntaxNode before, SyntaxNode after, SemanticModel edited)
-            => IsSameSymbol(Model.GetTypeInfo(before, tree.Token).ConvertedType, edited.GetTypeInfo(after, tree.Token).ConvertedType);
+        private bool HasSameType(SyntaxNode before, SyntaxNode after)
+            => IsSameSymbol(Model.GetTypeInfo(before, tree.Token).ConvertedType, Edited.GetTypeInfo(after, tree.Token).ConvertedType);
 
         private static ExpressionSyntax? FirstExpression(SyntaxNode node)
             => node.DescendantNodesAndSelf().TakeWhile(descendant => descendant.Span == node.Span).OfType<ExpressionSyntax>().FirstOrDefault();

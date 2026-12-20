@@ -70,8 +70,8 @@ Each edit takes its rebuild over its bad form:
 |  [05]   | `sd` or a script reshaping code a pass rebuilds                    | Write of a reshaped file, Edit per hunk                       |
 |  [06]   | `sd -F` over sites no read covered                                 | `sd -F` for one literal after each site was read              |
 |  [07]   | Form a compiler or host validator refused, base restored           | Language skill's form for it, else next form it accepts       |
-|  [08]   | Export, constant, row, type, or table added with no reader         | Reader in the same change, code it replaces removed           |
-|  [09]   | Member, constant, or export added for defect fix or new case       | Fix or case inside existing member holding it                 |
+|  [08]   | Operation missing from a package's public contract               | Implement the capability and expose it directly               |
+|  [09]   | Another entry duplicating a variant of the same operation        | One operation that preserves the full range of choices        |
 |  [10]   | Shared member changed for every consumer, consumers named after    | Every consumer read and rebuilt in the diff, or change scoped |
 |  [11]   | Probe file in a tracked folder                                     | Probe in scratch                                              |
 |  [12]   | Hook patching a host call the code itself made with short input    | Call made once with the full input its member takes           |

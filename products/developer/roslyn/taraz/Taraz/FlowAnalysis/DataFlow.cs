@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Numerics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -8,7 +9,7 @@ namespace Taraz;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
-    internal sealed record Step(BasicBlock Block, ControlFlow.Continuation? Within = null, bool IsImplicitExit = false);
+    internal sealed record Step(BasicBlock Block, ControlFlow.Continuation? Within = null, bool IsImplicitExit = false, bool IsExplicitThrow = false);
 
     // --- [QUERIES]
 
@@ -25,18 +26,24 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
         ControlFlow scope = graph.Containing(write, token);
         return [
             .. from variable in AssignedVariables(write)
-               let reads = graph.Source.Reads[variable].ToImmutableHashSet()
-               where !reads.IsEmpty
+               where graph.Source.Reads.Contains(variable)
                from run in Forward(write, operation => AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default), along: along)
                from read in run.Values
-               where reads.Contains(read)
+               where SymbolEqualityComparer.Default.Equals(Variable(read), variable) && !IsWriteOnly(read)
                select (read, (Step?)run.Step),
             .. graph.Source.HasNestedFunctions ? Reads(write).Where(read => graph.Containing(read, token) != scope).Select(static read => (read, (Step?)null)) : [],
         ];
     }
 
-    internal ImmutableArray<IOperation> ReachingDefinitions(IOperation value, Func<IOperation, IOperation?>? step = null)
-        => [.. TraverseBreadthFirst([(Value: value, Ends: false)], row => row.Ends ? [] : Origins(row.Value, step)).Where(static row => row.Ends).Select(static row => row.Value)];
+    internal ImmutableArray<IOperation> ReachingDefinitions(IOperation value, Func<IOperation, IOperation?>? step = null, Func<IOperation, bool>? stop = null)
+        => Origins(value, FindDefinitions, step, stop);
+
+    internal ImmutableArray<IOperation> LocalOrigins(IOperation value)
+        => Origins(value, (read, variable) => {
+            (ImmutableArray<IOperation> writes, bool entered) = Before(read, operation => AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default));
+            IOperation body = ContainingBody(read);
+            return (writes, entered || graph.Source.Writes[variable].Any(write => ContainingBody(write) != body));
+        });
 
     internal (ImmutableArray<IOperation> Nearest, bool FromEntry) Before(IOperation use, Func<IOperation, bool> matches)
         => graph.Containing(use, token).Before(use, matches, token);
@@ -48,15 +55,15 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     }
 
     internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves, Func<IOperation, bool>? ensures = null) {
-        (IOperation Site, ControlFlow Scope, bool Proven) At(IOperation site) {
+        (IOperation Site, ImmutableArray<IOperation> Callers, bool Proven) At(IOperation site) {
             ControlFlow scope = graph.Containing(site, token);
-            return (site, scope, !scope.Before(site, ensures, token, (condition, outcome) => Proves(condition, outcome, proves)).FromEntry);
+            DataFlow flow = scope == graph ? this : new(scope, token);
+            bool proven = !scope.Before(site, ensures, token, (condition, outcome) => flow.Proves(condition, outcome, proves)).FromEntry;
+            return (site, proven ? [] : scope.CallSites(token), proven);
         }
 
-        ImmutableArray<(IOperation Site, ControlFlow Scope, bool Proven)> sites = [
-            .. TraverseBreadthFirst([At(use)], row => row.Proven ? [] : row.Scope.CallSites.Select(At)),
-        ];
-        return sites.Any(static row => row.Proven) && sites.All(static row => row.Proven || row.Scope.CallSites.Count > 0);
+        ImmutableArray<(IOperation Site, ImmutableArray<IOperation> Callers, bool Proven)> sites = [.. TraverseBreadthFirst([At(use)], row => row.Callers.Select(At))];
+        return sites.Any(static row => row.Proven) && sites.All(static row => row.Proven || !row.Callers.IsEmpty);
     }
 
     internal bool Escapes(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
@@ -71,45 +78,55 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     internal bool Exits(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
         => ExitSteps(site, closes, nests, rejected).Any(static step => !step.IsImplicitExit);
 
+    internal bool ExitsNormally(IOperation site)
+        => ExitSteps(site, static _ => false, nests: null, static (_, _) => false).Any(static step => !step.IsImplicitExit && !step.IsExplicitThrow);
+
     // --- [VALUES]
 
     private (ImmutableArray<IOperation> Writes, bool FromEntry) FindDefinitions(IOperation read, ISymbol variable) {
         ImmutableDictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry)> effects = graph.Effects(variable, token);
         bool Writes(IOperation operation) => effects.ContainsKey(operation) || AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default);
-
-        (ImmutableArray<IOperation> Writes, bool FromEntry, ImmutableArray<IOperation> Prior) At(IOperation site) {
+        bool Through(IOperation operation) => effects.TryGetValue(operation, out (ImmutableArray<IOperation> Writes, bool FromEntry) effect) && effect.FromEntry;
+        (ImmutableArray<IOperation> Writes, bool FromEntry, ImmutableArray<IOperation> Callers) Inspect(IOperation site) {
             ControlFlow scope = graph.Containing(site, token);
-            (ImmutableArray<IOperation> nearest, bool entered) = site == read ? scope.Definitions(site, Writes, token) : scope.Before(site, Writes, token);
+            (ImmutableArray<IOperation> nearest, bool entered) = site == read ? scope.Definitions(site, Writes, token, Through) : scope.Before(site, Writes, token, through: Through);
             bool captured = entered && scope.Function is { } function && !IsSame(function, variable.ContainingSymbol);
-            return (nearest, entered && !captured, [
-                .. captured ? scope.CallSites : [],
-                .. nearest.Where(operation => effects.TryGetValue(operation, out (ImmutableArray<IOperation> Writes, bool FromEntry) effect) && effect.FromEntry),
-            ]);
+            return (nearest, entered && !captured, captured ? scope.CallSites(token) : []);
         }
 
-        (ImmutableArray<IOperation> writes, bool entered, ImmutableArray<IOperation> prior) = At(read);
-        if (prior.IsEmpty && effects.IsEmpty) return (writes, entered && variable is IParameterSymbol);
-
         IEnumerable<IOperation> Expand(IOperation operation) => effects.TryGetValue(operation, out (ImmutableArray<IOperation> Writes, bool FromEntry) effect) ? effect.Writes : [operation];
-        ImmutableArray<(IOperation Site, ImmutableArray<IOperation> Writes, bool FromEntry)> sites = [
-            .. from site in TraverseBreadthFirst(prior, site => At(site).Prior)
-               let state = At(site)
-               select (site, state.Writes, state.FromEntry),
-        ];
+        (ImmutableArray<IOperation> writes, bool fromEntry, ImmutableArray<IOperation> callers) = Inspect(read);
+        if (callers.IsEmpty) return (effects.IsEmpty ? writes : [.. writes.SelectMany(Expand).Distinct()], fromEntry && variable is IParameterSymbol);
+
+        Dictionary<IOperation, (ImmutableArray<IOperation> Writes, bool FromEntry, ImmutableArray<IOperation> Callers)> visited = new() { [read] = (writes, fromEntry, callers) };
+        ImmutableArray<IOperation> sites = [.. TraverseBreadthFirst([read], site => site == read ? callers : (visited[site] = Inspect(site)).Callers)];
         return ([
-            .. writes.Concat(sites.SelectMany(static row => row.Writes))
-                .Concat(sites.Where(static row => row.Site is not IInvocationOperation).SelectMany(row => Forward(row.Site, static _ => false))
+            .. sites.SelectMany(site => visited[site].Writes)
+                .Concat(sites.Skip(1).Where(static site => site is not IInvocationOperation).SelectMany(site => Forward(site, static _ => false, inferConditions: false))
                     .SelectMany(static run => run.Values).Where(Writes))
                 .SelectMany(Expand).Distinct(),
-        ], variable is IParameterSymbol && (entered || sites.Any(static row => row.FromEntry)));
+        ], variable is IParameterSymbol && sites.Any(site => visited[site].FromEntry));
     }
 
-    private IEnumerable<(IOperation Value, bool Ends)> Origins(IOperation value, Func<IOperation, IOperation?>? step) {
+    private ImmutableArray<IOperation> Origins(IOperation value,
+        Func<IOperation, ISymbol, (ImmutableArray<IOperation> Writes, bool FromEntry)> definitions, Func<IOperation, IOperation?>? step = null,
+        Func<IOperation, bool>? stop = null)
+        => [.. TraverseBreadthFirst([(Value: value, Ends: false)], row => row.Ends ? [] : OriginSteps(row.Value, definitions, step, stop))
+            .Where(static row => row.Ends).Select(static row => row.Value)];
+
+    private IEnumerable<(IOperation Value, bool Ends)> OriginSteps(IOperation value,
+        Func<IOperation, ISymbol, (ImmutableArray<IOperation> Writes, bool FromEntry)> definitions, Func<IOperation, IOperation?>? step, Func<IOperation, bool>? stop) {
         IEnumerable<(IOperation Value, bool Ends)> Continue(params ImmutableArray<IOperation> sources)
-            => sources.Where(source => SkipConversions(source) is not IThrowOperation && graph.Containing(source, token).IsReachable(source, token)).Select(static source => (source, false));
-        IEnumerable<(IOperation Value, bool Ends)> Stop() => [step?.Invoke(value) is { } source ? (source, false) : (value, true)];
+            => from source in sources
+               where SkipConversions(source) is not IThrowOperation
+               let reachable = graph.Containing(source, token).IsReachable(source, token)
+               where reachable || stop is not null
+               select (source, !reachable);
+        IEnumerable<(IOperation Value, bool Ends)> Stop() => [(value, true)];
         return value switch {
-            IConversionOperation { OperatorMethod: null, Operand: var operand } => Continue(operand),
+            _ when stop?.Invoke(value) is true => Stop(),
+            _ when step?.Invoke(value) is { } source && source != value => Continue(source),
+            IConversionOperation { OperatorMethod: null, Conversion.IsUnion: false, Operand: var operand } => Continue(operand),
             IDelegateCreationOperation { Target: var target } => Continue(target),
             IFlowCaptureOperation capture => Continue(graph.Source.Original(capture.Value)),
             ITranslatedQueryOperation { Operation: var query } => Continue(query),
@@ -125,13 +142,13 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
             IInvocationOperation {
                 Instance: { } nullable, TargetMethod: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.GetValueOrDefault) },
                 Arguments: var arguments,
-            } => Continue([nullable, .. arguments.Select(static argument => argument.Value)]),
+            } => Continue([nullable, .. arguments.Select(static argument => argument.Value)]).Concat(arguments.IsEmpty ? Stop() : []),
             IPatternOperation pattern when MatchedValue(pattern) is { } matched => Continue(matched),
             IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when SkipConversions(value) is var matched && matched != value => Continue(matched),
             IConditionalAccessInstanceOperation instance when ConditionalReceiver(instance) is { } receiver => Continue(receiver),
             IFlowCaptureReferenceOperation => Continue([.. Definitions(value).OfType<IFlowCaptureOperation>().Select(capture => graph.Source.Original(capture.Value))]),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var argument } => Continue(argument).Concat(Stop()),
-            _ when Variable(value) is { } variable && FindDefinitions(value, variable) is ( { IsEmpty: false } writes, var fromEntry)
+            _ when Variable(value) is { } variable && definitions(value, variable) is ( { IsEmpty: false } writes, var fromEntry)
                 => Continue([.. writes.Select(write => AssignedValue(write, variable))]).Concat(fromEntry ? Stop() : []),
             _ => Stop(),
         };
@@ -154,37 +171,62 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
         => Forward(site, closes, rejected ?? (site.Type?.SpecialType is SpecialType.System_Boolean ? (tested, result) => !result && tested == site : null), nests)
             .Select(static run => run.Step).Where(static step => step.Block.Kind is BasicBlockKind.Exit);
 
-    private sealed record Run(Step Step, ImmutableArray<IOperation> Operations, int Start, int End, int Depth, bool Nested) {
+    private readonly record struct Acquisitions(int Depth, BigInteger Accepted, BigInteger Refused) {
+        internal Acquisitions AfterOpening(BigInteger flag, bool succeeds, int limit)
+            => succeeds ? new(Math.Min(limit, Depth + 1), Accepted | flag, Refused & ~flag)
+                : new(Depth, Accepted & ~flag, Refused | flag);
+
+        internal bool HasOutcomes => !Accepted.IsZero || !Refused.IsZero;
+
+        internal bool Refutes(BigInteger flag, bool outcome) => !((outcome ? Refused : Accepted) & flag).IsZero;
+    }
+
+    private sealed record Run(Step Step, ImmutableArray<IOperation> Operations, int Start, int End, Acquisitions Acquired, bool Nested) {
         internal IEnumerable<IOperation> Values => Operations.Skip(Start).Take(End - Start);
     }
 
     private IEnumerable<Run> Forward(
-        IOperation site, Func<IOperation, bool> stops, Func<IOperation, bool, bool>? rejected = null, Func<IOperation, bool>? nests = null, Step? along = null) {
+        IOperation site, Func<IOperation, bool> stops, Func<IOperation, bool, bool>? rejected = null, Func<IOperation, bool>? nests = null, Step? along = null, bool inferConditions = true) {
         ControlFlow scope = graph.Containing(site, token);
         int limit = nests is null ? 0 : scope.Operations.Sum(static block => block.Length);
+        Dictionary<IOperation, BigInteger>? flags = nests is null ? null : scope.Operations.SelectMany(static block => block)
+            .Where(operation => operation.Type?.SpecialType is SpecialType.System_Boolean && nests(operation)).Distinct()
+            .Select(static (operation, index) => (Operation: operation, Flag: BigInteger.One << index))
+            .ToDictionary(static row => row.Operation, static row => row.Flag);
 
-        Run Segment(Step step, int start, int depth) {
+        Run Segment(Step step, int start, Acquisitions open) {
             token.ThrowIfCancellationRequested();
             ImmutableArray<IOperation> operations = scope.Operations[step.Block.Ordinal];
             int end = start + operations.Skip(start).TakeWhile(operation => !stops(operation) && nests?.Invoke(operation) is not true).Count();
-            return new(step, operations, start, end, depth, end < operations.Length && nests?.Invoke(operations[end]) is true);
+            return new(step, operations, start, end, open, end < operations.Length && nests?.Invoke(operations[end]) is true);
         }
+
+        bool Refutes(Run run, IOperation condition, bool outcome)
+            => (inferConditions && Contradicts(site, condition, outcome))
+            || (rejected is not null && Proves(condition, outcome, rejected))
+            || (run.Acquired.HasOutcomes && flags is not null
+                && Proves(condition, outcome, (tested, result) => flags.TryGetValue(tested, out BigInteger flag) && run.Acquired.Refutes(flag, result)));
 
         bool Passes(Run run, ControlFlow.Branch edge)
             => edge.End == run.Operations.Length
-                ? edge.End == run.End && (edge.Condition is not { } condition || !(Contradicts(site, condition, edge.Outcome)
-                    || (rejected is not null && Proves(condition, edge.Outcome, rejected))))
+                ? edge.End == run.End && (edge.Condition is not { } condition || !Refutes(run, condition, edge.Outcome))
                 : edge.End >= run.Start && ((edge.End == run.End && run.Nested) || (edge.End < run.End
                     && (run.End == run.Operations.Length || !run.Operations[run.End].Syntax.Span.Contains(run.Operations[edge.End].Syntax.Span))));
+
+        IEnumerable<Acquisitions> After(Run run)
+            => run.End == run.Operations.Length ? []
+                : run.Nested ? flags is not null && flags.TryGetValue(run.Operations[run.End], out BigInteger flag)
+                    ? [run.Acquired.AfterOpening(flag, succeeds: true, limit), run.Acquired.AfterOpening(flag, succeeds: false, limit)]
+                    : [run.Acquired.AfterOpening(BigInteger.Zero, succeeds: true, limit)]
+                : run.Acquired.Depth > 0 ? [run.Acquired with { Depth = run.Acquired.Depth - 1 }]
+                : [];
 
         return TraverseBreadthFirst(
             from point in scope.Points(site, token)
             where along is null || point.Step.Within == along.Within
-            select Segment(point.Step, point.Next, 0),
-            run => scope.Successors(run.Step).Where(edge => Passes(run, edge)).Select(edge => Segment(edge.To, 0, run.Depth))
-                .Concat(run.End < run.Operations.Length && (run.Nested || run.Depth > 0)
-                    ? [Segment(run.Step, run.End + 1, run.Nested ? Math.Min(limit, run.Depth + 1) : run.Depth - 1)]
-                    : []));
+            select Segment(point.Step, point.Next, default),
+            run => scope.Successors(run.Step).Where(edge => Passes(run, edge)).Select(edge => Segment(edge.To, 0, run.Acquired))
+                .Concat(After(run).Select(open => Segment(run.Step, run.End + 1, open))));
     }
 
     internal bool Proves(IOperation condition, bool outcome, Func<IOperation, bool, bool> proves) {
@@ -230,15 +272,33 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     // --- [IDENTITY]
 
     internal IEnumerable<IOperation> Copies(IOperation source)
-        => TraverseBreadthFirst([source], value => ExplicitParent(value) switch {
-            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => Reads(declaration),
+        => Copies(source, write => Reads(write));
+
+    internal static IEnumerable<IOperation> Copies(IOperation source, Func<IOperation, IEnumerable<IOperation>> reads, bool terminal = false)
+        => TraverseBreadthFirst([source], value => Copy(value) switch {
+            null => [],
+            (IVariableDeclaratorOperation or IArgumentOperation) and var write => reads(write),
+            ISimpleAssignmentOperation assignment => terminal && assignment.Parent is not IExpressionStatementOperation
+                ? reads(assignment).Prepend(assignment) : reads(assignment),
+            var next => [next],
+        }).Where(value => !terminal || Copy(value) is null);
+
+    private static IOperation? Copy(IOperation value)
+        => value.Parent switch {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => declaration,
             ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment
                 when assignment.Value == value || SkipConversions(assignment.Value) == value
-                => Reads(assignment),
-            IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } conversion => [conversion],
-            _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => Reads(value),
-            _ => [],
-        });
+                => assignment,
+            IDelegateCreationOperation creation => creation,
+            IConversionOperation { OperatorMethod: null, Conversion.IsUnion: false } conversion
+                when conversion.IsImplicit || conversion.Conversion is { IsIdentity: true } or { IsReference: true } => conversion,
+            IConditionalOperation choice when choice.Condition != value => choice,
+            IConditionalAccessOperation access when access.WhenNotNull == value => access,
+            ICoalesceOperation choice when choice.WhenNull == value || choice.ValueConversion.IsIdentity => choice,
+            ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice, Value: var result } when result == value => choice,
+            _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => value,
+            _ => null,
+        };
 
     internal bool SameOrigin(IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable)
         => first is null ? second is null : second is not null && SameIdentity(Identity(first, stable, []), Identity(second, stable, []));
@@ -282,8 +342,8 @@ internal sealed class DataFlow(ControlFlow graph, CancellationToken token) {
     internal static (IOperation Value, bool IsNonzero)? NonzeroTest(IOperation condition, bool outcome) {
         (IOperation, bool)? Compare(IOperation value, BinaryOperatorKind kind, IOperation bound) {
             SpecialType? type = SkipConversions(value).Type?.SpecialType;
-            bool unsigned = type is SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_Char;
-            return !unsigned && type is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Int16 or SpecialType.System_SByte)
+            bool unsigned = type is SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_Char or SpecialType.System_UIntPtr;
+            return !unsigned && type is not (SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Int16 or SpecialType.System_SByte or SpecialType.System_IntPtr)
                 ? null : (kind, ConstantNumber(bound)) switch {
                     (BinaryOperatorKind.Equals, 0) => (value, !outcome),
                     (BinaryOperatorKind.NotEquals, 0) => (value, outcome),

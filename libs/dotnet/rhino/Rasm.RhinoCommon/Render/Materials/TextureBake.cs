@@ -64,8 +64,6 @@ public sealed record TextureBake(BakeSurface Surface, Size Size, BakeSide Side) 
 
 public closed record BakedTexture {
     public sealed record Written(FilePath Path) : BakedTexture;
-
     public sealed record Submitted : BakedTexture;
-
     public sealed record Canceled : BakedTexture;
 }

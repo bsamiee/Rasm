@@ -1,4 +1,3 @@
-using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
@@ -8,70 +7,71 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Rendering;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class TextInk {
     internal static Unit Draw(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, PaintContext context)
-        => context.Color(text.Style.Text, text).Map(color => pass.Painting.Entering.Filter(session => session.Field == new Key.Path(text.Path))
-            .Match(Some: session => Drafted(canvas, pass, text, color, session.Selection),
+        => context.Color(text.Style.Text, text).Map(color => pass.Entering(text.Path)
+            .Match(Some: session => Drafted(canvas, pass, text, context, color, session.Selection),
                 None: () => (text.View.Traced.Bind(static figure => figure is Figure.Label label ? Some(label) : None)
                     .Map(label => Marks.Label(canvas, pass, text, context, label, color))
                     || text.Inking.Stroked.Map(width => Outlined(canvas, pass, text, color, width)))
                     .IfNone(() => Paint(canvas, text.Typeset, text.Inking, text.Origin, color, pass.Cache, pass.Resources)))).IfNone(unit);
 
-    private static Unit Drafted(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, SKColorF color, TextSelection draft) {
-        (Typeset set, Inking inking) = pass.Cache.Draft(pass.Resources, text, draft, pass.Painting.Shaping);
+    private static Unit Drafted(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, PaintContext context, SKColorF color, TextSelection draft) {
+        (Typeset set, Inking inking, Typeset caretSet) = pass.Cache.Draft(pass.Resources, text, draft);
         _ = Paint(canvas, set, inking, text.Origin, color, pass.Cache, pass.Resources);
-        using SKAutoCanvasRestore placed = new(canvas);
-        canvas.Translate(text.Origin);
-        return draft.Caret.Map(index => set.CaretAt(index, draft.Affinity)).Iter(caret => {
-            SKPaint paint = pass.Cache.Solid(pass.Resources, color, None);
+        return draft.Caret.Map(index => caretSet.CaretAt(index, draft.Affinity)).Iter(caret => {
+            Pen pen = context.Pen(text.Style);
+            SKPaint paint = pass.Cache.Stroke(pass.Resources, new Stroke(text.Style.Text) { Cap = SKStrokeCap.Butt }, color, pen.Stroke, 0u, 0f, None);
             SKRect stem = caret.Primary;
-            canvas.DrawLine(stem.Left, stem.Top, stem.Left, stem.Bottom, paint);
+            Line(stem.Left, stem.Top, stem.Left, stem.Bottom);
             caret.Secondary.Iter(secondary => {
-                float tick = (caret.IsRtl ? -1f : 1f) * stem.Height / 5f;
-                canvas.DrawLine(stem.Left, stem.Top, stem.Left + tick, stem.Top, paint);
-                canvas.DrawLine(secondary.Left, secondary.MidY, secondary.Left, secondary.Bottom, paint);
+                Line(stem.Left, stem.Top, stem.Left + (caret.IsRtl ? -1f : 1f) * stem.Height / 5f, stem.Top);
+                Line(secondary.Left, secondary.MidY, secondary.Left, secondary.Bottom);
             });
+
+            void Line(float startX, float startY, float endX, float endY) {
+                (SKPoint from, SKPoint to) = pen.Snapped(new(Inside(startX), text.Origin.Y + startY), new(Inside(endX), text.Origin.Y + endY));
+                canvas.DrawLine(from, to, paint);
+            }
+
+            float Inside(float x) => float.Clamp(text.Origin.X + x, pen.Stroke / 2f, float.Max(pen.Stroke, text.Frame.Width) - pen.Stroke / 2f);
         });
     }
 
     private static Unit Outlined(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, SKColorF color, float width) {
-        using SKAutoCanvasRestore placed = new(canvas);
+        using CanvasScope placed = new(canvas);
         canvas.Translate(text.Origin);
-        canvas.DrawPath(pass.Cache.TextOutlines.GetOrAdd(pass.Resources, text.Typeset, () => GlyphGeometry.Outline(text.Typeset)), pass.Cache.Stroke(pass.Resources, new Stroke(text.Style.Text), color, width,
-            0u, 0f, None));
+        canvas.DrawPath(pass.Cache.TextOutlines.GetOrAdd(pass.Resources, text.Typeset, () => GlyphGeometry.Outline(text.Typeset)),
+            pass.Cache.Stroke(pass.Resources, new Stroke(text.Style.Text), color, width, 0u, 0f, None));
         return unit;
     }
 
     private static Unit Paint(SKCanvas canvas, Typeset set, Inking inking, SKPoint origin, SKColorF tint, PaintCache cache, ResourceLease resources) {
-        using SKAutoCanvasRestore restore = new(canvas);
+        using CanvasScope restore = new(canvas);
         canvas.Translate(origin);
-        _ = inking.Plain.Ground.IsSome || inking.Spans.Exists(static ink => ink.Ground.IsSome) || inking.Selection.IsSome
-            ? Grounded(canvas, set, inking, cache, resources)
-            : unit;
+        if (inking.Plain.Ground.IsSome || inking.Spans.Exists(static ink => ink.Ground.IsSome))
+            (from line in set.Lines
+             from held in line.Runs
+             where held.Run.Kind is not RunKind.Ellipsis && held.Run.Width > 0f
+             from ground in inking.Of(held.Run).Ground.ToSeq()
+             select (Frame: line.Box(held), Color: ground))
+                .Iter(held => canvas.DrawRect(held.Frame, cache.Solid(resources, held.Color, None)));
+
+        inking.Selection.Filter(static selection => selection.Range.Start < selection.Range.End).Iter(selection => {
+            SKPaint highlight = cache.Solid(resources, selection.Color, None);
+            set.SelectionRects(selection.Range.Start, selection.Range.End).Iter(rect => canvas.DrawRect(rect, highlight));
+        });
         return set.Glyphs.AsIterable().Iter((held, index) => cache.Blob(resources, held.Run).Iter(blob => {
             GlyphInk ink = inking.Of(held.Run);
             Inked(canvas, set, index, held.Run, ink, ink.InheritsColor ? tint : ink.Color, blob, held.Origin, cache, resources);
         }));
     }
 
-    private static Unit Grounded(SKCanvas canvas, Typeset set, Inking inking, PaintCache cache, ResourceLease resources) {
-        Seq<(SKRect Frame, SKColorF Color)> grounds = (
-            from line in set.Lines
-            from held in line.Runs
-            where held.Run.Kind is RunKind.Normal
-            from ground in inking.Of(held.Run).Ground.ToSeq()
-            select (SKRect.Create(held.X, line.Y, held.Run.Width, line.Metrics.Height), ground)).Strict();
-        Seq<(SKRect Frame, SKColorF Color)> selected = (
-            from selection in inking.Selection.ToSeq()
-            where selection.Range.Start < selection.Range.End
-            from rect in set.SelectionRects(selection.Range.Start, selection.Range.End)
-            select (rect, selection.Color)).Strict();
-        return (grounds + selected).Iter(held => canvas.DrawRect(held.Frame, cache.Solid(resources, held.Color, None)));
-    }
-
     private static void Inked(SKCanvas canvas, Typeset set, int index, Typeset.Run run, GlyphInk ink, SKColorF color, SKTextBlob blob, SKPoint at, PaintCache cache, ResourceLease resources) {
         ink.Halo.Iter(halo => canvas.DrawText(blob, at.X, at.Y, cache.GlyphPaint(resources, halo.Color, halo.Width, halo.Blur)));
-        canvas.DrawText(blob, at.X, at.Y, cache.GlyphPaint(resources, color));
+        canvas.DrawText(blob, at.X, at.Y, cache.Solid(resources, color, None));
         _ = run.Kind is RunKind.Normal && run.Width > 0f && (ink.StrikeThrough is not StrikeThroughStyle.None || ink.Underline is not UnderlineStyle.None)
             ? Ruled()
             : unit;
@@ -90,16 +90,17 @@ internal static class TextInk {
 
     private static Seq<(float Position, float Weight, bool Dashed, bool Underline, Seq<(float Start, float End)> Segments)> Rules(Typeset.Run run, GlyphInk ink, SKTextBlob blob) {
         float end = run.Origin + run.Width;
-        float thickness = float.Max(1f, run.Metrics.UnderlineThickness ?? 1f);
-        float position = float.Max(1f, run.Metrics.UnderlinePosition ?? 0f) - run.Rise;
+        float hairline = float.Min(1f, run.FontSize / 10f);
+        float thickness = float.Max(hairline, run.Metrics.UnderlineThickness ?? run.FontSize / 20f);
+        float position = float.Max(thickness, run.Metrics.UnderlinePosition ?? 0f) - run.Rise;
         Seq<(float Start, float End)> full = [(run.Origin, end)];
         Seq<(float Start, float End)> underline = ink.Underline is UnderlineStyle.Gapped
-            ? toSeq(new[] { run.Origin }.Concat(blob.GetIntercepts(position - thickness / 2f, position + thickness)
-                .Select((gap, index) => float.Clamp(gap - float.CosPi(index) * thickness, run.Origin, end))).Append(end)
+            ? toSeq(((float[])[run.Origin, .. blob.GetIntercepts(position - thickness / 2f, position + thickness)
+                    .Select((gap, index) => float.Clamp(gap - float.CosPi(index) * thickness, run.Origin, end)), end])
                 .Chunk(2)).Choose(static segment => segment is [var start, var finish] && start < finish ? Some((start, finish)) : None).Strict()
             : full;
         return (ink.StrikeThrough is not StrikeThroughStyle.None
-                ? Seq((Position: (run.Metrics.StrikeoutPosition ?? 0f) - run.Rise, Weight: float.Max(1f, run.Metrics.StrikeoutThickness ?? 1f),
+                ? Seq((Position: (run.Metrics.StrikeoutPosition ?? -run.Metrics.XHeight / 2f) - run.Rise, Weight: float.Max(hairline, run.Metrics.StrikeoutThickness ?? thickness),
                     Dashed: false, Underline: false, Segments: full))
                 : [])
             + (ink.Underline is not UnderlineStyle.None

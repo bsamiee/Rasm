@@ -15,12 +15,12 @@ public sealed class ThrownFailureInLiftTests : CSharpRuleTest<ThrownFailureInLif
             internal static Option<int> Joined(Option<Option<int>> found) => found.Flatten();
 
             internal static Option<int> Required(Option<int> found) =>
-                {|TRZ1023:found.IfNone(static () => throw new InvalidOperationException())|};
+                {|TNET0814:found.IfNone(static () => throw new InvalidOperationException())|};
 
-            internal static Option<int> OuterRequired(Option<Option<int>> found) => {|TRZ1023:found.Unpack()|};
+            internal static Option<int> OuterRequired(Option<Option<int>> found) => {|TNET0814:found.Unpack()|};
 
             private static Option<int> Unpack(this Option<Option<int>> found) =>
-                {|TRZ1023:found.IfNone(static () => throw new InvalidOperationException())|};
+                {|TNET0814:found.IfNone(static () => throw new InvalidOperationException())|};
         }
         """);
 
@@ -42,7 +42,7 @@ public sealed class ThrownFailureInLiftTests : CSharpRuleTest<ThrownFailureInLif
             internal static Option<int> Stated(Fin<Option<int>> value) => value.ThrowIfFail();
         }
         """,
-            Diagnostic("TRZ1023").WithLocation(0).WithArguments("length.ThrowIfFail()", "Fin<int>", "length"));
+            Diagnostic("TNET0814").WithLocation(0).WithArguments("length.ThrowIfFail()", "Fin<int>", "length"));
 
     [Fact]
     public Task AnEffectCanLiftTheFailureWithoutThrowingInsideItsThunk()
@@ -51,7 +51,7 @@ public sealed class ThrownFailureInLiftTests : CSharpRuleTest<ThrownFailureInLif
             using LanguageExt;
 
             internal static class Invoice {
-                internal static IO<int> Charge(Fin<int> amount) => IO.lift(() => {|TRZ1023:amount.ThrowIfFail()|});
+                internal static IO<int> Charge(Fin<int> amount) => IO.lift(() => {|TNET0814:amount.ThrowIfFail()|});
                 internal static IO<int> Forward(Fin<int> amount) => IO.lift(() => amount);
                 internal static int Boundary(Fin<int> amount) => amount.ThrowIfFail();
             }

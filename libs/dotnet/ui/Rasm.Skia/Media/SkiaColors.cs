@@ -4,62 +4,89 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Media;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class SkiaColors {
-    private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_encoded = [];
-    private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_linear = [];
+    private const double Toe = 1d / 4096d;
+    private static readonly float[] s_probes = [1f / 64f, 0.05f, 0.25f, 0.5f, 0.75f];
+    private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_fitted = [];
 
     internal static SKColorSpace Srgb { get; } = SKColorSpace.CreateSrgb();
-    private static SKColorSpace LinearSrgb { get; } = SKColorSpace.CreateSrgbLinear();
 
-    private static readonly Seq<(Configuration Configuration, SKColorSpaceXyz Matrix, SKColorSpaceTransferFn Transfer)> s_profiles = [
-        (new(RgbConfiguration.DisplayP3), SKColorSpaceXyz.DisplayP3, SKColorSpaceTransferFn.Srgb),
-        (new(RgbConfiguration.Rec2020), SKColorSpaceXyz.Rec2020, SKColorSpaceTransferFn.Rec2020),
-        (new(RgbConfiguration.A98), SKColorSpaceXyz.AdobeRgb, SKColorSpaceTransferFn.TwoDotTwo),
+    private static readonly Seq<(Configuration Gamut, SKColorSpace Space)> s_profiles = [
+        (Configuration.Default, Srgb),
+        (new(RgbConfiguration.DisplayP3), SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Srgb, SKColorSpaceXyz.DisplayP3)),
+        (new(RgbConfiguration.Rec2020), SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Rec2020, SKColorSpaceXyz.Rec2020)),
+        (new(RgbConfiguration.Rec2100Pq), SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Pq, SKColorSpaceXyz.Rec2020)),
+        (new(RgbConfiguration.Rec2100Hlg), SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Hlg, SKColorSpaceXyz.Rec2020)),
     ];
 
-    private static readonly SKRuntimeColorFilterBuilder s_tint = SKRuntimeEffect.BuildColorFilter("""
+    private static readonly SKRuntimeEffect s_tint = SKRuntimeEffect.CreateColorFilter("""
         layout(color) uniform float4 tint;
+        uniform int mask;
         half4 main(half4 drawn) {
-            return half4(tint.rgb, 1.0) * half(tint.a * float(drawn.a));
+            float alpha = float(drawn.a);
+            float3 coverage = mask != 0 ? float3(alpha) : float3(drawn.rgb);
+            return half4(float4(tint.rgb * coverage, alpha) * tint.a);
         }
-        """);
+        """, out _);
 
-    internal static bool IsStandard(Configuration gamut) => SamePrimaries(gamut.Rgb, RgbConfiguration.StandardRgb);
+    internal static bool ExceedsSrgb(Configuration gamut) {
+        RgbConfiguration standard = RgbConfiguration.StandardRgb;
+        RgbConfiguration rgb = gamut.Rgb;
+        return Outside(rgb.ChromaticityR) || Outside(rgb.ChromaticityG) || Outside(rgb.ChromaticityB);
 
-    internal static Configuration Gamut(SKColorSpaceXyz matrix)
-        => s_profiles.Find(profile => matrix.Values.Zip(profile.Matrix.Values).All(static pair => float.Abs(pair.First - pair.Second) < 0.002f))
-            .Map(static profile => profile.Configuration).IfNone(Configuration.Default);
+        bool Outside(Chromaticity at) => Side(standard.ChromaticityR, standard.ChromaticityG, at) < 0d
+            || Side(standard.ChromaticityG, standard.ChromaticityB, at) < 0d
+            || Side(standard.ChromaticityB, standard.ChromaticityR, at) < 0d;
 
-    internal static SKColorSpace SpaceOf(Configuration gamut, bool linear = false)
-        => IsStandard(gamut) ? linear ? LinearSrgb : Srgb
-            : (linear ? s_linear : s_encoded).GetValue(gamut.Rgb, rgb =>
-                s_profiles.Find(profile => SamePrimaries(profile.Configuration.Rgb, rgb))
-                    .Map(profile => SKColorSpace.CreateRgb(linear ? SKColorSpaceTransferFn.Linear : profile.Transfer, profile.Matrix))
-                    .IfNone(() => Custom(gamut, linear ? SKColorSpaceTransferFn.Linear : SKColorSpaceTransferFn.Srgb)));
-
-    private static SKColorSpace Custom(Configuration source, SKColorSpaceTransferFn transfer) {
-        Configuration d50 = new(source.Rgb, XyzConfiguration.D50);
-        Xyz r = new Unicolour(d50, ColourSpace.RgbLinear, 1d, 0d, 0d).Xyz;
-        Xyz g = new Unicolour(d50, ColourSpace.RgbLinear, 0d, 1d, 0d).Xyz;
-        Xyz b = new Unicolour(d50, ColourSpace.RgbLinear, 0d, 0d, 1d).Xyz;
-        return SKColorSpace.CreateRgb(transfer, new SKColorSpaceXyz((float)r.X, (float)g.X, (float)b.X, (float)r.Y, (float)g.Y, (float)b.Y, (float)r.Z, (float)g.Z, (float)b.Z));
+        static double Side(Chromaticity start, Chromaticity end, Chromaticity at)
+            => (end.X - start.X) * (at.Y - start.Y) - (end.Y - start.Y) * (at.X - start.X);
     }
 
-    internal static SKShader SolidShader(SKColorF extendedSrgb) => SKShader.CreateColor(extendedSrgb, Srgb);
+    internal static bool Matches(SKColorSpace space, SKColorSpaceXyz primaries, SKColorSpace profile)
+        => SKColorSpace.Equal(space, profile) || (space.GammaIsLinear && profile.ToColorSpaceXyz() == primaries);
 
-    internal static SKImageFilter TintFilter(SKColorF extendedSrgb) {
-        using SKShader tint = SolidShader(extendedSrgb);
-        return SKImageFilter.CreateShader(tint);
-    }
+    internal static Configuration GamutOf(SKColorSpace space, SKColorSpaceXyz primaries)
+        => s_profiles.Find(profile => Matches(space, primaries, profile.Space))
+            .Map(static profile => profile.Gamut)
+            .IfNone(() => {
+                SKColorSpaceTransferFn decode = space.GetNumericalTransferFunction(out SKColorSpaceTransferFn curve) ? curve : SKColorSpaceTransferFn.Srgb;
+                SKColorSpaceTransferFn encode = decode.Invert();
+                float[] xyz = primaries.Values;
+                (Chromaticity red, Chromaticity green, Chromaticity blue) = (At(0), At(1), At(2));
+                return Finite(red) && Finite(green) && Finite(blue)
+                    ? new(new RgbConfiguration(red, green, blue, new WhitePoint(
+                        (double)xyz[0] + xyz[1] + xyz[2], (double)xyz[3] + xyz[4] + xyz[5], (double)xyz[6] + xyz[7] + xyz[8]),
+                        light => encode.Transform((float)light), sample => decode.Transform((float)sample)))
+                    : Configuration.Default;
 
-    internal static SKPaint Tagged(SKPaint paint, SKColorF color, SKColorSpace? space = null) {
-        paint.SetColor(color, space ?? Srgb);
+                Chromaticity At(int column) {
+                    double total = (double)xyz[column] + xyz[column + 3] + xyz[column + 6];
+                    return new(xyz[column] / total, xyz[column + 3] / total);
+                }
+
+                static bool Finite(Chromaticity at) => double.IsFinite(at.X) && double.IsFinite(at.Y) && at.Y is not 0d;
+            });
+
+    internal static SKColorSpace SpaceOf(Configuration gamut)
+        => s_profiles.Find(profile => ReferenceEquals(profile.Gamut.Rgb, gamut.Rgb)).Map(static profile => profile.Space)
+            .IfNone(() => s_fitted.GetValue(gamut.Rgb, static rgb => {
+                double gamma = -double.Log2(rgb.ToLinear(0.5d, DynamicRange.High));
+                double slope = rgb.ToLinear(Toe, DynamicRange.High) / Toe;
+                SKColorSpaceTransferFn power = new((float)gamma, 1f, 0f, (float)slope, (float)double.Pow(slope, 1d / (gamma - 1d)), 0f, 0f);
+                SKColorSpaceTransferFn transfer = Seq(SKColorSpaceTransferFn.Linear, SKColorSpaceTransferFn.Srgb, SKColorSpaceTransferFn.Rec2020, power)
+                    .MinBy(curve => s_probes.Sum(probe => double.Abs(rgb.ToLinear(probe, DynamicRange.High) - curve.Transform(probe))));
+                SKColorSpacePrimaries primaries = new(
+                    (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
+                    (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y);
+                return Optional(SKColorSpace.CreateRgb(transfer, primaries.ToColorSpaceXyz())).IfNone(Srgb);
+            }));
+
+    internal static SKPaint Tagged(SKPaint paint, SKColorF color) {
+        paint.SetColor(color, Srgb);
         return paint;
     }
-
-    private static bool SamePrimaries(RgbConfiguration left, RgbConfiguration right)
-        => (left.ChromaticityR, left.ChromaticityG, left.ChromaticityB, left.WhitePoint)
-            == (right.ChromaticityR, right.ChromaticityG, right.ChromaticityB, right.WhitePoint);
 
     extension(SKColorF color) {
         internal Unicolour ToUnicolour() => new(ColourSpace.Rgb, color.Red, color.Green, color.Blue, color.Alpha);
@@ -69,40 +96,43 @@ internal static class SkiaColors {
 
         internal double Contrast(SKColorF ground) => color.ToUnicolour().ContrastOver(ground.ToUnicolour());
 
-        internal SKColorFilter Tinting() {
-            using SKRuntimeEffectUniforms uniforms = new(s_tint.Effect) { ["tint"] = color };
-            return s_tint.Effect.ToColorFilter(uniforms);
+        internal SKColorFilter Tinting(bool mask = true) {
+            using SKRuntimeEffectUniforms uniforms = new(s_tint) { ["tint"] = color, [nameof(mask)] = mask ? 1 : 0 };
+            return s_tint.ToColorFilter(uniforms);
         }
     }
 }
 
 internal static class Unicolours {
+    private const int RoundTrip = 6;
+
     extension(Unicolour colour) {
         internal SKColorF ToSKColorF() {
             Rgb standard = (colour.Configuration == Configuration.Default ? colour : colour.ConvertToConfiguration(Configuration.Default)).Rgb;
             return new((float)standard.R, (float)standard.G, (float)standard.B, (float)colour.Alpha.A);
         }
 
-        internal SKColorF Mapped(Configuration gamut) {
-            Unicolour converted = colour.ConvertToConfiguration(gamut);
+        internal SKColorF Mapped(Configuration gamut) => colour.GamutMapped(gamut).ToSKColorF();
+
+        internal Unicolour GamutMapped(Configuration gamut) {
+            Unicolour converted = colour.Configuration == gamut ? colour : colour.ConvertToConfiguration(gamut);
             RgbLinear linear = converted.RgbLinear;
-            double peak = double.Max(linear.R, double.Max(linear.G, linear.B));
-            double floor = double.Min(linear.R, double.Min(linear.G, linear.B));
-            return (floor >= 0d, peak > 1d) switch {
-                (true, _) => converted.ToSKColorF(),
-                (false, true) => new Unicolour(gamut, ColourSpace.RgbLinear, linear.R / peak, linear.G / peak, linear.B / peak, colour.Alpha.A)
-                    .MapToRgbGamut() is var mapped
-                    ? new Unicolour(gamut, ColourSpace.RgbLinear, mapped.RgbLinear.R * peak, mapped.RgbLinear.G * peak, mapped.RgbLinear.B * peak, colour.Alpha.A).ToSKColorF()
-                    : converted.ToSKColorF(),
-                (false, false) => converted.MapToRgbGamut().ToSKColorF(),
+            double peak = double.Max(1d, double.Max(linear.R, double.Max(linear.G, linear.B)));
+            return (double.Round(double.Min(linear.R, double.Min(linear.G, linear.B)), RoundTrip, MidpointRounding.ToEven) >= 0d, double.IsFinite(peak)) switch {
+                (true, _) => converted,
+                (false, true) => Scaled(Scaled(linear, 1d / peak).MapToRgbGamut().RgbLinear, peak),
+                (false, false) => converted.MapToRgbGamut(),
             };
+
+            Unicolour Scaled(RgbLinear light, double factor)
+                => new(gamut, ColourSpace.RgbLinear, light.R * factor, light.G * factor, light.B * factor, colour.Alpha.A);
         }
 
-        internal Unicolour WithAlpha(double alpha) => new(colour.Configuration, ColourSpace.Rgb, colour.Rgb.Tuple, alpha);
+        internal Unicolour WithAlpha(double alpha) => colour.Alpha.A.Equals(alpha) ? colour : new(colour.Configuration, ColourSpace.Rgb, colour.Rgb.Tuple, alpha);
 
         internal double ContrastOver(Unicolour ground) {
-            Unicolour opaque = ground.WithAlpha(1d);
-            return colour.Blend(opaque, BlendMode.Normal).Contrast(opaque);
+            Unicolour opaque = ground.Alpha.A is 1d ? ground : ground.WithAlpha(1d);
+            return (colour.Alpha.A is 1d ? colour : colour.Blend(opaque, BlendMode.Normal)).Contrast(opaque);
         }
     }
 }

@@ -1,4 +1,3 @@
-using Darkroom.Interface.Picture;
 using System.Drawing;
 using System.Globalization;
 using Rasm.RhinoCommon.Display.Modes;
@@ -16,6 +15,7 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Interfaces;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -36,9 +36,18 @@ internal static class SceneLighting {
                       select unit))
         with { Shown = static room => CanEdit(room) && Sample(room).IsSome };
 
-    internal static StateReading<Seq<LightState>> Reading(RhinoDoc doc)
-        => new(Lights.Read(doc), (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
-            + DocumentEvents.UndoRedone.In(doc).Choose(static args => Conversions.Present(args.IsEndUndo || args.IsEndRedo, unit))).PerTurn().Signal().Feed);
+    internal static StateSource<Seq<LightState>> Source(RhinoDoc doc)
+        => new(Lights.Read(doc).Map(static lights => Seq(lights)), (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
+            + DocumentEvents.UndoRedone.In(doc).Choose(static args => Conversions.Present(args.IsEndUndo || args.IsEndRedo, unit))).PerTurn().Signal().Feed,
+            commit => from before in Lights.Read(doc)
+                      from after in IO.lift(() => commit.Change(before))
+                      let prior = toHashMap(before.Map(static lamp => (lamp.Id, lamp)))
+                      let changed = after.Choose(next => prior.Find(next.Id).Filter(old => old.Editable && (old.Spec != next.Spec || old.Solo != next.Solo))
+                          .Map(old => (Old: old, Next: next))).Strict()
+                      from written in when(!changed.IsEmpty, Commits.Commit(doc, commit.Name, changed.IterM(lamp =>
+                          when(lamp.Old.Spec != lamp.Next.Spec, Lights.Put(doc, Some(lamp.Next.Id), lamp.Next.Spec).Map(unit)).As()
+                          >> when(lamp.Old.Solo != lamp.Next.Solo, Lights.Solo(doc, lamp.Next.Id, lamp.Next.Solo)).As()), new Redraw.AllViews()).Map(unit)).As()
+                      select unit);
 
     internal static Option<LightState> Focused(DarkroomState room)
         => room.View.SceneLight.Bind(id => room.SceneLights.Find(light => light.Id == id));
@@ -94,9 +103,13 @@ internal static class SceneLighting {
         }).OnMainThread.Bind(chosen => chosen.Map(color => Change(room, lamp, "Color",
             Step.Set(static (Light light) => light.Diffuse, static (light, diffuse) => light.Diffuse = diffuse, color))).IfNone(unitIO));
 
+    internal static Wacton.Unicolour.Temperature Correlated(Color color) => new Unicolour(ColourSpace.Rgb255, color.R, color.G, color.B).Temperature;
+
     internal static Step<Light> Temperature(double kelvin)
         => Step.Write<Light>(light => IO.lift(() => {
-            Rgb255 emission = Lights.Peaked(new Unicolour(kelvin)).Rgb.Byte255.Clipped;
+            Wacton.Unicolour.Temperature current = Correlated(light.Diffuse);
+            Wacton.Unicolour.Temperature adjusted = new(kelvin, current.IsValid ? current.Duv : 0d);
+            Rgb255 emission = Lights.Peaked(new Unicolour(Configuration.Default, adjusted)).Rgb.Byte255.Clipped;
             light.Diffuse = System.Drawing.Color.FromArgb(emission.R, emission.G, emission.B);
         }));
 

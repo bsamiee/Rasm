@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Darkroom.Interface.Grading;
-using Darkroom.Interface;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -68,14 +67,15 @@ internal static class EffectStack {
                 Effect<SceneExposure> => stack.Base<SceneExposure>(),
                 Effect<WhiteBalance> => stack.Base<WhiteBalance>(),
                 Effect<ContrastGrade> => stack.Base<ContrastGrade>(),
+                Effect<ToneZones> => stack.Base<ToneZones>(),
                 _ => Option<Effect>.None,
             }).Exists(held => held.Id == effect.Id);
 
         public ImageFormation Formation {
             get {
-                var found = stack.Effects.OfType<Effect<ImageFormation>>().Aggregate((Running: Option<ImageFormation>.None, Last: ImageFormation.Default),
+                (Option<ImageFormation> running, ImageFormation last) = stack.Effects.OfType<Effect<ImageFormation>>().Aggregate((Running: Option<ImageFormation>.None, Last: ImageFormation.Default),
                     static (prior, effect) => (Conversions.Present(effect.Runs, effect.State) || prior.Running, effect.State));
-                return found.Running.IfNone(found.Last);
+                return running.IfNone(last);
             }
         }
     }

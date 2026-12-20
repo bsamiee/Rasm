@@ -1,34 +1,37 @@
-using Rasm.RhinoCommon.Widgets.Details;
-using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Globalization;
 using System.Numerics;
-using Arches.Masonry;
-using Arches.Profiles;
+using Arches.Modeling;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Profiles;
+using Arches.Viewport.Controls;
+using Arches.Viewport.Drawing;
 using MathNet.Numerics;
+using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using SkiaSharp;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Inspection;
 
 // --- [DRAWING] -------------------------------------------------------------------------
 
-internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<SKRect> Reserved) {
+internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, DetailViewport Screen, Seq<SKRect> Occupied,
+    Seq<(Point2d From, Point2d To)> Leaders = default) {
     private static readonly ColorBinding s_paper = GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.065d));
     private static readonly (double Pitch, double Width, ColorBinding Ink) s_hatch = (8d, 0.72d, GuideDrawing.Faded(GuideDrawing.Active, 0.42d));
 
-    private double Dpi => Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
-    private double Short => int.Min(Viewport.Size.Width, Viewport.Size.Height) / Dpi;
+    private double Short => int.Min(Screen.Port.Width, Screen.Port.Height) / Screen.Dpi;
+    private Point2d Client(Point3d point) => Screen.Project(point).IfNone(Point2d.Unset);
     private double Radius => double.Clamp(0.16d * Short, 49d, 114d);
 
     private static DetailMark.Grid Grid(DocumentUnits units, double scale, Point2d origin)
@@ -44,96 +47,132 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
     internal static DetailMark.Label Lettered(Point2d at, Readout text, double size = 11d) => new(at, text, GuideDrawing.Ink, size);
 
-    private Widget Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks,
-        Option<Primitive.Inset.Model> model = default) {
+    private Option<DetailPlacement> Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks,
+        Option<Primitive.Inset.Model> model = default, Option<Key> occurrence = default, [System.Runtime.CompilerServices.CallerMemberName] string role = "") {
         using DimensionStyle dimensions = widget.Document.DimStyles.Current;
-        return new Detail(source, radius, title, marks) {
-            Slot = new Key.Named(Viewport.Id.ToString("D")).Under(new Key.Named(State.Owner.ToString("D"))),
+        Key slot = new Key.Named(role).Under(new Key.Named(State.Owner.ToString("N")));
+        Option<Key> target = occurrence || ArchParts.Target(widget);
+        double headroom = Screen.Project(source).Map(static point => point.Y).IfNone(0d) / (Screen.Dpi * widget.Presence.EffectiveScale);
+        Detail detail = new(source, radius, title, marks) {
+            Slot = target.Map(key => key.Under(slot)).IfNone(slot),
             Scale = Some(new DetailScale(scale)),
             Dimensions = DetailDimensionStyle.From(dimensions),
-            Siting = new DetailSiting {
-                Reserved = Reserved,
-                Outlines = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Map(static bay => bay.Contour),
-                KeepClear = [Viewport.WorldToClient(source), .. widget.PointerIn(Viewport.Id).ToSeq()],
+            Siting = Siting with {
+                KeepClear = Screen.Project(source).ToSeq() + widget.PointerIn(Screen.Id).ToSeq(),
                 Toward = Some(new Vector2d(0d, 1d)),
+                Directions = 16,
+                Gaps = [Gap.Group, new Metric.Controls(2f), new Metric.Controls(3f)],
             },
-            CaptionPlacement = DetailCaption.Above,
+            CaptionPlacements = headroom > 2d * radius ? [DetailCaption.Above, DetailCaption.Below] : [DetailCaption.Below, DetailCaption.Above],
             Leader = new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Faded(GuideDrawing.Ink, 0.55d)), Width = Some<Scalar>(0.85d), Dash = DashPattern.Of(2d, 3d), HaloWidth = 0d },
             Paper = GuideDrawing.Faded(s_paper, model.IsSome ? 0.20d : 0.94d),
             Model = model,
-        }.In(widget, Viewport).IfFail(Widget.Empty);
+        };
+        return Detail.Arrange([detail], widget, Viewport, Screen, Occupied).ToOption().Bind(static rows => rows.Head)
+            .Bind(static row => row.ToOption().Flatten());
     }
 
-    private bool Foreshortened(double pixels) {
-        double span = State.Span * pixels / Dpi;
+    internal ArchDetail Avoiding(DetailPlacement pose) => this with {
+        Occupied = Occupied + (pose.Occupied + pose.Destination).Distinct(),
+        Leaders = Leaders + pose.Leader,
+    };
+
+    internal DetailSiting Siting => new() {
+        KeepClearLines = Leaders,
+        Outlines = (State.Beside.Map(static row => row.Bay) + State.Arch.Stood).Bind(static bay =>
+            bay.Ring.Map(ring => Seq(bay.Contour, bay.Contour.Map(bay.AtDepth(ring.Depth)))).IfNone([bay.Contour])),
+        Avoid = [State.Arch.Span.Start, State.Arch.Top, State.Arch.Span.End],
+    };
+
+    private bool Foreshortened(Arch bay, double pixels) {
+        double span = bay.Length * pixels / Screen.Dpi;
         return span < 130d
-            || Viewport.WorldToClient(State.Arch.Span.Start).DistanceTo(Viewport.WorldToClient(State.Arch.Span.End)) / Dpi < double.Min(68d, 0.24d * span)
-            || double.Abs(State.Arch.Facing.ZAxis * Viewport.CameraDirection) < 0.24d;
+            || Client(bay.Span.Start).DistanceTo(Client(bay.Span.End)) / Screen.Dpi < double.Min(68d, 0.24d * span)
+            || double.Abs(bay.Facing.ZAxis * Viewport.CameraDirection) < 0.24d;
     }
 
     // --- [INSPECTION]
 
-    internal static T InViewport<T>(WidgetState<ArchState> widget, Func<RhinoViewport, T> draw, T absent, Option<Guid> fixedViewport = default) where T : notnull
-        => Viewports.With(widget.Document, ViewportTarget.Of(fixedViewport || widget.PointerViewport),
-            row => IO.lift(() => draw(row.Viewport))).RunSafe().IfFail(absent);
+    internal Option<DetailPlacement> Inspect(WidgetState<ArchState> widget)
+        => Short < 188d ? None : Sight(widget).Bind(bay =>
+            Viewport.GetWorldToScreenScale(bay.Span.Frame.Origin, out double pixels) ? Chosen(widget, bay, pixels) : None);
 
-    public static Widget Inspect(WidgetState<ArchState> widget, Seq<SKRect> reserved = default, Option<(int Bay, Standing Solution)> solved = default)
-        => InViewport(widget, viewport => new ArchDetail(widget.Value, viewport, reserved).In(widget, solved), Widget.Empty);
+    private Option<Arch> Sight(WidgetState<ArchState> widget) {
+        Seq<Arch> bays = State.Arch.Stood;
+        return widget.Held || ArchParts.Target(widget).IsSome ? bays.Head
+            : widget.PointerIn(Screen.Id).Bind(Near) | bays.Head;
 
-    private Widget In(WidgetState<ArchState> widget, Option<(int Bay, Standing Solution)> solved)
-        => Short >= 188d && Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) ? Chosen(widget, pixels, solved) : Widget.Empty;
+        Option<Arch> Near(Point2d cursor) {
+            Seq<(Arch Bay, double Distance)> projected = bays.Choose(bay =>
+                from left in Screen.Project(bay.Span.Start)
+                from right in Screen.Project(bay.Span.End)
+                from top in Screen.Project(bay.Top)
+                select (bay, double.Min(Distance(left, right), double.Min(Distance(left, top), Distance(top, right)))));
+            return projected.Head.Map(_ => projected.MinBy(static bay => bay.Distance).Bay);
 
-    private Widget Chosen(WidgetState<ArchState> widget, double pixels, Option<(int Bay, Standing Solution)> solved) {
-        bool foreshortened = Foreshortened(pixels);
+            double Distance(Point2d from, Point2d to)
+                => new Line(new Point3d(from.X, from.Y, 0d), new Point3d(to.X, to.Y, 0d))
+                    .DistanceTo(new Point3d(cursor.X, cursor.Y, 0d), limitToFiniteSegment: true);
+        }
+    }
+
+    private Option<DetailPlacement> Chosen(WidgetState<ArchState> widget, Arch subject, double pixels) {
+        bool foreshortened = Foreshortened(subject, pixels);
+        Option<Key> field = ArchParts.Field(widget);
         bool left = widget.Active(ArchParts.Left.Value);
         bool depth = widget.Active(ArchParameters.Depth);
         bool row = widget.Active(ArchParameters.Bays) || widget.Active(ArchParameters.Pier);
-        Point2d cursor = widget.PointerIn(Viewport.Id).IfNone(() => Viewport.WorldToClient(State.Arch.Top));
-        bool StartsAt(Point2d point)
-            => point.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < point.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End));
+        Point2d cursor = widget.PointerIn(Screen.Id).IfNone(() => Client(subject.Top));
+        bool starts = ArchParts.Target(widget).Match(
+            Some: key => key is Key.Path { Segments: [.., Key.Position { Index: var end }] } ? end is 0 : NearStart(),
+            None: NearStart);
+        bool NearStart() => cursor.DistanceTo(Client(subject.Span.Start)) < cursor.DistanceTo(Client(subject.Span.End));
+        Option<RingSection> masonry = subject.Section.Filter(static section => section.JointsFit);
         bool sectioned = widget.Active(ArchParameters.Ring) || widget.Active(ArchParameters.Foot);
         bool stone = (widget.Inspecting || widget.Held || ArchParts.HoveredStone(widget.Hovered).IsNone)
             && Seq<Property<ArchState>>(ArchParameters.KeyProjection, ArchParameters.KeyWidth, ArchParameters.Count, ArchParameters.Joint, ArchParameters.Ring, ArchParameters.Foot)
                 .Exists(widget.Active);
-        Option<(int Bay, int Bed)> plotBed = widget.Inspecting ? ThrustDrawing.SelectedBed(widget.Hovered, State.Owner)
-            | (State.Thrust && !widget.Held ? ArchParts.HoveredBed(widget).Map(static bed => (Bay: 0, Bed: bed)) : None) : None;
+        Option<(int Bay, int Bed)> plotBed = widget.Inspecting && !widget.Held && field.IsNone ? ThrustDrawing.SelectedBed(widget.Hovered, State.Owner)
+            | (State.Thrust ? ArchParts.HoveredBed(widget).Map(static bed => (Bay: 0, Bed: bed)) : None) : None;
+        bool lost = ((widget.Holds(ArchParameters.Count) && widget.Captured.IsSome)
+            || field.Exists(static key => key is Key.Path { Segments: [.., Key.Ordinal] })) && ArchParts.HoveredBed(widget).IsNone;
         return (Plan: left || depth || widget.Active(ArchParts.Right.Value), Full: widget.Inspecting || foreshortened) switch {
-            (true, _) when widget.Held || widget.Inspecting => Plan(widget, left || (depth && StartsAt(cursor)) ? -1d : 1d, depth, cursor),
-            (true, _) => Widget.Empty,
+            _ when lost => None,
+            _ when field.IsSome => masonry.Bind(section => Magnified(widget, subject, section, cursor, foreshortened)),
+            (true, _) when widget.Held || widget.Inspecting => Plan(widget, subject, left || (depth && starts) ? -1d : 1d, depth),
+            (true, _) => None,
             _ when plotBed.IsSome => (from picked in plotBed
                                       from bay in State.Arch.Stood.At(picked.Bay)
                                       from section in bay.Section
-                                      from standing in solved.Filter(result => result.Bay == picked.Bay).Map(static result => result.Solution)
-                                          | Standing.Known(bay).Bind(static result => result.ToOption())
+                                      from standing in Standing.Known(bay).Bind(static result => result.ToOption())
                                       from bed in standing.AtBed(picked.Bed)
-                                      select ForceDetail(widget, bay, section, picked.Bay, standing, bed)).IfNone(Widget.Empty),
+                                      select ForceDetail(widget, bay, section, picked.Bay, standing, bed)).Flatten(),
             (_, true) when widget.Active(ArchParameters.Tilt) => Moved(State.Placed, widget),
             _ when row && (widget.Held || widget.Inspecting || foreshortened) && State.Arch.Row.Rail.IsSome => RowPlan(widget, cursor),
-            _ when stone && (!foreshortened || sectioned) => State.Arch.Section.Map(section => Magnified(widget, section, cursor, foreshortened)).IfNone(Widget.Empty)
-                + (sectioned ? Standing.Prepare(State.Arch.Stood[0]) : Widget.Empty),
-            (_, true) => Elevation(widget, widget.Active(ArchParameters.Span) ? StartsAt(cursor) ? State.Arch.Span.Start : State.Arch.Span.End : State.Arch.Top,
+            _ when stone && (!foreshortened || sectioned || widget.Active(ArchParameters.Joint)) =>
+                masonry.Bind(section => Magnified(widget, subject, section, cursor, foreshortened)),
+            (_, true) => Elevation(widget, subject, widget.Active(ArchParameters.Span) ? starts ? subject.Span.Start : subject.Span.End : subject.Top,
                 widget.Inspecting || row ? State.Bays : 1,
-                stone ? State.Arch.Section.Map(section => Selected(widget, section, cursor)) : None),
-            _ => Widget.Empty,
+                stone ? masonry.Map(section => Selected(widget, subject, section, cursor)) : None),
+            _ => None,
         };
     }
 
-    private Widget Fitted(WidgetState<ArchState> widget, Point3d source, string title, double reach, Seq<Point2d> extent,
-        Func<Func<Point2d, Point2d>, double, Seq<DetailMark>> geometry)
-        => DetailProjection.Fit(extent, reach).Map(fit => Drawn(widget, source, Radius, title, fit.Scale,
-            Grid(widget.Units, fit.Scale, fit.Project(Point2d.Origin)).Cons(geometry(fit.Project, fit.Scale)))).IfNone(Widget.Empty);
+    private Option<DetailPlacement> Fitted(WidgetState<ArchState> widget, Point3d source, string title, double reach, Seq<Point2d> extent,
+        Func<Func<Point2d, Point2d>, double, Seq<DetailMark>> geometry, [System.Runtime.CompilerServices.CallerMemberName] string role = "")
+        => DetailProjection.Fit(extent, reach).Bind(fit => Drawn(widget, source, Radius, title, fit.Scale,
+            Grid(widget.Units, fit.Scale, fit.Project(Point2d.Origin)).Cons(geometry(fit.Project, fit.Scale)), role: role));
 
     // --- [ORTHOGRAPHIC]
 
-    private Widget Plan(WidgetState<ArchState> widget, double side, bool depthActive, Point2d cursor) {
+    private Option<DetailPlacement> Plan(WidgetState<ArchState> widget, Arch bay, double side, bool depthActive) {
         double end = (side + 1d) / 2d;
-        Arch bay = State.Arch.Stood.MinBy(candidate => cursor.DistanceTo(Viewport.WorldToClient(candidate.Span.At(end)))) ?? State.Arch;
         return (from ring in bay.Ring
                 from plan in SettingOut.Footprint(bay)
                 from outside in SettingOut.Footprint(bay, outsideRing: true)
-                select Draw(ring, plan, outside)).IfNone(Widget.Empty);
+                select Draw(ring, plan, outside)).Flatten();
 
-        Widget Draw(ArchRing ring, (Line Front, Line Back) plan, (Line Front, Line Back) outside) {
+        Option<DetailPlacement> Draw(ArchRing ring, (Line Front, Line Back) plan, (Line Front, Line Back) outside) {
             Point3d pivot = plan.Front.PointAt(end);
             Point2d Project(Point3d at) => new((at - pivot) * bay.Facing.XAxis, (at - pivot) * bay.Inward);
             Point3d back = plan.Back.PointAt(end);
@@ -169,7 +208,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         }
     }
 
-    private Widget RowPlan(WidgetState<ArchState> widget, Point2d cursor) {
+    private Option<DetailPlacement> RowPlan(WidgetState<ArchState> widget, Point2d cursor) {
         Arch arch = State.Arch;
         Point2d Project(Point3d point) => new((point - arch.Span.Frame.Origin) * arch.Span.Frame.XAxis, (point - arch.Span.Frame.Origin) * arch.Inward);
         Seq<(Line Front, Line Back)> plans = arch.Stood.Map(bay => {
@@ -177,9 +216,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             return SettingOut.Footprint(bay, outsideRing: true).IfNone((Front: span, Back: span));
         }).Strict();
         Seq<Point2d> corners = plans.Bind(plan => Seq(plan.Front.From, plan.Front.To, plan.Back.From, plan.Back.To).Map(Project));
-        int selected = plans.Map((plan, index) => (Distance: cursor.DistanceTo(Viewport.WorldToClient(plan.Front.PointAt(0.5d))), Index: index))
-            .MinBy(static candidate => candidate.Distance).Index;
-        return Fitted(widget, plans[selected].Front.PointAt(0.5d), "Row plan", Radius - 23d, corners, (project, _) => {
+        Seq<(double Distance, int Index)> candidates = plans.Map((plan, index) => (cursor.DistanceTo(Client(plan.Front.PointAt(0.5d))), index));
+        return candidates.Head.Bind(_ => Draw(candidates.MinBy(static candidate => candidate.Distance).Index));
+
+        Option<DetailPlacement> Draw(int selected) => Fitted(widget, plans[selected].Front.PointAt(0.5d), "Row plan", Radius - 23d, corners, (project, _) => {
             Point2d At(Point3d point) => project(Project(point));
             bool pier = widget.Active(ArchParameters.Pier);
             Seq<DetailMark> shells = plans.Map(DetailMark (plan, index) => {
@@ -198,13 +238,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         });
     }
 
-    private Widget Elevation(WidgetState<ArchState> widget, Point3d source, int count, Option<int> selected) {
+    private Option<DetailPlacement> Elevation(WidgetState<ArchState> widget, Arch subject, Point3d source, int count, Option<int> selected) {
         Arch arch = State.Arch;
         bool rising = widget.Active(ArchParameters.Rise);
         bool stilting = widget.Active(ArchParameters.Stilt);
         bool spanning = widget.Active(ArchParameters.Span);
-        Seq<Arch> bays = arch.Stood.Take(count);
-        Transform elevation = Transform.PlaneToPlane(new Rhino.Geometry.Plane(arch.Span.Frame.Origin, arch.Span.Frame.XAxis, arch.Up), Rhino.Geometry.Plane.WorldXY);
+        Seq<Arch> bays = count > 1 ? arch.Stood.Take(count) : [subject];
+        Arch axis = count > 1 ? arch : subject;
+        Transform elevation = Transform.PlaneToPlane(new Rhino.Geometry.Plane(axis.Span.Frame.Origin, axis.Span.Frame.XAxis, axis.Up), Rhino.Geometry.Plane.WorldXY);
         Point2d Project(Point3d point) => new(elevation * point);
         Seq<Seq<Point2d>> backs = bays.Choose(bay => bay.Ring.Bind(ring => {
             Func<Point3d, Point3d> back = bay.AtDepth(ring.Depth);
@@ -215,18 +256,17 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                 : Some(bay.Contour.Map(point => Project(back(point))).Strict());
         })).Strict();
         Seq<Point2d> extent = bays.Bind(bay => bay.Contour.Add(bay.Span.Start).Add(bay.Span.End).Map(Project)) + backs.Flatten();
-        return Fitted(widget, source, "Elevation", Radius - 20d, extent, (project, _) => {
+        return bays.Head.Bind(first => Fitted(widget, source, "Elevation", Radius - 20d, extent, (project, _) => {
             Point2d At(Point3d point) => project(Project(point));
             Seq<DetailMark> backEdges = backs.Map<DetailMark>(outline =>
                 new DetailMark.Path(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d) { Dash = DashPattern.Of(3d, 3d) });
-            Seq<DetailMark> faces = bays.Map((bay, index) => {
+            Seq<DetailMark> faces = bays.Bind(bay => {
                 Point2d Front(Complex point) => At(bay.At(point));
-                return bay.Section.ToSeq().Bind(section => ArchGeometry.Faces(bay, section).Map(DetailMark (face, at) => index is 0 && selected == Some(at)
+                return bay.Section.ToSeq().Bind(section => ArchGeometry.Faces(bay, section).Map(DetailMark (face, at) => bay == subject && selected == Some(at)
                         ? new DetailMark.Path(face.Map(Front), GuideDrawing.Active, 1.5d) { Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.18d) }
                         : new DetailMark.Path(face.Map(Front), GuideDrawing.Ink, 0.9d) { Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.07d) }))
-                    .Add(new DetailMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), rising && index is 0 ? GuideDrawing.Active : GuideDrawing.Ink, 1.35d));
-            }).Flatten();
-            Arch first = bays[0];
+                    .Add(new DetailMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), rising && bay == subject ? GuideDrawing.Active : GuideDrawing.Ink, 1.35d));
+            });
             bool row = bays.Count > 1;
             (Point3d from, Point3d to) = (first.Span.Start, row && arch.Row.Rail.IsNone ? bays[^1].Span.End : first.Span.End);
             Point3d springing = first.Span.Frame.Origin + first.Up * first.Stilt;
@@ -245,18 +285,19 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                     new DetailMark.Dot(At(first.Top), 2.7d, rising ? GuideDrawing.Active : GuideDrawing.Ink),
                 ];
             return [.. backEdges, .. faces, Measured(At(from), At(to), -10d, Readout.Length(from.DistanceTo(to)), spanning), .. measures];
-        });
+        }));
     }
 
     // --- [STONEWORK]
 
-    private int Selected(WidgetState<ArchState> widget, RingSection section, Point2d cursor) {
-        int count = section.Ring.Count;
-        double Distance(double station) => Viewport.WorldToClient(State.Arch.At(section.Across(station).Middle)).DistanceTo(cursor);
-        Option<int> face = ArchParts.HoveredStone(widget.Held ? widget.Captured | widget.Hovered : widget.Hovered).Filter(index => index < count);
+    private int Selected(WidgetState<ArchState> widget, Arch bay, RingSection section, Point2d cursor, bool joint = false) {
+        int count = section.Stones.Count;
+        double Distance(double station) => Client(bay.At(section.Across(station).Middle)).DistanceTo(cursor);
+        Option<int> face = ArchParts.HoveredStone(ArchParts.Target(widget)).Filter(index => index < count);
         Option<int> bed = ArchParts.HoveredBed(widget).Filter(index => index <= count);
-        bool joint = widget.Active(ArchParameters.Joint) && count > 1;
-        return (joint, widget.Active(ArchParameters.KeyProjection) || widget.Active(ArchParameters.KeyWidth), widget.Active(ArchParameters.Foot)) switch {
+        bool free = widget.Field.IsNone;
+        bool keyed = free && (widget.Active(ArchParameters.KeyProjection) || widget.Active(ArchParameters.KeyWidth));
+        return (joint, keyed, free && widget.Active(ArchParameters.Foot)) switch {
             (true, _, _) => bed.Filter(index => index > 0 && index < count).IfNone(() => Range(1, count - 1).MinBy(index => Distance(section.Beds[index]))),
             (_, true, _) => section.Middle.IfNone(count / 2),
             (_, _, true) => face.IfNone(() => bed.Map(index => index is 0 ? 0 : count - 1).IfNone(() => Distance(0d) <= Distance(2d) ? 0 : count - 1)),
@@ -265,46 +306,47 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         };
     }
 
-    private Widget Magnified(WidgetState<ArchState> widget, RingSection section, Point2d cursor, bool orthographic) {
-        Arch arch = State.Arch;
-        int stone = Selected(widget, section, cursor);
+    private Option<DetailPlacement> Magnified(WidgetState<ArchState> widget, Arch arch, RingSection section, Point2d cursor, bool orthographic) {
+        bool joint = section.Ring.Count > 1 && ArchParts.Field(widget).Match(key => key.Within(widget.Of(ArchParameters.Joint).Key),
+            () => widget.Active(ArchParameters.Joint));
+        int stone = Selected(widget, arch, section, cursor, joint);
         (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutline(stone);
         Complex tip = outer.MaxBy(static point => point.Imaginary);
-        bool ring = widget.Inspecting && ArchParts.HoveredStone(widget.Hovered).IsSome;
-        Point2d Screen(Complex point) => Viewport.WorldToClient(arch.At(point));
-        return (widget.Active(ArchParameters.KeyProjection), widget.Active(ArchParameters.Joint) && stone > 0,
-            widget.Active(ArchParameters.KeyWidth), widget.Active(ArchParameters.Foot)) switch {
+        bool ring = widget.Inspecting && !widget.Held && ArchParts.HoveredStone(ArchParts.Target(widget)).IsSome;
+        Point2d Projected(Complex point) => Client(arch.At(point));
+        return (widget.Field.IsNone && widget.Active(ArchParameters.KeyProjection), joint,
+            widget.Active(ArchParameters.KeyWidth) && widget.Field.IsNone, widget.Active(ArchParameters.Foot)) switch {
                 (true, _, _, _) => Key(),
                 (_, true, _, _) => JointWidth(),
-                (_, _, var wide, _) when ring || wide || widget.Active(ArchParameters.Count) =>
-                    Draw(new Joint(inner[0], inner[^1]), inner + outer.Rev(), $"Stone {stone + 1}",
-                        (face, _) => Blocked(section, stone, face, wide ? None : Some(ring)), whole: true),
+                (_, _, var wide, _) when ring || wide || widget.Active(ArchParameters.Count) || widget.Field.IsSome =>
+                    Draw(new Joint(inner[0], inner[^1]), inner + outer.Rev(), string.Create(CultureInfo.CurrentCulture, $"Stone {stone + 1}"),
+                        (face, _) => Blocked(widget, arch, section, stone, face, wide ? None : Some(ring)), whole: true),
                 (_, _, _, true) => Across(section.Across(stone is 0 ? section.Beds[0] : section.Beds[^1]), "Foot", "Springing section"),
-                _ => Across(section.Across(NearestStation(section, Screen, cursor)), "Ring", "Ring section"),
+                _ => Across(section.Across(NearestStation(section, Projected, cursor)), "Ring", "Ring section"),
             };
 
-        Widget Key() {
+        Option<DetailPlacement> Key() {
             Joint bed = new(section.Outer(1d), tip);
             bool flush = Complex.Abs(bed.Span) <= ArchProfile.Tolerance;
             return Draw(bed, flush ? inner + outer.Rev() : [bed.Intrados, bed.Extrados], "Keystone projection",
-                (face, radius) => Keyed(widget.Units, section, stone, face, bed.Intrados, tip, radius), whole: flush);
+                (face, radius) => Keyed(widget.Units, arch, section, stone, face, bed.Intrados, tip, radius), whole: flush);
         }
 
-        Widget JointWidth() {
+        Option<DetailPlacement> JointWidth() {
             Joint previous = section.StoneEnds(stone - 1).End;
             return Draw(new Joint(previous.Intrados, inner[0]), [previous.Intrados, inner[0], previous.Extrados, outer[0]], "Joint width",
-                (face, radius) => Opened(section, stone, face, previous.Intrados, inner[0], radius), closest: 36d);
+                (face, radius) => Opened(arch.Length, section, stone, face, previous.Intrados, inner[0], radius), closest: 36d);
         }
 
-        Widget Across(Joint bed, string name, string label) => Draw(bed, [bed.Intrados, bed.Extrados], label,
-            (face, radius) => ThrustDetail.At(arch.Stood[0], face, bed, name, radius, s_paper));
+        Option<DetailPlacement> Across(Joint bed, string name, string label) => Draw(bed, [bed.Intrados, bed.Extrados], label,
+            (face, radius) => ThrustDetail.At(arch, face, bed, name, radius, s_paper));
 
-        Widget Draw(Joint bed, Seq<Complex> outline, Readout title, Func<Func<Complex, Point2d>, double, Seq<DetailMark>> marks,
+        Option<DetailPlacement> Draw(Joint bed, Seq<Complex> outline, Readout title, Func<Func<Complex, Point2d>, double, Seq<DetailMark>> marks,
             bool whole = false, double closest = 12d) {
-            return widget.Held || widget.Inspecting || orthographic || Screen(bed.Intrados).DistanceTo(Screen(bed.Extrados)) / Dpi is >= 0.25d and < 26d
-                ? Fit() : Widget.Empty;
+            return widget.Held || widget.Inspecting || widget.Field.IsSome || orthographic || Projected(bed.Intrados).DistanceTo(Projected(bed.Extrados)) / Screen.Dpi is >= 0.25d and < 26d
+                ? Fit() : None;
 
-            Widget Fit() {
+            Option<DetailPlacement> Fit() {
                 double radius = double.Min(Radius, 104d);
                 Complex pivot = (whole ? Load.Region(outline, 1d).ToOption().Map(static load => load.At) : None)
                     .IfNone(() => outline.Fold(Complex.Zero, static (total, at) => total + at) / outline.Count);
@@ -312,13 +354,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                 Seq<Point3d> fit = arch.At(outline);
                 double reach = radius * (whole ? 0.76d : 0.55d);
                 return (orthographic ? DetailProjection.Fit(arch.Facing, focus, fit, reach)
-                    : DetailProjection.Fit(Viewport, focus, fit, reach, new Interval(whole ? 1d : 1.25d, closest), arch.At(inner[0])))
-                    .Map(projection => Sheet(projection, radius)).IfNone(Widget.Empty);
+                    : DetailProjection.Fit(Viewport, Screen, focus, fit, reach, new Interval(whole ? 1d : 1.25d, closest), arch.At(inner[0])))
+                    .Bind(projection => Sheet(projection, radius));
             }
 
-            Widget Sheet(DetailProjection projection, double radius) {
+            Option<DetailPlacement> Sheet(DetailProjection projection, double radius) {
                 Point2d Face(Complex point) => projection.Project(arch.At(point));
-                Option<Primitive.Inset.Model> image = State.Owner != Guid.Empty && arch == State.Placed
+                Option<Primitive.Inset.Model> image = State.Owner != Guid.Empty && State.Arch == State.Placed
                     ? Some(projection.Model(radius) with { Objects = [State.Owner] }) : None;
                 ColorBinding ink = GuideDrawing.Faded(GuideDrawing.Ink, image.IsSome ? 0.32d : 0.59d);
                 Option<ColorBinding> fill = image.IsNone ? Some(GuideDrawing.Faded(GuideDrawing.Ink, 0.34d)) : None;
@@ -326,7 +368,9 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                     .Filter(points => points.Min(static point => point.X) <= radius && points.Max(static point => point.X) >= -radius
                         && points.Min(static point => point.Y) <= radius && points.Max(static point => point.Y) >= -radius)
                     .Map<DetailMark>(points => new DetailMark.Path(points, ink, 0.9d) { Closed = true, Fill = fill });
-                return Drawn(widget, arch.At(bed.Extrados), radius, title, projection.PointsPerUnit, context + marks(Face, radius), image);
+                Option<int> selected = ArchParts.HoveredBed(widget);
+                Point3d anchor = selected.Bind(index => section.Beds.At(index)).Map(at => arch.At(section.Across(at).Extrados)).IfNone(() => arch.At(bed.Extrados));
+                return Drawn(widget, anchor, radius, title, projection.PointsPerUnit, context + marks(Face, radius), image, role: nameof(Magnified));
             }
         }
     }
@@ -339,12 +383,12 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         return double.Lerp(section.Stations[start], section.Stations[int.Min(start + 1, lip.Count - 1)], parameter - start);
     }
 
-    private Seq<DetailMark> Keyed(DocumentUnits units, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex tip, double radius) {
+    private static Seq<DetailMark> Keyed(DocumentUnits units, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex tip, double radius) {
         (double from, double to) = section.Stones[k];
         Seq<Point2d> top = section.StoneOutline(k).Outer.Map(face).Strict();
         (Point2d a, Point2d b) = (face(first), face(tip));
-        double added = (tip.Imaginary - first.Imaginary) * State.Span;
-        double height = (tip.Imaginary - State.Arch.Shape.Profile.Rise) * State.Span;
+        double added = (tip.Imaginary - first.Imaginary) * arch.Length;
+        double height = (tip.Imaginary - arch.Shape.Profile.Rise) * arch.Length;
         Seq<Point2d> flush = section.Extrados(from, to).Map(face);
         Vector2d delta = b - a;
         Seq<DetailMark> drawn = [
@@ -352,7 +396,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             new DetailMark.Path(flush, GuideDrawing.Ink, 1.15d) { Dash = DashPattern.Of(5d, 3d) },
             new DetailMark.Path(top, GuideDrawing.Active, 1.75d),
         ];
-        double projection = State.Stone.KeyProjection;
+        double projection = section.Ring.KeyProjection * arch.Length;
         bool pointed = double.Abs(projection - added) >= Quantities.As(units.Resolution.Length, units.Length) / 2d;
         static Seq<DetailMark> Caption(double x, Readout label, double value) => [Lettered(new Point2d(x, 7d), label, 10.5d), Lettered(new Point2d(x, -7d), Readout.Length(value))];
         return delta.Length > 2d && added > 0d
@@ -365,7 +409,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             : drawn.Add(Lettered(Point2d.Origin, "Flush with ring"));
     }
 
-    private Seq<DetailMark> Opened(RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex second, double radius) {
+    private static Seq<DetailMark> Opened(double length, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex second, double radius) {
         (Complex prior, Complex following) = (section.StoneEnds(k - 1).End.Extrados, section.StoneOutline(k).Outer[0]);
         (Point2d previous, Point2d next, Point2d a, Point2d b) = (face(prior), face(following), face(first), face(second));
         (double inside, double outside) = (Complex.Abs(first - second), Complex.Abs(prior - following));
@@ -378,8 +422,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             new DetailMark.Path([a, previous], GuideDrawing.Active, 1.6d),
             new DetailMark.Path([b, next], GuideDrawing.Active, 1.6d),
         ];
-        Readout insideWidth = Readout.Of($"Inside  {Readout.Length(inside * State.Span)}");
-        Readout outsideWidth = Readout.Of($"Outside  {Readout.Length(outside * State.Span)}");
+        Readout insideWidth = Readout.Of($"Inside  {Readout.Length(inside * length)}");
+        Readout outsideWidth = Readout.Of($"Outside  {Readout.Length(outside * length)}");
         Seq<DetailMark> dimensions = (double.Max(inside, outside), along.Length) switch {
             ( <= ArchProfile.Tolerance, _) => [new DetailMark.Path([Point2d.Origin, middle], GuideDrawing.Active, 1.45d), Lettered(new Point2d(0d, -20d), "Closed joint")],
             (_, < 1d) => [
@@ -399,7 +443,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         return drawn + dimensions;
     }
 
-    private Seq<DetailMark> Blocked(RingSection section, int k, Func<Complex, Point2d> face, Option<bool> ring) {
+    private static Seq<DetailMark> Blocked(WidgetState<ArchState> widget, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Option<bool> ring) {
         double middle = (section.Beds[k] + section.Beds[k + 1]) / 2d;
         (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutline(k);
         (Seq<Point2d> within, Seq<Point2d> without) = (inner.Map(face).Strict(), outer.Map(face).Strict());
@@ -411,63 +455,79 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             new DetailMark.Path([within[^1], without[^1]], GuideDrawing.Active, 1.55d),
             new DetailMark.Path(within, GuideDrawing.Faded(GuideDrawing.Ink, 0.8d), 1d),
             new DetailMark.Path(without, GuideDrawing.Faded(GuideDrawing.Ink, 0.8d), 1d),
-            .. EdgeDimension(without, 7d, Readout.Of($"Extrados  {Readout.Length(outside * State.Span)}"), GuideDrawing.Ink),
-            .. EdgeDimension(within, -7d, Readout.Of($"Intrados  {Readout.Length(inside * State.Span)}"), GuideDrawing.Active),
+            .. EdgeDimension(widget, without, 7d, Readout.Of($"Extrados  {Readout.Length(outside * arch.Length)}"), GuideDrawing.Ink),
+            .. EdgeDimension(widget, within, -7d, Readout.Of($"Intrados  {Readout.Length(inside * arch.Length)}"), GuideDrawing.Active),
             .. ring.Match(
                 Some: thick => Seq(
                     Lettered(new Point2d(0d, 7d), string.Create(CultureInfo.CurrentCulture, $"Stone {k + 1}")),
                     Lettered(new Point2d(0d, -7d), thick
-                        ? Readout.Of($"Ring  {Readout.Length(Complex.Abs(section.Outer(middle) - section.Inner(middle)) * State.Span)}")
-                        : Readout.Of($"Joint  {Readout.Length(State.Stone.Joint)}"), 10.5d)),
-                None: () => Seq(Lettered(Point2d.Origin, Readout.Of($"Height  {Readout.Length((tip.Imaginary - State.Arch.Shape.Profile.Rise) * State.Span)}")))),
+                        ? Readout.Of($"Ring  {Readout.Length(Complex.Abs(section.Outer(middle) - section.Inner(middle)) * arch.Length)}")
+                        : Readout.Of($"Joint  {Readout.Length(section.Ring.Joint * arch.Length)}"), 10.5d)),
+                None: () => Seq(Lettered(Point2d.Origin, Readout.Of($"Height  {Readout.Length((tip.Imaginary - arch.Shape.Profile.Rise) * arch.Length)}")))),
         ];
     }
 
-    private static Seq<DetailMark> EdgeDimension(Seq<Point2d> edge, double offset, Readout caption, ColorBinding ink) {
-        Seq<Point2d> points = toSeq(edge.Distinct()).Strict();
-        return points.Count >= 2 ? MeasuredEdge() : [];
+    private static Seq<DetailMark> EdgeDimension(WidgetState<ArchState> widget, Seq<Point2d> edge, double offset, Readout caption, ColorBinding ink) {
+        return (from path in StationedPolyline.Validated(edge.Map(static point => new Complex(point.X, point.Y))).ToOption()
+                from theme in widget.Theme
+                select MeasuredEdge(path, theme)).IfNone([]);
 
-        Seq<DetailMark> MeasuredEdge() {
-            Vector2d Normal(int index) {
-                Vector2d tangent = points[int.Min(points.Count - 1, index + 1)] - points[int.Max(0, index - 1)];
-                return tangent.Length > 0d ? new Vector2d(-tangent.Y, tangent.X) / tangent.Length : Vector2d.Zero;
+        Seq<DetailMark> MeasuredEdge(StationedPolyline path, SolvedTheme theme) {
+            double middle = path.Length / 2d;
+            Vector2d Normal(double at) {
+                Complex tangent = path.TangentAt(at);
+                return new Vector2d(-tangent.Imaginary, tangent.Real);
             }
 
-            Seq<Point2d> dimension = points.Map((point, index) => point + offset * Normal(index)).Strict();
-            int center = points.Count / 2;
+            Point2d At(double at, double distance) {
+                Complex point = path.At(at);
+                return new Point2d(point.Real, point.Imaginary) + distance * Normal(at);
+            }
+
+            Seq<Point2d> dimension = path.Stations.Map(at => At(at, offset)).Strict();
+            DetailMark.Label label = new(At(middle, offset), caption, ink, 10.5d);
+            SKRect bounds = Readout.ContentBounds(caption.Measure(theme, new WidgetStyle { FontSize = Some<Scalar>(label.Size) }));
+            Vector2d normal = double.CopySign(1d, offset) * Normal(middle);
+            Vector2d along = new(normal.Y, -normal.X);
+            double clear = bounds.Height / 2d + 2d * theme.Stem;
+            double shift = double.Max(0d, (path.Length - bounds.Width) / 2d);
             return [
                 new DetailMark.Path(dimension, ink, 1.2d),
-                .. Seq(0, points.Count - 1).Map<DetailMark>(index => new DetailMark.Path(
-                    [points[index], dimension[index] + double.CopySign(3d, offset) * Normal(index)], GuideDrawing.Faded(ink, 0.65d), 0.85d)),
-                new DetailMark.Label(dimension[center] + double.CopySign(11d, offset) * Normal(center), caption, ink, 10.5d),
+                .. Seq(0d, path.Length).Map<DetailMark>(index => new DetailMark.Path(
+                    [At(index, 0d), At(index, offset + double.CopySign(3d, offset))], GuideDrawing.Faded(ink, 0.65d), 0.85d)),
+                label with {
+                    Center = label.Center + clear * normal,
+                    Angle = double.Ieee754Remainder(double.Atan2(along.Y, along.X), double.Pi),
+                    Offsets = [Vector2d.Zero, shift * along, -shift * along, bounds.Height * normal, -2d * clear * normal],
+                },
             ];
         }
     }
 
-    private Widget ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, Standing standing, Standing.Bed selected) {
+    private Option<DetailPlacement> ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, Standing standing, Standing.Bed selected) {
         Joint joint = selected.Governing.Joint;
         int index = selected.Ordinal;
         Point3d anchor = bay.At(joint.Middle);
-        return DetailProjection.Fit(bay.Facing, anchor, [bay.At(joint.Intrados), bay.At(joint.Extrados)], 0.47d * Radius).Map(fit => {
+        return DetailProjection.Fit(bay.Facing, anchor, [bay.At(joint.Intrados), bay.At(joint.Extrados)], 0.47d * Radius).Bind(fit => {
             Point2d Face(Complex point) => fit.Project(bay.At(point));
             Seq<DetailMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Face(stone)) : None)
                 .Map<DetailMark>(face => new DetailMark.Path(face.Map(Face), GuideDrawing.Faded(GuideDrawing.Ink, 0.67d), 0.9d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.08d) });
-            string name = selected.Name(CultureInfo.CurrentCulture);
+            string name = selected.Name(CultureInfo.CurrentCulture) + (selected.Result.Faces.IsEmpty ? "" : " · Governing face");
             Readout title = State.Bays > 1 ? string.Create(CultureInfo.CurrentCulture, $"Bay {bayIndex + 1} · {name}") : name;
             return Drawn(widget, anchor, Radius, title, fit.PointsPerUnit, [
                 Grid(widget.Units, fit.PointsPerUnit, Face(Complex.Zero)), .. context, .. ThrustDetail.At(bay, Face, joint, "Bed", Radius, s_paper, Some((standing, selected))),
-            ]);
-        }).IfNone(Widget.Empty);
+            ], occurrence: ThrustDrawing.BedKey(State.Owner, bayIndex, index));
+        });
     }
 
     // --- [MOVEMENT]
 
-    public Widget Moved(Arch before, WidgetState<ArchState> widget)
-        => Short >= 250d && (widget.Inspecting || !Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) || Foreshortened(pixels))
+    public Option<DetailPlacement> Moved(Arch before, WidgetState<ArchState> widget)
+        => Short >= 250d && (widget.Inspecting || !Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) || Foreshortened(State.Arch, pixels))
             ? Sectioned(widget, before)
-            : Widget.Empty;
+            : None;
 
-    private Widget Sectioned(WidgetState<ArchState> widget, Arch before) {
+    private Option<DetailPlacement> Sectioned(WidgetState<ArchState> widget, Arch before) {
         bool turn = double.Abs(double.Ieee754Remainder(State.Heading - before.Span.Heading, double.Tau)) > RhinoMath.SqrtEpsilon;
         bool upright = widget.Active(ArchParameters.Tilt) || before.Span.Tilt != State.Arch.Span.Tilt
             || double.Abs(before.Span.Start.Z - State.Arch.Span.Start.Z) > RhinoMath.SqrtEpsilon;

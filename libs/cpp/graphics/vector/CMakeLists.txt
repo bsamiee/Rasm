@@ -1,4 +1,4 @@
-project(rasm-vector-shaders VERSION 0.1.0 DESCRIPTION "GPU vector path ABI, quadratic Bezier math, and Metal 4.1 winding/fill shaders" LANGUAGES C)
+project(rasm-vector-shaders VERSION 0.1.0 DESCRIPTION "Quadratic path geometry, ordered tile binning, and vector compositing" LANGUAGES C)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

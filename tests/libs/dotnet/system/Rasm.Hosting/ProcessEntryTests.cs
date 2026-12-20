@@ -26,7 +26,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         string variable = ProcessEnvironment.Key(Some(name), "OUTPUT_DIR");
         string? prior = Environment.GetEnvironmentVariable(variable);
         Baggage baggage = Baggage.Current;
-        TextMapPropagator propagator = Propagators.DefaultTextMapPropagator;
+        TextMapPropagator propagator = ProcessEnvironment.Propagator;
         List<Activity> stopped = [];
         using ActivityListener listener = new() {
             ShouldListenTo = source => string.Equals(source.Name, name, StringComparison.Ordinal),
@@ -60,7 +60,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         string variable = ProcessEnvironment.Key(Some(Name), "OUTPUT_DIR");
         string? prior = Environment.GetEnvironmentVariable(variable);
         Baggage baggage = Baggage.Current;
-        TextMapPropagator propagator = Propagators.DefaultTextMapPropagator;
+        TextMapPropagator propagator = ProcessEnvironment.Propagator;
         Activity? parent = Activity.Current;
         try {
             Environment.SetEnvironmentVariable(variable, folder.FullName);
@@ -132,7 +132,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         const string Variable = "PLOT_HOST_OUTPUT_DIR";
         string? prior = Environment.GetEnvironmentVariable(Variable);
         string fallback = Path.Join(folder.FullName, "default");
-        TextMapPropagator propagator = Propagators.DefaultTextMapPropagator;
+        TextMapPropagator propagator = ProcessEnvironment.Propagator;
         try {
             Environment.SetEnvironmentVariable(Variable, folder.FullName);
             HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {

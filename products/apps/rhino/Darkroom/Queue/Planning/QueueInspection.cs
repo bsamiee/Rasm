@@ -4,11 +4,9 @@ using Darkroom.Looks;
 using Darkroom.Queue.Runs;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rhino;
 
@@ -39,7 +37,7 @@ internal static class QueueInspection {
     internal static IO<Unit> Observe(RhinoDoc doc, ShownInterface<DarkroomState> panel) {
         Atom<Observation> cache = Of(doc);
         static bool Demanded(SessionState state) => !state.Hidden && state.Layout.Tool == DarkroomInterface.Views
-            && state.Layout.Panel is not PanelState.Closed and not PanelState.Collapsed;
+            && state.Layout.Panel != PanelState.Closed && state.Layout.Panel != PanelState.Collapsed;
 
         IO<Unit> Update(SessionState state)
             => cache.ValueIO.Bind(prior => when(prior.Visible != Demanded(state),
@@ -65,9 +63,9 @@ internal static class QueueInspection {
                         from found in QueueChecks.Measured(plan, job, target, settings, otherBusy ? Seq(StandardCheck.RhinoIdle) : [])
                         select new Reading(job, target, settings, otherBusy, found.Findings, found.RequiredBytes))
                        | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(new Reading(job, target, settings, otherBusy,
-                           new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) { Job = error is Fault<DarkroomReason> fault ? fault.Index : None }]), 0L))))
-               from stored in rows.SwapMaybeIO(current => Conversions.Present(current == prior && prior.Measured != Some(measured),
-                   prior with { Measured = Some(measured) }))
+                           new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) { Job = error.FoldM(leaf => leaf is Fault<DarkroomReason> fault ? fault.Index.ToSeq() : Seq<int>()).As().Head }]), 0L))))
+               from stored in rows.SwapMaybeIO(current => Conversions.Present(
+                   current.Revision == prior.Revision && current.Measured != Some(measured), current with { Measured = Some(measured) }))
                select (measured.Findings, measured.Bytes);
     }
 }

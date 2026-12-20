@@ -110,7 +110,7 @@ public sealed class DeformedTests(Fixtures fixtures) {
                 ? Mesh.CreateFromBox(bounds, 1, 1, 1)
                 : Assert.IsType<Brep>(new Box(bounds).ToBrep());
             using GeometryBase reflected = await RhinoHost.RunAsync(
-                new Transformed<GeometryBase>(mirror).Run(ModelGrid.Model, source).Bind(static made => made.Only));
+                new Transformed<GeometryBase>(mirror).Single(ModelGrid.Model, source));
             Point3d center = mirror * bounds.Center;
 
             double outward = reflected switch {

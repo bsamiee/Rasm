@@ -1,6 +1,5 @@
 using NodaTime;
 using Rasm.Storage.Documents;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Watching;
@@ -43,16 +42,17 @@ public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, O
 
     public static IO<LiveView<T>> Bind<T>(Store store, Operation<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Operation<Unit>> write,
         Option<string> prefix = default)
-        => IO.lift(store.Check(read)).Bind(_ => store.Run(Subscribe(channel, prefix)).Transferring(subscription => store.Run(read)
-            .Bind(rows => new LiveView<T>(store, read, keyOf, write, rows, Some(subscription)).Watching(subscription.Notices))));
+        => Observe(store, read, channel, prefix, (subscription, load, rows) => new LiveView<T>(store, load, keyOf, write, rows).Start(subscription));
 
-    public static IO<LiveSnapshot<T>> Snapshot<T>(Store store, string collection, StoreCodec<T> codec, Option<Page> page = default,
-        Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default, Option<Schedule> reconnect = default) {
-        Operation<Seq<DocumentEntry<T>>> list = Document.ListValues(collection, codec, page, maxSchemaVersion, minSchemaVersion);
-        Option<string> prefix = page.Bind(static held => held.Prefix);
-        return IO.lift(store.Check(list)).Bind(_ => store.Run(Subscribe(collection, prefix)).Transferring(subscription => store.Run(list)
-            .Bind(initial => new LiveSnapshot<T>(store, collection, prefix, list,
-                reconnect.IfNone(static () => Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(5))), initial)
-                .Start(subscription))));
-    }
+    public static IO<LiveSnapshot<T>> Snapshot<T>(Store store, DocumentSet<T> documents, Option<Page> page = default, Option<Schedule> reconnect = default)
+        => Observe(store, documents.ListValues(page), documents.Name, page.Bind(static held => held.Prefix),
+            (subscription, load, rows) => new LiveSnapshot<T>(rows, load).Start(subscription, store.Run(Subscribe(documents.Name, subscription.Prefix)), reconnect));
+
+    private static IO<TResult> Observe<T, TResult>(Store store, Operation<T> read, string channel, Option<string> prefix,
+        Func<WatchSubscription, IO<T>, T, IO<TResult>> start) => IO.lift(() => store.Check(read)).Bind(_ => {
+            IO<T> load = store.Run(read);
+            return store.Run(Subscribe(channel, prefix)).Transferring(
+                subscription => load.Bind(rows => start(subscription, load, rows)),
+                static subscription => subscription.Close);
+        });
 }

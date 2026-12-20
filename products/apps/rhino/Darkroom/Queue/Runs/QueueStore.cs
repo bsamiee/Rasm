@@ -14,7 +14,7 @@ namespace Darkroom.Queue.Runs;
 internal static class QueueStore {
     internal const string Name = "renders";
 
-    private static readonly Ref<Option<Owned<Store>>> s_store = Ref(Option<Owned<Store>>.None);
+    private static readonly Ref<Option<Store>> s_store = Ref(Option<Store>.None);
     private static readonly SemaphoreSlim s_opening = new(1);
     private static readonly Atom<long> s_changes = Atom(0L);
 
@@ -22,7 +22,13 @@ internal static class QueueStore {
 
     internal static IO<Unit> Signal => s_changes.SwapIO(static revision => revision + 1).Map(unit);
 
-    internal static IO<Unit> Watch => Scopes.Released(Scopes.Clear(s_store)) >> WatchCatalog >> Scopes.Forked(Pulse).Map(unit);
+    internal static IO<Unit> Watch
+        => Session.AfterWork(s_store.Exchange(static _ => None)
+                .Bind(static held => held.Traverse(static store => IO.liftVAsync(() => store.DisposeAsync().ToUnit())).As().Map(unit)))
+            >> WatchCatalog >> Scopes.Forked(s_catalog.ValueIO.Bind(static cached =>
+            cached.Exists(static held => held.Items.Exists(static item => item.Status is WorkStatus.Leased or WorkStatus.Ready))
+                ? DarkroomSettings.Stored.Read.Bind(static settings => IO.yieldFor(settings.Queue.Heartbeat.Interval.ToTimeSpan())) >> Signal
+                : IO.liftVAsync(static env => s_catalogChanged.Reader.ReadAsync(env.Token))).Repeat()).Map(unit);
 
     private sealed record StoreRevision((long Length, DateTime Created, DateTime Written) Database, (long Length, DateTime Created, DateTime Written) Journal);
 
@@ -39,7 +45,7 @@ internal static class QueueStore {
     internal static string RetryQueue(WorkId batch) => $"{Name}/{batch.To():N}";
 
     internal static Operation<Seq<WorkItem<Guid, Guid>>> RetryRequests(WorkId batch)
-        => Work.Inspect(RetryQueue(batch), DictionaryCodec.Info<Guid>(), DictionaryCodec.Info<Guid>(), new WorkFilter(Status: Some(WorkStatus.Ready)));
+        => Work.Inspect<Guid, Guid>(RetryQueue(batch), DictionaryCodec.Info<Guid>(), DictionaryCodec.Info<Guid>(), new WorkFilter(Status: Some(WorkStatus.Ready)));
 
     internal static IO<Unit> Release(QueueSettings settings, WorkId id, ReleaseAction action) => Use(settings, store => store.Run(Work.Release(Name, id, action))).Map(unit);
 
@@ -52,14 +58,14 @@ internal static class QueueStore {
            from opened in new SqliteAddress(Path: Some(path), BusyTimeout: Some(settings.Heartbeat.Interval / 2)).Open(IO.lift(static () => DarkroomPlugIn.Now))
            select opened;
 
-    private static IO<Store> StoreFor(QueueSettings settings)
-        => IO.lift(static () => s_store.Value).Bind(held => held.Map(static store => IO.pure(store.Value)).IfNone(() =>
-            (from turn in Scopes.Acquired(Session.Waited(token => s_opening.WaitAsync(token).ToUnit()),
-                 static _ => IO.lift(() => ignore(s_opening.Release())))
-             from current in IO.lift(static () => s_store.Value)
-             from store in current.Map(static open => IO.pure(open.Value)).IfNone(() => Scopes.Replace(s_store,
-                 Scopes.Acquired(Open(settings), static opened => IO.liftVAsync(() => opened.DisposeAsync().ToUnit()))).Scoped())
-             select store).Bracket()));
+    private static IO<Store> StoreFor(QueueSettings settings) {
+        IO<Option<Store>> current = s_store.ValueIO;
+        IO<Store> opened = Open(settings).Transferring(store => s_store.SwapIO(_ => Some(store)).Map(_ => store)).Uninterrupted;
+        IO<Store> waiting = (Scopes.Acquired(Session.Waited(token => s_opening.WaitAsync(token).ToUnit()),
+            static _ => IO.lift(() => ignore(s_opening.Release()))) >> current.Bind(held => held.Match(
+                Some: IO.pure, None: () => opened))).Bracket();
+        return current.Bind(held => held.Match(Some: IO.pure, None: () => waiting));
+    }
 
     internal static IO<FilePath> Location => IO.lift(static () => Session.PlugIn.Bind(static plugin => FilePath.From(Path.Join(plugin.SettingsDirectory, "queue.db"))));
 
@@ -69,11 +75,6 @@ internal static class QueueStore {
            from queued in Use(settings, store => store.Run(Work.Enqueue(Name, partition, job, QueueJob.Codec, settings.Retries + 1, job.Priority,
                QueueRun.Delay(job.Starts, now), Some(new Dedupe(partition)))))
            select (partition, queued);
-
-    private static IO<Unit> Pulse => s_catalog.ValueIO.Bind(cached =>
-        cached.Exists(held => held.Items.Exists(static item => item.Status is WorkStatus.Leased or WorkStatus.Ready))
-            ? DarkroomSettings.Stored.Read.Bind(settings => IO.yieldFor(settings.Queue.Heartbeat.Interval.ToTimeSpan())) >> Signal
-            : IO.liftVAsync(env => s_catalogChanged.Reader.ReadAsync(env.Token))).Repeat();
 
     private static IO<Unit> WatchCatalog
         => from path in Location
@@ -87,7 +88,7 @@ internal static class QueueStore {
                + HostEvent.Of<FileSystemEventArgs>(handler => watch.Deleted += handler.Invoke, handler => watch.Deleted -= handler.Invoke)
            let moved = HostEvent.Of<RenamedEventArgs>(handler => watch.Renamed += handler.Invoke, handler => watch.Renamed -= handler.Invoke)
            let overflow = HostEvent.Of<ErrorEventArgs>(handler => watch.Error += handler.Invoke, handler => watch.Error -= handler.Invoke)
-           from watching in (marks.Signal() + moved.Signal() + overflow.Signal()).PerTurn().Within(_ => Signal)
+           from watching in (marks.Signal() + moved.Signal() + overflow.Signal()).PerTurn().Within(static _ => Signal)
            from enabled in IO.lift(() => ignore(watch.EnableRaisingEvents = true))
            select unit;
 
@@ -97,28 +98,36 @@ internal static class QueueStore {
            from items in current.Filter(held => held.Revision == revision).Match(Some: held => IO.pure(held.Items), None: () => Catalogued(settings))
            select items;
 
-    private static IO<Seq<WorkItem<QueueJob, QueueProgress>>> Catalogued(QueueSettings settings)
-        => (from turn in Scopes.Acquired(Session.Waited(token => s_catalogGate.WaitAsync(token).ToUnit()),
+    private static IO<Seq<WorkItem<QueueJob, QueueProgress>>> Catalogued(QueueSettings settings) {
+        return (from turn in Scopes.Acquired(Session.Waited(token => s_catalogGate.WaitAsync(token).ToUnit()),
                 static _ => IO.lift(() => ignore(s_catalogGate.Release())))
-            from revision in Revision
-            from now in IO.lift(static () => DarkroomPlugIn.Now)
-            from cached in s_catalog.ValueIO
-            let prior = cached.Filter(held => held.Checked <= now && held.Revision.Database.Created == revision.Database.Created)
-            from items in cached.Filter(held => held.Revision == revision).Match(Some: held => IO.pure(held.Items), None: () =>
-                from updated in revision.Database == default && revision.Journal == default ? IO.pure(Seq<WorkItem<QueueJob, QueueProgress>>())
-                    : Use(settings, store => store.Run(Items(new WorkFilter(UpdatedSince: prior.Bind(static held => held.Updated)))))
-                let replaced = toHashSet(updated.Map(static item => item.Id))
-                let merged = prior.Map(static held => held.Items).IfNone([]).Filter(item => !replaced.Contains(item.Id)) + updated
-                let kept = Recent(merged)
-                let latest = updated.Map(static item => item.UpdatedAt).Max<Seq, Instant>() || prior.Bind(static held => held.Updated)
-                from saved in s_catalog.SwapIO(_ => Some(new CatalogRead(revision, now, latest, kept)))
-                from woken in IO.lift(() => ignore(s_catalogChanged.Writer.TryWrite(unit)))
-                select kept)
-            select items).Bracket();
+                from revision in Revision
+                from now in IO.lift(static () => DarkroomPlugIn.Now)
+                from cached in s_catalog.ValueIO
+                let prior = cached.Filter(held => held.Checked <= now && held.Revision.Database.Created == revision.Database.Created)
+                from items in cached.Filter(held => held.Revision == revision).Match(Some: held => IO.pure(held.Items), None: () =>
+                    from updated in revision.Database == default && revision.Journal == default ? IO.pure(Seq<WorkItem<QueueJob, QueueProgress>>())
+                        : Use(settings, store => store.Run(Items(new WorkFilter(UpdatedSince: prior.Bind(static held => held.Updated)))))
+                    let replaced = toHashSet(updated.Map(static item => item.Id))
+                    from observed in s_catalog.SwapIO(current => Some(Updated(current, revision, now, updated, replaced)))
+                    from woken in IO.lift(() => ignore(s_catalogChanged.Writer.TryWrite(unit)))
+                    select observed.Map(static held => held.Items).IfNone([]))
+                select items).Bracket();
+
+        static CatalogRead Updated(Option<CatalogRead> current, StoreRevision revision, Instant now,
+            Seq<WorkItem<QueueJob, QueueProgress>> updated, HashSet<WorkId> replaced) {
+            Option<CatalogRead> prior = current.Filter(held => held.Checked <= now && held.Revision.Database.Created == revision.Database.Created);
+            Seq<WorkItem<QueueJob, QueueProgress>> merged = prior.Map(static held => held.Items).IfNone([])
+                .Filter(item => !replaced.Contains(item.Id)) + updated;
+            Option<Instant> latest = updated.Map(static item => item.UpdatedAt).Max<Seq, Instant>() || prior.Bind(static held => held.Updated);
+            return new CatalogRead(revision, now, latest, Recent(merged));
+        }
+    }
 
     private static Seq<WorkItem<QueueJob, QueueProgress>> Recent(Seq<WorkItem<QueueJob, QueueProgress>> rows) {
-        var split = rows.Partition(static row => row.Status is WorkStatus.Ready or WorkStatus.Leased);
-        return toSeq((split.First + toSeq(split.Second.GroupBy(static item => {
+        (Seq<WorkItem<QueueJob, QueueProgress>> active, Seq<WorkItem<QueueJob, QueueProgress>> other) =
+            rows.Partition(static row => row.Status is WorkStatus.Ready or WorkStatus.Leased);
+        return toSeq((active + toSeq(other.GroupBy(static item => {
             Option<FilePath> origin = item.Data.Origin || Conversions.Present(!item.Data.OwnedSnapshot, item.Data.Model).Flatten();
             return (Path: origin, Serial: origin.IsNone ? item.Data.Document : 0u, Author: origin.IsNone ? item.Data.Author : None);
         })).Choose(static group => Optional(group.MaxBy(static item => item.Id.To())))).OrderBy(static item => item.Id.To())).Strict();

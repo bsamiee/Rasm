@@ -3,6 +3,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Input;
+using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
@@ -28,11 +29,16 @@ public sealed partial class PanePlane {
 }
 
 public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes) {
-    public bool Holds(SKPoint at) {
+    public bool Holds(SKPoint at) => Frame.Contains(at) && (Corners == Corners.Square || WithinCorners(at));
+
+    public bool Accepts(SKPoint at, Touches needed) => Takes.HasFlag(needed) && Holds(at);
+
+    private bool WithinCorners(SKPoint at) {
         Vector4 radii = Corners.Fitted(Frame.Size).Clockwise;
-        Vector4 dx = Vector4.Max(Vector4.Zero, radii - new Vector4(at.X - Frame.Left, Frame.Right - at.X, Frame.Right - at.X, at.X - Frame.Left));
-        Vector4 dy = Vector4.Max(Vector4.Zero, radii - new Vector4(at.Y - Frame.Top, at.Y - Frame.Top, Frame.Bottom - at.Y, Frame.Bottom - at.Y));
-        return Frame.Contains(at) && Vector4.LessThanOrEqualAll(dx * dx + dy * dy, radii * radii);
+        Vector4 divisor = Vector4.ConditionalSelect(Vector4.GreaterThan(radii, Vector4.Zero), radii, Vector4.One);
+        Vector4 dx = Vector4.Max(Vector4.Zero, radii - new Vector4(at.X - Frame.Left, Frame.Right - at.X, Frame.Right - at.X, at.X - Frame.Left)) / divisor;
+        Vector4 dy = Vector4.Max(Vector4.Zero, radii - new Vector4(at.Y - Frame.Top, at.Y - Frame.Top, Frame.Bottom - at.Y, Frame.Bottom - at.Y)) / divisor;
+        return Vector4.LessThanOrEqualAll(dx * dx + dy * dy, Vector4.One);
     }
 }
 
@@ -40,16 +46,21 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
     public float Radius { get; init; }
     public float Spacing { get; init; }
 
-    public Option<SKRect> Sampling(SKRect clip)
-        => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f }).Bind(visible => Backdrop switch {
-            Backdrop.Solid => None,
-            Backdrop.Blur => Some(Expanded(visible, Radius * FilterFunction.Blur.Reach)),
-            Backdrop.Glass glass => Some(Expanded(visible, glass.Refraction.Map(static scale => float.Abs(scale) / 2f).IfNone(0f))),
-        });
+    public Option<SKRect> Visible(SKRect clip)
+        => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(visible));
 
-    private SKRect Expanded(SKRect visible, float margin) {
-        float reach = margin + Filter.Outset(Backdrop.Effects);
-        return float.IsFinite(reach) && reach > 0f ? SKRect.Inflate(visible, reach, reach) : visible;
+    public Option<SKRect> Sampling(SKRect clip) {
+        Option<float> margin = Backdrop switch {
+            Backdrop.Solid => None,
+            Backdrop.Blur => Some(Radius * FilterFunction.Blur.Reach),
+            Backdrop.Glass glass => Some(glass.Refraction.Map(static scale => float.Abs(scale) / 2f).IfNone(0f)),
+        };
+        return from padding in margin
+               from visible in Visible(clip)
+               let padded = padding is > 0f and < float.PositiveInfinity
+                   && SKRect.Inflate(visible, padding, padding) is var reach && SpatialIndex.Finite(reach) ? reach : visible
+               let expanded = Filter.ExpandInput(Backdrop.Effects, padded)
+               select SpatialIndex.Finite(expanded) ? expanded : padded;
     }
 }
 
@@ -80,7 +91,7 @@ public closed record PaneChange {
 
     public sealed record Copied(Transfer Transfer) : PaneChange;
 
-    public sealed record Pasting(Key Pane) : PaneChange;
+    public sealed record Pasting(Key Pane, uint Request) : PaneChange;
 
     public sealed record Browsing(Key Pane, Key Field, FileRules Rules, Option<string> Current, SKRect Beside) : PaneChange;
 

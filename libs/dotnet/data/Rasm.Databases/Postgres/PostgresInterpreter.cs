@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.Json;
@@ -62,35 +63,73 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new PostgresInterpreter(now, Sources, Some((db, scope)));
 
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body) {
-        (SqlAccess route, NpgsqlTransactionOptions options) = (access, isolation.Exists(static level => level is IsolationLevel.Serializable)) switch {
-            (SqlAccess.Read, true) => (SqlAccess.Write, NpgsqlTransactionOptions.ReadOnly | NpgsqlTransactionOptions.Deferrable),
-            (SqlAccess.Read, false) => (SqlAccess.Read, NpgsqlTransactionOptions.ReadOnly),
-            (SqlAccess.Write or SqlAccess.Direct, _) => (access, NpgsqlTransactionOptions.None),
-        };
-        return PostgresSources.Opened(Sources[route]).Using(Open, Release);
+        return Sources.RequiredFence.ValueIO.Bind(required => Sources.Written.ValueIO.Bind(held => Open(required, held)));
 
-        IO<T> Open(NpgsqlConnection connection)
-            => when(route is SqlAccess.Read && Sources.Replicated,
-                    Sources.Written.ValueIO.Bind(fence => fence.Filter(static held => held.Lsn > default(NpgsqlLogSequenceNumber))
-                        .Fold(unitIO, (_, held) => ReachedFence(connection, held, Sources.Address.Limits.Statement))))
-                .As()
-                .Bind(_ => isolation.Match(Some: level => InTransaction(connection, level), None: () => Connected(connection).Using(body)));
+        IO<T> Open(long required, (Option<WalFence> Fence, long Observed, bool UnknownCommit) held) {
+            (SqlAccess route, NpgsqlTransactionOptions options) = (access, isolation.Exists(static level => level is IsolationLevel.Serializable)) switch {
+                (SqlAccess.Read, true) => (SqlAccess.Write, NpgsqlTransactionOptions.ReadOnly | NpgsqlTransactionOptions.Deferrable),
+                (SqlAccess.Read, false) => (held.UnknownCommit || held.Observed < required ? SqlAccess.Write : SqlAccess.Read, NpgsqlTransactionOptions.ReadOnly),
+                (SqlAccess.Write or SqlAccess.Direct, _) => (access, NpgsqlTransactionOptions.None),
+            };
+            return PostgresSources.Opened(Sources[route]).Using(Use, (connection, outcome) => Released(connection.DisposeAsync, outcome));
 
-        IO<T> InTransaction(NpgsqlConnection connection, IsolationLevel level)
-            => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
-                from result in IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction))).Using(body)
-                from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
-                select result);
+            IO<T> Use(NpgsqlConnection connection) {
+                IO<T> work = isolation.Match(
+                    Some: level => InTransaction(connection, level, options),
+                    None: () => Connected(connection).Using(body).Bind(value => RecordFence(connection, value).Uninterrupted));
+                return when(route is SqlAccess.Read && Sources.Replicated,
+                    held.Fence.Filter(static fence => fence.Lsn > default(NpgsqlLogSequenceNumber))
+                        .Fold(unitIO, (_, fence) => ReachedFence(connection, fence, Sources.Address.Limits.Statement)))
+                    .Bind(_ => work).As();
+            }
+        }
 
-        IO<Unit> Release(NpgsqlConnection connection, Fin<T> outcome)
-            => when(access is SqlAccess.Write && outcome.IsSucc && Sources.Replicated, Connected(connection).Using(Noted))
-                .As().Ensuring(IO.liftVAsync(() => connection.DisposeAsync().ToUnit()));
+        IO<T> InTransaction(NpgsqlConnection connection, IsolationLevel level, NpgsqlTransactionOptions options)
+            => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(
+                transaction => IO.liftVAsync(env => Transact(transaction, connection, env).Uninterrupted.RunAsync(env)),
+                (transaction, outcome) => Released(transaction.DisposeAsync, outcome));
+
+        IO<T> Transact(NpgsqlTransaction transaction, NpgsqlConnection connection, EnvIO caller)
+            => IO.liftVAsync(() => IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction)))
+                    .Using(body).RunAsync(caller))
+                .Try().runFin.As().Bind(held => held.Match(
+                    Succ: value => caller.Token.IsCancellationRequested
+                        ? Rollback(transaction, Errors.Cancelled)
+                        : IO.liftAsync(() => transaction.CommitAsync(CancellationToken.None).ToUnit()).Try().runFin.As()
+                            .Bind(committed => committed.Match(
+                                Succ: _ => RecordFence(connection, value),
+                                Fail: error => CommitFailed(error))),
+                    Fail: cause => Rollback(transaction, cause)));
+
+        IO<T> Rollback(NpgsqlTransaction transaction, Error cause)
+            => IO.liftAsync(() => transaction.RollbackAsync(CancellationToken.None).ToUnit()).Try().runFin.As()
+                .Bind(rolled => IO.fail<T>(rolled.Match(
+                    Succ: _ => new StorageFailure(WriteDisposition.RolledBack, nameof(DbTransaction.Rollback), Faulted(cause)),
+                    Fail: error => new StorageFailure(WriteDisposition.Unknown, nameof(DbTransaction.Rollback), Faulted(cause + error)))));
+
+        IO<T> CommitFailed(Error cause)
+            => cause.Exception.Exists(static error => error is PostgresException {
+                SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable
+                    or PostgresErrorCodes.ForeignKeyViolation or PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.CheckViolation
+                    or PostgresErrorCodes.NotNullViolation or PostgresErrorCodes.ExclusionViolation,
+            })
+                ? IO.fail<T>(new StorageFailure(WriteDisposition.RolledBack, nameof(DbTransaction.Commit), Faulted(cause)))
+                : Sources.Written.SwapIO(state => state with { UnknownCommit = true })
+                    .Bind(_ => IO.fail<T>(new StorageFailure(WriteDisposition.Unknown, nameof(DbTransaction.Commit), Faulted(cause))));
+
+        IO<T> RecordFence(NpgsqlConnection connection, T result)
+            => access is SqlAccess.Write && Sources.Replicated ? Fenced(result, Connected(connection).Using(Noted)) : IO.pure(result);
+
+        IO<Unit> Released(Func<ValueTask> dispose, Fin<T> outcome)
+            => IO.liftVAsync(() => dispose().ToUnit()).MapFail(error => outcome.Match(
+                Succ: value => access is SqlAccess.Write ? new StorageFailure(WriteDisposition.Committed, value, Faulted(error)) : Faulted(error),
+                Fail: _ => Faulted(error)));
     }
 
     private IO<DataConnection> Connected(NpgsqlConnection connection)
         => IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)));
 
-    internal Fin<IO<IO<T>>> Evented<T>(SqlAccess access, Func<DataConnection, IDocumentSession, Instant, IO<T>> run, Option<StreamKey> stream, Option<Scope> scope = default)
+    internal Fin<Execution<T>> Evented<T>(SqlAccess access, Func<DataConnection, IDocumentSession, Instant, IO<T>> run, Option<StreamKey> stream, Option<Scope> scope = default)
         => stream.Traverse(Sources.Address.Identified).As().Bind(_ => Session(
             access,
             (db, at) => Sources.Clock.Run(at,
@@ -100,7 +139,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             Some(IsolationLevel.ReadCommitted),
             scope));
 
-    internal Fin<IO<IO<T>>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
+    internal Fin<Execution<T>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
         => Session(SqlAccess.Direct, (db, at) => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token))
             .Bind(open => Lock((NpgsqlConnection)open, db, held => run(held, at))), scope: scope);
 
@@ -112,7 +151,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                (Name: "statement_timeout", Value: "0"), (Name: "transaction_timeout", Value: "0"))
            from prior in Settings(db, limits)
            from locked in IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
-                   _ => body(db).Bind(result => Noted(db).Map(_ => result)),
+                   _ => body(db).Bind(result => Fenced(result, Noted(db)).Uninterrupted),
                    _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit()))
                .Ensuring(Settings(db, toSeq(prior)))
            select locked;
@@ -139,28 +178,35 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     internal static IO<NpgsqlLogSequenceNumber> Position(DataConnection db) => Scalar<NpgsqlLogSequenceNumber>(db, "SELECT pg_current_wal_insert_lsn()");
 
+    private IO<T> Fenced<T>(T committed, IO<Unit> note)
+        => note.Map(_ => committed).IfFail(error => Sources.RequiredFence.SwapIO(static previous => previous + 1)
+            .Bind(_ => IO.fail<T>(new StorageFailure(WriteDisposition.Committed, committed, Faulted(error)))));
+
     internal IO<Unit> Noted(DataConnection db)
         => when(Sources.Replicated,
+            from required in Sources.RequiredFence.ValueIO
             from rows in IO.liftAsync(env => db.QueryToArrayAsync(
                 static row => new WalFence(row.GetInt64(0), row.GetInt32(1), row.GetFieldValue<NpgsqlLogSequenceNumber>(2)),
                 "SELECT (SELECT system_identifier FROM pg_control_system()), (SELECT timeline_id FROM pg_control_checkpoint()), pg_current_wal_insert_lsn()",
                 env.Token))
-            from advanced in Sources.Written.SwapIO(held => Some(held.Match(
-                Some: prior => (prior.SystemId == rows[0].SystemId, rows[0].TimelineId.CompareTo(prior.TimelineId)) switch {
-                    (true, < 0) => prior,
-                    (true, 0) => prior with { Lsn = NpgsqlLogSequenceNumber.Larger(prior.Lsn, rows[0].Lsn) },
-                    _ => rows[0],
-                },
-                None: () => rows[0])))
+            from advanced in Sources.Written.SwapIO(held => held with {
+                Fence = Some(held.Fence.Match(
+                    Some: prior => (prior.SystemId == rows[0].SystemId, rows[0].TimelineId.CompareTo(prior.TimelineId)) switch {
+                        (true, < 0) => prior,
+                        (true, 0) => prior with { Lsn = NpgsqlLogSequenceNumber.Larger(prior.Lsn, rows[0].Lsn) },
+                        _ => rows[0],
+                    },
+                    None: () => rows[0])),
+                Observed = Math.Max(held.Observed, required),
+            })
             select unit).As();
 
-    internal Fin<IO<IO<Unit>>> WaitForPosition(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, WalPosition position, Option<Scope> scope)
+    internal Fin<Execution<Unit>> WaitForPosition(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, WalPosition position, Option<Scope> scope)
         => Fault.Unless(scope.IsNone && AmbientScope.IsNone, StorageReason.Unsupported, (Scope: scope, Operation: nameof(PostgresAddress.WaitForLsn)))
             .Bind(_ => (position is WalPosition.PrimaryFlush ? Some(Sources.Direct) : Sources.Standby)
                 .ToFin(Fault.Of(StorageReason.Unsupported, (Operation: nameof(PostgresAddress.WaitForLsn), Position: position))))
-            .Map(source => PostgresSources.Opened(source).Using(connection => Reached(connection, lsn, timeout, position))
-                .MapFail(Faulted)
-                .Map(IO.pure));
+            .Map(source => Execution.Direct(PostgresSources.Opened(source).Using(connection => Reached(connection, lsn, timeout, position))
+                .MapFail(Faulted)));
 
     private static IO<Unit> ReachedFence(NpgsqlConnection connection, WalFence fence, NodaTime.Duration timeout) {
         const string LineageQuery =
@@ -208,23 +254,25 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         };
     }
 
-    protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
-        => PostgresSchema.Read(Sources).Bind(schema => Locked((db, at) => schema.Reconcile(Sources, db, at, mode)));
+    protected override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode)
+        => PostgresSchema.Read(Sources).Bind(schema => mode is SchemaMode.PlanOnly
+            ? Session(SqlAccess.Direct, (db, at) => schema.Reconcile(Sources, db, at, mode))
+            : Locked((db, at) => schema.Reconcile(Sources, db, at, mode)));
 
-    protected override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
+    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
         => from upkeep in PostgresMaintenance.Run(Sources, mode, retention, (access, read) => Opened(access, None, read))
            from plan in Locked((db, at) =>
                from cleared in Cleared<NpgsqlTid>(db, at, mode, retention)
                from changes in upkeep(db, at)
                select cleared + changes)
-           select plan | @catch(
+           select Execution.Direct(plan.Run() | @catch(
                StorageReason.Unsupported.IsCauseOf,
-               static error => IO.pure(IO.pure(Seq<MaintenanceStep>(new MaintenanceStep.Finding(nameof(PostgresConnections.Direct), error.Message)))));
+               static error => IO.pure(Seq<MaintenanceStep>(new MaintenanceStep.Finding(nameof(PostgresConnections.Direct), error.Message)))));
 
     // --- [EVENTS]
 
-    protected override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when, Seq<(string Kind, string Value)> tags) {
-        Fin<IO<IO<StreamReceipt>>> Save(Func<IDocumentSession, IEvent[], IO<Unit>> append)
+    protected override Fin<Execution<StreamReceipt>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when, Seq<(string Kind, string Value)> tags) {
+        Fin<Execution<StreamReceipt>> Save(Func<IDocumentSession, IEvent[], IO<Unit>> append)
             => TextTag.From(tags).Bind(marked => Evented(SqlAccess.Write, (_, session, at) =>
                 from built in IO.lift(() => Built(session, events, marked, at))
                 from appended in append(session, built)
@@ -251,14 +299,14 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                         ignore(stream.Switch(state: (session.Events, Expected: expected, Built: built),
                             guid: static (state, id) => state.Events.Append(id, state.Expected, state.Built),
                             @string: static (state, key) => state.Events.Append(key, state.Expected, state.Built)))))
-                    select plan | @catch(StorageReason.Taken.IsCauseOf, error =>
-                        IO.fail<IO<StreamReceipt>>(Fault.Of(StorageReason.Conflict, (Stream: stream, When: stated), inner: error))),
+                    select Execution.Direct(plan.Run() | @catch(StorageReason.Taken.IsCauseOf, error =>
+                        IO.fail<StreamReceipt>(Fault.Of(StorageReason.Conflict, (Stream: stream, When: stated), inner: error)))),
                 Precondition.Matching => Fault.Of(StorageReason.Unsupported, (Stream: stream, When: stated)),
             },
             None: () => Save(Append));
     }
 
-    protected override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
+    protected override Fin<Execution<Seq<RecordedEvent<TEvent>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
         Option<int> limit)
         => from marked in TextTag.From(tags)
            from bounded in Fault.Unless(
@@ -328,7 +376,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     // --- [SEARCH]
 
-    protected override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
+    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
         => (Indexed<TRow>(), filter.Traverse(held => held.Predicate(Mapping)).As())
             .Apply(static (indexed, predicate) => (indexed.Entity, indexed.Lexical, indexed.Vectors, Predicate: predicate))
             .As()
@@ -349,7 +397,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     s_tidOrder);
             });
 
-    protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
+    protected override Fin<Execution<Unit>> RebuildIndex<TRow>()
         => from indexed in Indexed<TRow>()
            from supported in indexed.Vectors.Traverse(static spec => PostgresSchema.VectorMethod(spec.Kind)).As()
            let table = PostgresSources.Named(indexed.Entity).ToString()
@@ -466,10 +514,10 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     // --- [NOTICES]
 
-    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
-        => WatchSubscription.FromSource(channel, prefix, Sources.Notices.Listen(channel)).Map(IO.pure);
+    protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
+        => Execution.Direct(WatchSubscription.FromSource(channel, prefix, Sources.Notices.Listen(channel)));
 
-    protected override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) {
+    protected override Fin<Execution<Source<ChangeNotice>>> Follow(string subscriber, Seq<string> channels) {
         IO<string> Prepared(Option<ReplicationIdentity> established)
             => Opened(SqlAccess.Direct, None, db =>
                 from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
@@ -495,7 +543,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 select slot);
 
         return Sources.Address.Connections.Subscriber($"{Sources.Address.DatabaseSchema} {subscriber}")
-            .Map(settings => IO.pure(IO.pure(PostgresFeed.Followed(
+            .Map(settings => Execution.Direct(IO.pure(PostgresFeed.Followed(
                 established => IO.lift(() => new LogicalReplicationConnection(settings)).Transferring(connection =>
                     from opened in IO.liftAsync(env => connection.Open(env.Token).ToUnit())
                     from supported in IO.lift(PostgresAddress.ValidateServerVersion(connection.PostgreSqlVersion))
@@ -511,7 +559,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 Faulted))));
     }
 
-    protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message) {
+    protected override Fin<Execution<Option<long>>> Publish(string channel, string message) {
         string payload = $"{JsonSerializer.Serialize(channel)}\n{NoticePayload.Encoded(message, ChangeKind.Channel)}";
         return Session(SqlAccess.Write, (db, _) => IO
             .liftAsync(env => db.ExecuteAsync(
@@ -552,7 +600,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             NonExistentStreamException => Some(StorageReason.NotFound),
             SchemaMigrationException => Some(StorageReason.SchemaBlocked),
             _ => Option<StorageReason>.None,
-        }).Map(reason => (Reason: reason, Subject: thrown is PostgresException server ? (object)(server.TableName, server.ConstraintName) : thrown.GetType()))
+        }).Map(reason => (Reason: reason, Subject: thrown is PostgresException server ? (object)(server.SqlState, server.TableName, server.ConstraintName) : thrown.GetType()))
             || Optional(thrown.InnerException).Bind(Classified);
 }
 

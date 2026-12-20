@@ -58,7 +58,12 @@ internal static class Filtering {
             ImageFilter.Gaussian gaussian => Pass(target => Blur(target, gaussian.SigmaX, gaussian.SigmaY, gaussian.Border)),
             ImageFilter.Separable separable => Pass(target => Separate(target, separable)),
             ImageFilter.Correlation correlation => Pass(target => Correlate(target, correlation)),
-            ImageFilter.Box box => Pass(target => Box(target, box)),
+            ImageFilter.Box box => Pass(target => IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window =>
+                int.IsOddInteger(window.Width) && int.IsOddInteger(window.Height)
+                    ? target.Scope.Encode(MPSImageEdgeMode.Clamp, window, static (device, size) => new MPSImageBox(device, (nuint)size.Width, (nuint)size.Height),
+                        target.Source, target.Destination, window)
+                    : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
+                        [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
             ImageFilter.Laplacian => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Clamp, static device => new MPSImageLaplacian(device), target.Source, target.Destination)),
             ImageFilter.AdaptiveSharpen sharpen => Pass(target =>
@@ -85,7 +90,37 @@ internal static class Filtering {
             ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
                 static source => PixelExtent.Validated(2, source.Height)),
             ImageFilter.NormalScores scores => Pass(target => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination)),
-            ImageFilter.Bloom bloom => Pass(target => Bloom(target, bloom)),
+            ImageFilter.Bloom bloom => Pass(target => {
+                return IO.lift(Fault.Unless(
+                    bloom.Levels >= 0 && bloom.Core is >= 0f and < float.PositiveInfinity && bloom.Falloff is >= 0f and < float.PositiveInfinity
+                        && bloom.OutermostWeight is >= 0f and <= 1f && bloom.OutlierSuppressionLevels >= 0
+                        && float.IsFinite(bloom.Tint.X) && float.IsFinite(bloom.Tint.Y) && float.IsFinite(bloom.Tint.Z), ImagingReason.Range, bloom)).Bind(Encode);
+
+                IO<Unit> Encode(Unit _) {
+                    int limit = 32 - int.LeadingZeroCount(int.Max(target.Extent.Width, target.Extent.Height) - 1);
+                    int count = int.Min(limit, bloom.Levels);
+                    float decay = float.Exp2(-bloom.Falloff);
+                    return count is 0
+                        ? target.Scope.Copy(target.Source, target.Destination, target.Extent)
+                        : (from pyramid in Resampling.Pyramid(target.Extent, target.Source, count, count, Downsample)
+                           from merged in toSeq(Range(0, count)).Rev().FoldM((pyramid[^1].Image, 0f),
+                               (coarse, level) => Merge(pyramid[level], coarse, level))
+                           select unit).Bracket();
+
+                    IO<(MPSImage Image, float Halo)> Merge((PixelExtent Extent, MPSImage Image) fine, (MPSImage Image, float Halo) coarse, int level)
+                        => from output in level is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(fine.Extent).Map<MPSImage>(static image => image)
+                           let halo = decay * ((level == count - 1 ? bloom.OutermostWeight : 1f) + coarse.Halo)
+                           from encoded in target.Scope.Dispatch(new Bloom_merge {
+                               weight = halo is 0f ? 0f : halo / (halo + (level is 0 ? bloom.Core : 1f)), tint = level is 0 ? bloom.Tint : Vector3.One,
+                           }, output, [fine.Image, coarse.Image])
+                           select (output, halo);
+                }
+
+                IO<MPSImage> Downsample(MPSImage image, PixelExtent size, int level)
+                    => from coarse in target.Scope.Scratch(size)
+                       from encoded in target.Scope.Dispatch(new Bloom_downsample { weighted = (level < bloom.OutlierSuppressionLevels).Flag }, coarse, [image])
+                       select (MPSImage)coarse;
+            }),
             ImageFilter.Residual residual => Pass(target =>
                 from reference in target.Scope.Image(residual.Reference)
                 from estimate in target.Scope.Image(residual.Estimate)
@@ -100,8 +135,67 @@ internal static class Filtering {
                 new Ghost_copies { count = ghosts.Count, first = ghosts.First, last = ghosts.Last, modulation = ghosts.Modulation, shift = ghosts.Shift },
                 target.Destination, [target.Source, wide], ghosts.Count))),
             ImageFilter.BokehGather gather => Pass(target => Defocus.Gather(target, gather)),
-            ImageFilter.LocalTone tone => Pass(target => Tone(target, tone)),
-            ImageFilter.KuwaharaQuadrants quadrants => Pass(target => Quadrants(target, quadrants)),
+            ImageFilter.LocalTone tone => Pass(target =>
+                (from _ in IO.lift(Fault.Unless(tone.Cell is > 0d and <= int.MaxValue && double.IsFinite(tone.Surround) && tone.BaseMix is >= 0f and <= 1f,
+                    ImagingReason.Range, (tone.Cell, tone.Surround, tone.BaseMix)))
+                 let pitch = (int)double.Ceiling(tone.Cell)
+                 from grid in IO.lift(PixelExtent.Validated((target.Extent.Width - 1) / pitch + 1, (target.Extent.Height - 1) / pitch + 1))
+                 from levels in target.Scratch
+                 from stops in target.Scratch
+                 from slabs in target.Scope.Scratch(grid, 2 * s_slices)
+                 from rawCells in target.Scope.Scratch(grid)
+                 from cells in target.Scope.Scratch(grid)
+                 from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with {
+                     logarithmic = true.Flag,
+                     stored = true.Flag,
+                     uncovered = float.PositiveInfinity,
+                 }, levels, [target.Source])
+                 from range in Statistics.Extrema(target.Scope, levels)
+                 from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = s_slices }, stops, [target.Source, levels, range])
+                 from splatted in target.Scope.Dispatch(
+                     Parameters.Of(new Tone_splat { pitch = pitch, slices = s_slices }).Called("tone_splat") with {
+                         GroupLimit = Some(new MTLSize(pitch, pitch, 1)),
+                         WorkUnits = (long)pitch * pitch,
+                     }, slabs, [stops], additionalDestinations: [rawCells])
+                 from taps in IO.lift(Gaussian.Kernel(Spread(tone.Cell, pitch)))
+                 let weights = taps.Select(static tap => (float)tap).ToArray()
+                 from layered in weights.Length <= 1
+                     ? IO.pure(unit)
+                     : from scratch in target.Scope.Scratch(grid, 2 * s_slices)
+                       from blurred in Seq((Read: slabs, Write: scratch, Vertical: false), (Read: scratch, Write: slabs, Vertical: true))
+                           .MapM(sweep => target.Scope.Dispatch(
+                               Parameters.Of(new Tone_blur { taps = (uint)weights.Length, vertical = sweep.Vertical.Flag }).Called("tone_blur") with {
+                                   GroupLimit = Some(new MTLSize(s_slices / 2, 1, 1)),
+                                   WorkUnits = (long)weights.Length * (s_slices / 2),
+                               }, sweep.Write, [sweep.Read], inlineWeights: weights))
+                       from released in IO.lift(scratch.Free)
+                       select unit
+                 let surround = Spread(tone.Surround, pitch)
+                 from surrounded in Blur(new Target(target.Scope, rawCells, cells, grid), surround, surround, WrapMode.Black)
+                 from graded in target.Dispatch(
+                     Parameters.Of(new Local_tone_parameters {
+                         highlights = tone.Highlights, shadows = tone.Shadows, detail = tone.Detail,
+                         scale = 1f / pitch, pivot = float.Log2(Metering.MiddleGray), base_mix = tone.BaseMix,
+                     }).Called(KernelPrograms.Named(tone)),
+                     [target.Source, stops, slabs, cells])
+                 select graded).Bracket()),
+            ImageFilter.KuwaharaQuadrants quadrants => Pass(target =>
+                from valid in IO.lift(Fault.Unless(
+                    quadrants.Radius.Value >= 0f && (double)quadrants.Radius.Magnitude + int.Max(target.Extent.Width, target.Extent.Height) < int.MaxValue,
+                    ImagingReason.Range, quadrants.Radius))
+                let reach = (int)quadrants.Radius.Value
+                let varied = quadrants.Radius.IsVarying
+                let fractional = quadrants.Fractional && (varied || quadrants.Radius.Value != reach)
+                let width = target.Extent.Width + reach
+                let height = target.Extent.Height + reach
+                from chosen in (varied, fractional, reach) switch {
+                    (false, false, 0) => target.Dispatch(
+                        Parameters.Of(new Kuwahara_quadrants_parameters { finish = Finish(quadrants.Finish) }).Called(quadrants, taps: 9L),
+                        [target.Source, target.Source, target.Source]),
+                    (false, false, _) when int.Max(width, height) <= TexturePool.MaximumExtent => SummedQuadrants(target, quadrants, reach, width, height),
+                    _ => IntegralQuadrants(target, quadrants, varied, fractional),
+                }
+                select chosen),
             ImageFilter.KuwaharaSectors sectors => Pass(target => Sectors(target, sectors)),
             ImageFilter.EdgeResponse response => Pass(target => Respond(target, response.Operator)),
             ImageFilter.Canny canny => Pass(target => CoreImageRendering.Canny(target, canny)),
@@ -170,13 +264,6 @@ internal static class Filtering {
                     select correlated).Bracket(),
             };
 
-    private static IO<Unit> Box(Target target, ImageFilter.Box box)
-        => IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window => int.IsOddInteger(window.Width) && int.IsOddInteger(window.Height)
-            ? target.Scope.Encode(MPSImageEdgeMode.Clamp, window, static (device, size) => new MPSImageBox(device, (nuint)size.Width, (nuint)size.Height),
-                target.Source, target.Destination, window)
-            : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
-                [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)));
-
     private static Convolution Window(ImageFilter.Correlation kernel)
         => new() {
             width = (uint)kernel.Width, height = (uint)kernel.Height, origin_x = -(kernel.Width / 2), origin_y = -(kernel.Height / 2),
@@ -219,107 +306,22 @@ internal static class Filtering {
                     Vector4.One)])))
             .Bind(dispatch => target.Dispatch(dispatch, [target.Source]));
 
-    // --- [GLARE]
-
-    private static IO<Unit> Bloom(Target target, ImageFilter.Bloom bloom)
-        => from valid in IO.lift(Fault.Unless(bloom.Levels >= 0 && bloom.Core is >= 0f and < float.PositiveInfinity && bloom.Falloff is >= 0f and < float.PositiveInfinity
-               && bloom.OutermostWeight is >= 0f and <= 1f && bloom.OutlierSuppressionLevels >= 0
-               && float.IsFinite(bloom.Tint.X) && float.IsFinite(bloom.Tint.Y) && float.IsFinite(bloom.Tint.Z),
-               ImagingReason.Range, bloom))
-           let limit = 32 - int.LeadingZeroCount(int.Max(target.Extent.Width, target.Extent.Height) - 1)
-           let count = int.Min(limit, bloom.Levels)
-           from encoded in count is 0 ? target.Scope.Copy(target.Source, target.Destination, target.Extent)
-               : Bloom(target, bloom, count)
-           select encoded;
-
-    private static IO<Unit> Bloom(Target target, ImageFilter.Bloom bloom, int count) {
-        float decay = float.Exp2(-bloom.Falloff);
-        return (from pyramid in Resampling.Pyramid(target.Extent, target.Source, count, count, (image, size, level) =>
-                    from coarse in target.Scope.Scratch(size)
-                    from encoded in target.Scope.Dispatch(new Bloom_downsample { weighted = (level < bloom.OutlierSuppressionLevels).Flag }, coarse, [image])
-                    select (MPSImage)coarse)
-                from merged in toSeq(Range(0, count)).Rev().FoldM((pyramid[^1].Image, Halo: 0f), (coarse, level) =>
-                    from finer in level is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(pyramid[level].Extent).Map<MPSImage>(static image => image)
-                    let halo = decay * ((level == count - 1 ? bloom.OutermostWeight : 1f) + coarse.Halo)
-                    from blended in target.Scope.Dispatch(new Bloom_merge {
-                        weight = halo is 0f ? 0f : halo / (halo + (level is 0 ? bloom.Core : 1f)), tint = level is 0 ? bloom.Tint : Vector3.One,
-                    }, finer, [pyramid[level].Image, coarse.Image])
-                    select (Image: finer, Halo: halo))
-                select unit).Bracket();
-    }
-
-    // --- [LOCAL_TONE]
-
-    private static IO<Unit> Tone(Target target, ImageFilter.LocalTone tone)
-        => (from _ in IO.lift(Fault.Unless(tone.Cell is > 0d and <= int.MaxValue && double.IsFinite(tone.Surround) && tone.BaseMix is >= 0f and <= 1f,
-                ImagingReason.Range, (tone.Cell, tone.Surround, tone.BaseMix)))
-            let pitch = (int)double.Ceiling(tone.Cell)
-            from grid in IO.lift(PixelExtent.Validated((target.Extent.Width - 1) / pitch + 1, (target.Extent.Height - 1) / pitch + 1))
-            from levels in target.Scratch
-            from stops in target.Scratch
-            from slabs in target.Scope.Scratch(grid, 2 * s_slices)
-            from rawCells in target.Scope.Scratch(grid)
-            from cells in target.Scope.Scratch(grid)
-            from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with {
-                logarithmic = true.Flag,
-                stored = true.Flag,
-                uncovered = float.PositiveInfinity,
-            }, levels, [target.Source])
-            from range in Statistics.Extrema(target.Scope, levels)
-            from placed in target.Scope.Dispatch(new Tone_stops { density = 1f / SliceSpacing, slices = s_slices }, stops, [target.Source, levels, range])
-            from splatted in target.Scope.Dispatch(
-                Parameters.Of(new Tone_splat { pitch = pitch, slices = s_slices }).Called("tone_splat") with {
-                    GroupLimit = Some(new MTLSize(pitch, pitch, 1)),
-                    WorkUnits = (long)pitch * pitch,
-                }, slabs, [stops], additionalDestinations: [rawCells])
-            from taps in IO.lift(Gaussian.Kernel(Spread(tone.Cell, pitch)))
-            let weights = taps.Select(static tap => (float)tap).ToArray()
-            from layered in weights.Length <= 1
-                ? IO.pure(unit)
-                : from scratch in target.Scope.Scratch(grid, 2 * s_slices)
-                  from blurred in Seq((Read: slabs, Write: scratch, Vertical: false), (Read: scratch, Write: slabs, Vertical: true))
-                      .MapM(sweep => target.Scope.Dispatch(
-                          Parameters.Of(new Tone_blur { taps = (uint)weights.Length, vertical = sweep.Vertical.Flag }).Called("tone_blur") with {
-                              GroupLimit = Some(new MTLSize(s_slices / 2, 1, 1)),
-                              WorkUnits = (long)weights.Length * (s_slices / 2),
-                          }, sweep.Write, [sweep.Read], inlineWeights: weights))
-                  from released in IO.lift(scratch.Free)
-                  select unit
-            let surround = Spread(tone.Surround, pitch)
-            from surrounded in Blur(new Target(target.Scope, rawCells, cells, grid), surround, surround, WrapMode.Black)
-            from graded in target.Dispatch(
-                Parameters.Of(new Local_tone_parameters {
-                    highlights = tone.Highlights, shadows = tone.Shadows, detail = tone.Detail,
-                    scale = 1f / pitch, pivot = float.Log2(Metering.MiddleGray), base_mix = tone.BaseMix,
-                }).Called(KernelPrograms.Named(tone)),
-                [target.Source, stops, slabs, cells])
-            select graded).Bracket();
-
     private static double Spread(double sigma, int pitch) => double.Sqrt(double.Max(sigma * sigma - (double)pitch * pitch / 4d, 0d)) / pitch;
 
     // --- [KUWAHARA]
 
-    private static IO<Unit> Quadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants)
-        => from valid in IO.lift(Fault.Unless(
-               quadrants.Radius.Value >= 0f && (double)quadrants.Radius.Magnitude + int.Max(target.Extent.Width, target.Extent.Height) < int.MaxValue,
-               ImagingReason.Range, quadrants.Radius))
-           let reach = (int)quadrants.Radius.Value
-           let width = target.Extent.Width + reach
-           let height = target.Extent.Height + reach
-           from chosen in quadrants.Radius.Coverage.IsSome || int.Max(width, height) > TexturePool.MaximumExtent
-               ? IntegralQuadrants(target, quadrants)
-               : SummedQuadrants(target, quadrants, reach, width, height)
-           select chosen;
-
-    private static IO<Unit> IntegralQuadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants)
-        => (from sums in target.Scratch
-            from squares in target.Scratch
+    private static IO<Unit> IntegralQuadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants, bool varied, bool fractional)
+        => (from sums in target.Scope.Temporary(target.Extent, 1, 4)
+            from squares in target.Scope.Temporary(target.Extent, 1, 4)
             from first in Integral(target with { Destination = sums }, squares: false)
             from second in Integral(target with { Destination = squares }, squares: true)
+            let finish = Finish(quadrants.Finish)
+            let prefixReads = 4L * 2L * 4L * 4L
             from chosen in target.Dispatch(
                 Parameters.Of(bind => new Kuwahara_quadrants_varied_parameters {
-                    reach = quadrants.Radius.Parameters(plane => bind(plane)), finish = Finish(quadrants.Finish),
-                }).Called("kuwahara_quadrants_varied"), [sums, squares, target.Source])
+                    reach = quadrants.Radius.Parameters(plane => bind(plane)), finish = finish,
+                }).Called(fractional ? "kuwahara_quadrants_fractional" : "kuwahara_quadrants_varied",
+                    prefixReads + (varied ? 4L : 0L) + (finish.hold > 0f ? 5L : 0L)), [sums, squares, target.Source])
             select chosen).Bracket();
 
     private static IO<Unit> SummedQuadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants, int reach, int width, int height) {

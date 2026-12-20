@@ -20,9 +20,11 @@ internal sealed class RemoteInterpreter(
     FrozenSet<string> types,
     WireFeatures features,
     RemoteLimits sending,
-    Option<Atom<(Seq<Command> Commands, Seq<Reply> Replies)>> scoped = default) : StoreInterpreter(now) {
+    Option<Atom<(Seq<Command> Commands, Seq<Reply> Replies)>> scoped = default, bool planning = false) : StoreInterpreter(now) {
 
     // --- [LIFECYCLE]
+
+    private bool InScope => planning || scoped.IsSome;
 
     protected internal override StoreCapabilities Capabilities => capabilities;
 
@@ -32,192 +34,166 @@ internal sealed class RemoteInterpreter(
     // --- [SCOPES]
 
     internal override StoreInterpreter ForScopeCheck(Scope scope)
-        => scoped.IsSome
-            ? this
-            : new RemoteInterpreter(Now, connection, capabilities, types, features, sending, Some(Atom((Commands: Seq<Command>(), Replies: Seq<Reply>()))));
+        => InScope ? this : new RemoteInterpreter(Now, connection, capabilities, types, features, sending, planning: true);
 
-    protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => from _ in IO.lift(Fault.Unless(scoped.IsNone, StorageReason.Invalid, (connection.Endpoint, Scope: scope)))
+    protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
+        => from _ in IO.lift(Fault.Unless(!InScope, StorageReason.Invalid, (connection.Endpoint, Scope: scope)))
            from held in IO.lift(static () => Atom((Commands: Seq<Command>(), Replies: Seq<Reply>())))
-           from staged in IO.lift(() => plan(new RemoteInterpreter(Now, connection, capabilities, types, features, sending, Some(held))))
-           from read in staged
+           from execution in IO.lift(() => plan(new RemoteInterpreter(Now, connection, capabilities, types, features, sending, Some(held))))
+           from read in execution.Submit()
            let commands = held.Value.Commands
            from replies in commands.IsEmpty ? IO.pure(Seq<Reply>()) : Replied(new Frame.Run(Some(scope), commands))
            from stored in held.SwapIO(state => (state.Commands, replies))
-           from value in read
+           from value in commands.Exists(static command => command.Writes)
+               ? read.MapFail(error => new StorageFailure(WriteDisposition.Committed, (connection.Endpoint, Scope: scope, Replies: replies), error))
+               : read
            select value;
 
     // --- [DOCUMENTS]
 
-    protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => Unary(StoreCapabilities.Documents, new Command.GetDocument(collection, key), static (Reply.Document doc) => doc.Value);
+    protected internal override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
+        => Value(new Command.GetDocument(collection, key));
 
-    protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Unary(StoreCapabilities.Documents, new Command.PutDocument(collection, key, content, version, when), static (Reply.Revised revised) => revised.Value);
+    protected internal override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
+        => Value(new Command.PutDocument(collection, key, content, version, when));
 
-    protected internal override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => Unary(StoreCapabilities.DeleteDocument, new Command.DeleteDocument(collection, key, when), static (Reply.Flag flag) => flag.Value);
+    protected internal override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when)
+        => Value(new Command.DeleteDocument(collection, key, when));
 
-    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
-        => Unary(StoreCapabilities.Documents, new Command.ListDocuments(collection, page), static (Reply.Documents docs) => docs.Value);
+    protected internal override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
+        => Value(new Command.ListDocuments(collection, page));
 
-    protected internal override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
+    protected internal override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
         => features.HasFlag(WireFeatures.ListDocumentValues)
-            ? Unary(StoreCapabilities.Documents, new Command.ListDocumentValues(collection, page), static (Reply.DocumentValues docs) => docs.Value)
-            : scoped.IsSome
+            ? Value(new Command.ListDocumentValues(collection, page))
+            : InScope
                 ? Fault.Of(StorageReason.Unsupported, (connection.Endpoint, Feature: WireFeatures.ListDocumentValues))
                 : base.ListDocumentValues(collection, page);
 
     // --- [VALUES]
 
-    protected internal override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key)
-        => Unary(StoreCapabilities.Values, new Command.GetValue(keyspace, key), static (Reply.Entry entry) => entry.Value);
+    protected internal override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
+        => Value(new Command.GetValue(keyspace, key));
 
-    protected internal override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => Unary(StoreCapabilities.Values, new Command.SetValue(keyspace, key, value, when, expiry), static (Reply.Revised revised) => revised.Value);
+    protected internal override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => Value(new Command.SetValue(keyspace, key, value, when, expiry));
 
-    protected internal override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
-        => Unary(StoreCapabilities.Values, new Command.RemoveValue(keyspace, key, when), static (Reply.Flag flag) => flag.Value);
+    protected internal override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => Value(new Command.RemoveValue(keyspace, key, when));
 
-    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page)
-        => Unary(StoreCapabilities.Values, new Command.ScanValues(keyspace, page), static (Reply.Strings strings) => strings.Value);
+    protected internal override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
+        => Value(new Command.ScanValues(keyspace, page));
 
     // --- [ROWS]
 
-    protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
-        Option<Scope> scope)
-        => Selected<TRow>(name => new Command.SelectRows(name, where.Map(FilterExpression.From), order.Map(static item => (Column: item.Column.MemberName, item.Order)), limit));
+    protected internal override Fin<Execution<Seq<TRow>>> SelectRows<TRow>(RowQuery<TRow> query, Option<Scope> scope)
+        => Typed<TRow>().Bind(type => {
+            Option<FilterExpression> filter = query.Where.Map(FilterExpression.From);
+            ICommand<Reply.Encoded> request = query.After.IsNone && query.Order.ForAll(static sort => sort.Nulls is NullOrder.ProviderDefault)
+                ? new Command.SelectRows(type.Name, filter, query.Order.Map(static sort => (sort.Column.MemberName, sort.Order)), query.Limit)
+                : new Command.SelectRowsSeek(type.Name, filter, query.Order.Map(static sort => (sort.Column.MemberName, sort.Order, sort.Nulls)),
+                    query.After.Map(static cursor => cursor.Values.Map(static part => (part.Column.MemberName, part.Value))), query.Limit);
+            return Parsed(request, reply => reply.Value.Traverse(type.Codec.Decode).As());
+        });
 
-    protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after, Option<int> limit,
-        Option<Scope> scope)
-        => RequireFeature(WireFeatures.RecordQueries).Bind(_ => Selected<TRow>(name => new Command.SelectRowsSeek(
-            name,
-            where.Map(FilterExpression.From),
-            order.Map(static item => (Column: item.Column.MemberName, item.Order, item.Nulls)),
-            after.Map(static cursor => cursor.Values.Map(static item => (Column: item.Column.MemberName, item.Value))),
-            limit)));
+    protected internal override Fin<Execution<long>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
+        => Typed<TRow>().Bind(type => Counted(new Command.CountRows(type.Name, where.Map(FilterExpression.From))));
 
-    private Fin<IO<IO<Seq<TRow>>>> Selected<TRow>(Func<string, Command> select) where TRow : class
-        => Typed<TRow>().Bind(type => Parsed(StoreCapabilities.Rows, select(type.Name), (Reply.Encoded rows) => rows.Value.Traverse(type.Codec.Decode).As()));
+    protected internal override Fin<Execution<bool>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
+        => Typed<TRow>().Bind(type => Value(new Command.ExistsRows(type.Name, where.Map(FilterExpression.From))));
 
-    protected internal override Fin<IO<IO<long>>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
-        => RequireFeature(WireFeatures.RecordQueries)
-            .Bind(_ => Typed<TRow>())
-            .Bind(type => Counted(StoreCapabilities.Rows, new Command.CountRows(type.Name, where.Map(FilterExpression.From))));
-
-    protected internal override Fin<IO<IO<bool>>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
-        => RequireFeature(WireFeatures.RecordQueries)
-            .Bind(_ => Typed<TRow>())
-            .Bind(type => Unary(StoreCapabilities.Rows, new Command.ExistsRows(type.Name, where.Map(FilterExpression.From)), static (Reply.Flag flag) => flag.Value));
-
-    protected internal override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
+    protected internal override Fin<Execution<long>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
         => from type in Typed<TRow>()
            from encoded in rows.Traverse(type.Codec.Encode).As()
-           from plan in Counted(StoreCapabilities.Rows, new Command.WriteRows(type.Name, mode, encoded))
+           from plan in Counted(new Command.WriteRows(type.Name, mode, encoded))
            select plan;
 
-    protected internal override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => Typed<TRow>().Bind(type => Counted(
-            StoreCapabilities.MutateRows,
-            new Command.UpdateRows(
+    protected internal override Fin<Execution<long>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
+        => Typed<TRow>().Bind(type => Counted(new Command.UpdateRows(
                 type.Name,
                 FilterExpression.From(where),
                 updates.Map(static field => (Column: field.Column.MemberName, field.Value)))));
 
-    protected internal override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => Typed<TRow>().Bind(type => Counted(StoreCapabilities.MutateRows, new Command.DeleteRows(type.Name, FilterExpression.From(where))));
+    protected internal override Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
+        => Typed<TRow>().Bind(type => Counted(new Command.DeleteRows(type.Name, FilterExpression.From(where))));
 
-    private Fin<IO<IO<long>>> Counted(StoreCapabilities required, Command command) => Parsed(required, command, (Reply.Count count) => One(count.Value));
+    private Fin<Execution<long>> Counted(ICommand<Reply.Count> command) => Parsed(command, count => One(count.Value));
 
-    protected internal override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Unary(StoreCapabilities.Rows, new Command.Reconcile(mode), static (Reply.SchemaSteps steps) => steps.Value);
+    protected internal override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Value(new Command.Reconcile(mode));
 
-    protected internal override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
-        => Unary(StoreCapabilities.Maintain, new Command.Maintain(mode, retention), static (Reply.MaintenanceSteps steps) => steps.Value);
+    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
+        => Value(new Command.Maintain(mode, retention));
 
     // --- [EVENTS]
 
-    protected internal override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
+    protected internal override Fin<Execution<StreamReceipt>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
         Seq<(string Kind, string Value)> tags)
         => from type in Typed<TEvent>()
            from encoded in events.Traverse(type.Codec.Encode).As()
-           from plan in Unary(
-               StoreCapabilities.Events,
-               new Command.AppendEvents(type.Name, stream, encoded, when, tags),
-               static (Reply.Receipt receipt) => receipt.Value)
+           from plan in Value(new Command.AppendEvents(type.Name, stream, encoded, when, tags))
            select plan;
 
-    protected internal override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
+    protected internal override Fin<Execution<Seq<RecordedEvent<TEvent>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
         Option<int> limit)
-        => Typed<TEvent>().Bind(type => Parsed(
-            StoreCapabilities.Events,
-            new Command.ReadEvents(type.Name, stream, tags, fromSequence, limit),
-            (Reply.Events events) => events.Value.Traverse(recorded => Reply.Convert(recorded, type.Codec.Decode)).As()));
+        => Typed<TEvent>().Bind(type => Parsed(new Command.ReadEvents(type.Name, stream, tags, fromSequence, limit),
+            events => events.Value.Traverse(recorded => Reply.Convert(recorded, type.Codec.Decode)).As()));
 
     // --- [QUEUES]
 
-    protected internal override Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
-        => Unary(
-            StoreCapabilities.Queues,
-            new Command.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe),
-            static (Reply.Work work) => work.Value);
+        => Value(new Command.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe));
 
-    protected internal override Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
-        Option<string> partition) => Unary(StoreCapabilities.Queues, new Command.Lease(queue, worker, lease, count, partition), static (Reply.Leases leases) => leases.Value);
-
-    protected internal override Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
         Option<string> partition, Option<int> maxActive)
-        => maxActive.IsNone
-            ? Lease(queue, worker, lease, count, partition)
-            : RequireFeature(WireFeatures.WorkControls).Bind(_ => Unary(
-                StoreCapabilities.Queues,
-                new Command.LeaseBounded(queue, worker, lease, count, partition, maxActive),
-                static (Reply.Leases leases) => leases.Value));
+        => Value(maxActive.IsNone
+            ? (ICommand<Reply.Leases>)new Command.Lease(queue, worker, lease, count, partition)
+            : new Command.LeaseBounded(queue, worker, lease, count, partition, maxActive));
 
-    protected internal override Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => RequireFeature(WireFeatures.WorkControls, action is LeaseAction.Checkpoint { Extension.IsSome: true })
-            .Bind(_ => Unary(StoreCapabilities.Queues, new Command.UpdateLease(queue, id, token, action), static (Reply.LeaseStatus outcome) => outcome.Value));
-
-    protected internal override Fin<IO<IO<LeaseTransition>>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => RequireFeature(WireFeatures.WorkControls)
-            .Bind(_ => Unary(StoreCapabilities.Queues, new Command.ApplyLease(queue, id, token, action), static (Reply.LeaseResult result) => result.Value));
-
-    protected internal override Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action)
-        => Unary(StoreCapabilities.Queues, new Command.Release(queue, id, action), static (Reply.Flag flag) => flag.Value);
-
-    protected internal override Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, WorkFilter where)
-        => RequireFeature(WireFeatures.WorkControls, where.Partition.IsSome || !where.Statuses.IsEmpty)
-            .Bind(_ => Unary(StoreCapabilities.Queues, new Command.Inspect(queue, where), static (Reply.WorkItems items) => items.Value));
-
-    protected internal override Fin<IO<IO<Seq<WorkSummary>>>> InspectSummary(string queue, WorkFilter where)
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
         => features.HasFlag(WireFeatures.WorkControls)
-            ? Unary(StoreCapabilities.Queues, new Command.InspectSummary(queue, where), static (Reply.WorkSummaries items) => items.Value)
-            : RequireFeature(WireFeatures.WorkControls, where.Partition.IsSome || !where.Statuses.IsEmpty)
-                .Bind(_ => base.InspectSummary(queue, where));
+            ? Value(new Command.ApplyLease(queue, id, token, action))
+            : Unary(new Command.UpdateLease(queue, id, token, action), static result => new LeaseTransition(result.Value, None));
+
+    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action)
+        => Value(new Command.Release(queue, id, action));
+
+    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
+        => Value(new Command.Inspect(queue, where));
+
+    protected internal override Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
+        => features.HasFlag(WireFeatures.WorkControls)
+            ? Value(new Command.InspectSummary(queue, where))
+            : base.InspectSummary(queue, where);
 
     // --- [BLOBS]
 
-    protected internal override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key) => Parsed(StoreCapabilities.Blobs, new Command.HeadBlob(key), (Reply.Blobs blobs) => Solo(blobs.Value));
+    protected internal override Fin<Execution<Option<BlobMeta>>> HeadBlob(string key) => Parsed(new Command.HeadBlob(key), blobs => AtMostOne(blobs.Value));
 
-    protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
-        => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read)).Map(stream =>
-            connection.Opened(new Frame.Open(stream, connection.Receiving), sending, static frame => frame.Acknowledged<Reply.Blobs>())
-                .Using(opened => IO.lift(Solo(opened.Reply.Value)).Bind(found => found.Match(
-                        Some: meta => IO.lift(Download(key, opened.Response, read, meta)).Map(Some),
-                        None: () => Frame.Ended(opened.Response.Body).MapFail(connection.Refused).Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None))),
-                    static (held, result) => result.Match(Succ: static found => found.IsSome, Fail: static _ => false) ? unitIO : IO.lift(held.Response.Dispose))
-                .Map(IO.pure));
+    protected internal override Fin<Execution<Option<(BlobMeta Meta, Stream Content)>>> ReadBlob(string key, BlobRead read, Option<Revision> revision = default) {
+        return RequireFeature(WireFeatures.PinnedBlobReads, revision.IsSome)
+            .Bind(_ => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read, revision)))
+            .Map(stream => Execution.Direct(connection.Opened(
+                new Frame.Open(stream, connection.Receiving), sending, Open, static found => found.IsSome)));
 
-    protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
+        IO<Option<(BlobMeta Meta, Stream Content)>> Open(Response response, Frame frame)
+            => IO.lift(frame.Acknowledged<Reply.Blobs>().Bind(reply => AtMostOne(reply.Value))).Bind(found => found.Match(
+                Some: meta => IO.lift(Fault.Unless(revision.ForAll(expected => expected == meta.Revision), StorageReason.Conflict,
+                        (Key: key, revision, meta.Revision))
+                    .Bind(_ => Download(key, response, read, meta)).Map(Some)),
+                None: () => Frame.Ended(response.Body).Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None)));
+    }
+
+    protected internal override Fin<Execution<WriteOutcome<FileReceipt>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => source switch {
-            BlobSource.Bytes { Data: var data } when scoped.IsSome || data.Length <= sending.ChunkBytes
-                => Unary(StoreCapabilities.Blobs, new Command.WriteBlob(target, data, headers, when), static (Reply.File file) => file.Value),
+            BlobSource.Bytes { Data: var data } when InScope || data.Length <= sending.ChunkBytes
+                => Value(new Command.WriteBlob(target, data, headers, when)),
             BlobSource.Stored { Key: var key }
-                => Unary(StoreCapabilities.Blobs, new Command.CopyBlob(target, key, headers, when), static (Reply.File file) => file.Value),
+                => Value(new Command.CopyBlob(target, key, headers, when)),
             BlobSource.Bytes { Data: var data } => Uploaded(target, headers, when, (writer, _) =>
                 Frame.WriteChunks(data, writer, sending).Map(open => (Open: open, ByteCount: (long)data.Length))),
             BlobSource.File { Path: var path } => Uploaded(target, headers, when, (writer, recordProducer) =>
-                path.Opened()
+                use(() => path.OpenRead())
                     .IfFail(error => {
                         recordProducer(error);
                         return IO.fail<FileStream>(error);
@@ -233,144 +209,165 @@ internal sealed class RemoteInterpreter(
                              recordProducer(error);
                          return IO.fail<Unit>(error);
                      })
-                 select (Open: true, ByteCount: stream.Position)).Bracket()),
+                 select (Open: !stream.SinkClosed, ByteCount: stream.Position)).Bracket()),
+            BlobSource.Input or BlobSource.PathWriter => Fault.Of(StorageReason.Unsupported, (connection.Endpoint, Source: source.GetType())),
         };
 
-    protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
-        => Unary(StoreCapabilities.Blobs, new Command.DeleteBlob(key, when), static (Reply.Flag flag) => flag.Value);
+    protected internal override Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when)
+        => Value(new Command.DeleteBlob(key, when));
 
-    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Unary(StoreCapabilities.Blobs, new Command.ListBlobs(page), static (Reply.Blobs blobs) => blobs.Value);
+    protected internal override Fin<Execution<Seq<BlobMeta>>> ListBlobs(Page page) => Value(new Command.ListBlobs(page));
 
-    protected internal override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
-        => Unary(StoreCapabilities.PresignBlob, new Command.PresignBlob(key, method, expiry), static (Reply.Link link) => link.Value);
+    protected internal override Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> visit)
+        => features.HasFlag(WireFeatures.BlobScans)
+            ? Streamed(StoreCapabilities.Blobs, new StreamRequest.ScanBlobs(page)).Map(stream => Execution.Direct(
+                OpenedFrames<Frame.Ran>(stream).Bind(source => source.ReduceIO(0L, (count, frame) => IO.lift(frame.Acknowledged<Reply.Blobs>()
+                        .Bind(reply => One(reply.Value.Count is 1 ? reply.Value.Head : None)))
+                    .Bind(visit).Map(more => more ? Reduced.Continue(count + 1) : Reduced.Done(count + 1)))).Bracket()))
+            : ListBlobs(page).Map(plan => plan.Then(blobs => blobs.FoldWhileM(0L, (count, blob) =>
+                visit(blob).Map(more => more ? Next.Loop<long, long>(count + 1) : Next.Done<long, long>(count + 1)))));
+
+    protected internal override Fin<Execution<Uri>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
+        => Value(new Command.PresignBlob(key, method, expiry));
 
     // --- [STAGES]
 
-    protected internal override Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
-        => Parsed<Reply.Manifests, StageManifest>(StoreCapabilities.Stages, new Command.PrepareStage(stageId, prefix, entries), Manifest);
+    protected internal override Fin<Execution<StageManifest>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries,
+        Option<StagePointer> pointer = default)
+        => pointer.Match(
+            Some: held => Parsed(new Command.PreparePublication(stageId, prefix, entries, held), Manifest),
+            None: () => Parsed(new Command.PrepareStage(stageId, prefix, entries), Manifest));
 
-    protected internal override Fin<IO<IO<StageManifest>>> SealStage(Guid stageId, string prefix, DigestKind digest)
-        => Parsed<Reply.Manifests, StageManifest>(StoreCapabilities.Stages, new Command.SealStage(stageId, prefix, digest), Manifest);
+    protected internal override Fin<Execution<Option<StageManifest>>> LookupStage(Guid stageId, string prefix)
+        => Parsed(new Command.LookupStage(stageId, prefix), reply => AtMostOne(reply.Value));
 
-    protected internal override Fin<IO<IO<StageManifest>>> CommitStage(Guid stageId, string prefix, Option<Precondition> when)
-        => Parsed<Reply.Manifests, StageManifest>(StoreCapabilities.Stages, new Command.CommitStage(stageId, prefix, when), Manifest);
+    protected internal override Fin<Execution<StageManifest>> SealStage(Guid stageId, string prefix, DigestKind digest)
+        => Parsed(new Command.SealStage(stageId, prefix, digest), Manifest);
 
-    protected internal override Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix)
-        => Unary(StoreCapabilities.Stages, new Command.DiscardStage(stageId, prefix), static (Reply.Void _) => unit);
+    protected internal override Fin<Execution<StageManifest>> CommitStage(Guid stageId, string prefix, Option<Precondition> when)
+        => Parsed(features.HasFlag(WireFeatures.StagePublication)
+            ? (ICommand<Reply.Manifests>)new Command.CommitPublication(stageId, prefix, when)
+            : new Command.CommitStage(stageId, prefix, when), Manifest);
 
-    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
-        => Unary(StoreCapabilities.Stages, new Command.RecoverStages(prefix, staleAfter, when, stage), static (Reply.Manifests manifests) => manifests.Value);
+    protected internal override Fin<Execution<Unit>> DiscardStage(Guid stageId, string prefix)
+        => Unary(new Command.DiscardStage(stageId, prefix), static _ => unit);
+
+    protected internal override Fin<Execution<Seq<StageManifest>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
+        => Value(features.HasFlag(WireFeatures.StagePublication)
+            ? (ICommand<Reply.Manifests>)new Command.RecoverPublications(prefix, staleAfter, when, stage)
+            : new Command.RecoverStages(prefix, staleAfter, when, stage));
 
     // --- [SEARCH]
 
-    protected internal override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
-        => Typed<TRow>().Bind(type => Parsed(StoreCapabilities.Search, new Command.QueryIndex(type.Name, mode, filter.Map(FilterExpression.From), limit),
-            (Reply.Hits hits) => hits.Value.Traverse(hit => Reply.Convert(hit, type.Codec.Decode)).As()));
+    protected internal override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
+        => Typed<TRow>().Bind(type => Parsed(new Command.QueryIndex(type.Name, mode, filter.Map(FilterExpression.From), limit),
+            hits => hits.Value.Traverse(hit => Reply.Convert(hit, type.Codec.Decode)).As()));
 
-    protected internal override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
-        => Typed<TRow>().Bind(type => Unary(StoreCapabilities.Search, new Command.RebuildIndex(type.Name), static (Reply.Void _) => unit));
+    protected internal override Fin<Execution<Unit>> RebuildIndex<TRow>()
+        => Typed<TRow>().Bind(type => Unary(new Command.RebuildIndex(type.Name), static _ => unit));
 
     // --- [CACHE]
 
-    protected internal override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Unary(StoreCapabilities.Cache, new Command.EvictKey(region, key), static (Reply.Void _) => unit);
+    protected internal override Fin<Execution<Unit>> RemoveCache<TKey>(string region, TKey key, CacheRemoval mode)
+        => (key, mode) switch {
+            (string text, CacheRemoval.Evict) => Unary(new Command.EvictKey(region, text), static _ => unit),
+            (string text, CacheRemoval.Expire or CacheRemoval.Remove) => Unary(new Command.RemoveCacheKey(region, text, mode), static _ => unit),
+            _ => Fault.Of(StorageReason.Unsupported, (connection.Endpoint, Command: nameof(RemoveCache), Key: typeof(TKey))),
+        };
 
-    protected internal override Fin<IO<IO<Unit>>> RemoveCacheKey(string region, string key, CacheRemoval mode)
-        => !Enum.IsDefined(mode)
-            ? Fault.Of(StorageReason.Invalid, (connection.Endpoint, Region: region, Key: key, Mode: mode))
-            : mode switch {
-                CacheRemoval.Evict => EvictKey(region, key),
-                CacheRemoval.Expire or CacheRemoval.Remove => RequireFeature(WireFeatures.CacheControl)
-                    .Bind(_ => Unary(StoreCapabilities.Cache, new Command.RemoveCacheKey(region, key, mode), static (Reply.Void _) => unit)),
-            };
-
-    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Unary(StoreCapabilities.Cache, new Command.EvictTag(region, tag), static (Reply.Void _) => unit);
-
-    protected internal override Fin<IO<IO<Unit>>> EvictTags(string region, Seq<string> tags)
+    protected internal override Fin<Execution<Unit>> EvictTags(string region, Seq<string> tags)
         => tags.Count switch {
             0 => Fault.Unless(Capabilities.HasFlag(StoreCapabilities.Cache), StorageReason.Unsupported, (connection.Endpoint, Command: typeof(Command.EvictTags)))
-                .Map(static _ => IO.pure(IO.pure(unit))),
-            1 => EvictTag(region, tags[0]),
-            _ when features.HasFlag(WireFeatures.CacheControl) => Unary(StoreCapabilities.Cache, new Command.EvictTags(region, tags), static (Reply.Void _) => unit),
-            _ => base.EvictTags(region, tags),
+                .Map(static _ => Execution.Direct(unitIO)),
+            _ when features.HasFlag(WireFeatures.CacheControl) => Unary(new Command.EvictTags(region, tags), static _ => unit),
+            _ => tags.Traverse(tag => Unary(new Command.EvictTag(region, tag), static _ => unit))
+                .As().Map(static plans => Execution<Unit>.Collect(plans).Map(static _ => unit)),
         };
 
     // --- [NOTICES]
 
-    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => Notices(StoreCapabilities.Watch, new StreamRequest.Watch(channel, prefix));
+    protected internal override Fin<Execution<Source<ChangeNotice>>> Watch(string channel, Option<string> prefix) => Notices(StoreCapabilities.Watch, new StreamRequest.Watch(channel, prefix));
 
-    protected internal override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
+    protected internal override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => Streamed(StoreCapabilities.ReadyWatch, new StreamRequest.Subscribe(channel, prefix))
-            .Map(stream => WatchSubscription.FromSource(channel, prefix, OpenedNotices(stream)).Map(IO.pure));
+            .Map(stream => Execution.Direct(WatchSubscription.FromSource(channel, prefix, OpenedNotices(stream))));
 
-    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) => Notices(StoreCapabilities.Follow, new StreamRequest.Follow(subscriber, channels));
+    protected internal override Fin<Execution<Source<ChangeNotice>>> Follow(string subscriber, Seq<string> channels) => Notices(StoreCapabilities.Follow, new StreamRequest.Follow(subscriber, channels));
 
-    protected internal override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
-        => Unary(StoreCapabilities.Publish, new Command.Publish(channel, message), static (Reply.Count count) => count.Value);
+    protected internal override Fin<Execution<Option<long>>> Publish(string channel, string message)
+        => Value(new Command.Publish(channel, message));
 
     // --- [EXCHANGES]
 
-    private Fin<IO<IO<TResult>>> Unary<TRemote, TResult>(StoreCapabilities required, Command command, Func<TRemote, TResult> read) where TRemote : Reply
-        => Parsed<TRemote, TResult>(required, command, value => read(value));
+    private Fin<Execution<TResult>> Value<TResult>(ICommand<IValueReply<TResult>> request)
+        => Unary(request, static response => response.Value);
 
-    private Fin<IO<IO<TResult>>> Parsed<TRemote, TResult>(StoreCapabilities required, Command command, Func<TRemote, Fin<TResult>> read) where TRemote : Reply
-        => Fault.Unless(Capabilities.HasFlag(required), StorageReason.Unsupported, (connection.Endpoint, Command: command.GetType()))
+    private Fin<Execution<TResult>> Unary<TReply, TResult>(ICommand<TReply> request, Func<TReply, TResult> read) where TReply : class
+        => Parsed<TReply, TResult>(request, value => read(value));
+
+    private Fin<Execution<TResult>> Parsed<TReply, TResult>(ICommand<TReply> request, Func<TReply, Fin<TResult>> read) where TReply : class {
+        Command command = request.Payload;
+        IO<TResult> ReadSlot(Seq<Reply> replies, int slot)
+            => IO.lift(slot >= 0 && slot < replies.Count && request.Read(replies[slot]) is { } reply
+                ? read(reply).MapFail(error => Classified(WriteDisposition.Committed, reply, error))
+                : Classified(WriteDisposition.Unknown, (connection.Endpoint, Command: command.GetType(), Slot: slot),
+                    Fault.Of(StorageReason.Unreadable, (Expected: typeof(TReply), Slot: slot, Received: replies.Count))));
+
+        Error Classified(WriteDisposition disposition, object evidence, Error cause)
+            => command.Writes ? new StorageFailure(disposition, evidence, cause) : cause;
+
+        (StoreCapabilities capability, WireFeatures feature, _) = command.Requirements;
+        return Fault.Unless(Capabilities.HasFlag(capability), StorageReason.Unsupported, (connection.Endpoint, Command: command.GetType()))
+            .Bind(_ => RequireFeature(feature))
             .Map(_ => scoped.Match(
-                Some: held => held.SwapIO(state => (state.Commands.Add(command), state.Replies))
-                    .Map(staged => IO.lift(() => Reply.At<TRemote>(held.Value.Replies, staged.Commands.Count - 1).Bind(read))),
-                None: () => Replied(new Frame.Run(None, [command]))
-                    .Map(replies => IO.lift(Reply.At<TRemote>(replies, 0).Bind(read)))));
+                Some: held => Execution.Deferred(held.SwapIO(state => (state.Commands.Add(command), state.Replies))
+                    .Map(staged => IO.lift(() => ReadSlot(held.Value.Replies, staged.Commands.Count - 1)).Flatten())),
+                None: () => Execution.Direct(Replied(new Frame.Run(None, [command])).Bind(replies => ReadSlot(replies, 0)),
+                    command.Writes ? result => (connection.Endpoint, Command: command.GetType(), Result: result) : null)));
+    }
 
     private Fin<StreamRequest> Streamed(StoreCapabilities required, StreamRequest stream)
-        => Fault.Unless(scoped.IsNone, StorageReason.Unsupported, (connection.Endpoint, Stream: stream.GetType(), Scope: typeof(Scope)))
+        => Fault.Unless(!InScope, StorageReason.Unsupported, (connection.Endpoint, Stream: stream.GetType(), Scope: typeof(Scope)))
             .Bind(_ => Fault.Unless(Capabilities.HasFlag(required), StorageReason.Unsupported, (connection.Endpoint, Stream: stream.GetType())))
             .Map(_ => stream);
 
-    private Fin<IO<IO<Source<ChangeNotice>>>> Notices(StoreCapabilities required, StreamRequest stream)
-        => Streamed(required, stream).Map(opened => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
+    private Fin<Execution<Source<ChangeNotice>>> Notices(StoreCapabilities required, StreamRequest stream)
+        => Streamed(required, stream).Map(opened => Execution.Direct(IO.pure(new Source<ChangeNotice>(SourceT
             .liftIO<IO, Source<ChangeNotice>>(OpenedNotices(opened))
             .Bind(static source => source.runSource)))));
 
     private IO<Source<ChangeNotice>> OpenedNotices(StreamRequest stream)
-        => use(connection.Opened(new Frame.Open(stream, connection.Receiving), sending, static frame => frame.Acknowledged<Reply.Void>()),
-                static held => IO.lift(held.Response.Dispose))
-            .Map(ack => Frame.Received<Frame.Noticed>(ack.Response.Body, connection.Refused, connection.Receiving).Map(static frame => frame.Notice));
+        => OpenedFrames<Frame.Noticed>(stream).Map(static source => source.Map(static frame => frame.Notice));
+
+    private IO<Source<TFrame>> OpenedFrames<TFrame>(StreamRequest stream) where TFrame : Frame
+        => use(connection.Opened(new Frame.Open(stream, connection.Receiving), sending,
+                static (response, frame) => IO.lift(frame.Acknowledged<Reply.Void>().Map(_ => response)), static _ => true),
+                static response => IO.lift(response.Dispose))
+            .Map(response => Frame.Received<TFrame>(response.Body, connection.Refused, connection.Receiving));
 
     private Fin<Unit> RequireFeature(WireFeatures feature, bool when = true)
         => Fault.Unless(!when || features.HasFlag(feature), StorageReason.Unsupported, (connection.Endpoint, Feature: feature));
 
-    private Fin<IO<IO<WriteOutcome<FileReceipt>>>> Uploaded(
+    private Fin<Execution<WriteOutcome<FileReceipt>>> Uploaded(
         BlobTarget target,
         BlobHeaders headers,
         Option<Precondition> when,
         Func<PipeWriter, Action<Error>, IO<(bool Open, long ByteCount)>> send)
         => RequireFeature(WireFeatures.UploadTerminator)
             .Bind(_ => Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when, RequireTerminator: true)))
-            .Map(stream => IO.lift(static () => Atom((ProducerError: Option<Error>.None, Committed: false, Replied: false)))
-                .Bind(state => connection.Upload(new Frame.Open(stream, connection.Receiving), sending,
-                        writer => send(writer, error => {
-                            _ = StorageReason.IsCancelled(error) ? unit : ignore(state.Swap(current => (current.ProducerError || Some(error), current.Committed, current.Replied)));
-                        }).Bind(result => iff(result.Open,
-                            new Frame.UploadCommitted(result.ByteCount).Written(writer, sending)
-                                .Map(sent => {
-                                    _ = sent ? ignore(state.Swap(current => (current.ProducerError, true, current.Replied))) : unit;
-                                    return sent;
-                                }),
-                            IO.pure(value: false)).As()),
-                        frame => {
-                            _ = frame is Frame.Closed { Refusals.IsEmpty: false } or Frame.Ran { Values: [Reply.File] }
-                                ? ignore(state.Swap(current => (current.ProducerError, current.Committed, true)))
-                                : unit;
-                            return frame.Acknowledged<Reply.File>();
-                        })
-                    .MapFail(error => UploadFailure(error, state.Value))
-                    .Map(static file => IO.pure(file.Value))));
-
-    private Error UploadFailure(Error error, (Option<Error> ProducerError, bool Committed, bool Replied) state)
-        => StorageReason.IsCancelled(error) ? error : state.ProducerError.IfNone(() => state.Committed && !state.Replied
-            ? Fault.Of(StorageReason.TimedOut.IsCauseOf(error) ? StorageReason.TimedOut : StorageReason.Unavailable,
-                (connection.Endpoint, Committed: nameof(Frame.UploadCommitted)),
-                inner: error)
-            : error);
+            .Map(stream => Execution.Direct(IO.liftVAsync(async env => {
+                WriteProgress<WriteOutcome<FileReceipt>> delivery = new();
+                try {
+                    return await connection.Upload(new Frame.Open(stream, connection.Receiving), sending,
+                        writer => send(writer, delivery.ProducerFailed).Bind(ready => ready.Open
+                            ? IO.lift(delivery.Dispatched).Bind(_ => new Frame.UploadCommitted(ready.ByteCount).Written(writer, sending))
+                            : IO.pure(value: false)),
+                        frame => frame.Acknowledged<Reply.File>().Map(file => delivery.Accepted(file.Value)))
+                        .RunAsync(env).ConfigureAwait(false);
+                } catch (Exception thrown) {
+                    throw delivery.Failure(thrown, (connection.Endpoint, Target: target, Frame: nameof(Frame.UploadCommitted))).ToErrorException();
+                }
+            })));
 
     private Fin<(BlobMeta Meta, Stream Content)> Download(string key, Response response, BlobRead read, BlobMeta meta)
         => from size in Fault.Unless(meta.ByteCount >= 0, StorageReason.Unreadable, (Key: key, meta.ByteCount))
@@ -383,13 +380,13 @@ internal sealed class RemoteInterpreter(
 
     private IO<Seq<Reply>> Replied(Frame.Run run)
         => IO.lift(run.Validated(sending)).Bind(commands => connection.Post(
-            run with { Receiving = connection.Receiving }, sending, answer => answer.Replies(commands.Count)));
+            run with { Receiving = connection.Receiving }, sending, answer => answer.Replies(commands), writes: commands.Exists(static command => command.Writes)));
 
     private Fin<T> One<T>(Option<T> value) => value.ToFin(Fault.Of(StorageReason.Unreadable, (connection.Endpoint, Value: typeof(T))));
 
     private Fin<StageManifest> Manifest(Reply.Manifests manifests) => One(manifests.Value.Count is 1 ? manifests.Value.Head : None);
 
-    private Fin<Option<BlobMeta>> Solo(Seq<BlobMeta> blobs) => Fault.Unless(blobs.Count <= 1, StorageReason.Unreadable, (connection.Endpoint, Blobs: blobs.Count)).Map(_ => blobs.Head);
+    private Fin<Option<T>> AtMostOne<T>(Seq<T> values) => Fault.Unless(values.Count <= 1, StorageReason.Unreadable, (connection.Endpoint, values.Count)).Map(_ => values.Head);
 
     private Fin<(string Name, StoreCodec<T> Codec)> Typed<T>() where T : class
         => connection.Catalog.Registration<T>()

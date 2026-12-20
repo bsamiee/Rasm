@@ -45,7 +45,7 @@ static inline auto resized_texel(const metal::texture2d<float, metal::access::re
         const float4 color = clamped(input, tap);
         const float coverage = metal::saturate(color.a);
         const float weight = footprint.weight(center, tap);
-        return coverage > 0.0F ? total + weight * float4(color.rgb, coverage) : total;
+        return coverage > 0.0F ? total + weight * float4(color.rgb * (coverage / translucency(color.a)), coverage) : total;
     });
     const float2 area = footprint.diameter();
     return float4(unpremultiply(sum).rgb, sum.a / (area.x * area.y));
@@ -70,23 +70,24 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
     threadgroup float4 pixels[jpeg_samples];
     threadgroup float planes[jpeg_coded_samples];
     threadgroup float spectra[jpeg_coded_samples];
-    threadgroup float3 matte;
+    threadgroup metal::atomic_uint coverage_sum[4];
     const uint2 position = grid_position(origin);
     const uint2 group = position - local;
     const uint2 frame = texture_extent(output);
     const uint2 coded = metal::select(frame, uint2(parameters.width, parameters.height), bool2(parameters.has_coded));
     const uint generations = uint(metal::max(parameters.generations, 0));
-    const bool unchanged = generations == 0U && metal::all(coded == frame) && metal::all(texture_extent(input) == frame);
+    const uint2 input_size = texture_extent(input);
+    const bool unchanged = generations == 0U && metal::all(coded == frame && input_size == frame);
     const uint4 layout = jpeg_layout(parameters.color);
     const uint2 order = jpeg_order + layout.xy;
     const uint luma_blocks = 1U << (layout.x + layout.y);
     const uint items = (luma_blocks + layout.z - 1U) * jpeg_block_samples;
     const int quality_scale = jpeg_quality_scale(parameters.quality);
-    const Resampling_footprint narrow{float2(texture_extent(input)) / float2(coded)};
+    const Resampling_footprint narrow{float2(input_size) / float2(coded)};
     const Resampling_footprint widen{float2(coded) / float2(frame)};
     const float2 center = widen.center(position);
     const int4 taps = widen.taps(position, position);
-    const int4 blocks = metal::clamp(widen.taps(group, group + size - 1U), 0, int2(coded).xyxy - 1) >> int4(order.xyxy);
+    const int4 blocks = metal::clamp(widen.taps(group, metal::min(group + size, frame) - 1U), 0, int2(coded).xyxy - 1) >> int4(order.xyxy);
     const uint lanes = size.x * size.y;
     const uint lane = local.y * size.x + local.x;
     const auto component_at = [&](const uint item) { return metal::max(item / jpeg_block_samples + 1U, luma_blocks) - luma_blocks; };
@@ -133,18 +134,23 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
         const uint2 inside = metal::min(uint2(1U) << order, coded - corner);
         const uint2 end = corner + inside;
         const uint count = inside.x * inside.y;
-        pass(count, [&](const uint at) {
-            const uint2 pixel(at % inside.x, at / inside.x);
-            pixels[at] = metal::all(narrow.ratio == 1.0F) ? unpremultiply_translucent(input.read(corner + pixel)) : resized_texel(input, narrow, corner + pixel);
-        });
-        each(0U, uint(generations > 0U), 1U, [&](const uint) {
-            pass(1U, [&](const uint) {
-                const float4 sum = fold(0U, count, 1U, float4(0.0F), [&](const uint at, const float4 total) {
-                    const float4 pixel = pixels[at];
-                    return total + float4(pixel.rgb, 1.0F) * metal::saturate(pixel.a);
-                });
-                matte = unpremultiply(sum).rgb;
+        const auto load = [&](const uint at) {
+            const uint2 pixel = corner + uint2(at % inside.x, at / inside.x);
+            return metal::all(input_size == coded) ? unpremultiply_translucent(input.read(pixel)) : resized_texel(input, narrow, pixel);
+        };
+        if (generations > 0U) {
+            constexpr float units = float(~0U / jpeg_samples);
+            pass(4U, [&](const uint channel) { metal::atomic_store_explicit(&coverage_sum[channel], 0U, metal::memory_order_relaxed); });
+            const uint4 partial = fold(lane, count, lanes, uint4(0U), [&](const uint at, const uint4 total) {
+                const float4 pixel = load(at);
+                pixels[at] = pixel;
+                return total + uint4(metal::rint(float4(metal::saturate(pixel.rgb), 1.0F) * (metal::saturate(pixel.a) * units)));
             });
+            const uint4 subtotal = metal::simd_sum(partial);
+            each(0U, metal::simd_is_first() ? 4U : 0U, 1U, [&](const uint channel) { metal::atomic_fetch_add_explicit(&coverage_sum[channel], subtotal[channel], metal::memory_order_relaxed); });
+            metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+            const auto covered = [&](const auto... channel) { return float4(float(metal::atomic_load_explicit(&coverage_sum[channel], metal::memory_order_relaxed))...); };
+            const float3 matte = unpremultiply(covered(0U, 1U, 2U, 3U)).rgb;
             pass(count, [&](const uint at) {
                 const float4 color = pixels[at];
                 const float4 encoded = jpeg_encoded(layout, color.a > 0.0F ? color.rgb : matte);
@@ -152,7 +158,9 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
                 spectra[at] = encoded.w;
             });
             each(0U, generations, 1U, [&](const uint index) { generation(inside, index); });
-        });
+        } else {
+            pass(count, [&](const uint at) { pixels[at] = load(at); });
+        }
         const int2 first_tap = metal::select(metal::max(taps.xy, int2(corner)), taps.xy, corner == 0U);
         const int2 last_tap = metal::select(metal::min(taps.zw, int2(end) - 1), taps.zw, end == coded);
         const float4 next = window_fold(gathered, int4(first_tap, last_tap), [&](const float4 total, const int2 tap) {
@@ -164,6 +172,9 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return next;
     });
-    const float4 source = input.read(position);
-    output.write(unchanged || source.a == 0.0F ? source : premultiply_translucent(float4(unpremultiply(sum).rgb, source.a)), position);
+    if (metal::all(position < frame)) {
+        const auto resized = [&] { return premultiply_translucent(resized_texel(input, {float2(input_size) / float2(frame)}, position)); };
+        const float4 source = metal::all(input_size == frame) ? input.read(position) : resized();
+        output.write(unchanged || source.a <= 0.0F ? source : premultiply_translucent(float4(unpremultiply(sum).rgb, source.a)), position);
+    }
 }

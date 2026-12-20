@@ -1,7 +1,7 @@
+using LanguageExt.ClassInstances;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Accessibility;
 
@@ -30,12 +30,6 @@ public enum AccessChangeKind {
 }
 
 [SmartEnum]
-public sealed partial class ElementChange {
-    public static readonly ElementChange Value = new();
-    public static readonly ElementChange Selection = new();
-}
-
-[SmartEnum]
 public sealed partial class DetentKind {
     public static readonly DetentKind Alignment = new();
     public static readonly DetentKind Limit = new();
@@ -44,81 +38,63 @@ public sealed partial class DetentKind {
 public closed record AccessibilityNotice {
     public sealed record Announced(Key Element, string Text, AccessLive Live) : AccessibilityNotice;
 
-    public sealed record Changed(Key Element, ElementChange Change) : AccessibilityNotice {
-        public AccessChangeKind Details { get; init; }
-    }
+    public sealed record Changed(Key Element, AccessChangeKind Details) : AccessibilityNotice;
 
     public sealed record FocusChanged(Key Element) : AccessibilityNotice;
 
-    public sealed record LayoutChanged(Key Element) : AccessibilityNotice {
-        public AccessChangeKind Details { get; init; }
-    }
+    public sealed record LayoutChanged(Key Element, AccessChangeKind Details) : AccessibilityNotice;
 
     public sealed record Detent(Key Element, DetentKind Kind) : AccessibilityNotice;
 
     internal static Seq<AccessibilityNotice> Between(Key pane, AccessibilityTree was, AccessibilityTree now, QuantityFormat format) {
-        const AccessChangeKind LayoutChanges = AccessChangeKind.Structure | AccessChangeKind.Role | AccessChangeKind.Geometry;
-        bool same = ReferenceEquals(was, now);
-        Seq<(AccessibilityNode Node, Option<AccessChangeKind> Diff)> shown = same ? [] : now.Flattened.Map(node =>
-            (Node: node, Diff: was.FindByPath(node.FullPath).Map(before => Changes(before, node)))).Strict();
-        Seq<(AccessibilityNode Node, AccessChangeKind Diff)> changed = shown.Choose(static row => row.Diff
-            .Filter(static diff => diff is not AccessChangeKind.None).Map(diff => (row.Node, Diff: diff))).Strict();
-        Seq<AccessibilityNotice> edits = changed.Bind(static row => {
-            AccessChangeKind value = row.Diff & ~(LayoutChanges | AccessChangeKind.Selection);
-            Seq<AccessibilityNotice> values = value is AccessChangeKind.None ? [] : [new Changed(row.Node.FullPath, ElementChange.Value) { Details = value }];
-            return row.Diff.HasFlag(AccessChangeKind.Selection)
-                ? values.Add(new Changed(row.Node.FullPath, ElementChange.Selection) { Details = AccessChangeKind.Selection })
-                : values;
-        });
-        Seq<AccessibilityNotice> layouts = changed.Filter(static row => (row.Diff & LayoutChanges) is not AccessChangeKind.None).Strict() switch {
-            _ when same => [],
-            _ when was.Flattened.Count != shown.Count || shown.Exists(static row => row.Diff.IsNone)
-                || was.Roots.Map(static node => node.FullPath) != now.Roots.Map(static node => node.FullPath)
-                => [new LayoutChanged(pane) { Details = AccessChangeKind.Structure }],
-            { Count: > 4 } rows => [new LayoutChanged(pane) { Details = rows.Fold(AccessChangeKind.Structure, static (mask, row) => mask | (row.Diff & LayoutChanges)) }],
-            var rows => rows.Map<AccessibilityNotice>(static row => new LayoutChanged(row.Node.FullPath) { Details = row.Diff & LayoutChanges }),
-        };
-        Seq<AccessibilityNotice> announcements = shown
-            .Filter(static row => row.Node.Spoken.Live.Announces && row.Diff.ForAll(static diff =>
-                (diff & (AccessChangeKind.Label | AccessChangeKind.Value | AccessChangeKind.Live | AccessChangeKind.Validation)) is not AccessChangeKind.None))
-            .Choose(row => row.Node.Spoken.Spoken(format).Map<AccessibilityNotice>(text => new Announced(row.Node.FullPath, text, row.Node.Spoken.Live)));
-        return edits + layouts + announcements;
+        const AccessChangeKind Shape = AccessChangeKind.Role | AccessChangeKind.Structure;
+        Seq<(Key Element, AccessChangeKind Details, Option<AccessibilityNotice> Announcement)> changes = now.Flattened.Map(node => {
+            Option<AccessibilityNode> prior = was.FindByPath(node.FullPath);
+            Option<string> before = prior.Bind(held => held.LiveText(was.Format));
+            Option<string> after = node.LiveText(format);
+            return (node.FullPath,
+                prior.Map(held => Changes(held, node, spoken: before != after, reformatted: was.Format != format)).IfNone(AccessChangeKind.None),
+                after.Filter(_ => after != before).Map<AccessibilityNotice>(words => new Announced(node.FullPath, words, node.Spoken.Live)));
+        }).Strict();
+        AccessChangeKind paneChange = changes.Fold(
+            was.Roots.Map(static node => node.Identity) == now.Roots.Map(static node => node.Identity) ? AccessChangeKind.None : AccessChangeKind.Structure,
+            static (held, change) => held | (change.Details & AccessChangeKind.Geometry));
+        return changes.Bind(static change => Seq<AccessibilityNotice>(
+                new Changed(change.Element, change.Details & ~(Shape | AccessChangeKind.Geometry)),
+                new LayoutChanged(change.Element, change.Details & Shape)))
+            .Add(new LayoutChanged(pane, paneChange))
+            .Filter(static notice => notice is not (Changed { Details: AccessChangeKind.None } or LayoutChanged { Details: AccessChangeKind.None }))
+            + changes.Choose(static change => change.Announcement);
     }
 
-    private static AccessChangeKind Changes(AccessibilityNode prior, AccessibilityNode next) {
-        Accessible before = prior.Spoken;
-        Accessible after = next.Spoken;
-        bool value = before.Value != after.Value;
-        return Seq<(bool Changed, AccessChangeKind Kind)>(
-            (prior.Role != next.Role, AccessChangeKind.Role),
-            (before.Label != after.Label, AccessChangeKind.Label),
-            (before.Help != after.Help, AccessChangeKind.Help),
-            (before.Validation != after.Validation || StateChanged(StyleState.Refused), AccessChangeKind.Validation),
-            (value || StateChanged(StyleState.Chosen) || StateChanged(StyleState.Mixed), AccessChangeKind.Value),
-            ((value && (before.Text.IsSome || after.Text.IsSome)) || before.Text.Map(Attributes) != after.Text.Map(Attributes), AccessChangeKind.Text),
-            (before.Range != after.Range || before.Orientation != after.Orientation, AccessChangeKind.Range),
-            (before.Expanded != after.Expanded, AccessChangeKind.Expanded),
-            (StateChanged(StyleState.Disabled), AccessChangeKind.Enabled),
-            (prior.Actions != next.Actions || before.Shortcut != after.Shortcut, AccessChangeKind.Actions),
-            (before.Relations != after.Relations || before.LabelledBy != after.LabelledBy, AccessChangeKind.Relations),
-            (before.Live != after.Live || before.StatusText != after.StatusText, AccessChangeKind.Live),
-            (before.Collection != after.Collection, AccessChangeKind.Collection),
-            (before.Grid != after.Grid, AccessChangeKind.Grid),
-            (prior.Frame != next.Frame || prior.VisibleFrame != next.VisibleFrame, AccessChangeKind.Geometry),
-            (prior.Children.Map(static child => child.FullPath) != next.Children.Map(static child => child.FullPath)
-                || prior.IsNative != next.IsNative || prior.NativeControl != next.NativeControl, AccessChangeKind.Structure),
-            (Selected(prior) != Selected(next) || before.Relations.Bind(static rel => rel.ActiveDescendant) != after.Relations.Bind(static rel => rel.ActiveDescendant)
-                || Cursor(before) != Cursor(after), AccessChangeKind.Selection))
-            .Fold(AccessChangeKind.None, static (mask, entry) => entry.Changed ? mask | entry.Kind : mask);
+    private static AccessChangeKind Changes(AccessibilityNode prior, AccessibilityNode next, bool spoken, bool reformatted) {
+        bool rewritten = reformatted && next.Value(None).Exists(static held => held is not AccessValue.Text);
+        return Differing(static node => node.Role, AccessChangeKind.Role)
+            | Differing(static node => node.Spoken.Label, AccessChangeKind.Label)
+            | Differing(static node => node.Spoken.Help, AccessChangeKind.Help)
+            | Differing(static node => (node.Spoken.Validation, node.Phase.Has(StyleState.Refused)), AccessChangeKind.Validation)
+            | Differing(static node => (node.Value(None), node.Spoken.Chart, node.Selected, node.Phase.Has(StyleState.Mixed)), AccessChangeKind.Value, always: rewritten)
+            | Differing(static node => (node.Secret(), node.TextPattern(None).Map(text => (text with { Selection = None }, node.Value(None)))), AccessChangeKind.Text,
+                always: rewritten && next.TextPattern(None).IsSome)
+            | Differing(static node => (node.RangePattern, node.Spoken.Orientation), AccessChangeKind.Range)
+            | Differing(static node => node.Spoken.Expanded, AccessChangeKind.Expanded)
+            | Differing(static node => node.Enabled, AccessChangeKind.Enabled)
+            | Differing(static node => (node.Actions, node.Spoken.Shortcut), AccessChangeKind.Actions)
+            | Differing(static node => (node.Spoken.Relations, node.Spoken.LabelledBy), AccessChangeKind.Relations)
+            | Differing(static node => (node.Spoken.Live, node.Spoken.StatusText), AccessChangeKind.Live, always: spoken)
+            | Differing(static node => (node.Spoken.Collection, node.CanSelect), AccessChangeKind.Collection)
+            | Differing(static node => node.Spoken.Grid, AccessChangeKind.Grid)
+            | Differing(static node => (node.Frame, node.VisibleFrame), AccessChangeKind.Geometry)
+            | Differing(static node => (node.NativeControl, node.Children.Map(static child => child.Identity)), AccessChangeKind.Structure)
+            | Differing(static node => (
+                node.Selected && (node.Role.Selectable || node.Spoken.Collection.Exists(static set => set.PositionInSet.IsSome)),
+                node.Spoken.Collection.Bind(static set => set.SelectedCount),
+                node.Items.Filter(static item => item.Selected).Map(static item => item.FullPath),
+                node.Spoken.Relations.Bind(static relations => relations.ActiveDescendant),
+                node.TextPattern(None).Bind(static text => text.Selection)
+                    .Map(static selection => (selection.Anchor, selection.Focus, selection.Affinity, selection.Marked, selection.Clauses))), AccessChangeKind.Selection);
 
-        bool StateChanged(StyleState state) => prior.Phase.Has(state) != next.Phase.Has(state);
-
-        static HashSet<Key> Selected(AccessibilityNode node) => toHashSet(node.Children.Filter(static child => child.Selected).Map(static child => child.FullPath));
-
-        static (bool Editable, bool ReadOnly, bool MultiLine, bool Secret, Option<string> Placeholder, Option<int> MaxLength, int LineCount, bool Invalid) Attributes(AccessText text)
-            => (text.Editable, text.ReadOnly, text.MultiLine, text.Secret, text.Placeholder, text.MaxLength, text.LineCount, text.Invalid);
-
-        static (Option<(int Start, int End)> Selection, Option<(int Start, int End)> Marked, CaretAffinity Affinity, Seq<ImeClause> Clauses) Cursor(Accessible spoken)
-            => spoken.Text.Map(static text => (text.Selection, text.Marked, text.Affinity, text.Clauses)).IfNone((None, None, CaretAffinity.Leading, []));
+        AccessChangeKind Differing<T>(Func<AccessibilityNode, T> read, AccessChangeKind kind, bool always = false)
+            => always || !EqDefault<T>.Equals(read(prior), read(next)) ? kind : AccessChangeKind.None;
     }
 }

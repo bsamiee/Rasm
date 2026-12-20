@@ -1,6 +1,5 @@
-using System.Collections.Generic;
 using System.Numerics;
-using System.Numerics.Tensors;
+using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
 using MathNet.Numerics.Statistics;
 using Rasm.Skia.Editing;
@@ -39,20 +38,23 @@ public sealed record HistogramSummary(
 
     internal static HistogramSummary Measure(Samples values, Option<Samples> weights, Seq<float> cuts, BinScale scale) {
         ImmutableArray<float> edges = [.. cuts];
-        ImmutableArray<float> mass = weights.Map(static held => held.Items).IfNone([]);
-        Dictionary<int, (double Weight, int Count)> totals = values.Items.Index().Select(sample => (
-                sample.Item,
-                Weight: mass.IsEmpty ? 1f : mass[sample.Index]))
-            .AggregateBy(sample => sample.Weight is >= 0f and < float.PositiveInfinity && float.IsFinite(sample.Item)
-                    ? edges.BinarySearch(sample.Item) switch { < 0 and var next => ~next, var exact => int.Max(1, exact) }
-                    : -1,
-                (Weight: 0d, Count: 0),
-                static (sum, sample) => (sum.Weight + (sample.Weight is >= 0f and < float.PositiveInfinity ? sample.Weight : 0d), sum.Count + 1))
-            .ToDictionary();
-        return new HistogramSummary(cuts.Zip(cuts.Tail).Map((bin, index) => {
-            (double weight, int count) = totals.GetValueOrDefault(index + 1);
-            return new HistogramBin(bin.First, bin.Second, weight, count);
-        }).Strict(), totals.GetValueOrDefault(0), totals.GetValueOrDefault(edges.Length), totals.GetValueOrDefault(-1), scale);
+        ReadOnlySpan<float> edgeSpan = edges.AsSpan();
+        ReadOnlySpan<float> items = values.Items.AsSpan();
+        ReadOnlySpan<float> mass = weights.Map(static held => held.Items).IfNone([]).AsSpan();
+        int count = edges.Length;
+        (double Weight, int Count)[] totals = new (double Weight, int Count)[count + 2];
+        for (int index = 0; index < items.Length; index++) {
+            float item = items[index];
+            float weight = mass.IsEmpty ? 1f : mass[index];
+            bool valid = weight is >= 0f and < float.PositiveInfinity;
+            int slot = valid && float.IsFinite(item)
+                ? edgeSpan.BinarySearch(item) switch { < 0 and var next => ~next, var exact => int.Max(1, exact) }
+                : count + 1;
+            totals[slot] = (totals[slot].Weight + (valid ? weight : 0d), totals[slot].Count + 1);
+        }
+
+        return new HistogramSummary(cuts.Zip(cuts.Tail).Map((bin, index) => new HistogramBin(bin.First, bin.Second, totals[index + 1].Weight, totals[index + 1].Count)).Strict(),
+            totals[0], totals[count], totals[count + 1], scale);
     }
 }
 
@@ -70,8 +72,8 @@ public closed record BinScale {
 }
 
 public sealed record Series(Key Key, string Label, Figure Figure) {
-    private const double Deviations = 9d;
     private const double Tail = 3d;
+    private static readonly double s_gaussianSupport = double.Sqrt(-2d * double.Log(double.BitIncrement(1d) - 1d));
 
     public Series(string label, Figure figure) : this(new Key.Named(label), label, figure) { }
 
@@ -82,6 +84,7 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
     public Option<PlotPlane> Plane { get; init; }
     public Option<string> Unit { get; init; }
     public Option<PlotChannel> Channel { get; init; }
+    public Seq<Key> Keys { get; init; }
     public Option<HistogramSummary> HistogramInfo { get; init; }
 
     public static Fin<Series> Histogram(Key key, string label, Samples samples, Option<Seq<float>> edges = default)
@@ -105,27 +108,25 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
                let transformed = mode.Transform(samples)
                from cuts in edges.Match(
                    Some: static stated => stated.Map(Samples.Canonical).Strict(),
-                   None: () => {
-                       int count = transformed.Items.Count(float.IsFinite);
-                       return Fault.Unless(count > 0, SkiaReason.Missing, samples.Items.Length)
-                           .Map(_ => transformed.Reach.Cuts(1f / (float)(Math.Log2(count) + 1d)));
-                   })
+                   None: () => Fault.Unless(transformed.FiniteCount > 0, SkiaReason.Missing, samples.Items.Length)
+                       .Map(_ => transformed.Reach.Cuts(1f / (float)(Math.Log2(transformed.FiniteCount) + 1d))))
                let bins = cuts.Zip(cuts.Tail).Strict()
                from validBins in Fault.Unless(!bins.IsEmpty && cuts.ForAll(float.IsFinite) && bins.ForAll(static bin => bin.First < bin.Second), SkiaReason.Order, cuts)
                let accounted = HistogramSummary.Measure(transformed, weights, cuts, mode)
-               let width = cuts[1] - cuts[0]
-               from figure in bins.ForAll(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
-                   ? AxisRange.Validated(cuts[0] + width / 2f, cuts[0] + width / 2f + width * int.Max(1, bins.Count - 1))
-                       .Map<Figure>(domain => new Figure.Bars(domain, Samples.Immutable([.. accounted.Bins.Map(static bin => (float)bin.Weight)])))
-                   : new Figure.Path([new(cuts[0], 0f), .. accounted.Bins.Bind(static bin => Seq(new Vector2(bin.Low, (float)bin.Weight), new Vector2(bin.High, (float)bin.Weight))),
-                       new(cuts[^1], 0f)]) { Closed = true }
+               let width = (double)cuts[1] - cuts[0]
+               let uniform = bins.ForAll(bin => Precision.AlmostEqualRelative((double)bin.Second - bin.First, width))
+               let start = cuts[0] + width / 2d
+               let domain = uniform ? AxisRange.Validated((float)start, (float)(start + width * int.Max(1, bins.Count - 1))).ToOption() : None
+               let figure = domain.Map<Figure>(range => new Figure.Bars(range, Samples.Owned([.. accounted.Bins.Map(static bin => (float)bin.Weight)])))
+                   .IfNone(() => new Figure.Path([new(cuts[0], 0f), .. accounted.Bins.Bind(static bin => Seq(new Vector2(bin.Low, (float)bin.Weight), new Vector2(bin.High, (float)bin.Weight))),
+                       new(cuts[^1], 0f)]) { Closed = true })
                select new Series(key, label, figure) { HistogramInfo = accounted };
     }
 
     public static Fin<Series> Density(Key key, string label, Samples samples, Option<Factor> bandwidth = default, Option<AxisRange> domain = default, int count = 256,
         Option<Func<double, double>> kernel = default)
         => from _ in (Fault.Unless(count > 1, SkiaReason.Range, count),
-            Fault.Unless(samples.Ordered.Length > 0, SkiaReason.Missing, samples.Values.Length)).Apply(static (_, _) => unit).As()
+            Fault.Unless(samples.FiniteCount > 0, SkiaReason.Missing, samples.Values.Length)).Apply(static (_, _) => unit).As()
            let ordered = samples.Ordered
            from smoothing in bandwidth.Match(Some: static held => held, None: () => {
                double deviation = ArrayStatistics.StandardDeviation(ordered);
@@ -159,13 +160,22 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 
     public static Series Arranged(Arranged arranged, string label) => new(arranged.Key, label, arranged.Figure) { Value = (double)arranged.Weight, LabelAt = arranged.At };
 
-    private static double Centered(AxisRange domain, float at) => 2d * ((double)at - domain.Mid) / domain.Span;
+    private static double Centered(AxisRange domain, float at) => 2d * ((double)at - domain.From) / ((double)domain.To - domain.From) - 1d;
 
-    private static int Rank(double[] ordered, double edge) => ordered.Length is 0 ? 0 : (int)double.Round(ordered.Length * SortedArrayStatistics.EmpiricalCDF(ordered, edge), MidpointRounding.ToEven);
+    private static int Bound(double[] ordered, double edge, bool upper) {
+        (int low, int high) = (0, ordered.Length);
+        while (low < high) {
+            int middle = low + ((high - low) >> 1);
+            (low, high) = (upper ? ordered[middle] <= edge : ordered[middle] < edge) ? (middle + 1, high) : (low, middle);
+        }
+
+        return low;
+    }
 
     private static double Estimated(double[] ordered, double at, double bandwidth) {
-        int start = Rank(ordered, at - Deviations * bandwidth);
-        int length = Rank(ordered, at + Deviations * bandwidth) - start;
+        double reach = s_gaussianSupport * bandwidth;
+        int start = Bound(ordered, at - reach, upper: false);
+        int length = Bound(ordered, at + reach, upper: true) - start;
         return length switch {
             0 => 0d,
             _ => KernelDensity.EstimateGaussian(at, bandwidth, new ArraySegment<double>(ordered, start, length)) * length / ordered.Length,
@@ -174,9 +184,22 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 }
 
 [SmartEnum]
+public sealed partial class HiddenSeriesPolicy {
+    public static readonly HiddenSeriesPolicy Collapse = new();
+    public static readonly HiddenSeriesPolicy Reserve = new() { ReservesLayout = true };
+    public static readonly HiddenSeriesPolicy Mute = new() { ReservesLayout = true, DrawsMuted = true };
+
+    [IgnoreMember]
+    public bool ReservesLayout { get; init; }
+
+    [IgnoreMember]
+    public bool DrawsMuted { get; init; }
+}
+
+[SmartEnum]
 public sealed partial class Stacking {
     public static readonly Stacking Overlap = new(static (series, _) => series);
-    public static readonly Stacking Stacked = new(static (series, _) => Summed(series, static (_, _) => None));
+    public static readonly Stacking Stacked = new(static (series, _) => Summed(series, normalized: false));
     public static readonly Stacking Grouped = new(static (series, plane) => {
         float widest = series.Choose(static held => held.Figure is Figure.Bars bars ? Some((float)bars.Width) : None).Max(0f);
         return series.Map(static (held, index) => (Series: held, Index: index)).Traverse(held => held.Series.Figure switch {
@@ -188,27 +211,49 @@ public sealed partial class Stacking {
                 or Figure.Box or Figure.Field or Figure.Label => Fault.Of(SkiaReason.Range, held.Series.Key, held.Index),
         }).As();
     });
-    public static readonly Stacking Normalized = new(static (series, _) => Summed(series, static (above, below) =>
-        Some<float[]>([.. above.Zip(below, static (one, two) => (one - two) switch { 0f => 1f, var total => total })])));
+    public static readonly Stacking Normalized = new(static (series, _) => Summed(series, normalized: true));
 
     [UseDelegateFromConstructor]
     internal partial Fin<Seq<Series>> Arranged(Seq<Series> series, PlotPlane plane);
 
-    private static Fin<Seq<Series>> Summed(Seq<Series> series, Func<float[], float[], Option<float[]>> totals)
+    private static Fin<Seq<Series>> Summed(Seq<Series> series, bool normalized)
         => from layers in series.Traverse(Layered).As()
            from _ in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Length == layers[0].Values.Length), SkiaReason.Range,
                layers.Map(static layer => (layer.Domain, layer.Values.Length)))
-           let length = layers.Head.Map(static layer => layer.Values.Length).IfNone(0)
-           let stack = layers.Fold((Above: new float[length], Below: new float[length], Bounds: Seq<(float[] Lower, float[] Upper)>()), static (held, layer) => {
-               float[] lower = [.. Enumerable.Range(0, layer.Values.Length).Select(i => layer.Values.Span[i] < 0f ? held.Below[i] : held.Above[i])];
-               (float[] upper, float[] above, float[] below) = (new float[lower.Length], new float[lower.Length], new float[lower.Length]);
-               TensorPrimitives.Add(lower, layer.Values.Span, upper);
-               TensorPrimitives.MaxNumber(held.Above, upper, above);
-               TensorPrimitives.MinNumber(held.Below, upper, below);
-               return (Above: above, Below: below, Bounds: held.Bounds.Add((lower, upper)));
-           })
-           let wholes = totals(stack.Above, stack.Below)
-           select series.Map((held, index) => held with { Figure = layers[index].Rebuilt(Shared(stack.Bounds[index].Lower, wholes), Shared(stack.Bounds[index].Upper, wholes)) });
+           select Stack(series, layers, normalized);
+
+    private static Seq<Series> Stack(Seq<Series> series, Seq<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)> layers, bool normalized) {
+        int length = layers.Head.Map(static layer => layer.Values.Length).IfNone(0);
+        using SpanOwner<double> positive = SpanOwner<double>.Allocate(length);
+        using SpanOwner<double> negative = SpanOwner<double>.Allocate(length);
+        Span<double> above = positive.Span;
+        Span<double> below = negative.Span;
+        above.Clear();
+        below.Clear();
+        double[] totals = new double[normalized ? length : 0];
+        if (normalized) foreach (ReadOnlyMemory<float> samples in layers.Map(static layer => layer.Values)) {
+            ReadOnlySpan<float> values = samples.Span;
+            for (int index = 0; index < values.Length; index++)
+                if (float.IsFinite(values[index])) totals[index] += Math.Abs((double)values[index]);
+        }
+
+        Series[] stacked = new Series[series.Count];
+        foreach ((int row, Series held) in series.Index()) {
+            (float[] lower, float[] upper) = (new float[length], new float[length]);
+            ReadOnlySpan<float> values = layers[row].Values.Span;
+            for (int index = 0; index < values.Length; index++) {
+                float value = values[index];
+                ref double level = ref (value < 0f ? ref below[index] : ref above[index]);
+                double share = normalized && totals[index] > 0d ? totals[index] : 1d;
+                lower[index] = (float)(level / share);
+                upper[index] = float.IsFinite(value) ? (float)((level += value) / share) : value;
+            }
+
+            stacked[row] = held with { Figure = layers[row].Rebuilt(Samples.Owned(lower), Samples.Owned(upper)) };
+        }
+
+        return toSeq(stacked);
+    }
 
     private static Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)> Layered(Series series)
         => series.Figure switch {
@@ -217,11 +262,4 @@ public sealed partial class Stacking {
             Figure.Bars bars => (bars.Domain, bars.Values.Values, (baseline, upper) => bars with { Values = upper, Floor = new Floor.Lower(baseline) }),
             Figure.Path or Figure.Region or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => Fault.Of(SkiaReason.Range, series.Key),
         };
-
-    private static Samples Shared(float[] bounds, Option<float[]> wholes)
-        => new(wholes.Map(totals => {
-            float[] shares = new float[bounds.Length];
-            TensorPrimitives.Divide(bounds, totals, shares);
-            return shares;
-        }).IfNone(bounds));
 }

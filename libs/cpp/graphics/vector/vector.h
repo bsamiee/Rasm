@@ -15,6 +15,21 @@
 
 typedef enum vector_fill_rule : uint16_t { vector_fill_rule_non_zero = 0U, vector_fill_rule_even_odd = 1U } vector_fill_rule;
 
+typedef enum vector_length_unit : uint8_t {
+    vector_length_unit_pixels,
+    vector_length_unit_viewport_width,
+    vector_length_unit_viewport_height,
+    vector_length_unit_viewport_short_side,
+    vector_length_unit_viewport_long_side
+} vector_length_unit;
+
+enum {
+    vector_coverage_samples_per_axis_index = 0,
+    vector_coverage_error_pixels_index = 1,
+    vector_coverage_default_samples_per_axis = 4,
+    vector_coverage_max_samples_per_axis = 1U << __FLT_MANT_DIG__
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct vector_tile_uniforms {
@@ -102,12 +117,16 @@ static_assert(__builtin_offsetof(vector_tile_bin, count) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline float vector_stroke_radius(const float width) { return 0.5F * (width > 0.0F ? width : 0.0F); }
+
+static inline float vector_pad(const float stroke_width) { return 2.0F + vector_stroke_radius(stroke_width); }
+
 static inline simd_float4 vector_padded_bounds(const simd_float4 bounds, const float stroke_width) {
-    const float pad = 2.0F + 0.5F * (stroke_width > 0.0F ? stroke_width : 0.0F);
+    const float pad = vector_pad(stroke_width);
     const simd_float2 low = bounds.xy - pad;
     const simd_float2 high = bounds.xy + bounds.zw + pad;
-    const simd_float4 padded = {low.x, low.y, high.x, high.y};
-    return padded;
+    const simd_float4 outset = {low.x, low.y, high.x, high.y};
+    return outset;
 }
 
 static inline simd_uint2 vector_tile_grid(const vector_tile_uniforms uniforms) {
@@ -120,62 +139,147 @@ static inline simd_uint2 vector_tile_grid(const vector_tile_uniforms uniforms) {
 }
 
 #ifndef __METAL_VERSION__
-static inline vector_tile_range vector_tiles_covered(const simd_float4 bounds, const float stroke_width, const vector_tile_uniforms uniforms) {
-    const double size = uniforms.tile_size != 0U ? (double)uniforms.tile_size : 1.0;
-    const simd_double4 edges = __builtin_convertvector(vector_padded_bounds(bounds, stroke_width), simd_double4) / size;
+static inline float vector_length_in_pixels(const float length, const vector_length_unit unit, const simd_uint2 viewport) {
+    const simd_float2 extent = __builtin_convertvector(viewport, simd_float2);
+    switch (unit) {
+    case vector_length_unit_viewport_width:
+        return length * extent.x;
+    case vector_length_unit_viewport_height:
+        return length * extent.y;
+    case vector_length_unit_viewport_short_side:
+        return length * (extent.x < extent.y ? extent.x : extent.y);
+    case vector_length_unit_viewport_long_side:
+        return length * (extent.x > extent.y ? extent.x : extent.y);
+    case vector_length_unit_pixels:
+        return length;
+    }
+    return length;
+}
+
+static inline vector_tile_range vector_tiles_intersecting(const simd_float4 bounds, const simd_float2 padding, const vector_tile_uniforms uniforms) {
+    const double size = uniforms.tile_size != 0U ? uniforms.tile_size : 1U;
+    const simd_double2 pad = __builtin_convertvector(padding, simd_double2);
+    const simd_double4 box = __builtin_convertvector(bounds, simd_double4);
     const simd_double2 zero = {0.0, 0.0};
     const simd_double2 grid = __builtin_convertvector(vector_tile_grid(uniforms), simd_double2);
-    const simd_double2 first = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_ceil(edges.xy) - 1.0, zero), grid);
-    const simd_double2 end = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_floor(edges.zw) + 1.0, first), grid);
+    const simd_double2 first = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_ceil((box.xy - pad) / size) - 1.0, zero), grid);
+    const simd_double2 end = __builtin_elementwise_minnum(__builtin_elementwise_maxnum(__builtin_elementwise_floor((box.xy + box.zw + pad) / size) + 1.0, first), grid);
     const vector_tile_range range = {.first = __builtin_convertvector(first, simd_uint2), .extent = __builtin_convertvector(end - first, simd_uint2)};
     return range;
 }
+
+static inline vector_tile_range vector_tiles_covered(const simd_float4 bounds, const float stroke_width, const vector_tile_uniforms uniforms) {
+    const float pad = vector_pad(stroke_width);
+    const simd_float2 padding = {pad, pad};
+    return vector_tiles_intersecting(bounds, padding, uniforms);
+}
 #else
+enum class Curve_support : uint { distant, single, multiple };
+
 struct Vector_measure {
     Quadratic_hit hit;
     float squared;
+    float curvature;
     int winding;
-    int turns;
-    uint edges;
+    Curve_support support;
 };
 
+template <typename Geometry>
+[[gnu::always_inline]] static inline auto vector_quadratics(const Geometry& geometry, const device uint32_t* const points, const float2 pixel, const float2 offset) {
+#pragma METAL fp math_mode(safe)
+    constexpr uint component = uint(metal::numeric_limits<short>::max());
+    constexpr uint width = metal::numeric_limits<ushort>::digits;
+    const size_t start = geometry.point_offset;
+    const float2 origin = (geometry.bounds.xy - pixel) - offset;
+    const float2 extent = geometry.bounds.zw / float(component);
+    return [=](const uint quad) __attribute__((always_inline)) {
+        const size_t first = start + size_t(quad) * 3U;
+        const auto point = [&](const uint index) { return float2(as_type<ushort2>(points[first + index] & (component | (component << width)))); };
+        const float2 a = point(0U);
+        const float2 b = point(1U);
+        const float2 c = point(2U);
+        return Quadratic_curve{metal::fma(a, extent, origin), metal::fma(b, extent, origin), metal::fma(c, extent, origin), (b - a) * extent, (c - b) * extent};
+    };
+}
+
 template <bool Coverage = false, typename Geometry>
-[[gnu::always_inline]] static inline auto vector_field(const Geometry& geometry, const device uint32_t* const points, const float2 pixel, const float reach, const bool winding = true)
-    -> Vector_measure {
+[[gnu::always_inline]] static inline auto vector_field(const Geometry& geometry,
+    const device uint32_t* const points,
+    const float2 pixel,
+    const float reach,
+    const bool winding = true,
+    const float2 offset = float2(0.0F),
+    const float2 half_extent = float2(INFINITY)) -> Vector_measure {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-    const float2 origin = geometry.bounds.xy - pixel;
+    const auto curve_at = vector_quadratics(geometry, points, pixel, offset);
     const float limit = reach * reach;
-    return fold(0U, geometry.quad_count, 1U, Vector_measure{{float2(reach, 0.0F), float2(0.0F)}, limit, 0, 0, 0U}, [&](const uint quad, const Vector_measure held) __attribute__((always_inline)) {
-        const uint first = geometry.point_offset + quad * 3U;
-        constexpr uint component = uint(metal::numeric_limits<short>::max());
-        const auto point = [&](const uint index) {
-            return metal::fma(metal::unpack_snorm2x16_to_float(points[first + index] & (component | (component << 16U))), geometry.bounds.zw, origin);
-        };
-        const metal::float3x2 curve(point(0U), point(1U), point(2U));
-        const float2 low = metal::min3(curve[0], curve[1], curve[2]);
-        const float2 high = metal::max3(curve[0], curve[1], curve[2]);
-        const auto crossing = [&] { return low.x > 0.0F ? int(curve[0].y > 0.0F) - int(curve[2].y > 0.0F) : sq_bezier_winding(curve, float2(0.0F)); };
+    const Vector_measure empty{{float2(reach, 0.0F), float2(0.0F), 0.0F, 0, true}, limit, 0.0F, 0, Curve_support::distant};
+    return fold(0U, geometry.quad_count, 1U, empty, [&](const uint quad, const Vector_measure held) __attribute__((always_inline)) {
+        const auto curve = curve_at(quad);
+        const float2 low = metal::min3(curve.start, curve.control, curve.end);
+        const float2 high = metal::max3(curve.start, curve.control, curve.end);
+        const auto crossing = [&] { return low.x > 0.0F ? int(curve.start.y > 0.0F) - int(curve.end.y > 0.0F) : quadratic_ray(curve).winding(); };
         const int count = winding && high.x > 0.0F && low.y <= 0.0F && high.y > 0.0F ? crossing() : 0;
+        const int total_winding = held.winding + count;
         const float2 outside = metal::max(metal::max(low, -high), 0.0F);
         const auto measure = [&] {
-            const auto hit = quadratic_closest(curve, float2(0.0F));
+            const auto hit = quadratic_closest(curve);
             const float distance = metal::length_squared(hit.offset);
-            const bool nearer = distance < held.squared;
-            const bool same_edge = Coverage && held.edges != 0U && metal::all(hit.offset == held.hit.offset)
-                                   && hit.tangent.x * held.hit.tangent.y == hit.tangent.y * held.hit.tangent.x && metal::any(hit.tangent != 0.0F);
-            const int direction = metal::dot(hit.tangent, held.hit.tangent) > 0.0F ? 1 : -1;
-            const int turns = nearer ? 1 : same_edge ? held.turns + direction : held.turns;
-            return Vector_measure{nearer ? hit : held.hit, metal::min(distance, held.squared), held.winding + count, turns, held.edges + uint(distance < limit && !same_edge)};
+            const bool directed = metal::any(hit.tangent != 0.0F);
+            const bool previous_directed = metal::any(held.hit.tangent != 0.0F);
+            const bool nearer = distance < held.squared || (Coverage && distance == held.squared && directed && !previous_directed);
+            const bool nearby = held.support != Curve_support::distant;
+            const bool coincident = Coverage && nearby && directed && previous_directed && metal::all(hit.offset == held.hit.offset) && determinant(hit.tangent, held.hit.tangent) == 0.0F;
+            const int opposite = metal::dot(hit.tangent, held.hit.tangent) < 0.0F ? -1 : 1;
+            const auto closest = nearer ? hit : held.hit;
+            const int turns = closest.winding_step + (coincident ? opposite * (nearer ? held.hit.winding_step : hit.winding_step) : 0);
+            const bool same_segment = coincident && hit.linear && held.hit.linear && metal::all(hit.tangent == float(opposite) * held.hit.tangent)
+                                      && hit.parameter == (opposite > 0 ? held.hit.parameter : 1.0F - held.hit.parameter);
+            const auto support = Coverage && distance < limit ? (held.support == Curve_support::multiple || (nearby && !same_segment) ? Curve_support::multiple : Curve_support::single) : held.support;
+            const auto curvature = [&] {
+                const float speed = metal::length_squared(hit.tangent);
+                return speed > 0.0F ? metal::abs(determinant(curve.first, curve.last)) / (2.0F * speed * metal::precise::sqrt(speed)) : INFINITY;
+            };
+            const float bend = Coverage && nearer ? hit.linear ? 0.0F : curvature() : held.curvature;
+            return Vector_measure{{closest.offset, closest.tangent, closest.parameter, turns, closest.linear}, metal::min(distance, held.squared), bend, total_winding, support};
         };
-        return metal::length_squared(outside) < (Coverage ? limit : held.squared) ? measure() : Vector_measure{held.hit, held.squared, held.winding + count, held.turns, held.edges};
+        const bool within = (!Coverage || metal::all(outside < half_extent)) && metal::length_squared(outside) < (Coverage ? limit : held.squared);
+        return within ? measure() : Vector_measure{held.hit, held.squared, held.curvature, total_winding, held.support};
     });
 }
 
+static inline auto vector_filled(const int winding, const uint rule) -> bool { return rule == vector_fill_rule_even_odd ? (uint(winding) & 1U) != 0U : winding != 0; }
+
 static inline auto vector_signed_distance(const Vector_measure field, const uint rule) -> float {
     const float distance = metal::fast::sqrt(field.squared);
-    const int mask = metal::select(~0, 1, rule == vector_fill_rule_even_odd);
-    return metal::select(distance, -distance, (field.winding & mask) != 0);
+    return vector_filled(field.winding, rule) ? -distance : distance;
+}
+
+static inline auto vector_bounds_overlap(const float4 bounds, const float2 point, const float2 reach, const float2 offset = float2(0.0F)) -> bool {
+    const float2 local = (bounds.xy - point) - offset;
+    return metal::all(metal::max(local, -local - bounds.zw) <= reach);
+}
+
+static inline auto vector_clip_overlaps(const device vector_clip& clip, const float2 point, const float2 reach, const float2 offset = float2(0.0F)) -> bool {
+    return clip.quad_count != 0U && clip.opacity > 0.0F && vector_bounds_overlap(clip.bounds, point, reach, offset);
+}
+
+[[gnu::always_inline]] static inline auto vector_clip_coverage(
+    const vector_clip_span span, const device vector_clip* const clips, const device uint32_t* const points, const float2 point, const float pixel_width) -> float2 {
+    const float2 reach(0.5F * pixel_width);
+    const float support = metal::length(reach);
+    return fold(
+        0U,
+        span.count,
+        1U,
+        float2(-pixel_width, 1.0F),
+        [&](const uint index, const float2 held) {
+            const device vector_clip& clip = clips[size_t(span.offset) + index];
+            const float distance = vector_clip_overlaps(clip, point, reach) ? vector_signed_distance(vector_field(clip, points, point, pixel_width), clip.fill_rule) : pixel_width;
+            return float2(metal::max(held.x, distance), distance < support ? held.y * metal::saturate(clip.opacity) : 0.0F);
+        },
+        [](const float2 held) { return held.y > 0.0F; });
 }
 
 #endif

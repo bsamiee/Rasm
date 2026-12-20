@@ -22,7 +22,7 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
 
     private readonly ImmutableArray<ITypeSymbol>.Builder _types = ImmutableArray.CreateBuilder<ITypeSymbol>();
 
-    public void AppendLiteral(string text) => _text.Append(text);
+    public void AppendLiteral(string text) => _text.Append(TextChanges.Literal(text));
 
     public void AppendFormatted(SyntaxNode operand) => AppendFormatted(operand.GetLocation());
 
@@ -41,10 +41,9 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
         if (pair.Argument.Syntax is ArgumentSyntax { NameColon: { } name } syntax && !IsSame(pair.Argument.Parameter, pair.Target)) {
             AppendFormatted(pair.Target);
             AppendFormatted(Location.Create(syntax.SyntaxTree, TextSpan.FromBounds(name.Name.Span.End, syntax.Span.End)));
-            return;
+        } else {
+            AppendFormatted(pair.Argument);
         }
-
-        AppendFormatted(pair.Argument);
     }
 
     public void AppendFormatted(ITypeSymbol type) {
@@ -59,9 +58,12 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
 
     public void AppendFormatted(IEnumerable<(IArgumentOperation Argument, IParameterSymbol Target)> items, string? format) {
         string? separator = Delimiter(format);
-        foreach (((IArgumentOperation Argument, IParameterSymbol Target) item, int index) in items.Select(static (item, index) => (item, index))) {
-            if (index > 0) _text.Append(separator);
-            AppendFormatted(item);
+        using IEnumerator<(IArgumentOperation Argument, IParameterSymbol Target)> sequence = items.GetEnumerator();
+        if (!sequence.MoveNext()) return;
+        AppendFormatted(sequence.Current);
+        while (sequence.MoveNext()) {
+            _text.Append(separator);
+            AppendFormatted(sequence.Current);
         }
     }
 

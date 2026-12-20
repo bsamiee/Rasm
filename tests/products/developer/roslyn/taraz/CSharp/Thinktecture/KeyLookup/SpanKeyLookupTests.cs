@@ -39,7 +39,7 @@ public sealed class SpanKeyLookupTests : CSharpRuleTest<SpanKeyLookupRule> {
         }
 
         internal static class Reads {
-            internal static Exact Required(Span<char> key) => Exact.Get(identifier: {|TRZ1109:key.ToString()|});
+            internal static Exact Required(Span<char> key) => Exact.Get(identifier: {|TNET1104:key.ToString()|});
 
             internal static bool Direct(ReadOnlySpan<char> key) => Word.TryGet(key, out _);
             internal static bool OtherOverload(Span<char> key) => Word.TryGet(key.ToString(), out var item) && item == Word.One;
@@ -64,9 +64,9 @@ public sealed class SpanKeyLookupTests : CSharpRuleTest<SpanKeyLookupRule> {
             }
 
             internal static class Reads {
-                internal static Word Required(ReadOnlySpan<char> key) => Word.Get({|TRZ1109:key.ToString()|});
-                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|TRZ1109:key[1..].ToString()|}, out _);
-                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|TRZ1109:key.ToString()|}, provider: null, out _);
+                internal static Word Required(ReadOnlySpan<char> key) => Word.Get({|TNET1104:key.ToString()|});
+                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|TNET1104:key[1..].ToString()|}, out _);
+                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|TNET1104:key.ToString()|}, provider: null, out _);
             }
             """,
             """

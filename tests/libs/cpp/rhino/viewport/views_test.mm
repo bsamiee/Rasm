@@ -59,9 +59,10 @@ TEST_CASE("A worker cannot reach a view or the application settings", "[rhino][v
 TEST_CASE("Reset and display mode access refuse workers before consulting a document or the mode table", "[rhino][viewport]") {
     ON::Begin();
     const auto absent = test::new_uuid();
+    const auto missing_document = CRhinoDoc::NullRuntimeSerialNumber;
     rhino_uuid pipeline = absent;
     constexpr std::array refused{rhino_status_declined, rhino_status_missing};
-    CHECK(test::worker_then_caller(rhino_display_pipelines_reset, 0U) == refused);
+    CHECK(test::worker_then_caller(rhino_display_pipelines_reset, missing_document) == refused);
     CHECK(test::off_main_thread(rhino_display_mode_pipeline_read, absent, &pipeline) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(pipeline)));
     CHECK(rhino_display_mode_pipeline_read(absent, &pipeline) == rhino_status_missing);
@@ -125,7 +126,7 @@ TEST_CASE("Display mode rows refuse an embedded NUL in a section, key, or value"
     const DisplayAttrsMgrListDesc* const added = CRhinoDisplayAttrsMgr::AppendNewEntry();
     REQUIRE(added != nullptr);
     REQUIRE(added->m_pAttrs != nullptr);
-    const ON_UUID id = added->m_pAttrs->Id();
+    const auto id = added->m_pAttrs->Id();
     const auto removed = boost::scope::make_scope_exit([id] { CRhinoDisplayAttrsMgr::RemoveEntry(id); });
     CHECK(rhino_display_mode_rows_write(std::bit_cast<rhino_uuid>(id), &row, 1UZ) == rhino_status_invalid);
 }

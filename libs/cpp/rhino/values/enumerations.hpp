@@ -9,7 +9,6 @@
 #include <concepts>
 #include <cstddef>
 #include <expected>
-#include <functional>
 #include <optional>
 #include <ranges>
 #include <type_traits>
@@ -73,9 +72,9 @@ template <std::ranges::input_range Rows, typename Flags = decltype(std::ranges::
     requires std::is_enum_v<Flags> && std::same_as<std::ranges::range_value_t<Rows>, Row<Flags, bool>>
 constexpr auto held_flags(Rows&& rows) -> Flags {
     return static_cast<Flags>(std::ranges::fold_left(
-        std::forward<Rows>(rows) | std::views::transform([](const Row<Flags, bool>& row) static { return row.decoded ? std::to_underlying(row.encoded) : std::underlying_type_t<Flags>{}; }),
-        std::underlying_type_t<Flags>{},
-        std::bit_or{}));
+        std::forward<Rows>(rows), std::underlying_type_t<Flags>{}, [](std::underlying_type_t<Flags> held, const Row<Flags, bool>& row) static {
+            return row.decoded ? static_cast<std::underlying_type_t<Flags>>(held | std::to_underlying(row.encoded)) : held;
+        }));
 }
 
 }

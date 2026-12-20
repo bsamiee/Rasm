@@ -9,6 +9,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.Skia.Rendering;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 public sealed record Painting {
     internal Painting(LayoutNode root, Shaping shaping, NodaTime.Duration now) => (Root, Shaping, Now) = (root, shaping, now);
 
@@ -21,20 +23,18 @@ public sealed record Painting {
     }
 
     public bool Extended
-        => !SkiaColors.IsStandard(Gamut)
+        => SkiaColors.ExceedsSrgb(Gamut)
             || Roots.Exists(static root => root.HasTrait(NodeTrait.Extended))
             || (Root.Cascade.Theme.Host.Headroom > 1f && Roots.Exists(static root =>
-                root.Preorder.Exists(static node => node.View.Style.Role.IsSome && node.Style.Inputs.RequestsHeadroom)));
+                root.Preorder.Exists(static node => (node.View.Style.Role.IsSome && node.Style.Inputs.RequestsHeadroom)
+                    || node.View is View.Image { Rules.Scale.IsSome: true } || (node.View is View.Mark && node.Style.Cascaded.Scale.IsSome))));
 
     public ResourceLease Retain() {
         ResourceLease lease = new();
-        PinResources(lease);
+        Roots.Bind(static root => root.Preorder).Choose(static node => node.View.Case<View.Image>().Map(static image => image.Source))
+            .Distinct().Choose(static source => source.RetainSource()).Iter(lease.Pin);
         return lease;
     }
-
-    internal void PinResources(ResourceLease lease)
-        => Roots.Bind(static root => root.Preorder).Choose(static node => node.View.Case<View.Image>().Map(static image => image.Source))
-            .Distinct().Choose(static source => source.RetainSource()).Iter(lease.Pin);
 
     internal Configuration Gamut => Root.Cascade.Theme.Theme.Palette.Gamut;
 

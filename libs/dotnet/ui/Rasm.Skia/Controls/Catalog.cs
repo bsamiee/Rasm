@@ -1,162 +1,197 @@
-using System.Diagnostics.Tracing;
 using System.Globalization;
-using System.Numerics;
-using NodaTime;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Controls.Sequences;
-using Rasm.Skia.Controls.SourceCode;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Graph;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using SkiaSharp;
+using Rasm.Skia.Typography;
 using SuperLinq;
-using Wacton.Unicolour;
-using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Skia.Controls;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Specimen(
-    bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, Gear Gear,
-    Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ToneCurve Curve, string Text,
-    FileInfo File, LocalDate Date, Shortcut Chord, Seq<string> Items) {
-    [MethodShape]
-    public static Specimen Default()
-        => new(
-            Switch: true,
-            Amount: Fraction.Half,
-            Span: (0.25d, 0.75d),
-            At: UnitPoint.Center,
-            Line: new UnitLine(UnitPoint.Start, UnitPoint.Center),
-            Region: new UnitRect(UnitPoint.Start, UnitPoint.Center),
-            Gear: Gear.Normal,
-            Optional: Some((double)Fraction.Half),
-            Gears: [Gear.Fine, Gear.Coarse],
-            Color: Colourmaps.Viridis.Map(Fraction.Half),
-            Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
-            Curve: ToneCurve.Identity,
-            Text: nameof(Specimen),
-            File: new FileInfo(typeof(Specimen).Assembly.Location),
-            Date: NodaConstants.UnixEpoch.InUtc().Date,
-            Chord: new Shortcut.Pressed(ConsoleKey.K),
-            Items: toSeq(CultureInfo.InvariantCulture.DateTimeFormat.DayNames));
+public sealed record Exhibit(Key Key, Item<Key> Item, Func<Tier, StyleState, View> Content) {
+    public Exhibit(Key key, Item<Key> item, View content) : this(key, item, (_, _) => content) { }
 
-    public double Reading => Span.High - Span.Low;
+    public Exhibit(string name, View content) : this(new Key.Named(name), new Item<Key>(name), content) { }
 }
 
-public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
+public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
 
     // --- [STATE]
 
-    private static readonly Key s_catalog = new Key.Named(nameof(Catalog));
-    private static readonly Func<string, Key> s_named = static item => new Key.Named(item);
-    private static readonly Func<string, View> s_text = static item => new Text(item);
-    private static readonly Func<string, Item<string>> s_face = static item => new Item<string>(item) { Note = item };
-    private static readonly Func<Key, Item<Key>> s_tab = static key => new Item<Key>(key.Identifier);
-    private static readonly Func<Key, IO<Unit>> s_refused = static key => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, key));
-    private static readonly Func<(string Name, Cue Cue), Key> s_cued = static held => new Key.Named(held.Name);
-    private static readonly Lens<(string Name, Cue Cue), Cue> s_cue = Lens<(string Name, Cue Cue), Cue>.New(static held => held.Cue, static cue => held => held with { Cue = cue });
-    private static readonly Interface<Specimen> s_interface = new(new Tool<Specimen>(nameof(Specimen)));
-    private static readonly Waits s_waits = new();
-
     public Seq<Tier> Tiers { get; init; } = toSeq(Tier.Items);
     public Seq<StyleState> States { get; init; } = toSeq(StyleState.Items);
+    public Search Find { get; init; } = Search.Everything;
+    public Option<Bound<string>> Query { get; init; }
+    public Option<Bound<Key>> Selected { get; init; }
+    public bool Headers { get; init; } = true;
+    public Sizing Column { get; init; } = Sizing.Content with { Limits = new Limits(new Metric.Controls(14f), None) };
 
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
-        Seq<Group<Specimen>> groups = Group.Derived<Specimen>();
-        Form<Specimen> form = new(Specimen, groups) { Layout = new SessionLayout(s_catalog) };
-        Seq<View> controls = form.Cons(Controls(Property.Of<Specimen, Seq<string>>(static specimen => specimen.Items).In(Specimen),
-            groups.Bind(static group => group.Rows), form.Layout));
-        return new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, Tiers.Map((tier, row) => (View)new Flex(PhysicalAxis.Horizontal,
-            States.Map((state, column) => (View)new Flex(PhysicalAxis.Vertical, controls) {
-                Key = new Key.Path([Grips.Keyed(row), Grips.Keyed(column)]),
-                Style = new(tier.Role) { States = [state] },
-            })) {
-            Style = new(tier.Role),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
-        })) {
-            Gap = Gap.Group,
-        }).Grown();
-    }
+        CultureInfo culture = context.Format.Culture;
+        Search query = Query.Bind(static held => held.Value).Map(Search.Of).IfNone(Search.Everything);
+        Seq<Exhibit> matching = Exhibits.Distinct(static exhibit => exhibit.Key)
+            .Map(exhibit => exhibit with { Item = exhibit.Item.In(culture) })
+            .Filter(exhibit => Find.Matches(exhibit.Item, culture) && query.Matches(exhibit.Item, culture)).Strict();
+        bool offersMatrix = !Tiers.IsEmpty && !States.IsEmpty;
+        Option<View> content = matching.IsEmpty ? None : Selected.Map(Selection) || (offersMatrix ? Some(Matrix(matching)) : None);
+        return Query.Map(bound => new Flex(PhysicalAxis.Vertical, [
+            new TextField(bound) { Key = Editing.Key.Slot.Search, Form = ControlForm.Search, Clears = true, PreserveOnBlur = true },
+            .. content.ToSeq(),
+        ]) { Gap = Gap.Row }.Grown()).IfNone(() => content.IfNone(Empty));
 
-    private Seq<View> Controls(Bound<Seq<string>> bound, Seq<Row<Specimen>> rows, SessionLayout layout) {
-        Seq<string> items = bound.Value.IfNone([]);
-        Seq<Key> keys = items.Map(s_named);
-        Bound<Selection> chosen = Shown<Selection>(nameof(Selection), new Selection.One(keys.Head));
-        Bound<Key> opened = Shown(nameof(Tabs), keys.Head);
-        Part.Navigate navigation = new(Shown<PlotPlane>(nameof(Part.Navigate), PlotPlane.Cartesian.Unit));
-        CollectionView<string> collection = new(bound, s_face, s_named) { Chosen = chosen, Numbered = true };
-        Content<Seq<string>> ready = new Content<Seq<string>>.Ready(items);
-        Seq<Arrangement> arrangements = [collection.Arrangement, new Arrangement.Outline(), new Arrangement.Gallery(), new Arrangement.Icons(),
-            new Arrangement.Sheets(SKMatrix.Identity, new Metric.Controls(1f), Factor.Unit, Limits.Open) { Callout = Side.Far },
-            new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs()];
-        Seq<FrameComposition> compositions = [collection.Composition, new FrameComposition.Slices(),
-            new FrameComposition.Wipe(Shown<Fraction>(nameof(FrameComposition.Wipe), Fraction.Half)), new FrameComposition.Difference()];
-        return arrangements.Map<View>(arrangement => collection with { Arrangement = arrangement })
-            + compositions.Map<View>(composition => collection with { Arrangement = new Arrangement.Frames(), Composition = composition })
-            + [
-                new Disclosure(nameof(Disclosure), Shown<bool>(nameof(Disclosure), value: true), new Text(nameof(Disclosure))),
-                new Accordion(items.Take(3).Map(static item => new AccordionSection(s_named(item), item, s_text(item))),
-                    Shown<HashSet<Key>>(nameof(Accordion), toHashSet(keys.Take(1)))) { Exclusive = true },
-                new PickerField<string>(Shown(nameof(PickerField<>), Some(items.Head)), _ => IO.pure(items.Head)) {
-                    EmptyText = nameof(PickerField<>),
+        View Selection(Bound<Key> selected) {
+            HashMap<Key, Exhibit> indexed = toHashMap(matching.Map(static exhibit => (exhibit.Key, exhibit)));
+            Tabs tabs = new(matching.Map(static exhibit => exhibit.Key), key => indexed[key].Item, selected with {
+                Value = selected.Value.Filter(indexed.ContainsKey) || matching.Head.Map(static exhibit => exhibit.Key),
+            }) {
+                Content = offersMatrix ? Some<Func<Key, View>>(key => Matrix([indexed[key]])) : None,
+                Ordered = false,
+                Removable = false,
+            };
+            return offersMatrix ? tabs.Grown() : tabs;
+        }
+
+        View Matrix(Seq<Exhibit> shown) {
+            int offset = Headers ? 1 : 0;
+            Seq<(Tier Value, Key Key, string Name)> tiers = Axis(Tiers, toSeq(Tier.Items));
+            Seq<(StyleState Value, Key Key, string Name)> states = Axis(States, toSeq(StyleState.Items));
+            Key scope = Key.IfNone(static () => new Key.Named(nameof(Catalog)));
+            Tracks tracks = new((Headers ? Seq(Sizing.Content) : []) + states.Map(_ => Column)) { Shared = Editing.Key.Slot.Grid.Under(scope) };
+            BoxSizing fill = BoxSizing.Content with { Width = Sizing.Fill };
+            BoxSizing sticky = new(Sizing.Content, Sizing.Fill) { Sticks = PhysicalAxis.Horizontal };
+            Option<float> width = Column.Definite(context.Theme);
+            Seq<(Exhibit Entry, Option<View> Section, Seq<View> Captions)> specimens = toSeq(shown.Lag(1, Decorate)).Strict();
+            Option<View> heading = Headers
+                ? Some<View>(Row(new Key.Named(nameof(Headers)), 0, new Look(StyleRole.Header), [
+                    Empty with { BoxSizing = sticky },
+                    .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, PhysicalAxis.Horizontal, col + 1)),
+                ])) : None;
+            return new Scroll(PhysicalAxis.Horizontal, new PanelPage(heading, tiers.Map(TierRow)) {
+                StickyHeading = true,
+                HeaderExtras = Headers ? [Divider(PhysicalAxis.Vertical)] : [],
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.Grid,
+                    Label = Spoken.Label.IfNone(nameof(Catalog)),
+                    Grid = new AccessGrid { RowCount = tiers.Count + offset, ColumnCount = states.Count + offset },
                 },
-                new SegmentTrack(items.Take(4).Map(static (item, index) => new TrackSegment(s_named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
-                new Strip<Specimen>(rows, Specimen) { Axis = PhysicalAxis.Horizontal, SynchronizedCollapse = true },
-                new Form<Specimen>(Specimen, new Group<Specimen>(Row.Of<Specimen, string>(static value => value.Text), Row.Of<Specimen, double>(static value => value.Amount)) {
-                    Arrangement = new Arrangement.Sentence { Separator = Specimen.Format.Culture.TextInfo.ListSeparator + " " },
-                }) { Layout = layout },
-                new Toggle(Property.Of<Specimen, bool>(static value => value.Switch).In(Specimen)) { Form = ControlForm.Momentary, Content = [new Text(nameof(ControlForm.Momentary))] },
-                new Table<string>(ready, s_named, [new Column<string>(s_catalog, nameof(Catalog)) { Text = Some<Func<string, string>>(identity) }]) { Chosen = chosen, Numbered = true },
-                new ToolPanel<Specimen>(s_interface, Specimen, Shown<Key>(nameof(ToolPanel<>), new Key.Named(nameof(Specimen)))),
-                new Strip<Specimen>(rows, Specimen) { Axis = PhysicalAxis.Horizontal },
-                new EdgeHandle(Shown<PanelState>(nameof(EdgeHandle), PanelState.Docked), Side.Near),
-                new Notices(keys.Zip(items.Map(static item => new Toast(item))).Map(static held => (held.First, held.Second, held.Second.Lifetime(s_waits))), s_refused),
-                new Menu<Specimen>(rows, Specimen),
-                new Tabs(keys, s_tab, opened),
-                new Steps(items.Map(static item => new Step(s_named(item), item, s_text(item))), opened, s_refused(s_catalog)),
-                new Breadcrumbs(keys, s_tab, s_refused),
-                new Split(PhysicalAxis.Horizontal, items.Map(s_text), Shown<Seq<Factor>>(nameof(Split), items.Map(static _ => Factor.Unit))),
-                new Flex(PhysicalAxis.Horizontal, Seq<Content<string>>(
-                        new Content<string>.Pending(), new Content<string>.Ready(nameof(Catalog)), new Content<string>.Empty(nameof(Catalog)),
-                        new Content<string>.Failed(Fault.Of(SkiaReason.Refused, nameof(Catalog))))
-                    .Map(content => content.Drawn(s_text))),
-                new Flex(PhysicalAxis.Horizontal, Seq<Progress>(
-                        new Progress.Waiting(), new Progress.Running(None), new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(),
-                        new Progress.Failed(Fault.Of(SkiaReason.Refused, nameof(Catalog))))
-                    .Bind(static progress => Seq(ControlForm.Meter, ControlForm.Gauge).Map(form => (View)new ProgressIndicator(progress) { Form = form }))),
-                new ImageView(new Content<ImageSource>.Pending()) { Caption = nameof(ImageView) },
-                new SeriesViewer<string>(navigation, [new Series<string>(s_catalog, nameof(Catalog), ready, s_text)], s_named) { Chosen = chosen },
-                new CodeView(items) { Chosen = chosen },
-                new Diff(new CodeView(items), new CodeView(items.Rev()), [(System.Range.All, System.Range.All)]),
-                new DocumentView(string.Join('\n', items.Map(static item => $"- {item}"))),
-                new Log(toSeq(items.Zip(Enum.GetValues<EventLevel>().Repeat(), static (item, level) =>
-                    new LogEntry(s_named(item), NodaConstants.UnixEpoch, level, item)))) { Chosen = chosen },
-                new NodeGraph(items.Map(static item => new GraphNode(s_named(item), item)), Vector2.One, navigation) { Chosen = chosen },
-                new Timeline<(string Name, Cue Cue)>(PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
-                    Shown<Seq<Lane<(string Name, Cue Cue)>>>(nameof(Timeline<>), Seq(new Lane<(string Name, Cue Cue)>(s_catalog, nameof(Catalog),
-                        items.Map((item, index) => (Name: item, Cue: (Cue)new Cue.Point((float)index / items.Count)))))),
-                    s_cued, s_cue) { Chosen = chosen },
-                new Board<string>(items, s_face, s_named, Gap.Margin) { Chosen = chosen },
-            ];
+            }.Grown()) { Key = Editing.Key.Slot.Grid }.Grown();
+
+            (Exhibit Entry, Option<View> Section, Seq<View> Captions) Decorate(Exhibit entry, Exhibit? prior)
+                => (entry, entry.Item.Section.Filter(_ => Headers && entry.Item.Section != (prior?.Item.Section ?? None))
+                    .Map<View>(name => Label(name, StyleRole.Section, TypeRole.Label) with {
+                        Key = Editing.Key.Slot.Fragment.Under(entry.Key),
+                        Spoken = Accessible.Derived with { Role = AccessRole.Heading, Label = name },
+                    }), Headers ? [new Flex(PhysicalAxis.Horizontal, [
+                        .. entry.Item.Icon.Map<View>(static icon => new Glyph(icon)).ToSeq(),
+                        Label(entry.Item.Name, StyleRole.Caption, TypeRole.Label),
+                        .. entry.Item.Note.Map<View>(note => Label(note, StyleRole.Quiet, TypeRole.Note)).ToSeq(),
+                    ]) { Align = UnitPoint.Center }] : []);
+
+            Text Label(string value, StyleRole style, TypeRole type)
+                => new(query.Marked(value, Find.Marked(value, culture), [], culture)) { Role = type, MaxLines = 1, Style = new(style) };
+
+            Grid Row(Key key, int row, Look style, Seq<View> cells, Option<string> label = default)
+                => new(tracks, [cells]) {
+                    Key = key,
+                    Style = style,
+                    BoxSizing = fill,
+                    Spoken = Accessible.Derived with { Role = AccessRole.Row, Label = label, Grid = new AccessGrid { RowIndex = row } },
+                };
+
+            View Cell(View view, Key key, string label, Option<PhysicalAxis> header = default, Option<int> column = default)
+                => view with {
+                    Key = key,
+                    BoxSizing = header == Some(PhysicalAxis.Vertical) ? sticky : fill,
+                    Spoken = Accessible.Derived with {
+                        Role = AccessRole.GridCell,
+                        Label = label,
+                        Grid = new AccessGrid { ColumnIndex = column, HeaderAxis = header },
+                    },
+                };
+
+            View TierRow((Tier Value, Key Key, string Name) tier, int index) {
+                int row = index + offset;
+                StyleSheet rules = context.Theme.Tiered(tier.Value).Surface.Map(_ => context.Theme.Over(tier.Value, None))
+                    .Map(colors => new StyleSheet([(tier.Value.Role, new ViewStyle {
+                        Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(colors.Ground) { Alpha = colors.Opacity })),
+                    })])).IfNone(StyleSheet.Empty);
+                return Row(tier.Key, row, Look.None with { Rules = rules }, [
+                    .. Headers ? [Cell(Label(tier.Name, StyleRole.Header, TypeRole.Heading), Editing.Key.Slot.Grid, tier.Name, PhysicalAxis.Vertical)] : Seq<View>(),
+                    .. states.Map(state => Cell(new Flex(PhysicalAxis.Vertical, specimens.Bind(specimen =>
+                        specimen.Section.ToSeq().Add(Sample(specimen.Entry, specimen.Captions, tier.Value, state.Value)))) {
+                        Style = Appearance(state.Value) with { Role = tier.Value.Role },
+                    }, state.Key, string.Create(culture, $"{tier.Name} {state.Name}"))),
+                ], tier.Name);
+            }
+
+            View Sample(Exhibit exhibit, Seq<View> captions, Tier tier, StyleState state)
+                => new Flex(PhysicalAxis.Vertical, captions.Add(Presented(exhibit.Content(tier, state), state, width))) {
+                    Key = exhibit.Key,
+                    Gap = Gap.Row,
+                    BoxSizing = fill,
+                    Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = exhibit.Item.Name, Help = exhibit.Item.Note },
+                };
+        }
+
+        Seq<(T Value, Key Key, string Name)> Axis<T>(Seq<T> shown, Seq<T> declared) where T : notnull {
+            HashMap<T, int> positions = toHashMap(declared.Map(static (item, index) => (item, index)));
+            return shown.Distinct().Map(item => (item, (Key)new Key.Ordinal((uint)positions[item]), Item.Of(item).In(culture).Name)).Strict();
+        }
     }
 
-    private static Bound<T> Shown<T>(string name, Option<T> value) where T : notnull => new(new Key.Named(name).Under(s_catalog), name, value, _ => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, name)));
+    // --- [STATES]
+
+    private static Look Appearance(StyleState state)
+        => state == StyleState.Rest ? Look.None : Look.None with {
+            States = [state],
+            Motion = state == StyleState.LessMotion ? Some(MotionLevel.Less) : None,
+        };
+
+    private static View Presented(View view, StyleState state, Option<float> width) {
+        bool force = state != StyleState.Rest && !state.Inherited;
+        View Marked(View child) => Presented(child, state, width);
+        Seq<Span> Spans(Seq<Span> spans) => spans.Map(span => span with { States = span.States.TryAdd(state) });
+
+        View prepared = state == StyleState.Rest && width.IsNone ? view : view switch {
+            Component component => new Adaptive(context => Marked(component.Drawn(context with { Width = width.IfNone(context.Width) }))) {
+                Key = component.Key,
+                BoxSizing = component.BoxSizing,
+                Style = component.Style,
+                Behavior = component.Behavior,
+                Entrance = component.Entrance,
+                Spoken = component.Spoken,
+            },
+            Flex flex => flex with { Views = flex.Views.Map(Marked) },
+            Grid grid => grid with { Rows = grid.Rows.Map(row => row.Map(Marked)) },
+            List list => list with { Element = key => Marked(list.Element(key)) },
+            Scroll scroll => scroll with { Content = Marked(scroll.Content) },
+            Layers layers => layers with { Views = layers.Views.Map(Marked) },
+            Fitted fitted => fitted with { First = Marked(fitted.First), Others = fitted.Others.Map(Marked) },
+            Overflowing overflowing => overflowing with { Views = overflowing.Views.Map(Marked), Rest = hidden => Marked(overflowing.Rest(hidden)) },
+            Opening opening => opening with {
+                Owner = Marked(opening.Owner),
+                Opened = new Lazy<View>(() => Presented(opening.Opened.Value.Styled(Appearance(state)), state, None)),
+            },
+            Plotted plotted => plotted with {
+                Views = plotted.Views.Map(pinned => pinned with { View = Marked(pinned.View) }),
+                Crosshair = plotted.Crosshair.Map<Func<Nearest, View>>(draw => nearest => Marked(draw(nearest))),
+            },
+            Text text when force => text with { Spans = Spans(text.Spans) },
+            Mark { Figure: Figure.Label label } mark when force => mark with { Figure = label with { Spans = Spans(label.Spans) } },
+            Text or Mark or Glyph or Image or Native => view,
+        };
+        return force ? prepared.WithState(state) : prepared;
+    }
 }

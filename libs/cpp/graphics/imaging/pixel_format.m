@@ -1,5 +1,6 @@
 #import "pixel_format.h"
 
+#include <stdckdint.h>
 #include <stdint.h>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,10 +43,22 @@
     case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
         BLOCK(16, Width, Height)
 
+static MTLPixelFormat transfer_format(MTLPixelFormat format, MTLBlitOption options) {
+    switch (options) {
+    case MTLBlitOptionNone:
+        return format;
+    case MTLBlitOptionDepthFromDepthStencil:
+        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatDepth32Float : MTLPixelFormatInvalid;
+    case MTLBlitOptionStencilFromDepthStencil:
+        return format == MTLPixelFormatDepth32Float_Stencil8 ? MTLPixelFormatStencil8 : MTLPixelFormatInvalid;
+    case MTLBlitOptionRowLinearPVRTC:
+    default:
+        return MTLPixelFormatInvalid;
+    }
+}
+
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
-    const NSUInteger plane = options == MTLBlitOptionNone ? format : format == MTLPixelFormatDepth32Float_Stencil8
-        ? options == MTLBlitOptionDepthFromDepthStencil ? MTLPixelFormatDepth32Float : options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8 : MTLPixelFormatInvalid
-        : MTLPixelFormatInvalid;
+    const NSUInteger plane = transfer_format(format, options);
     switch (plane) {
         CHANNELS(R, 1);
         CHANNELS(RG, 2);
@@ -129,11 +142,29 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 #undef BLOCK
 #undef TEXEL
 
+pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_t row_stride, size_t image_stride) {
+    size_t row_bytes = 0U;
+    const bool row_fits = block.bytes != 0U && block.width != 0U && extent.width != 0U && !ckd_mul(&row_bytes, 1U + (extent.width - 1U) / block.width, block.bytes);
+    const size_t pitch = row_stride == 0U ? row_bytes : row_stride;
+    size_t preceding_rows = 0U;
+    size_t image_bytes = 0U;
+    const bool image_fits = row_fits && block.height != 0U && extent.height != 0U && pitch >= row_bytes && pitch % block.bytes == 0U
+                            && !ckd_mul(&preceding_rows, (extent.height - 1U) / block.height, pitch) && !ckd_add(&image_bytes, preceding_rows, row_bytes);
+    const size_t stride = image_stride == 0U ? image_bytes : image_stride;
+    size_t preceding_images = 0U;
+    size_t required = 0U;
+    return image_fits && extent.depth != 0U && stride >= image_bytes && stride % block.bytes == 0U && !ckd_mul(&preceding_images, extent.depth - 1U, stride)
+                   && !ckd_add(&required, preceding_images, image_bytes)
+               ? (pixel_transfer){.row_stride = pitch, .image_stride = stride, .image_bytes = image_bytes, .required_bytes = required}
+               : (pixel_transfer){};
+}
+
+size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
+    const bool apple2 = type != MTLTextureType3D && [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
+    return type == MTLTextureType3D ? 2048U : type == MTLTextureTypeTextureBuffer ? (size_t)1U << (apple2 ? 26U : 28U) : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U : apple2 ? 8192U : 16384U;
+}
+
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block) {
-    const bool apple2 = [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
-    const size_t width = type == MTLTextureTypeTextureBuffer ? (size_t)1U << (apple2 ? 26U : 28U)
-                         : type == MTLTextureType3D          ? 2048U
-                         : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U
-                         : apple2 ? 8192U : 16384U;
+    const size_t width = pixel_texture_maximum_width(device, type);
     return block.width != 0U && block.bytes != 0U ? MIN(1U + (width - 1U) / block.width, device.maxBufferLength / block.bytes) : 0U;
 }

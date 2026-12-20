@@ -5,50 +5,54 @@ using Rasm.Traversals;
 namespace Rasm.Storage.Watching;
 
 internal sealed class NoticeBuffer<T>(int capacity, Func<T, T> overflow) : IDisposable {
+    private sealed record UntilClosed : TransducerM<IO, Option<T>, T> {
+        public override ReducerM<IO, Option<T>, TState> Reduce<TState>(ReducerM<IO, T, TState> reducer)
+            => (state, item) => item.Match(Some: value => reducer(state, value), None: () => Reduced.DoneIO(state));
+    }
+
     private readonly Lock _gate = new();
-    private readonly Channel<Unit> _ready = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
-        SingleReader = true,
-        FullMode = BoundedChannelFullMode.DropWrite,
-    });
-    private Seq<T> _pending;
+    private readonly Channel<T> _pending = Channel.CreateBounded<T>(capacity);
     private bool _completed;
 
-    internal Source<T> Notices => new(Source.lift(_ready).runSource
-        .Bind(_ => SourceT.liftIO<IO, Seq<T>>(IO.lift(Take)))
-        .Bind(static pending => pending.FoldMap(Source.pure).runSource));
+    internal Source<T> Notices => Read(_pending.Reader);
+
+    internal static Source<T> Read(ChannelReader<T> reader) {
+        return new Source<Option<T>>(SourceT.foreverM(IO.liftVAsync(ReadAsync))).Transform(new UntilClosed());
+
+        async ValueTask<Option<T>> ReadAsync(EnvIO scope) {
+            while (await reader.WaitToReadAsync(scope.Token).ConfigureAwait(false))
+                if (reader.TryRead(out T? item))
+                    return Some(item);
+
+            return None;
+        }
+    }
 
     internal Unit Publish(T item, bool replace = false) {
-        lock (_gate) {
-            _ = _completed ? unit : Signal(replace || _pending.Count >= capacity ? [overflow(item)] : _pending.Add(item));
-            return unit;
+        lock (_gate)
+            return _completed || (!replace && _pending.Writer.TryWrite(item)) ? unit : Resync(item);
+    }
+
+    private Unit Resync(T item) {
+        Drain();
+        return ignore(_pending.Writer.TryWrite(overflow(item)));
+    }
+
+    private void Drain() {
+        while (_pending.Reader.TryRead(out _)) {
         }
     }
 
     internal Unit Complete(Exception? failure = null) {
         lock (_gate) {
             _completed = true;
-            return ignore(_ready.Writer.TryComplete(failure));
+            return ignore(_pending.Writer.TryComplete(failure));
         }
     }
 
     public void Dispose() {
-        lock (_gate) {
-            _pending = [];
-            _ = Complete();
-        }
-    }
-
-    private Unit Signal(Seq<T> pending) {
-        _pending = pending;
-        return ignore(_ready.Writer.TryWrite(unit));
-    }
-
-    private Seq<T> Take() {
-        lock (_gate) {
-            Seq<T> pending = _pending;
-            _pending = [];
-            return pending;
-        }
+        _ = Complete();
+        Drain();
     }
 }
 
@@ -81,95 +85,126 @@ public sealed class WatchSink : IDisposable {
 }
 
 public sealed class WatchSubscription : IAsyncDisposable {
-    private readonly WatchSink _sink;
-    private readonly IO<Unit> _release;
-    private readonly Lock _lifecycle = new();
+    private readonly Lock _gate = new();
     private int _claimed;
-    private Task? _stopping;
+    private Task<Unit>? _stopping;
 
-    private WatchSubscription(WatchSink sink, IO<Unit> release) => (_sink, _release) = (sink, release);
+    private WatchSubscription(string channel, Option<string> prefix, Source<ChangeNotice> notices, IO<Unit> release)
+        => (ChannelName, Prefix, Stream, Release) = (channel, prefix, notices, release);
 
-    public string Channel => _sink.ChannelName;
+    public string ChannelName { get; }
 
-    public Option<string> Prefix => _sink.Prefix;
+    public Option<string> Prefix { get; }
 
-    public Source<ChangeNotice> Notices => new(SourceT.liftIO<IO, WatchSubscription>(useAsync(IO.lift(Fin<WatchSubscription> () =>
-            Interlocked.Exchange(ref _claimed, 1) is 0 ? this : Fault.Of(StorageReason.Taken, Channel))))
-        .Bind(_ => _sink.Notices.runSource));
+    private Source<ChangeNotice> Stream { get; }
+
+    private IO<Unit> Release { get; }
+
+    public Source<ChangeNotice> Notices => new(SourceT.liftIO<IO, Source<ChangeNotice>>(IO.lift(Fin<Source<ChangeNotice>> () =>
+            Interlocked.Exchange(ref _claimed, 1) is 0 ? Stream : Fault.Of(StorageReason.Taken, ChannelName)))
+        .Bind(static source => source.runSource));
 
     public static IO<WatchSubscription> Start(string channel, Option<string> prefix, Func<WatchSink, IO<IO<Unit>>> attach, int capacity = 256,
         StringComparison comparison = StringComparison.Ordinal)
-        => IO.lift(Fault.Unless(capacity >= 1, StorageReason.Invalid, (Channel: channel, Capacity: capacity)))
-            .Bind(_ => IO.lift(() => new WatchSink(channel, prefix, capacity, comparison)))
-            .Bind(sink => IO.env.Bind(env => IO.liftVAsync(() => attach(sink).BracketFail().RunAsync(env))
-                .Bind(release => env.Token.IsCancellationRequested
-                    ? release.Bind(static _ => IO.fail<WatchSubscription>(Errors.Cancelled))
-                    : IO.pure(new WatchSubscription(sink, release)))
-                .Uninterrupted));
+        => Open(channel, prefix, capacity, () => new WatchSink(channel, prefix, capacity, comparison), attach, static sink => sink.Notices);
 
     public static IO<WatchSubscription> FromEvents<T>(string channel, Option<string> prefix, Func<Action<Option<T>>, IO<IO<Unit>>> attach,
         Func<Option<T>, IO<ChangeNotice>> decode, int capacity = 256, StringComparison comparison = StringComparison.Ordinal)
-        => FromSource(channel, prefix,
-            from pending in use(() => new NoticeBuffer<Option<T>>(capacity, static _ => None))
-            from _ in use(attach(item => ignore(pending.Publish(item, replace: item.IsNone))), static release => release)
-            select new Source<ChangeNotice>(from item in pending.Notices.runSource
-                                            from notice in decode(item)
-                                            select notice),
-            capacity, comparison);
+        => Open(channel, prefix, capacity, () => new NoticeBuffer<Option<T>>(capacity, static _ => None),
+            pending => attach(item => ignore(pending.Publish(item, replace: item.IsNone))),
+            pending => new Source<ChangeNotice>(from item in pending.Notices.runSource
+                                                from notice in decode(item)
+                                                select notice).Filter(notice => notice.Matches(prefix, comparison)));
+
+    private static IO<WatchSubscription> Open<T>(
+        string channel, Option<string> prefix, int capacity, Func<T> buffer, Func<T, IO<IO<Unit>>> attach, Func<T, Source<ChangeNotice>> notices)
+        where T : IDisposable {
+        return IO.lift(Fault.Unless(capacity >= 1, StorageReason.Invalid, (Channel: channel, Capacity: capacity))).Bind(_ =>
+            IO.env.Bind(caller => IO.lift(buffer).Transferring(
+                owned => IO.lift(() => new Resources(parent: null)).Transferring(
+                    resources => Registered(owned, resources, caller),
+                    resources => ReleaseIn(resources, caller.SyncContext, ReleaseTracked)),
+                static owned => IO.lift(owned.Dispose)).Uninterrupted));
+
+        IO<WatchSubscription> Registered(T owned, Resources resources, EnvIO caller)
+            => IO.liftVAsync(async () => {
+                using EnvIO scope = EnvIO.New(resources, caller.Token, caller.Source, caller.SyncContext);
+                return await attach(owned).RunAsync(scope).ConfigureAwait(false);
+            }).Transferring(
+                detach => IO.lift(() => {
+                    caller.Token.ThrowIfCancellationRequested();
+                    return new WatchSubscription(channel, prefix, notices(owned),
+                        IO.lift(owned.Dispose).Ensuring(ReleaseIn(resources, caller.SyncContext, detach.Ensuring(ReleaseTracked))));
+                }),
+                detach => ReleaseIn(resources, caller.SyncContext, detach));
+    }
+
+    private static IO<Unit> ReleaseTracked => IO.lift(static scope => scope.Resources.DisposeU(scope));
+
+    private static IO<Unit> ReleaseIn(Resources resources, SynchronizationContext? context, IO<Unit> detach)
+        => IO.liftVAsync(async () => {
+            using EnvIO scope = EnvIO.New(resources, token: CancellationToken.None, syncContext: context);
+            return await detach.RunAsync(scope).ConfigureAwait(false);
+        });
 
     public static IO<WatchSubscription> FromSource(string channel, Option<string> prefix, IO<Source<ChangeNotice>> open, int capacity = 256,
-        StringComparison comparison = StringComparison.Ordinal)
-        => Start(channel, prefix, sink => IO.liftVAsync(async env => {
+        StringComparison comparison = StringComparison.Ordinal) {
+        return Start(channel, prefix, Attach, capacity, comparison);
+
+        IO<IO<Unit>> Attach(WatchSink sink) => IO.lift(env => Launch(sink, env.SyncContext))
+            .Transferring(
+                pump => IO.liftAsync(env => pump.Ready.Task.WaitAsync(env.Token).ToUnit()).Map(_ => pump.Stop),
+                static pump => pump.Stop);
+
+        (TaskCompletionSource Ready, IO<Unit> Stop) Launch(WatchSink sink, SynchronizationContext? context) {
             CancellationTokenSource stopping = new();
             TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            SemaphoreSlim finished = new(initialCount: 0, maxCount: 1);
+            Channel<Fin<Unit>> stopped = Channel.CreateBounded<Fin<Unit>>(1);
             _ = Task.Run(PumpAsync, CancellationToken.None);
-            try {
-                await ready.Task.WaitAsync(env.Token).ConfigureAwait(false);
-                return IO.liftAsync(() => StopAsync().ToUnit());
-            } catch {
-                await StopAsync().ConfigureAwait(false);
-                throw;
-            }
+            return (ready, IO.liftAsync(() => stopping.CancelAsync().ToUnit())
+                .Ensuring(IO.liftVAsync(env => stopped.Reader.ReadAsync(env.Token)).Bind(static outcome => IO.lift(outcome)))
+                .Ensuring(IO.lift(stopping.Dispose)));
 
             async Task PumpAsync() {
-                IO<Unit> drain = open.Bind(source => IO.lift(() => ignore(ready.TrySetResult())) >> source.ReduceIO(unit, (_, notice) => IO.lift(() => {
-                    sink.Publish(notice);
-                    return Reduced.Continue(unit);
-                })));
-                IO<Unit> scoped = IO.liftVAsync(async () => {
-                    using EnvIO scope = EnvIO.New(token: stopping.Token, syncContext: env.SyncContext);
-                    return await drain.Bracket().RunAsync(scope).ConfigureAwait(false);
-                });
+                IO<Unit> drain = open.Bind(source => IO.lift(() => ignore(ready.TrySetResult())) >>
+                    source.ReduceIO(unit, (_, notice) => IO.lift(() => {
+                        sink.Publish(notice);
+                        return Reduced.Continue(unit);
+                    })));
+                Resources resources = new(parent: null);
                 try {
-                    _ = await scoped
-                        .IfFail(error => stopping.IsCancellationRequested && StorageReason.IsCancelled(error)
-                            ? IO.lift(() => ignore(ready.TrySetCanceled(stopping.Token)))
-                            : IO.lift(() => {
-                                _ = ready.TrySetException(error.ToException());
-                                sink.Fail(error);
-                            }))
-                        .RunAsync(CancellationToken.None).ConfigureAwait(false);
+                    Fin<Unit> outcome = await IO.liftVAsync(async () => {
+                        using EnvIO scope = EnvIO.New(resources, stopping.Token, stopping, context);
+                        return await drain.RunAsync(scope).ConfigureAwait(false);
+                    }).RunSafeAsync().ConfigureAwait(false);
+                    _ = outcome.IfFail(Report);
                 } finally {
+                    Fin<Unit> released = await ReleaseIn(resources, context, ReleaseTracked).RunSafeAsync().ConfigureAwait(false);
+                    _ = released.IfFail(error => {
+                        sink.Fail(error);
+                        return unit;
+                    });
                     sink.Complete();
-                    _ = finished.Release();
+                    _ = stopped.Writer.TryWrite(released);
+                    _ = stopped.Writer.TryComplete();
+                }
+
+                Unit Report(Error error) {
+                    if (stopping.IsCancellationRequested && StorageReason.IsCancelled(error))
+                        return ignore(ready.TrySetCanceled(stopping.Token));
+
+                    _ = ready.TrySetException(error.ToException());
+                    sink.Fail(error);
+                    return unit;
                 }
             }
-
-            async Task StopAsync() {
-                using (stopping)
-                using (finished)
-                    await Task.WhenAll(stopping.CancelAsync(), finished.WaitAsync(CancellationToken.None)).ConfigureAwait(false);
-            }
-        }), capacity, comparison);
-
-    public ValueTask DisposeAsync() {
-        lock (_lifecycle)
-            return new(_stopping ??= StopAsync());
+        }
     }
 
-    private async Task StopAsync() {
-        _sink.Dispose();
-        _ = await _release.RunAsync(CancellationToken.None).ConfigureAwait(false);
-    }
+    internal IO<Unit> Close => IO.liftVAsync(env => {
+        lock (_gate)
+            return new ValueTask<Unit>(_stopping ??= Task.Run(() => Release.RunAsync(env).AsTask(), CancellationToken.None));
+    }).Uninterrupted;
+
+    public ValueTask DisposeAsync() => new(Close.RunAsync(CancellationToken.None).AsTask());
 }

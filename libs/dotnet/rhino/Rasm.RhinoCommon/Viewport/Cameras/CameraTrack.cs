@@ -2,33 +2,17 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
+using Rasm.Skia.Styling;
+using Rasm.Skia.Editing.Values;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum CameraPacing { Linear, EaseIn, EaseOut, EaseInOut, Hold }
-
 public enum CameraInterpolation { RelativePose, Spline }
 
-public static class CameraPacings {
-    extension(CameraPacing pacing) {
-        public double Eased(double share)
-            => pacing switch {
-                CameraPacing.Linear => share,
-                CameraPacing.EaseIn => share * share,
-                CameraPacing.EaseOut => share * (2d - share),
-                CameraPacing.EaseInOut => share * share * (3d - 2d * share),
-                CameraPacing.Hold => share switch {
-                    >= 1d => 1d,
-                    _ => 0d,
-                },
-            };
-    }
-}
-
 public sealed record CameraKeyframe(CameraView View) {
-    public CameraPacing Departure { get; init; }
+    public Option<Easing> Departure { get; init; } = Some(Easing.Linear);
 
     public Option<double> Station { get; init; }
 }
@@ -39,8 +23,9 @@ public sealed class CameraTrack {
     private readonly Func<int, Fin<CameraView>> _frame;
 
     internal CameraTrack(int count, bool closed, Func<double, Fin<CameraView>> sample, Func<int, Fin<CameraView>>? frame = null,
-        Seq<int> cueFrames = default, Seq<int> cutFrames = default)
-        => (Count, IsClosed, _sample, _frame, CueFrames, CutFrames) = (count, closed, sample, frame ?? (index => sample(Progress(count, closed, index))), cueFrames, cutFrames);
+        Seq<int> cueFrames = default, Seq<int> cutFrames = default, Seq<(CameraCue Cue, int Frame)> cues = default)
+        => (Count, IsClosed, _sample, _frame, CueFrames, CutFrames, Cues) =
+            (count, closed, sample, frame ?? (index => sample(Progress(count, closed, index))), cueFrames, cutFrames, cues);
 
     internal static double Progress(int count, bool closed, int index) => (double)index / int.Max(1, closed ? count : count - 1);
 
@@ -49,6 +34,8 @@ public sealed class CameraTrack {
     public bool IsClosed { get; }
 
     public Seq<int> CueFrames { get; }
+
+    public Seq<(CameraCue Cue, int Frame)> Cues { get; }
 
     public Seq<int> CutFrames { get; }
 
@@ -64,22 +51,25 @@ public sealed class CameraTrack {
     public Fin<Seq<CameraView>> Sample() => toSeq(Enumerable.Range(0, Count)).Traverse(Frame).As();
 
     public CameraTrack Map(Func<CameraView, Fin<CameraView>> change)
-        => new(Count, IsClosed, progress => _sample(progress).Bind(change), index => _frame(index).Bind(change), CueFrames, CutFrames);
+        => new(Count, IsClosed, progress => _sample(progress).Bind(change), index => _frame(index).Bind(change), CueFrames, CutFrames, Cues);
 
     // --- [KEYFRAMES]
 
     public static Fin<CameraTrack> Through(Seq<CameraKeyframe> keys, int frames, CameraInterpolation interpolation = CameraInterpolation.RelativePose, Option<CameraView> format = default)
-        => from cues in Schedule(keys.Map(static key => key.Station), frames)
-           let opening = format.IfNone(() => keys[0].View)
-           from conformed in keys.Traverse(key => key.View.Conformed(opening)).As()
+        => Schedule(keys.Map(static key => key.Station), frames)
+            .Bind(schedule => Through(keys, frames, interpolation, format, schedule));
+
+    internal static Fin<CameraTrack> Through(Seq<CameraKeyframe> keys, int frames, CameraInterpolation interpolation, Option<CameraView> format,
+        Seq<int> schedule, Seq<(CameraCue Cue, int Frame)> cues = default)
+        => from conformed in keys.Traverse(key => key.View.Conformed(format.IfNone(() => keys[0].View))).As()
            let end = frames - 1
-           let stations = cues.ToArray()
+           let stations = schedule.ToArray()
            let poses = conformed.ToArray()
            let departures = keys.Zip(keys.Tail, Departure).ToArray()
            let segments = departures.Select((pace, index) => Between(poses, stations, index, interpolation, pace)).ToArray()
-           let cuts = toSeq(departures.Index().Where(static item => item.Item is CameraPacing.Hold).Select(item => stations[item.Index + 1])).Strict()
+           let cuts = toSeq(departures.Index().Where(static item => item.Item.IsNone).Select(item => stations[item.Index + 1])).Strict()
            select new CameraTrack(frames, closed: false, progress => At(segments, stations, progress * end),
-               index => At(segments, stations, index), cues, cuts);
+               index => At(segments, stations, index), schedule, cuts, cues);
 
     public static Fin<Seq<int>> Schedule(Seq<Option<double>> stations, int frames) {
         int last = stations.Count - 1;
@@ -93,32 +83,33 @@ public sealed class CameraTrack {
             .Choose(static key => key.Station.Map(progress => (key.Cue, Progress: progress))).Strict();
         return from count in Fault.Unless(last >= 1 && frames > last, RhinoReason.OutOfRange, (last + 1, frames))
                let pairs = anchors.Zip(anchors.Skip(1)).Strict()
-               from ordered in Fault.Unless(anchors is [{ Progress: 0d }, .., { Progress: 1d }]
+               from ordered in Fault.Unless(anchors is [{ Progress: >= 0d }, .., { Progress: <= 1d }]
                    && pairs.ForAll(static pair => pair.First.Progress < pair.Second.Progress), RhinoReason.Invalid, anchors)
                let spans = pairs.Map(pair => (Count: pair.Second.Cue - pair.First.Cue,
                    Start: Frame(pair.First.Progress), End: Frame(pair.Second.Progress))).Strict()
                from distinct in Fault.Unless(spans.ForAll(static span => span.End - span.Start >= span.Count), RhinoReason.Mismatched, (anchors, frames))
                select spans.Bind(static span => toSeq(Enumerable.Range(0, span.Count)
-                   .Select(offset => span.Start + (int)((long)(span.End - span.Start) * offset / span.Count)))).Add(end).Strict();
+                   .Select(offset => span.Start + (int)((long)(span.End - span.Start) * offset / span.Count)))).Add(spans[^1].End).Strict();
 
         int Frame(double progress) => int.CreateChecked(double.Round(progress * end, MidpointRounding.AwayFromZero));
     }
 
-    private static CameraPacing Departure(CameraKeyframe start, CameraKeyframe end)
+    private static Option<Easing> Departure(CameraKeyframe start, CameraKeyframe end)
         => start.View.Pose.Lens.Paired(end.View.Pose.Lens, static (_, _) => unit, static (_, _) => unit, static (_, _) => unit).IsSome
             ? start.Departure
-            : CameraPacing.Hold;
+            : None;
 
     private static Func<double, Fin<CameraView>> Between(CameraView[] keys, int[] stations, int index, CameraInterpolation interpolation,
-        CameraPacing pacing) {
+        Option<Easing> pacing) {
         CameraView start = keys[index];
         CameraView end = keys[index + 1];
-        Func<double, Fin<CameraView>> path = (pacing, interpolation) switch {
-            (CameraPacing.Hold, _) => share => share >= 1d ? end : start,
-            (_, CameraInterpolation.RelativePose) => start.Toward(end),
-            (_, CameraInterpolation.Spline) => Spline(keys, stations, index),
+        Func<double, Fin<CameraView>> path = interpolation switch {
+            CameraInterpolation.RelativePose => start.Toward(end),
+            CameraInterpolation.Spline => Spline(keys, stations, index),
         };
-        return share => path(pacing.Eased(share));
+        return share => pacing.Match(
+            Some: ease => path(ease.At(Fraction.Clamped((float)share)).Map(static point => double.Clamp(point.Progress, 0d, 1d)).IfNone(share)),
+            None: () => share >= 1d ? end : start);
     }
 
     private static Func<double, Fin<CameraView>> Spline(CameraView[] keys, int[] stations, int index) {
@@ -148,10 +139,10 @@ public sealed class CameraTrack {
     }
 
     private static Fin<CameraView> At(Func<double, Fin<CameraView>>[] segments, int[] stations, double frame) {
-        int index = int.Min(segments.Length - 1, System.Array.BinarySearch(stations, (int)frame) switch {
+        int index = int.Clamp(System.Array.BinarySearch(stations, (int)frame) switch {
             < 0 and var missing => ~missing - 1,
             var found => found,
-        });
+        }, 0, segments.Length - 1);
         return segments[index](double.Clamp((frame - stations[index]) / (stations[index + 1] - stations[index]), 0d, 1d));
     }
 
@@ -206,7 +197,7 @@ internal sealed record CameraRail(bool Closed, double Length, Func<double, Fin<P
         };
 
     private static Fin<CameraRail> Authored(AnimationPath.FromPoints path) {
-        Seq<Point3d> vertices = Vertices(path.Points);
+        Seq<Point3d> vertices = Vertices(path.Path);
         return path.Smooth && vertices.Distinct().Skip(2).Any()
             ? AnimationPath.FromPoints.Interpolated(vertices).Bind(static curve => {
                 using Curve owned = curve;
@@ -262,10 +253,10 @@ internal sealed record CameraRail(bool Closed, double Length, Func<double, Fin<P
            select new CameraRail(line.Count > 1 && line[0] == line[^1], length, share => line.PointAt(parameter(share)));
 
     private static Func<double, double> ByDistance(Polyline line, double length) {
-        double[] distances = toSeq(line.GetSegments()).Scan(0d, static (total, segment) => total + segment.Length).ToArray();
+        double[] distances = [.. toSeq(line.GetSegments()).Scan(0d, static (total, segment) => total + segment.Length)];
         return share => System.Array.BinarySearch(distances, share * length) switch {
             >= 0 and var index => index,
-            var next => ~next - 1 + new Interval(distances[~next - 1], distances[~next]).NormalizedParameterAt(share * length),
+            var next => ~next - 1 + (share * length - distances[~next - 1]) / (distances[~next] - distances[~next - 1]),
         };
     }
 

@@ -4,6 +4,10 @@
 #include "../../shading/primitives.h"
 #include "../../shading/varying.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/noise.h"
+#endif
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Phosphor_mask_parameters {
@@ -85,17 +89,25 @@ static inline auto scanline(const uint row, const int32_t lines, const uint heig
     return row * (count / height) + (row * (count % height) + count / 2U) / height;
 }
 
+static inline auto pulse_area(const float2 span, const float peak) -> float {
+    const float2 rise = metal::clamp(span, 0.0F, peak);
+    const float2 fall = metal::clamp(span, peak, 1.0F);
+    return 0.5F * (safe_div((rise.y - rise.x) * (rise.x + rise.y), peak) + safe_div((fall.y - fall.x) * ((1.0F - fall.x) + (1.0F - fall.y)), 1.0F - peak));
+}
+
 static inline auto phosphor_mask(const uint2 position, const Raster_parameters parameters) -> float3 {
     constexpr float channels = 3.0F;
     const float2 period = parameters.mask.period;
     const float2 span = (1.0F / parameters.pitch) / period;
     const float4 aperture = metal::saturate(float4(float3(1.0F / (channels * period.x)), (1.0F - parameters.mask.gap) / period.y));
     const float4 offset = float4((float3(0.0F, 1.0F, 2.0F) + float3(parameters.misalignment)) / (channels * period.x), 0.0F);
+    const float2 cycles(period_product(span.x, float(position.x)), period_product(span.y, float(position.y)));
     const auto triad = [&](const float shift) {
-        const float2 at = metal::fma(float2(position), span, float2(shift));
+        const float2 at = cycles + shift;
         const float4 start = metal::fract(at.xxxy - offset);
-        const float4 end = start + span.xxxy;
-        const float4 area = metal::floor(end) * aperture + metal::min(metal::fract(end), aperture) - metal::min(start, aperture);
+        const float4 tail = metal::max(span.xxxy - (1.0F - start), 0.0F);
+        const float4 first = metal::clamp(aperture - start, 0.0F, span.xxxy);
+        const float4 area = metal::fma(metal::floor(tail), aperture, first + metal::min(metal::fract(tail), aperture));
         const float4 coverage = area / span.xxxy;
         return coverage.rgb * coverage.a;
     };
@@ -119,8 +131,16 @@ inline auto raster_applied(const float4 color, const uint2 position, const uint2
     const auto phosphor = [&] {
         const float age = metal::fract(parameters.sweep - y / height);
         const float fall = parameters.fade * M_LN2_F;
-        const float mean_inverse = fall < 0.0625F ? 1.0F + fall * (0.5F + fall / 12.0F) : fall / (1.0F - metal::precise::exp(-fall));
-        return metal::fast::exp(-fall * age) * mean_inverse;
+        const float pixel = 1.0F / height;
+        const float2 wrapped = metal::max(0.5F * pixel - float2(age, 1.0F - age), 0.0F);
+        const auto exposure = [&](const float first, const float width) {
+            const float decay = fall * width;
+            const float area = decay < 0.03125F ? width * (1.0F - decay * (0.5F - decay / 6.0F)) : (1.0F - metal::precise::exp(-decay)) / fall;
+            return metal::fast::exp(-fall * first) * area;
+        };
+        const float center = exposure(metal::max(age - 0.5F * pixel, 0.0F), pixel - wrapped.x - wrapped.y);
+        const float overlap = wrapped.x > 0.0F ? exposure(1.0F - wrapped.x, wrapped.x) : wrapped.y > 0.0F ? exposure(0.0F, wrapped.y) : 0.0F;
+        return (center + overlap) / (pixel * exposure(0.0F, 1.0F));
     };
     const float3 mask = parameters.strength != 0.0F ? metal::mix(float3(1.0F), phosphor_mask(position, parameters), parameters.strength) : float3(1.0F);
     const float gain = parameters.fade > 0.0F ? phosphor() : 1.0F;
@@ -137,21 +157,18 @@ inline auto snow_applied(const float4 color, const uint2 position, const uint2 e
         const int2 cells = int2(metal::floor(pixel)) - int2(int(parameters.start > 0.0F), 0);
         const int line = int(scanline(position.y, parameters.lines, extent.y));
         const uint field = seeded(parameters.seed);
-        const auto integral = [](const float age) {
-            const float seen = metal::saturate(age);
-            return seen * (1.0F - 0.5F * seen);
-        };
-        return parameters.amount * length * fold(0U, uint(cells.y - cells.x + 1), 1U, 0.0F, [&](const uint index, const float held) {
+        const auto area = [&](const float after, const float before) { return pulse_area(float2(pixel.x, metal::clamp(before, pixel.x, pixel.y)) - after, 0.0F); };
+        const float2 visible = fold(0U, uint(cells.y - cells.x + 1), 1U, float2(0.0F, pixel.x - 1.0F), [&](const uint index, const float2 held) {
             const int cell = cells.x + int(index);
             const float2 draw = unit_draws(int4(cell, line, 0, 0), field).xy;
             const float start = float(cell) + parameters.start * draw.y;
             const float location = start * length / size.x;
             const float density = varied(parameters.density, float2(location, (float(line) + 0.5F) / float(metal::max(parameters.lines, 1))));
-            const float2 age = pixel - start;
-            return draw.x < density ? metal::max(held, integral(age.y) - integral(age.x)) : held;
+            return draw.x < density ? float2(held.x + area(held.y, start), start) : held;
         });
+        return parameters.amount * length * (visible.x + area(visible.y, pixel.y));
     };
-    const float streak = parameters.amount != 0.0F && metal::max(parameters.density.value, parameters.density.least) > 0.0F ? streaked() : 0.0F;
+    const float streak = parameters.amount != 0.0F && parameters.density.value > 0.0F ? streaked() : 0.0F;
     const float dimming = parameters.hum * (1.0F + metal::cospi(2.0F * (uv.y + parameters.hum_phase))) / 2.0F;
     const float3 lit = metal::mix(color.rgb, float3(color.a), streak);
     return float4(lit - dimming * metal::dot(float3(parameters.luma), lit), color.a);
@@ -166,13 +183,16 @@ inline auto video_noise_applied(const float4 signal, const uint2 position, const
     const uint field = seeded(metal_seed_parameters{parameters.seed.seed, 0U, parameters.seed.stream});
     const float link = metal::saturate(parameters.link);
     const float4 temporal(1.0F, link, link * link, link * link * link);
-    const float variance = metal::length_squared(temporal);
-    const float shared = link * temporal.w * temporal.w / (variance - link * metal::length_squared(temporal.xyz));
+    const float tail = temporal.w * temporal.w;
+    const float head = metal::length_squared(temporal.xyz);
+    const float total = metal::fma(1.0F - link, head, tail);
+    const float fixed_weight = metal::sqrt(link * tail / total);
+    const float moving_weight = metal::sqrt((1.0F - link) / total);
     const auto row = [&](const int x) {
         const auto sample = [&](const uint back) { return normal_draws(int4(x, line, as_type<int>(parameters.seed.period - back), 0), field).xyz; };
         const auto rolling = [&] { return sample(0U) + temporal.y * sample(1U) + temporal.z * sample(2U) + temporal.w * sample(3U); };
-        const float3 fixed = link > 0.0F ? metal::sqrt(shared) * normal_draws(int4(x, line, 0, 1), field).xyz : float3(0.0F);
-        return fixed + (link >= 1.0F ? float3(0.0F) : link <= 0.0F ? sample(0U) : metal::sqrt((1.0F - shared) / variance) * rolling());
+        const float3 fixed = fixed_weight > 0.0F ? fixed_weight * normal_draws(int4(x, line, 0, 1), field).xyz : float3(0.0F);
+        return fixed + (link >= 1.0F ? float3(0.0F) : link <= 0.0F ? sample(0U) : moving_weight * rolling());
     };
     const float3 noise = weights.x * row(cell) + weights.y * row(cell + 1);
     return float4(signal.xyz + float2(parameters.level).xyy * noise, signal.w);
@@ -182,7 +202,7 @@ inline auto cross_color_applied(const float4 color, const uint2 position, const 
     const uint line = scanline(position.y, parameters.lines, extent.y);
     const auto modulated = [&] {
         const float carrier = parameters.subcarrier / float(extent.x);
-        const float turn = metal::fract(carrier * (float(position.x) + 0.5F)) + metal::fract(metal::fma(parameters.advance, float(line), parameters.phase));
+        const float turn = metal::fract(period_product(carrier, float(position.x) + 0.5F) + parameters.phase + period_product(parameters.advance, float(line)));
         const float leak = parameters.amount * (color.x - parameters.lowpass.read(position).x);
         const float swing = 1.0F - 2.0F * float(parameters.alternates & (parameters.odd ^ line) & 1U);
         const float sinc = carrier != 0.0F ? metal::sinpi(carrier) / (M_PI_F * carrier) : 1.0F;

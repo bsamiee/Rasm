@@ -9,6 +9,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
+using Rasm.RhinoCommon.UI;
 
 namespace Darkroom.Interface;
 
@@ -120,15 +121,15 @@ internal static class PanelLayout {
     internal static View.Text Note(string text) => new(text) { Role = TypeRole.Note };
 
     internal static Question<T> Choices<T>(string key, T initial, Seq<T> options, Func<T, Item<T>> face) where T : notnull
-        => new(DarkroomWords.Write(key), initial,
+        => new(DarkroomWords.Write(LocalText.Culture, key), initial,
             new Group<T>(ChoiceField<T, T>(key, static value => value, static (_, value) => value, options.Distinct(), face))) {
-            Accept = Some(DarkroomWords.Write("Views.Apply")),
+            Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
         };
 
     internal static Field<TState, T> ChoiceField<TState, T>(string key, Func<TState, T> read,
         Func<TState, T, TState> write, Seq<T> options, Func<T, Item<T>> face)
         where TState : notnull where T : notnull
-        => new(new Property<TState, T>(new Key.Named(key), DarkroomWords.Write(key), value => Some(read(value))) {
+        => new(new Property<TState, T>(new Key.Named(key), DarkroomWords.Write(LocalText.Culture, key), value => Some(read(value))) {
             Write = Some<Func<TState, T, Fin<TState>>>((value, choice) => write(value, choice)),
             Domain = _ => new Domain<T>.Offered(options),
         }) { Face = (_, choice) => face(choice), Control = ControlForm.Menu };

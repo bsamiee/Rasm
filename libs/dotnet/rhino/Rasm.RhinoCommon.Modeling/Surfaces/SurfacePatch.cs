@@ -30,19 +30,13 @@ public sealed record NetworkCrossing(Seq<Curve> V) {
     public (NetworkContinuity Start, NetworkContinuity End) VEnds { get; init; } = (NetworkContinuity.Position, NetworkContinuity.Position);
 }
 
-public closed record BlendCenter {
-    public sealed record Automatic : BlendCenter;
-
-    public sealed record Position(Point3d Point) : BlendCenter;
-
-    public sealed record Oriented(Point3d Point, Vector3d Normal) : BlendCenter;
-
-    public sealed record Refined(Point3d Point, Vector3d Normal, (double Relative, double Zero) Curvature, int MaxRefinements) : BlendCenter;
+public readonly union BlendCenter(Point3d, (Point3d Point, Vector3d Normal), BlendCenter.Refined) {
+    public sealed record Refined(Point3d Point, Vector3d Normal, (double Relative, double Zero) Curvature, int MaxRefinements);
 
     internal rhino_multi_blend Parameters => this switch {
-        Automatic => new() { kind = rhino_multi_blend_center_kind.automatic },
-        Position position => new() { kind = rhino_multi_blend_center_kind.center, center = position.Point },
-        Oriented oriented => new() { kind = rhino_multi_blend_center_kind.center_and_normal, center = oriented.Point, normal = oriented.Normal },
+        null => new() { kind = rhino_multi_blend_center_kind.automatic },
+        Point3d point => new() { kind = rhino_multi_blend_center_kind.center, center = point },
+        ValueTuple<Point3d, Vector3d>(var point, var normal) => new() { kind = rhino_multi_blend_center_kind.center_and_normal, center = point, normal = normal },
         Refined refined => new() {
             kind = rhino_multi_blend_center_kind.refined,
             center = refined.Point,
@@ -98,7 +92,7 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
     public sealed record Blend : SurfacePatch {
         public int Spans { get; init; } = 1;
         public BlendContinuity Continuity { get; init; } = BlendContinuity.Tangency;
-        public BlendCenter Center { get; init; } = new BlendCenter.Automatic();
+        public BlendCenter Center { get; init; }
     }
 
     // --- [RUN]
@@ -120,7 +114,7 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
             Network { Continuity: var continuity, Crossing: var crossing, Interior: var interior } =>
                 (from curves in IO.lift(() => Shapes<Curve>.Typed(boundary))
                  let accuracy = interior.IfNone(conditions.Tolerances.Absolute)
-                 from made in Shapes.Captured(() => crossing.Match(
+                 from made in Scopes.Captured(() => crossing.Match(
                      Some: across => (Surface: NurbsSurface.CreateNetworkSurface(
                          curves, across.UEnds.Start, across.UEnds.End, across.V, across.VEnds.Start, across.VEnds.End,
                          conditions.Tolerances.Absolute, accuracy, conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error),
@@ -163,7 +157,7 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
                      return options;
                  })
                  from environment in IO.env
-                 from patched in Shapes.Captured(() => (Patch: Brep.CreateVariationalPatch(
+                 from patched in Scopes.Captured(() => (Patch: Brep.CreateVariationalPatch(
                      curves.Map((curve, index) => variational.EdgeContinuity.Find(index)
                          .Map(kind => new Brep.CurveConstraint(curve, kind)).IfNone(() => new Brep.CurveConstraint(curve))),
                      variational.Inner.Map(static inner => new Brep.CurveConstraint(inner)),

@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -34,6 +35,8 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 
     // --- [TARGETS]
 
+    public Seq<OutputTarget> Targets { get; init => field = Identified(value); } = Identified(Targets);
+
     public static OutputCapture Default { get; } = new([new OutputTarget.Png()], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
     public Seq<NameField> Naming { get; init; } = [NameField.View];
     public bool ExportLut { get; init; }
@@ -42,7 +45,7 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     [JsonIgnore]
     public OutputTarget Primary {
         get => Targets.Head.IfNone(Default.Targets[0]);
-        init => Targets = value.Cons(Targets.Skip(1));
+        init => Targets = (value with { Recipe = Primary.Recipe }).Cons(Targets.Skip(1));
     }
 
     [JsonIgnore]
@@ -60,31 +63,37 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                     ? Seq<NamePart>() : Seq(NamePart.Ordinal(index + 1)))).Strict();
             });
 
-    public OutputCapture Added(OutputTarget target) => this with { Targets = Targets.Add(target) };
+    public OutputCapture Added(OutputTarget target) => this with { Targets = Targets.Add(target with { Recipe = Guid.CreateVersion7() }) };
+
+    private static Seq<OutputTarget> Identified(Seq<OutputTarget> targets) => targets.Map((target, index) => target.Recipe == Guid.Empty
+        ? target with { Recipe = ContentKeys.Of(nameof(OutputCapture), hash => hash.Integer(index)).Id }
+        : target).Strict();
 
     // --- [FILES]
 
     public IO<(Option<FilePath> Document, Func<QueuedRender, Fin<FileOutput>> Name)> Scoped(RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook,
         EffectChain docStack, Option<LocalDate> date = default, Option<FilePath> original = default)
-        => from model in IO.lift(() => (doc.Path, doc.Name, Today: date.IfNone(() => DarkroomPlugIn.Today))).OnMainThread
-           from naming in IO.lift(NamingFor((model.Path, model.Name), looks, activeLook, docStack, model.Today, original))
-           select naming;
+        => IO.lift(() => (doc.Path, doc.Name, Today: date.IfNone(() => DarkroomPlugIn.Today))).OnMainThread
+            .Bind(model => IO.lift(NamingFor((model.Path, model.Name), looks, activeLook, docStack, model.Today, original)));
 
     internal Fin<(Option<FilePath> Document, Func<QueuedRender, Fin<FileOutput>> Name)> NamingFor((string Path, string Name) model,
         LookLibrary looks, Option<Guid> activeLook, EffectChain stack, LocalDate date, Option<FilePath> original = default)
-        => (original.Map(static path => Fin.Succ(Some(path)))
-                .IfNone(() => Conversions.Present(model.Path).Traverse(FilePath.From).As()))
-            .Map(document => (Document: document, Name: (QueuedRender entry) => Named(entry, document, model.Name, date,
-                () => entry.LookName(looks, activeLook, stack))));
+        => original.Map(static path => Fin.Succ(Some(path)))
+            .IfNone(() => Conversions.Present(model.Path).Traverse(FilePath.From).As())
+            .Map<(Option<FilePath> Document, Func<QueuedRender, Fin<FileOutput>> Name)>(document => (Document: document,
+                Name: entry => Named(entry, document, model.Name, date, () => entry.LookName(looks, activeLook, stack))));
 
-    private Fin<FileOutput> Named(QueuedRender entry, Option<FilePath> document, string title, LocalDate date, Func<Option<string>> look)
-        => from scope in Naming.Choose(field => field.Text(entry.Label, field == NameField.Look ? look() : None, date)).Traverse(NamePart.From).As()
-           from stem in (Stem, scope) switch {
-               (Stem.DocumentName, [var first, ..]) when !Naming.Exists(static field => field == NameField.Project) => Fin.Succ((Stem: new Stem.Literal(first), Scope: scope.Tail)),
-               (Stem.DocumentName, _) => StemIn(document, title).Map(part => (Stem: new Stem.Literal(part), Scope: scope)),
-               (Stem.Literal literal, _) => Fin.Succ((Stem: literal, Scope: scope)),
-           }
-           select Output with { Stem = stem.Stem, Scope = stem.Scope };
+    private Fin<FileOutput> Named(QueuedRender entry, Option<FilePath> document, string title, LocalDate date, Func<Option<string>> look) {
+        return from scope in Naming.Choose(field => field.Text(entry.Label, field == NameField.Look ? look() : None, date)).Traverse(NamePart.From).As()
+               from stem in Chosen(scope)
+               select Output with { Stem = stem.Stem, Scope = stem.Scope };
+
+        Fin<(Stem.Literal Stem, Seq<NamePart> Scope)> Chosen(Seq<NamePart> scope) => (Stem, scope) switch {
+            (Stem.DocumentName, [var first, ..]) when !Naming.Exists(static field => field == NameField.Project) => (new Stem.Literal(first), scope.Tail),
+            (Stem.DocumentName, _) => StemIn(document, title).Map(part => (new Stem.Literal(part), scope)),
+            (Stem.Literal literal, _) => (literal, scope),
+        };
+    }
 
     internal Fin<NamePart> StemIn(Option<FilePath> document, string title)
         => (Stem is Stem.DocumentName name ? name with { FallbackToTitle = true } : Stem).Of(document, Conversions.Present(title));
@@ -115,7 +124,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
 
     private Fin<OutputEdit> Edited(Func<OutputTarget, Option<OutputTarget>> change)
         => Target.ToFin(Fault.Of(DarkroomReason.Missing, Current)).Map(change).Map(replacement => new OutputEdit(Capture with {
-            Targets = Capture.Targets.Take(Current) + replacement.ToSeq() + Capture.Targets.Skip(Current + 1),
+            Targets = Capture.Targets.Take(Current) + replacement.Map(next => next with { Recipe = Capture.Targets[Current].Recipe }).ToSeq() + Capture.Targets.Skip(Current + 1),
         }, replacement.IsSome ? Current : int.Max(Current - 1, 0)));
 
     // --- [ROWS]

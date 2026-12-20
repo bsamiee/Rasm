@@ -1,3 +1,4 @@
+using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.UI;
 using Grasshopper2.UI.TabbedPanel;
@@ -10,7 +11,7 @@ namespace Rasm.Grasshopper.Workspace;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MenuShortcut(string Menu, Option<string> SubMenu, string Text, Eto.Forms.Keys Shortcut, Eto.Forms.MenuItem Item) {
+public sealed record MenuShortcut(string Menu, Option<string> SubMenu, string Text, Keys Shortcut, MenuItem Item) {
     public string Key => SubMenu.Match(Some: sub => $"{Menu}/{sub}/{Text}", None: () => $"{Menu}/{Text}");
 }
 
@@ -19,10 +20,10 @@ public sealed record MenuShortcut(string Menu, Option<string> SubMenu, string Te
 public static class RibbonTabs {
     // --- [RULESETS]
 
-    public static IO<SettingsFolder> SettingsFolder(TabControl tabs)
+    public static IO<SettingsFolder> SettingsFolder(Grasshopper2.UI.TabbedPanel.TabControl tabs)
         => IO.lift(() => ResolveFolder(tabs)).OnMainThread;
 
-    public static IO<Option<SettingsFile>> SettingsFile(TabControl tabs)
+    public static IO<Option<SettingsFile>> SettingsFile(Grasshopper2.UI.TabbedPanel.TabControl tabs)
         => IO.lift(() => Optional(tabs.SettingsFile)).OnMainThread;
 
     public static IO<Seq<string>> DefinedLayouts()
@@ -31,20 +32,20 @@ public static class RibbonTabs {
     public static IO<string> InitialLayout()
         => IO.lift(static () => Editor.InitialLayout).OnMainThread;
 
-    public static IO<Seq<string>> ListRuleSets(TabControl tabs)
+    public static IO<Seq<string>> ListRuleSets(Grasshopper2.UI.TabbedPanel.TabControl tabs)
         => IO.lift(() => toSeq(ResolveFolder(tabs).FileNames("*" + NamedRules.Extension)).Strict()).OnMainThread;
 
-    public static IO<NamedRules> LoadRuleSet(TabControl tabs, string name)
+    public static IO<NamedRules> LoadRuleSet(Grasshopper2.UI.TabbedPanel.TabControl tabs, string name)
         => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Invalid, name)
             .Bind(_ => Read(ResolveFolder(tabs), tabs.DefaultRules ?? Rules.Empty, name))).OnMainThread;
 
-    public static IO<Unit> SaveRuleSet(TabControl tabs, NamedRules rules)
+    public static IO<Unit> SaveRuleSet(Grasshopper2.UI.TabbedPanel.TabControl tabs, NamedRules rules)
         => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(rules.Name) && !rules.Predefined, RhinoReason.Invalid, rules.Name)
             .Bind(_ => Settings.SandBox
                 ? unit
                 : Fault.Unless(rules.WithName(RuleFileName(rules.Name)).Store(ResolveFolder(tabs)), RhinoReason.Declined, rules.Name))).OnMainThread;
 
-    public static IO<bool> DeleteRuleSet(TabControl tabs, string name)
+    public static IO<bool> DeleteRuleSet(Grasshopper2.UI.TabbedPanel.TabControl tabs, string name)
         => IO.lift(() => Fault.Unless(
                 !string.IsNullOrWhiteSpace(name)
                 && !StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.DefaultRules)
@@ -61,15 +62,15 @@ public static class RibbonTabs {
                     }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, name, inner: error));
             })).OnMainThread;
 
-    public static IO<Unit> ApplyRules(TabControl tabs, Rules rules)
+    public static IO<Unit> ApplyRules(Grasshopper2.UI.TabbedPanel.TabControl tabs, Rules rules)
         => IO.lift(() =>
-            from current in Conversions.Required(tabs.Organisation, subject: nameof(TabControl.Organisation))
+            from current in Conversions.Required(tabs.Organisation, subject: nameof(Grasshopper2.UI.TabbedPanel.TabControl.Organisation))
             from expanded in Expand(ResolveFolder(tabs), tabs.DefaultRules ?? Rules.Empty, rules)
             from applied in Try.lift(() => { tabs.Organisation = current.Apply(expanded, static _ => Rules.Empty); }).Run()
-                .MapFail(error => Fault.Of(RhinoReason.Declined, nameof(TabControl.Organisation), inner: error))
+                .MapFail(error => Fault.Of(RhinoReason.Declined, nameof(Grasshopper2.UI.TabbedPanel.TabControl.Organisation), inner: error))
             select unit).OnMainThread;
 
-    public static IO<Unit> ReloadRules(TabControl tabs, Option<string> ruleSetName = default)
+    public static IO<Unit> ReloadRules(Grasshopper2.UI.TabbedPanel.TabControl tabs, Option<string> ruleSetName = default)
         => IO.lift(() => {
             string name = ruleSetName.IfNone(static () => Editor.InitialLayout);
             Rules fallback = tabs.DefaultRules ?? Rules.Empty;
@@ -78,7 +79,7 @@ public static class RibbonTabs {
         }).OnMainThread.Bind(rules => ApplyRules(tabs, rules));
 
     public static IO<Unit> RegisterSoftReload(
-        Func<Option<TabControl>> resolveTabs,
+        Func<Option<Grasshopper2.UI.TabbedPanel.TabControl>> resolveTabs,
         Option<string> ruleSetName = default,
         string name = "gh2.ribbon.tabs")
         => PlugInReload.RegisterSoft(new SoftReloadStep(
@@ -92,26 +93,26 @@ public static class RibbonTabs {
 
     // --- [LAYOUT]
 
-    public static IO<int> RowCount(TabControl tabs) => IO.lift(() => tabs.RowCount).OnMainThread;
+    public static IO<int> RowCount(Grasshopper2.UI.TabbedPanel.TabControl tabs) => IO.lift(() => tabs.RowCount).OnMainThread;
 
-    public static IO<Unit> SetRowCount(TabControl tabs, int rows)
+    public static IO<Unit> SetRowCount(Grasshopper2.UI.TabbedPanel.TabControl tabs, int rows)
         => IO.lift(() => Fault.Unless(rows > 0, RhinoReason.OutOfRange, rows)
             .Map(_ => fun(() => { tabs.RowCount = rows; })())).OnMainThread;
 
-    public static IO<Unit> WithRowCount(TabControl tabs, int rows)
+    public static IO<Unit> WithRowCount(Grasshopper2.UI.TabbedPanel.TabControl tabs, int rows)
         => IO.lift(() => Fault.Unless(rows > 0, RhinoReason.OutOfRange, rows))
             .Bind(_ => Scopes.Changed(() => tabs.RowCount, count => tabs.RowCount = count, rows));
 
-    public static IO<bool> CanDrawMarker(TabControl tabs, Guid itemId) => IO.lift(() => tabs.CanDrawMarker(itemId)).OnMainThread;
+    public static IO<bool> CanDrawMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs, Guid itemId) => IO.lift(() => tabs.CanDrawMarker(itemId)).OnMainThread;
 
-    public static IO<Unit> DrawMarker(TabControl tabs, Guid itemId) => IO.lift(() => { tabs.DrawMarker(itemId); }).OnMainThread;
+    public static IO<Unit> DrawMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs, Guid itemId) => IO.lift(() => { tabs.DrawMarker(itemId); }).OnMainThread;
 
-    public static IO<Unit> ClearMarker(TabControl tabs) => IO.lift(() => { tabs.ClearMarker(); }).OnMainThread;
+    public static IO<Unit> ClearMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs) => IO.lift(() => { tabs.ClearMarker(); }).OnMainThread;
 
-    public static IO<Unit> WithMarker(TabControl tabs, Guid itemId)
+    public static IO<Unit> WithMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs, Guid itemId)
         => Scopes.Acquired(DrawMarker(tabs, itemId), _ => ClearMarker(tabs));
 
-    public static IO<Unit> Configure(TabControl tabs, Action<TabControl> configure)
+    public static IO<Unit> Configure(Grasshopper2.UI.TabbedPanel.TabControl tabs, Action<Grasshopper2.UI.TabbedPanel.TabControl> configure)
         => IO.lift(() => { configure(tabs); }).OnMainThread;
 
     // --- [SHORTCUTS]
@@ -121,46 +122,46 @@ public static class RibbonTabs {
 
     public static IO<Seq<MenuShortcut>> ShortcutItems(EditorMainMenu menu)
         => IO.lift(() => {
-            static Seq<MenuShortcut> Walk(string topMenu, Option<string> subMenu, Eto.Forms.MenuItemCollection items)
+            static Seq<MenuShortcut> Walk(string topMenu, Option<string> subMenu, MenuItemCollection items)
                 => toSeq(items).Bind(item => item switch {
-                    Eto.Forms.ISubmenu { Items.Count: > 0 } branch => Walk(
+                    ISubmenu { Items.Count: > 0 } branch => Walk(
                         topMenu,
                         subMenu.Match(Some: parent => Some($"{parent}/{item.Text}"), None: () => Some(item.Text ?? "")),
                         branch.Items),
-                    Eto.Forms.SeparatorMenuItem => Seq<MenuShortcut>(),
+                    SeparatorMenuItem => Seq<MenuShortcut>(),
                     _ => Seq(new MenuShortcut(topMenu, subMenu, item.Text ?? "", item.Shortcut, item)),
                 }).Strict();
 
-            return toSeq(menu.Items).Bind(top => top is Eto.Forms.ISubmenu branch
+            return toSeq(menu.Items).Bind(top => top is ISubmenu branch
                 ? Walk(top.Text ?? "", None, branch.Items)
                 : Seq<MenuShortcut>()).Strict();
         }).OnMainThread;
 
-    public static IO<int> SetMenuShortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides)
+    public static IO<int> SetMenuShortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
         => Shortcuts(menu, overrides, static (item, shortcut) => IO.lift(() => { item.Shortcut = shortcut; }));
 
-    public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides)
+    public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
         => Shortcuts(menu, overrides, static (item, shortcut) => Scopes.Changed(() => item.Shortcut, value => item.Shortcut = value, shortcut)).Map(unit);
 
     // --- [INTERNAL]
 
-    private static IO<int> Shortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides, Func<Eto.Forms.MenuItem, Eto.Forms.Keys, IO<Unit>> apply)
+    private static IO<int> Shortcuts(EditorMainMenu menu, Map<string, Keys> overrides, Func<MenuItem, Keys, IO<Unit>> apply)
         => ShortcutItems(menu).Bind(items => items.Choose(entry => (overrides.Find(entry.Key) || overrides.Find(entry.Text))
             .Map(shortcut => apply(entry.Item, shortcut))).MapM(identity).Map(static applied => applied.Count).OnMainThread);
 
-    internal static SettingsFolder ResolveFolder(TabControl? tabs) => tabs?.SettingsFolder ?? new SettingsFolder("ComponentTabs");
+    internal static SettingsFolder ResolveFolder(Grasshopper2.UI.TabbedPanel.TabControl? tabs) => tabs?.SettingsFolder ?? new SettingsFolder("ComponentTabs");
 
     internal static Fin<Rules> Expand(SettingsFolder folder, Rules defaults, Rules rules, Seq<string> parents = default) {
         Fin<Seq<Rule>> Select(Rule rule) {
             string name = rule.Argument;
-            return rule.Kind != RuleKind.Cite ? FinSucc(Seq(rule))
+            return rule.Kind is not RuleKind.Cite ? Seq(rule)
                 : parents.Exists(parent => StringComparer.OrdinalIgnoreCase.Equals(RuleFileName(parent), RuleFileName(name)))
                     ? Fault.Of(RhinoReason.Invalid, string.Join(" → ", parents.Add(name)))
                     : Read(folder, defaults, name).Bind(next => Expand(folder, defaults, next.Rules, parents.Add(name)))
                         .Map(static expanded => toSeq(expanded.All));
         }
 
-        return rules.CiteCount is 0 ? FinSucc(rules)
+        return rules.CiteCount is 0 ? rules
             : toSeq(rules.All).Traverse(Select).As().Map(static groups => Rules.Empty.Add([.. groups.Bind(static group => group)]));
     }
 

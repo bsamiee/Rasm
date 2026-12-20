@@ -44,7 +44,8 @@ typedef enum __attribute__((flag_enum)) rhino_iterator_flags : uint32_t {
     rhino_iterator_flags_phantoms = 1U << 13U,
     rhino_iterator_flags_visible = 1U << 14U,
     rhino_iterator_flags_material = 1U << 15U,
-    rhino_iterator_flags_active_in_viewport = 1U << 16U
+    rhino_iterator_flags_active_in_viewport = 1U << 16U,
+    rhino_iterator_flags_inactive_in_viewport = 1U << 17U
 } rhino_iterator_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -91,6 +92,11 @@ typedef struct rhino_captive_change {
     size_t count;
 } rhino_captive_change;
 
+typedef struct rhino_captive_link {
+    rhino_uuid id;
+    bool live;
+} rhino_captive_link;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc);
@@ -119,13 +125,21 @@ typedef struct rhino_captive_change {
 
 [[gnu::nothrow]] rhino_status rhino_object_iterator_read(uint32_t document, const rhino_object_filter* filter, rhino_rows serials);
 
+[[gnu::nothrow]] rhino_status rhino_object_ids_read(uint32_t document, const rhino_object_filter* filter, rhino_rows ids);
+
+[[gnu::nothrow]] rhino_status rhino_object_count_read(uint32_t document, const rhino_object_filter* filter, size_t* count);
+
 [[gnu::nothrow]] rhino_status rhino_clipping_dynamic_display_read(rhino_object object, bool* enabled);
 
 [[gnu::nothrow]] rhino_status rhino_clipping_dynamic_display_set(rhino_object object, bool enabled);
 
 [[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, rhino_uuid* id);
 
+[[gnu::nothrow]] rhino_status rhino_cage_add(uint32_t document, const void* cage, const void* _Nullable attributes, rhino_uuid* id);
+
 [[gnu::nothrow]] rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives);
+
+[[gnu::nothrow]] rhino_status rhino_captive_links_read(rhino_object object, rhino_uuid* control, rhino_rows links);
 
 [[gnu::nothrow]] rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed);
 

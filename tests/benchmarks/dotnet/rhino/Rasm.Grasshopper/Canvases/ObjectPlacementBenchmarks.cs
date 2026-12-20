@@ -62,10 +62,10 @@ public class ObjectPlacementBenchmarks {
         };
         (_case, _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Loaded >> GrasshopperHost.Inert
-            let head = new ModularHost<AffineStage>()
-            let tail = new ModularHost<SumStage>()
-            let chains = toSeq(Range(0, Rows)).Map(_ => toSeq(Range(0, Columns)).Map(static _ => new ModularHost<AffineStage>()).Strict()).Strict()
-            let stages = Seq<Component>(head) + chains.Flatten().Map(static Component (stage) => stage) + tail
+            let head = Hosting.Create<AffineStage, Component>().ThrowIfFail()
+            let tail = Hosting.Create<SumStage, Component>().ThrowIfFail()
+            let chains = toSeq(Range(0, Rows)).Map(_ => toSeq(Range(0, Columns)).Map(static _ => Hosting.Create<AffineStage, Component>().ThrowIfFail()).Strict()).Strict()
+            let stages = Seq(head) + chains.Flatten() + tail
             let edits = new DeterministicLcg(371u).Generate<DocumentEdit>(stages.Count, (rng, index) => {
                 (double dx, DeterministicLcg next) = rng.NextRange(-40d, 40d);
                 (double dy, DeterministicLcg after) = next.NextRange(-20d, 20d);

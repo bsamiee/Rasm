@@ -19,7 +19,5 @@ static_assert(sizeof(Match_apply) == 20U && alignof(Match_apply) == 4U);
 #ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto match_strength(const Match_apply settings) -> float2 {
-    return settings.strength * float2(settings.tone, settings.color);
-}
+static inline auto match_strength(const Match_apply settings) -> float2 { return settings.strength * float2(settings.tone, settings.color); }
 #endif

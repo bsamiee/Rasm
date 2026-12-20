@@ -349,6 +349,18 @@ public actor PipelineLibrary {
 
     // --- [PIPELINES]
 
+    public func vectorComputePipeline(coverage: VectorCoverage = .init(), reflection: MTL4ShaderReflection = []) async throws(RenderingError) -> any MTLComputePipelineState {
+        try await computePipeline(functionName: "vector_resolve_compute", constantValues: coverage.functionConstants, reflection: reflection)
+    }
+
+    public func vectorRenderPipeline(
+        colorPixelFormats: [MTLPixelFormat], rasterSampleCount: Int = 1, coverage: VectorCoverage = .init(), unspecialized: Bool = false, reflection: MTL4ShaderReflection = []
+    ) async throws(RenderingError) -> any MTLRenderPipelineState {
+        try await renderPipeline(
+            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: colorPixelFormats, rasterSampleCount: rasterSampleCount,
+            functionConstants: coverage.functionConstants, vertexConstants: [:], unspecialized: unspecialized, reflection: reflection)
+    }
+
     public func computePipeline(
         functionName: String, constantValues: FunctionConstants? = nil, linkage: ComputeLinkage = .unlinked, supportIndirectCommandBuffers: Bool = false, reflection: MTL4ShaderReflection = []
     ) async throws(RenderingError) -> any MTLComputePipelineState {
@@ -512,10 +524,11 @@ public actor PipelineLibrary {
         case (0...maximumColorAttachmentCount, _): throw .init(.unmet(.sampleCount(rasterSampleCount)))
         default: throw .init(.unmet(.capacity(colorPixelFormats.count, limit: maximumColorAttachmentCount)))
         }
+        let defaultWriteMask: MTLColorWriteMask = unspecialized ? .unspecialized : .all
         let attachments = colorPixelFormats.enumerated().map { index, pixelFormat in
             RenderColorAttachment(
-                pixelFormat: unspecialized ? .invalid : pixelFormat, blendMode: unspecialized ? .unspecialized : (index < blendModes.count ? blendModes[index] : .disabled),
-                writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : .all).rawValue)
+                pixelFormat: unspecialized ? .unspecialized : pixelFormat, blendMode: unspecialized ? .unspecialized : (index < blendModes.count ? blendModes[index] : .disabled),
+                writeMaskRawValue: (index < writeMasks.count ? writeMasks[index] : defaultWriteMask).rawValue)
         }
         return RenderPipelineKey(
             vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, attachments: attachments, rasterSampleCount: rasterSampleCount,

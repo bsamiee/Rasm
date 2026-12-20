@@ -153,17 +153,20 @@ public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTer
         return patterns.IsEmpty ? static _ => [] : Highlight;
 
         Seq<System.Range> Highlight(string text) {
-            Seq<(string Text, int Start, int End)> tokens = Tokens(text);
-            return toSeq(patterns
-                .Bind(pattern => toSeq(Enumerable.Range(0, int.Max(0, tokens.Count - pattern.Count + 1)))
-                    .Filter(at => pattern.Map((token, offset) => tokens[at + offset].Text.StartsWith(token, StringComparison.Ordinal)).ForAll(static matched => matched))
-                    .Map(at => (tokens[at].Start, tokens[at + pattern.Count - 1].End)))
-                .Order())
-                .Fold(Seq<(int Start, int End)>(), static (merged, next) => merged.Last
-                    .Filter(last => next.Start <= last.End)
-                    .Map(last => merged.Init.Add((last.Start, int.Max(last.End, next.End))))
-                    .IfNone(() => merged.Add(next)))
-                .Map(static range => range.Start..range.End);
+            (string Text, int Start, int End)[] tokens = [.. Tokens(text)];
+            IEnumerable<(int Start, int End)> matches = Enumerable.Range(0, tokens.Length)
+                .SelectMany(at => patterns.AsEnumerable()
+                    .Where(pattern => pattern.Count <= tokens.Length - at && pattern.AsEnumerable().Index()
+                        .All(item => tokens[at + item.Index].Text.StartsWith(item.Item, StringComparison.Ordinal)))
+                    .Select(pattern => (tokens[at].Start, tokens[at + pattern.Count - 1].End)));
+            (Seq<System.Range> done, Option<(int Start, int End)> active) = matches.Aggregate(
+                (Done: Seq<System.Range>(), Active: Option<(int Start, int End)>.None),
+                static (held, next) => held.Active.Match(
+                    Some: last => next.Start <= last.End
+                        ? (held.Done, Some((last.Start, int.Max(last.End, next.End))))
+                        : (held.Done.Add(last.Start..last.End), Some(next)),
+                    None: () => (held.Done, Some(next))));
+            return active.Fold(done, static (held, last) => held.Add(last.Start..last.End));
         }
     }
 

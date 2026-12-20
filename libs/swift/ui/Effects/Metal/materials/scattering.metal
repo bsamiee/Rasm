@@ -81,7 +81,7 @@ static inline auto studio_radiance(const device shader_finish_studio& studio, co
                 const float inverse_measure = delta ? 1.0F / area : density / metal::fma(area, density, 1.0F);
                 return direct + (inside ? throughput * inverse_measure : float3(0.0F));
             };
-            return flux + light.color.rgb * (cap > 0.0F ? extended() : evaluate(axis));
+            return flux + light.color.rgb * (light.direction.w > 0.0F && cap > 0.0F ? extended() : evaluate(axis));
         };
         return total + fold(0U, studio.lights, 1U, throughput * sky, emitter);
     };

@@ -2,7 +2,7 @@
 namespace Taraz.Templates;
 
 internal static class NumericsTemplates {
-    [Rule("TRZ3124")]
+    [Rule("TNET0606")]
     internal static Template[] DegreesToRadians() => [
         new((Half degrees) => Half.DegreesToRadians(degrees),
             (Half degrees) => degrees * Half.Pi / (Half)180,
@@ -17,7 +17,7 @@ internal static class NumericsTemplates {
             (float degrees) => degrees / (180f / MathF.PI)),
     ];
 
-    [Rule("TRZ3125")]
+    [Rule("TNET0607")]
     internal static Template[] RadiansToDegrees() => [
         new((Half radians) => Half.RadiansToDegrees(radians),
             (Half radians) => radians * (Half)180 / Half.Pi,

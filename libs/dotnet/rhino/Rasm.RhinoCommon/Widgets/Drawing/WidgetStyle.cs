@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing.Properties;
@@ -41,6 +42,22 @@ public sealed record WidgetReveal {
     public static WidgetReveal Near(double points) => Near(points * 0.4d, points);
 
     public static WidgetReveal Near(double fullOpacityWithin, double fadeOutAt) => new(rhino_reveal.near, new Interval(fullOpacityWithin, fadeOutAt));
+
+    internal double At(WidgetPart part, ScalarScope scope)
+        => Lowered switch {
+            rhino_reveal.always => 1d,
+            rhino_reveal.engaged => EngagedAt(part, scope) ? 1d : 0d,
+            rhino_reveal.held => scope.In(part, WidgetStyleState.Pressed) ? 1d : 0d,
+            rhino_reveal.near when EngagedAt(part, scope) => 1d,
+            rhino_reveal.near => scope.Proximity(part) switch {
+                var distance when distance >= Approach.T1 => 0d,
+                var distance when distance <= Approach.T0 => 1d,
+                var distance => Conversions.Present(Approach.NormalizedParameterAt(distance)).Map(static share => 1d - share).IfNone(0d),
+            },
+        };
+
+    private static bool EngagedAt(WidgetPart part, ScalarScope scope)
+        => scope.In(part, WidgetStyleState.Pressed) || scope.In(part, WidgetStyleState.Hover) || scope.In(part, WidgetStyleState.Focused);
 }
 
 public closed record WidgetPaint {
@@ -57,14 +74,14 @@ public closed record WidgetPaint {
     public sealed record Ramp(Scalar At, Seq<GradientStop> Stops) : WidgetPaint {
         internal Option<Unicolour> ColorAt(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve) {
             double at = At.Value(scope);
-            return Stops.Head.Bind(first => at <= first.Position.Value(scope) ? first.ColorAt(scope, resolve)
-                : Stops.Zip(Stops.Tail).Find(stops => stops.Second.Position.Value(scope) >= at).Match(
-                    Some: stops => from low in stops.First.ColorAt(scope, resolve)
-                                   from high in stops.Second.ColorAt(scope, resolve)
-                                   let start = stops.First.Position.Value(scope)
-                                   let span = stops.Second.Position.Value(scope) - start
-                                   select low.Mix(high, ColourSpace.Rgb, span > 0d ? (at - start) / span : 1d, premultiplyAlpha: false),
-                    None: () => Stops.Last.Bind(last => last.ColorAt(scope, resolve))));
+            Seq<(GradientStop Stop, double At)> stops = GradientStop.Arranged(Stops, scope);
+            return stops.Head.Bind(first => at <= first.At ? first.Stop.ColorAt(scope, resolve)
+                : stops.Zip(stops.Tail).Find(pair => pair.Second.At >= at).Match(
+                    Some: pair => from low in pair.First.Stop.ColorAt(scope, resolve)
+                                  from high in pair.Second.Stop.ColorAt(scope, resolve)
+                                  let progress = pair.Second.At > pair.First.At ? (at - pair.First.At) / (pair.Second.At - pair.First.At) : 1d
+                                  select low.Mix(high, ColourSpace.Rgb, progress, premultiplyAlpha: false),
+                    None: () => stops.Last.Bind(last => last.Stop.ColorAt(scope, resolve))));
         }
     }
 
@@ -111,6 +128,10 @@ public sealed record GradientStop(Scalar Position, Either<ColorBinding, WidgetPa
 
     internal Option<Unicolour> ColorAt(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve)
         => Color.Match(Left: color => resolve(color).ToOption(), Right: hsv => Some(hsv.ColorAt(scope)));
+
+    internal static Seq<(GradientStop Stop, double At)> Arranged(Seq<GradientStop> stops, ScalarScope scope)
+        => toSeq(stops.AsEnumerable().Select(stop => (Stop: stop, At: stop.Position.Value(scope)))
+            .Where(static stop => Rhino.RhinoMath.IsValidDouble(stop.At)).OrderBy(static stop => stop.At)).Strict();
 }
 
 public sealed record Gradient(ScalarPoint From, ScalarPoint To, GradientType Type, Seq<GradientStop> Stops) {
@@ -223,6 +244,13 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     // --- [COMPOSITION]
 
     public static WidgetStyle Empty { get; } = new();
+
+    internal WidgetStyle ForState(Option<WidgetStyleState> state) => state.Bind(States.Find).Map(Combine).IfNone(this);
+
+    internal double Revealed(WidgetPart part, ScalarScope scope) => Reveal.Map(reveal => reveal.At(part, scope)).IfNone(1d);
+
+    internal WidgetAppearance Painted(ScalarScope scope, Func<ColorBinding, Fin<Unicolour>> resolve, double scale, Option<WidgetStyle> idle = default, double presence = 1d)
+        => new(this, scope, resolve, scale, idle, presence);
 
     public WidgetStyle Combine(WidgetStyle other)
         => (ReferenceEquals(this, Empty), ReferenceEquals(other, Empty)) switch {

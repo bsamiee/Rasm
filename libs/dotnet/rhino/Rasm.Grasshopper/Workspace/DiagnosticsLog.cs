@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using Grasshopper2.Diagnostics;
@@ -12,32 +11,24 @@ namespace Rasm.Grasshopper.Workspace;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class GrasshopperLogger(string categoryName) : ILogger {
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    private readonly LoggerExternalScopeProvider _scopes = new();
 
-    public bool IsEnabled(LogLevel logLevel)
-        => logLevel is not LogLevel.None
-            && (Logger.Density switch {
-                Density.None => false,
-                Density.Concise => logLevel is LogLevel.Error or LogLevel.Critical,
-                Density.Middling => logLevel >= LogLevel.Warning,
-                Density.Verbose => true,
-            });
+    public IDisposable BeginScope<TState>(TState state) where TState : notnull => _scopes.Push(state);
 
-    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) {
-        (IsEnabled(logLevel) ? (Action)Publish : null)?.Invoke();
+    public bool IsEnabled(LogLevel logLevel) => (DiagnosticsLog.ToGrasshopperLevel(logLevel) & (Level)Logger.Density) is not Level.None;
 
-        void Publish() {
-            string rendered = formatter(state, exception);
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        => _ = Conversions.Present(IsEnabled(logLevel), logLevel).Iter(severity => {
+            string rendered = ErrorDiagnostics.Stated(state, exception).IfNone(() => formatter(state, exception));
             string message = string.IsNullOrWhiteSpace(categoryName) ? rendered : $"[{categoryName}] {rendered}";
-            Level level = DiagnosticsLog.ToGrasshopperLevel(logLevel);
-            DiagnosticsLog.Emit(level, message, exception);
-            DiagnosticsLog.Record(Activity.Current, level, message, new ActivityTagsCollection([
-                new("gh2.log.level", level.ToString()),
-                new("gh2.log.category", categoryName),
-                .. Some(eventId.Id).Filter(static id => id is not 0).Map(static id => new KeyValuePair<string, object?>("gh2.log.event_id", id)).ToSeq(),
-            ]));
-        }
-    }
+            ActivityTagsCollection tags = new() { ["gh2.log.category"] = categoryName };
+            _ = Conversions.Present(eventId.Id is not 0, eventId.Id).Iter(id => tags["gh2.log.event_id"] = id);
+            _ = Conversions.Present(eventId.Name).Iter(name => tags["gh2.log.event_name"] = name);
+            ImmutableArray<string>.Builder scopes = ImmutableArray.CreateBuilder<string>();
+            _scopes.ForEachScope(static (scope, held) => held.Add(scope?.ToString() ?? ""), scopes);
+            _ = Conversions.Present(scopes.Count > 0, scopes).Iter(held => tags["gh2.log.scopes"] = held.ToArray());
+            DiagnosticsLog.Publish(DiagnosticsLog.ToGrasshopperLevel(severity), message, exception, Activity.Current, null, tags);
+        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,10 +49,10 @@ public static class DiagnosticsLog {
     public static LogLevel ToLogLevel(Level level)
         => level switch {
             Level.None => LogLevel.None,
-            Level.Info or Level.Event or Level.Timer or Level.Object or Level.Command => LogLevel.Information,
-            Level.Warning => LogLevel.Warning,
-            Level.Error => LogLevel.Error,
-            Level.Exception => LogLevel.Critical,
+            _ when level.HasFlag(Level.Exception) => LogLevel.Critical,
+            _ when level.HasFlag(Level.Error) => LogLevel.Error,
+            _ when level.HasFlag(Level.Warning) => LogLevel.Warning,
+            _ => LogLevel.Information,
         };
 
     // --- [BRIDGING]
@@ -69,47 +60,51 @@ public static class DiagnosticsLog {
     public static ILogger CreateLogger(string categoryName = "") => new GrasshopperLogger(categoryName);
 
     public static IO<Unit> Add(Level level, string message, Option<ILogger> logger = default, Option<Activity> activity = default)
-        => IO.lift(() => {
-            Emit(level, message, exception: null);
-            _ = logger.Filter(static target => target is not GrasshopperLogger).Iter(target => Forward(target, ToLogLevel(level), message));
-            _ = (activity || Optional(Activity.Current)).Iter(span =>
-                Record(span, level, message, new ActivityTagsCollection { ["gh2.log.level"] = level.ToString() }));
-        });
+        => IO.lift(() => Publish(level, message, null, activity.ValueUnsafe() ?? Activity.Current, logger.ValueUnsafe(), []));
 
-    public static IO<Unit> AddException(
-        Exception exception,
-        Option<string> context = default,
-        Option<ILogger> logger = default,
-        Option<Activity> activity = default)
-        => IO.lift(() => {
-            string summary = context.IfNone(exception.Message);
-            Logger.Add(exception, context.IfNone(""));
-            _ = logger.Filter(static target => target is not GrasshopperLogger).Iter(target => Forward(target, LogLevel.Error, summary, exception));
-            _ = (activity || Optional(Activity.Current)).Iter(span => Record(span, Level.Exception, summary, new ActivityTagsCollection {
-                ["exception.type"] = exception.GetType().FullName ?? exception.GetType().Name,
-                ["exception.message"] = exception.Message,
-            }));
-        });
+    public static IO<Unit> AddException(Exception exception, Option<string> context = default, Option<ILogger> logger = default, Option<Activity> activity = default)
+        => IO.lift(() => Publish(Level.Exception, context.IfNone(exception.Message), exception,
+            activity.ValueUnsafe() ?? Activity.Current, logger.ValueUnsafe(), []));
 
-    public static IO<Unit> ForwardTo(ILogger logger, Seq<Entry> entries)
-        => IO.lift(() => entries.Iter(entry => Forward(logger, ToLogLevel(entry.Kind), entry.Message ?? "")));
-
-    public static void RecordOnActivity(Activity activity, Entry entry)
-        => Record(activity, entry.Kind, entry.Message ?? "", new ActivityTagsCollection {
-            ["gh2.log.level"] = entry.Kind.ToString(),
-            ["gh2.log.timestamp"] = entry.TimeStamp.ToString("O", CultureInfo.InvariantCulture),
-        });
-
-    internal static void Emit(Level level, string message, Exception? exception)
-        => (exception is { } failure ? (Action)(() => Logger.Add(failure, message)) : () => Logger.Add(level, message))();
-
-    internal static void Record(Activity? activity, Level level, string message, ActivityTagsCollection tags) {
-        _ = activity?.AddEvent(new ActivityEvent(message, tags: tags));
-        _ = (level is Level.Error or Level.Exception ? activity : null)?.SetStatus(ActivityStatusCode.Error, message);
+    internal static void Publish(Level level, string message, Exception? exception, Activity? span, ILogger? logger, ActivityTagsCollection tags) {
+        ILogger? sink = logger is GrasshopperLogger ? null : logger;
+        tags["gh2.log.level"] = level.ToString();
+        _ = Optional(exception).Match(
+            Some: failure => {
+                Logger.Add(failure, message);
+                tags["exception.type"] = failure.GetType().FullName;
+                tags["exception.message"] = failure.Message;
+                _ = span?.AddEvent(new ActivityEvent(message, tags: tags));
+                _ = Error.New(failure).Report(span, sink, _ => tags, message);
+            },
+            None: () => {
+                Logger.Add(level, message);
+                Forward(sink, level, message);
+                Record(span, level, message, tags);
+            });
     }
 
-    private static void Forward(ILogger target, LogLevel level, string message, Exception? exception = null)
-        => (level is not LogLevel.None && target.IsEnabled(level) ? target : null)?.Log(level, default, message, exception, static (text, _) => text);
+    public static IO<Unit> ForwardTo(ILogger logger, Seq<Entry> entries)
+        => IO.lift(() => entries.Iter(entry => Forward(logger, entry.Kind, entry.Message ?? "")));
+
+    private static void Forward(ILogger? logger, Level level, string message) {
+        LogLevel severity = ToLogLevel(level);
+        _ = Optional(logger).Filter(target => severity is not LogLevel.None && target.IsEnabled(severity))
+            .Iter(target => target.Log(severity, default, message, null, static (text, _) => text));
+    }
+
+    public static void RecordOnActivity(Activity activity, Entry entry) {
+        DateTimeOffset stamp = entry.TimeStamp.Kind is DateTimeKind.Unspecified ? new(entry.TimeStamp, TimeSpan.Zero) : new(entry.TimeStamp);
+        Record(activity, entry.Kind, entry.Message ?? "", new() {
+            ["gh2.log.level"] = entry.Kind.ToString(),
+            ["gh2.log.timestamp"] = stamp.ToString("O", CultureInfo.InvariantCulture),
+        }, stamp);
+    }
+
+    private static void Record(Activity? activity, Level level, string message, ActivityTagsCollection tags, DateTimeOffset stamp = default) {
+        _ = activity?.AddEvent(new ActivityEvent(message, stamp, tags));
+        _ = (ToLogLevel(level) is LogLevel.Error or LogLevel.Critical ? activity : null)?.SetStatus(ActivityStatusCode.Error, message);
+    }
 
     // --- [TIMING]
 
@@ -128,11 +123,9 @@ public static class DiagnosticsLog {
         => (from metric in Scopes.Acquired(IO.lift(() => threshold.Match(
                 Some: min => Logger.MeasureSpan(min, name),
                 None: () => Logger.MeasureSpan(name))))
-            from span in Scopes.Acquired(IO.lift(() => activitySource.Bind(source => Optional(source.StartActivity(name)))))
-            from value in body
-            let elapsed = metric.Elapsed
-            from tagged in IO.lift(() => span.Iter(active => { _ = active.SetTag("gh2.span.elapsed_ms", elapsed.TotalMilliseconds); }))
-            select (value, elapsed)).Bracket();
+            from value in body.InSpan(() => activitySource.Bind(source => Optional(source.StartActivity(name))).ValueUnsafe(),
+                complete: (active, _) => active.SetTag("gh2.span.elapsed_ms", metric.Elapsed.TotalMilliseconds))
+            select (value, metric.Elapsed)).Bracket();
 
     // --- [DIAGNOSTICS]
 
@@ -142,9 +135,9 @@ public static class DiagnosticsLog {
 
     public static IO<int> Count() => IO.lift(static () => Logger.Count);
 
-    public static IO<Unit> Clear() => IO.lift(static () => { Logger.Clear(); });
+    public static IO<Unit> Clear() => IO.lift(Logger.Clear);
 
-    public static IO<Unit> LogCurrentState() => IO.lift(static () => { Logger.LogCurrentState(); });
+    public static IO<Unit> LogCurrentState() => IO.lift(Logger.LogCurrentState);
 
     public static IO<int> DeleteOldLogFiles(Option<TimeSpan> retirementAge = default)
         => IO.lift(() => retirementAge.Match(

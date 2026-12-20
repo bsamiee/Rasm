@@ -30,9 +30,9 @@ namespace {
 
 struct Brush {
     static constexpr auto side = 8UZ;
-    std::array<float, 4> paint{0.375F, 0.25F, 0.125F, 1.0F};
+    static constexpr std::array paint{0.375F, 0.25F, 0.125F, 1.0F};
 
-    auto resolve(const Brush_resolve_parameters& settings, std::span<const std::array<float, 4>> source, std::array<float, 4> structure) const {
+    static auto resolve(const Brush_resolve_parameters& settings, std::span<const std::array<float, 4>> source, std::array<float, 4> structure) {
         return with_image(side, side, [&](const Image& image) {
             constexpr auto coarse = side / 2;
             return image.pass("brush_resolve",
@@ -97,11 +97,15 @@ TEST_CASE("Box moments average and square the clamped window at the deepest reac
     CAPTURE(square_values, across, down);
     constexpr auto side = 2UZ;
     with_image(side, side, [&](const Image& image) {
-        const std::vector input(side * side, std::array{0.5F, 0.5F, 0.5F, 0.5F});
+        constexpr auto input = [] static {
+            std::array<std::array<float, 4>, side * side> pixels{};
+            pixels.fill({0.5F, 0.5F, 0.5F, 0.5F});
+            return pixels;
+        }();
         const auto values = image.plane(input, side);
         const auto previous = square_values != 0U ? values : image.solid({0.25F, 0.25F, 0.25F, 0.25F}, side, side);
         const auto squares = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{input})));
-        const Box_moments_parameters window{.reach = 16383, .across = across, .down = down, .square_values = square_values};
+        const Box_moments_parameters window{.reach = static_cast<std::int32_t>(Image::table_width - 1U), .across = across, .down = down, .square_values = square_values};
         const auto means = image.pass("box_moments", {squares, values, previous}, {image.uniform(window), image.uniform(metal_grid_origin{})});
         const auto moments = checked(image.gpu.read_texture<std::array<float, 4>>(squares));
         const auto channels = input.size() * input.front().size();
@@ -156,10 +160,12 @@ TEST_CASE_METHOD(Brush, "Canvas weave adds relief to a flat painted field only w
         .bristle = 1
     };
     const auto actual = resolve(brush, source, {});
-    std::ranges::for_each(std::views::indices(source.size()), [&](std::size_t pixel) {
+    std::ranges::for_each(std::views::enumerate(std::views::zip(source, actual)), [&](const auto& indexed) {
+        const auto& [pixel, samples] = indexed;
+        const auto& [input, output] = samples;
         CAPTURE(pixel);
-        const float gain = visible ? actual[pixel][0] / paint[0] : source[pixel][3];
-        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{gain * paint[0], gain * paint[1], gain * paint[2], source[pixel][3]}, test::Tolerance{1e-6}));
+        const float gain = visible ? output[0] / paint[0] : input[3];
+        CHECK_THAT(output, Catch::Matchers::RangeEquals(std::array{gain * paint[0], gain * paint[1], gain * paint[2], input[3]}, test::Tolerance{1e-6}));
     });
     const auto [dark, light] = std::ranges::minmax(actual | std::views::transform([](const auto& pixel) static { return pixel[0] / pixel[3]; }));
     CHECK((light - dark > 1e-2F) == visible);
@@ -168,8 +174,8 @@ TEST_CASE_METHOD(Brush, "Canvas weave adds relief to a flat painted field only w
 TEST_CASE_METHOD(Brush, "Brush relief along coherent flow scales the painted colour within the impasto gain without shifting its hue", "[gpu][optics]") {
     const Brush_resolve_parameters brush{.finish = {}, .impasto = 2, .length = side, .bristle = 1};
     const auto actual = resolve(brush, std::vector(side * side, paint), {1.0F, 0.0F, 0.0F, 0.0F});
-    const auto gains = actual | std::views::transform([this](const auto& texel) { return texel[0] / paint[0]; });
-    std::ranges::for_each(std::views::zip(actual, gains), [this](const auto& pair) {
+    const auto gains = actual | std::views::transform([](const auto& texel) static { return texel[0] / paint[0]; });
+    std::ranges::for_each(std::views::zip(actual, gains), [](const auto& pair) static {
         const auto& [texel, gain] = pair;
         CAPTURE(gain);
         CHECK(gain >= 0.5F);

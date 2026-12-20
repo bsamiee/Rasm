@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -13,6 +14,7 @@ using Grasshopper2.UI.Toolbar;
 using GrasshopperIO;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
+using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Types;
@@ -30,11 +32,15 @@ public delegate void HostCheck<T>(IDataAccess access, ref T value, string name);
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract record Port {
+    public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, Wire<T>? wire = null) where T : notnull
+        => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
+            wire ?? Wire.For<T>(side).IfNone(static () => new Wire<T>()));
+
     public required Name Key { get; init; }
     public required Nomen Nomen { get; init; }
     public required string Code { get; init; }
     public required Access Access { get; init; }
-    public required Requirement Requirement { get; init; }
+    public required Requirement Requirement { get => Access is Access.Item && HasDefault ? Requirement.MayBeMissing : field; init; }
     public required Wire Wire { get; init; }
     public abstract Type ValueType { get; }
     public AccessVariability Variability { get; init; } = AccessVariability.None;
@@ -62,9 +68,13 @@ public abstract record Port {
 
     internal abstract Port RepeatedItem(int index);
 
-    internal Name Origin { get; init; } = Name.Empty;
+    internal Name Origin { get => field == Name.Empty ? Key : field; init; } = Name.Empty;
 
     internal abstract Fin<object?> Read(Solving at);
+
+    internal abstract Fin<object?> Setting(Component owner, Solving? at = null);
+
+    internal abstract Fin<ObjectChange.Stored> Stored(object? value);
 
     internal abstract Option<BarControl> Row(IDocumentObject owner);
 
@@ -100,20 +110,29 @@ public sealed record Port<T> : Port where T : notnull {
             Key = Key.WithIndex(index),
             Code = string.Create(CultureInfo.InvariantCulture, $"{Code}{index + 1}"),
             Access = Access.Item,
-            Requirement = HasDefault ? Requirement.MayBeMissing : Requirement,
             Initial = Initial.Filter(tree => tree.AllTwigs.Any(twig => index < twig.LeafCount))
                 .Map(tree => Garden.TreeFromTwigs(tree.Paths, tree.AllTwigs.Select(twig => index < twig.LeafCount
                     ? Garden.TwigFromOneValue(pear: twig[index])
                     : Garden.TwigEmpty<T>()))),
         };
 
+    internal override Fin<object?> Setting(Component owner, Solving? at = null)
+        => (Placement switch {
+            Placement.Pinned { Pin: var pin } => (at?.Pinned<T>(pin) ?? Solving.Pinned<T>(owner, pin)) || Default,
+            Placement.Panel => Default.Map(fallback => ObjectValue.Read(owner, Key, fallback)),
+            _ => Default,
+        })
+            .ToFin(Fault.Of(RhinoReason.Missing, Key)).Map(static object? (value) => Garden.Pear(value));
+
+    internal override Fin<ObjectChange.Stored> Stored(object? value)
+        => Conversions.Cast<T>(value is Pear<T> pear ? pear.Item : value, Key).Bind(Entered)
+            .Map(held => ObjectValue.Storing(Key, held));
+
+    private Fin<T> Entered(T value) => Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As();
+
     internal override Fin<object?> Read(Solving at)
         => (Placement switch {
-            Placement.Panel => Default.ToFin(Fault.Of(RhinoReason.Missing, Key))
-                .Bind(fallback => ObjectValue.Of(at.Owner, Key, fallback, Nomen).Read.RunSafe(at.Environment))
-                .Map(static object? (value) => Garden.Pear(value)),
-            Placement.Pinned { Pin: var pin } => (at.Pinned<T>(pin) || Default)
-                .ToFin(Fault.Of(RhinoReason.Missing, (Key, pin))).Map(static object? (value) => Garden.Pear(value)),
+            Placement.Panel or Placement.Pinned => Setting(at.Owner, at),
             Placement.Repeated => Repeated(at),
             Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Bind(index => Wire.Read(at, index, this)),
         }).Bind(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
@@ -128,34 +147,34 @@ public sealed record Port<T> : Port where T : notnull {
         => at.Layout.Repeated(Key)
             .Traverse(index => Wire.Read(at, index, this, Access.Item).Bind(held => held switch {
                 Pear<T> pear => Fin.Succ<Pear<T>?>(pear),
-                null => Fin.Succ(Default.Map(static value => Garden.Pear(value)).ValueUnsafe()),
+                null => Default.Map(static value => Garden.Pear(value)).ValueUnsafe(),
                 _ => Fault.Of(RhinoReason.Mismatched, (Key, index)),
             }))
             .As().Map(static object? (pears) => Garden.TwigFromPears(pears));
 
     private Fin<object?> Checked(Solving at, object? value) {
-        T Apply(T item) => Rules.Fold(item, (held, rule) => rule.Applied(at.Access, held, Nomen.Name));
+        Fin<Pear<T>> Apply(Pear<T> pear) => pear.WithItem(Rules.Fold(pear.Item, (held, rule) => rule.Applied(at.Access, held, Nomen.Name)));
         return (Rules.IsEmpty, value) switch {
-            (false, Pear<T> pear) => Fin.Succ<object?>(pear.WithItem(Apply(pear.Item))),
-            (false, Twig<T> twig) => Fin.Succ<object?>(twig.Convert(Apply, at.Token)),
-            (false, Tree<T> tree) => Fin.Succ<object?>(tree.ConvertItems(Apply, token: at.Token)),
-            _ => Fin.Succ(value),
+            (false, Pear<T> pear) => Apply(pear).Map(static object? (held) => held),
+            (false, Twig<T> twig) => twig.MapPears((_, pear) => Apply(pear), at.Token).Map(static object? (held) => held),
+            (false, Tree<T> tree) => tree.MapPears((_, pear) => Apply(pear), at.Token).Map(static object? (held) => held),
+            _ => value,
         };
     }
 
     internal override Option<BarControl> Row(IDocumentObject owner)
         => Placement is Placement.Panel
-            ? Default.Bind(fallback => Session.Run(ObjectValue.Of(owner, Key, fallback, Nomen).Read).ToOption()).Bind(current => Faced(owner, current))
+            ? Default.Map(fallback => ObjectValue.Read(owner, Key, fallback)).Bind(current => Faced(owner, current))
             : None;
 
     private Option<BarControl> Faced(IDocumentObject owner, T current) {
-        Fin<T> Read() => Session.Run(ObjectValue.Of(owner, Key, Default.IfNone(current), Nomen).Read);
+        Fin<T> Read() => Try.lift(() => ObjectValue.Read(owner, Key, Default.IfNone(current))).Run();
         Fin<T> Write(T value, Func<T, bool> matches, Guid gesture) => from latest in Read()
                                                                       from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
-                                                                      from checkedValue in Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As()
+                                                                      from checkedValue in Entered(value)
                                                                       from stored in EqualityComparer<T>.Default.Equals(latest, checkedValue)
-                                                                          ? Fin.Succ(unit)
-                                                                          : Session.Run(ObjectValue.Written(owner, Key, checkedValue, ("Set", Nomen.Name), gesture))
+                                                                          ? unit
+                                                                          : Session.Run(ObjectValue.Storing(Key, checkedValue, gesture).Commit(owner, ("Set", Nomen.Name)))
                                                                       select checkedValue;
         T Changed(T value, Guid gesture) => Write(value, static _ => true, gesture).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed
@@ -242,7 +261,7 @@ public sealed record Port<T> : Port where T : notnull {
             }
             field.TextChanged += (_, text) => ignore(Report(
                 from pear in Parse(text)
-                from accepted in Rules.FoldM(pear.Item, (held, rule) => rule.Entered(held, Key)).As()
+                from accepted in Entered(pear.Item)
                 select (Offered: pear.Item, Accepted: accepted),
                 outcome => ignore(assistant.Same(outcome.Offered, outcome.Accepted)
                     ? unit
@@ -259,7 +278,7 @@ public closed record Placement {
     public sealed record Wired : Placement;
 
     public sealed record Optional(string Category) : Placement {
-        public Option<Eto.Drawing.Color> Colour { get; init; }
+        public Option<Color> Colour { get; init; }
         public Option<string> Icon { get; init; }
         public bool Hidden { get; init; } = true;
     }
@@ -283,7 +302,7 @@ public closed record Rule<T> where T : notnull {
     internal Fin<T> Entered(T value, Name key)
         => this switch {
             Verify rule when !rule.Holds(value) => Fault.Of(RhinoReason.Invalid, key, inner: Error.New(
-                rule.Details.Length == 0 ? rule.Text : string.Join(Environment.NewLine, rule.Text, rule.Details))),
+                rule.Details.Length is 0 ? rule.Text : string.Join(Environment.NewLine, rule.Text, rule.Details))),
             Rectify rule when !rule.Holds(value) => rule.Repair(value),
             Verify or Rectify or Host => value,
         };

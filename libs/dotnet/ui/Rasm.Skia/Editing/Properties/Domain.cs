@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Linq.Expressions;
+using LanguageExt.ClassInstances;
+using PolyType.Abstractions;
 using Rasm.Skia.Editing.Quantities;
 using UnitsNet;
 
@@ -14,8 +16,13 @@ public interface IDomains {
 public interface IDomains<TSelf> : IDomains where TSelf : notnull, IDomains<TSelf> {
     public static abstract Seq<DomainRule<TSelf>> Domains { get; }
 
+    private static FrozenDictionary<Key, DomainRule<TSelf>> Rules { get; } =
+        TSelf.Domains.AsEnumerable().DistinctBy(static rule => rule.Key).ToFrozenDictionary(static rule => rule.Key);
+
     Option<Domain<T>> IDomains.Ruled<T>(Key key)
-        => this is TSelf self ? TSelf.Domains.Find(rule => rule.Key == key).Bind(rule => rule is DomainRule<TSelf, T> typed ? Some(typed.Domain(self)) : None) : None;
+        => this is TSelf self && Rules.TryGetValue(key, out DomainRule<TSelf>? rule) && rule is DomainRule<TSelf, T> typed
+            ? Some(typed.Domain(self))
+            : None;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -24,29 +31,45 @@ public closed record Domain<T> where T : notnull {
 
     // --- [NUMBERS]
 
-    private static readonly bool s_exact = !typeof(T).IsEnum && Type.GetTypeCode(typeof(T)) is (>= TypeCode.SByte and <= TypeCode.UInt64) or TypeCode.Decimal;
-
     private static readonly Notation s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Notation: var quantity } => quantity.IfNone(Scale.Free.Notation),
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Scale.Free.Notation,
     };
 
     internal static Option<Crossing<T>> Crossed { get; } = typeof(T) switch {
-        { IsEnum: false } number when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal
-            => new Crossing<T>(
-                static held => held is IConvertible convertible ? convertible.ToDouble(CultureInfo.InvariantCulture) : double.NaN,
-                static (_, given) => Guarded(given, () => Typed(Convert.ChangeType(Type.GetTypeCode(typeof(T)) switch {
-                    >= TypeCode.SByte and <= TypeCode.UInt64 => double.Round(given, MidpointRounding.ToEven),
-                    _ => given,
-                }, typeof(T), CultureInfo.InvariantCulture)))),
+        { IsEnum: false } number when Type.GetTypeCode(number) is >= TypeCode.SByte and <= TypeCode.Decimal and var code =>
+            new Crossing<T>(
+                static held => Convert.ToDouble(held, CultureInfo.InvariantCulture),
+                (_, given) => Guarded(given, () => Typed(Convert.ChangeType(
+                    code <= TypeCode.UInt64 ? double.Round(given, MidpointRounding.ToEven) : given, typeof(T), CultureInfo.InvariantCulture)))) {
+                Literal = code is <= TypeCode.UInt64 or TypeCode.Decimal
+                    ? Some<(Func<Notation.Number, CultureInfo, string, Option<Fin<T>>>, Func<Notation.Number, CultureInfo, T, string>)>((
+                        static (notation, culture, text) => decimal.TryParse(notation.Bare(text.Trim()), NumberStyles.Number | NumberStyles.AllowExponent, culture, out decimal parsed)
+                            ? Some(Try.lift(() => Typed(Convert.ChangeType(parsed, typeof(T), culture))).Run().MapFail(error => Fault.Of(SkiaReason.Range, text, inner: error)))
+                            : None,
+                        static (notation, culture, value) => string.Concat(
+                            notation.Signed && Convert.ToDecimal(value, culture) > 0m ? culture.NumberFormat.PositiveSign : "", Convert.ToString(value, culture), notation.Suffix)))
+                    : None,
+            },
         var quantity when quantity.IsAssignableTo(typeof(IQuantity))
-            => new Crossing<T>(static held => held is IQuantity measured
-                ? UnitConverter.Default.ConvertValue(measured.Value, measured.UnitKey, measured.GetQuantityInfo().BaseUnitInfo.UnitKey).ToDouble() : double.NaN,
-                static (current, given) => Guarded(given, () => Unitized(current, given))),
+            => new Crossing<T>(
+                static held => held is IQuantity measured
+                    ? UnitConverter.Default.ConvertValue(measured.Value, measured.UnitKey, measured.GetQuantityInfo().BaseUnitInfo.UnitKey).ToDouble()
+                    : double.NaN,
+                static (current, given) => Guarded(given, () => {
+                    UnitsNetSetup setup = UnitsNetSetup.Default;
+                    UnitInfo unit = current.Bind(static held => held is IQuantity measured ? Some(measured.GetUnitInfo()) : None)
+                        .IfNone(() => setup.Quantities.GetQuantityInfo(typeof(T)).BaseUnitInfo);
+                    return Typed(unit.From(setup.UnitConverter.ConvertValue(given, unit.QuantityInfo.BaseUnitInfo.UnitKey, unit.UnitKey)));
+                })),
         var span when span == typeof(NodaTime.Duration)
-            => new Crossing<T>(static held => held is NodaTime.Duration duration ? duration.TotalSeconds
-                : double.NaN, static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
-        _ => StateShape.KeyedType(typeof(T)).Bind(static keyType => StateShape.Of(keyType).Read(new Keying())),
+            => new Crossing<T>(
+                static held => held is NodaTime.Duration duration ? duration.TotalSeconds : double.NaN,
+                static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
+        _ => (StateShape.KeyedType(typeof(T)).Map(StateShape.Of)
+                || (StateShape.Of<T>() is StateShape.Value { Source: ISurrogateTypeShape { SurrogateType: var surrogate } } && surrogate.Type != typeof(T)
+                    ? Some(StateShape.Of(surrogate)) : None))
+            .Bind(static key => key.Read(new Keying())),
     };
 
     internal static Option<double> Number(T value) => Crossed.Map(number => number.Read(value));
@@ -54,47 +77,41 @@ public closed record Domain<T> where T : notnull {
     internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
 
     internal static Option<Fin<T>> Literal(Notation notation, CultureInfo culture, string text)
-        => s_exact && notation is Notation.Number number
-            && decimal.TryParse(number.Bare(text.Trim()), NumberStyles.Number | NumberStyles.AllowExponent, culture, out decimal exact)
-            ? Some(Try.lift(() => Typed(Convert.ChangeType(exact, typeof(T), culture))).Run()
-                .MapFail(error => Fault.Of(SkiaReason.Range, text, inner: error)))
-            : None;
+        => notation is Notation.Number number ? Crossed.Bind(crossing => crossing.Literal.Bind(literal => literal.Parse(number, culture, text))) : None;
 
     internal static Option<string> WrittenLiteral(Notation notation, CultureInfo culture, T value)
-        => s_exact && notation is Notation.Number number && value is IConvertible convertible
-            ? Some(string.Concat(number.Signed && convertible.ToDecimal(culture) > 0m ? culture.NumberFormat.PositiveSign : "",
-                convertible.ToString(culture), number.Suffix))
-            : None;
+        => notation is Notation.Number number ? Crossed.Bind(crossing => crossing.Literal.Map(literal => literal.Format(number, culture, value))) : None;
 
     private static Fin<T> Guarded(double given, Func<Fin<T>> made) => Try.lift(made).Run().MapFail(_ => Fault.Of(SkiaReason.Range, given));
 
     private static Fin<T> Typed(object made) => made is T held ? held : Fault.Of(SkiaReason.Derived, made);
 
-    private static Fin<T> Unitized(Option<T> current, double number) {
-        UnitsNetSetup setup = UnitsNetSetup.Default;
-        UnitInfo unit = current.Bind(static held => held is IQuantity measured ? Some(measured.GetUnitInfo()) : None)
-            .IfNone(() => setup.Quantities.GetQuantityInfo(typeof(T)).BaseUnitInfo);
-        return Typed(unit.From(setup.UnitConverter.ConvertValue(number, unit.QuantityInfo.BaseUnitInfo.UnitKey, unit.UnitKey)));
-    }
-
     private sealed record Keying : IShapeReader<Option<Crossing<T>>> {
         public Option<Crossing<T>> Read<TKey>() where TKey : notnull
             => from inner in Domain<TKey>.Crossed
                from keys in StateShape.Keys<T, TKey>()
-               select new Crossing<T>(value => inner.Read(keys.ToKey(value)), (current, given) =>
-                   inner.Written(current.Map(keys.ToKey), given).Bind(keys.FromKey).MapFail(error => Fault.Of(SkiaReason.Range, given, inner: error)));
+               select new Crossing<T>(
+                   value => inner.Read(keys.ToKey(value)),
+                   (current, given) => inner.Written(current.Map(keys.ToKey), given).Bind(keys.FromKey)
+                       .MapFail(error => Fault.Of(SkiaReason.Range, given, inner: error))) {
+                   Literal = inner.Literal.Map<(Func<Notation.Number, CultureInfo, string, Option<Fin<T>>>, Func<Notation.Number, CultureInfo, T, string>)>(literal => (
+                       (number, culture, text) => literal.Parse(number, culture, text).Map(parsed => parsed.Bind(keys.FromKey)
+                           .MapFail(error => Fault.Of(SkiaReason.Range, text, inner: error))),
+                       (number, culture, value) => literal.Format(number, culture, keys.ToKey(value)))),
+               };
     }
 
     // --- [VALUES]
 
+    internal Option<Scale> Measure => this is Measured { Scale: var scale } ? Some(scale) : None;
+
+    internal static string Displayed(T value, Notation notation, QuantityFormat format, Seq<double> numbers)
+        => numbers.Head.Filter(number => numbers.Count is 1
+                && !Numbered(Some(value), number).Exists(result => result.Exists(parsed => EqDefault<T>.Equals(value, parsed))))
+            .Bind(_ => WrittenLiteral(notation, format.Culture, value)).IfNone(() => format.Write(notation, numbers));
+
     public string Written(QuantityFormat format, T value)
-        => Number(value)
-            .Map(number => format.Write(
-                this switch {
-                    Measured { Scale: var scale } => scale.Notation,
-                    Any or Offered or Text or File => s_quantity,
-                },
-                number))
+        => Number(value).Map(number => Displayed(value, Measure.Map(static scale => scale.Notation).IfNone(s_quantity), format, [number]))
             .IfNone(() => StateShape.Of<T>().Named(value).IfNone(() => string.Create(format.Culture, $"{value}")));
 
     public Fin<T> Admitted(T value) {
@@ -103,10 +120,8 @@ public closed record Domain<T> where T : notnull {
     }
 
     public Fin<T> Admitted(T value, QuantityFormat format)
-        => Admitted(value).MapFail(refusal => this switch {
-            Measured { Scale: var scale } => scale.Extent(format).Map(extent => Error.New(refusal.Code, $"{refusal.Message}. {extent}", refusal)).IfNone(refusal),
-            Any or Offered or Text or File => refusal,
-        });
+        => Admitted(value).MapFail(refusal => Measure.Bind(scale => scale.Extent(format))
+            .Map(extent => Error.New(refusal.Code, $"{refusal.Message}. {extent}", refusal)).IfNone(refusal));
 
     public (T At, Option<Error> Refusal) Nearest(T value)
         => this switch {
@@ -115,40 +130,31 @@ public closed record Domain<T> where T : notnull {
                 .Map(held => (held.Stop.At.Equals(held.Number) ? value : Numbered(Some(value), held.Stop.At).Bind(static made => made.ToOption()).IfNone(value), held.Stop.Refusal))
                 .IfNone((value, Option<Error>.None)),
             Offered { Items: var items } => (value, items.Exists(item => item.Equals(value)) ? None : Some<Error>(Fault.Of(SkiaReason.Missing, value))),
+            Text { Rules.Length: var limit } when value is string text => limit.Filter(most => text.Length > most)
+                .Map(most => (most >= 0 && text[..(most > 0 && char.IsSurrogatePair(text, most - 1) ? most - 1 : most)] is T clamped
+                    ? clamped : value, Some<Error>(Fault.Of(SkiaReason.Range, value))))
+                .IfNone((value, Option<Error>.None)),
             Any or Text or File => (value, None),
         };
 
     internal Option<double> Times(double factor)
-        => this switch {
-            Measured { Scale.Notation: var dimension } when dimension.Raised(factor) is not 1d and var times => Some(times),
-            Measured or Any or Offered or Text or File => None,
-        };
+        => factor is > 0d and < double.PositiveInfinity && Crossed.IsSome
+            ? Measure.Map(scale => scale.Notation.Raised(factor))
+                .Filter(static times => times is > 0d and < double.PositiveInfinity and not 1d && double.IsFinite(1d / times))
+            : None;
 
-    internal Domain<T> Rescaled(double times)
-        => this switch {
-            Measured { Scale: var scale } => new Measured(scale.Rescaled(times)),
-            Any or Offered or Text or File => this,
-        };
+    internal Domain<T> Rescaled(double times) => Measure.Map<Domain<T>>(scale => new Measured(scale.Rescaled(times))).IfNone(this);
 
-    internal static Fin<T> Multiplied(T value, double times) => Number(value).Bind(number => Numbered(Some(value), number * times)).ToFin(Fault.Of(SkiaReason.Derived, value)).Bind(static made => made);
+    internal static Fin<T> Multiplied(T value, double times)
+        => times is 1d ? value : Crossed.ToFin(Fault.Of(SkiaReason.Derived, value)).Bind(crossing => crossing.Written(Some(value), crossing.Read(value) * times));
 
     internal Seq<(Landmark Mark, T Value)> Marked(Option<T> current)
-        => this switch {
-            Measured { Scale: var scale } => scale.Landmarks.Choose(mark => Numbered(current, mark.At).Bind(static made => made.ToOption()).Map(value => (mark, value))),
-            Any or Offered or Text or File => [],
-        };
+        => Measure.Map(scale => scale.Landmarks.Choose(mark => Numbered(current, mark.At).Bind(static made => made.ToOption()).Map(value => (mark, value)))).IfNone([]);
 
-    public Option<Landmark> LandmarkAt(T value)
-        => this switch {
-            Measured { Scale: var scale } => Number(value).Bind(scale.LandmarkAt),
-            Any or Offered or Text or File => None,
-        };
+    public Option<Landmark> LandmarkAt(T value) => Measure.Bind(scale => Number(value).Bind(scale.LandmarkAt));
 
     internal Option<Fin<T>> Nudged(T value, int steps, Gear gear)
-        => this switch {
-            Measured { Scale: var scale } => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, gear))),
-            Any or Offered or Text or File => None,
-        };
+        => Measure.Bind(scale => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, gear))));
 
     internal Seq<T> Spread(Option<T> current, int count, bool centered = false) {
         Seq<double> shares = toSeq(Enumerable.Range(0, int.Max(0, count)))
@@ -195,7 +201,9 @@ public sealed record FileRules(FileChoice Choice) {
     public Seq<(string Name, Seq<string> Extensions)> Kinds { get; init; }
 }
 
-internal sealed record Crossing<T>(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written) where T : notnull;
+internal sealed record Crossing<T>(Func<T, double> Read, Func<Option<T>, double, Fin<T>> Written) where T : notnull {
+    internal Option<(Func<Notation.Number, CultureInfo, string, Option<Fin<T>>> Parse, Func<Notation.Number, CultureInfo, T, string> Format)> Literal { get; init; }
+}
 
 public abstract record DomainRule<TState> where TState : notnull {
     private protected DomainRule(Key key) => Key = key;
@@ -203,11 +211,7 @@ public abstract record DomainRule<TState> where TState : notnull {
     internal Key Key { get; }
 }
 
-internal sealed record DomainRule<TState, T> : DomainRule<TState> where TState : notnull where T : notnull {
-    internal DomainRule(Key key, Func<TState, Domain<T>> domain) : base(key) => Domain = domain;
-
-    internal Func<TState, Domain<T>> Domain { get; }
-}
+internal sealed record DomainRule<TState, T>(Key Key, Func<TState, Domain<T>> Domain) : DomainRule<TState>(Key) where TState : notnull where T : notnull;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -218,30 +222,31 @@ public static class Domain {
 }
 
 public static class DomainRule {
+    public static DomainRule<TState> Of<TState, T>(Key key, Func<TState, Domain<T>> domain) where TState : notnull where T : notnull
+        => new DomainRule<TState, T>(key, domain);
+
+    public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Domain<T>> domain) where TState : notnull where T : notnull
+        => Of(Property.Keyed(member), domain);
+
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Scale> scale) where TState : notnull where T : notnull
-        => new DomainRule<TState, T>(Property.Keyed(member), state => new Domain<T>.Measured(scale(state)));
+        => Of(member, state => new Domain<T>.Measured(scale(state)));
 
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
-        => new DomainRule<TState, T>(Property.Keyed(member), state => new Domain<T>.Offered(offered(state)));
+        => Of(member, state => new Domain<T>.Offered(offered(state)));
 
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, Option<T>>> member, Func<TState, Seq<T>> offered) where TState : notnull where T : notnull
-        => new DomainRule<TState, Option<T>>(Property.Keyed(member), state => new Domain<Option<T>>.Offered([None, .. offered(state).Map(Some)]));
+        => Of(member, state => new Domain<Option<T>>.Offered([None, .. offered(state).Map(Some)]));
 
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, TextRules> text) where TState : notnull where T : notnull
-        => new DomainRule<TState, T>(Property.Keyed(member), state => new Domain<T>.Text(text(state)));
+        => Of(member, state => new Domain<T>.Text(text(state)));
 
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, FileRules> file) where TState : notnull where T : notnull
-        => new DomainRule<TState, T>(Property.Keyed(member), state => new Domain<T>.File(file(state)));
+        => Of(member, state => new Domain<T>.File(file(state)));
 
     public static Seq<DomainRule<TState>> Each<TState, TMember, T>(Expression<Func<TState, TMember>> member,
         Func<TState, Scale> scale, params Seq<Expression<Func<TMember, T>>> channels)
-        where TState : notnull where T : notnull => channels.Map(channel => Of(Expression.Lambda<Func<TState, T>>(Grafted(channel.Body, member.Body), member.Parameters), scale));
-
-    private static Expression Grafted(Expression channel, Expression member)
-        => channel switch {
-            MemberExpression { Expression: { } owner } link => link.Update(Grafted(owner, member)),
-            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary => unary.Update(Grafted(unary.Operand, member)),
-            ParameterExpression => member,
-            _ => channel,
-        };
+        where TState : notnull where T : notnull {
+        Key outer = Property.Keyed(member);
+        return channels.Map(channel => Of<TState, T>(Property.Keyed([outer, Property.Keyed(channel)]), state => new Domain<T>.Measured(scale(state))));
+    }
 }

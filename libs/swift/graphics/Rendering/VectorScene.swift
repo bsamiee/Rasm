@@ -17,17 +17,35 @@ public struct VectorPaint: Sendable {
     }
 }
 
+public struct VectorCoverage: Sendable {
+    public let samplesPerAxis: UInt32
+    public let errorPixels: Float?
+
+    public init(samplesPerAxis: UInt32 = UInt32(vector_coverage_default_samples_per_axis), errorPixels: Float? = nil) {
+        self.samplesPerAxis = samplesPerAxis
+        self.errorPixels = errorPixels
+    }
+
+    var functionConstants: FunctionConstants {
+        var constants = FunctionConstants()
+        constants[Int(vector_coverage_samples_per_axis_index)] = samplesPerAxis == UInt32(vector_coverage_default_samples_per_axis) ? nil : .uint32(samplesPerAxis)
+        constants[Int(vector_coverage_error_pixels_index)] = errorPixels.map(FunctionConstantValue.float)
+        return constants
+    }
+}
+
 public final class VectorScene: Sendable {
     public let uniforms: VectorTileUniforms
     public let primitives: [VectorPrimitive]
     public let points: [Point16]
     public let deduplicatedGeometryCount: Int
+    public let coverage: VectorCoverage
     fileprivate let spans: [VectorClipSpan]
     fileprivate let clips: [VectorClipRecord]
     fileprivate let tiles: VectorTiles
     let images: [any MTLTexture]
 
-    init(uniforms: VectorTileUniforms, primitives: [VectorPrimitive], points: [Point16], spans: [VectorClipSpan], clips: [VectorClipRecord], uniqueCount: Int) {
+    init(uniforms: VectorTileUniforms, primitives: [VectorPrimitive], points: [Point16], spans: [VectorClipSpan], clips: [VectorClipRecord], uniqueCount: Int, coverage: VectorCoverage) {
         self.images = []
         self.uniforms = uniforms
         self.primitives = primitives
@@ -35,10 +53,11 @@ public final class VectorScene: Sendable {
         self.spans = spans
         self.clips = clips
         self.deduplicatedGeometryCount = uniqueCount
+        self.coverage = coverage
         self.tiles = VectorTiles(grid: vector_tile_grid(uniforms), ranges: primitives.map { VectorTileRange(bounds: $0.bounds, strokeWidth: $0.strokeWidth, uniforms: uniforms) })
     }
 
-    private init(_ scene: VectorScene, background: SIMD4<Float>?, paint: (Int, VectorPrimitive) -> (fill: VectorPaint, stroke: VectorPaint, blend: ShaderBlendMode)) {
+    private init(_ scene: VectorScene, coverage: VectorCoverage, background: SIMD4<Float>? = nil, primitives: [VectorPrimitive]? = nil, images: [any MTLTexture]? = nil) {
         var updated = scene.uniforms
         updated.backgroundColor = background ?? scene.uniforms.backgroundColor
         uniforms = updated
@@ -46,20 +65,25 @@ public final class VectorScene: Sendable {
         spans = scene.spans
         clips = scene.clips
         deduplicatedGeometryCount = scene.deduplicatedGeometryCount
+        self.coverage = coverage
         tiles = scene.tiles
-        let draws = scene.primitives.enumerated().map { index, primitive in paint(index, primitive) }
-        images = Array(draws.flatMap { [$0.fill.image, $0.stroke.image].compactMap(\.self) }.uniqued(on: { ObjectIdentifier($0) }))
-        primitives = zip(scene.primitives, draws).map { primitive, draw in
+        self.primitives = primitives ?? scene.primitives
+        self.images = images ?? scene.images
+    }
+
+    public func withCoverage(_ coverage: VectorCoverage) -> VectorScene { VectorScene(self, coverage: coverage) }
+
+    public func painted(background: SIMD4<Float>? = nil, _ transform: (Int, VectorPrimitive) -> (fill: VectorPaint, stroke: VectorPaint, blend: ShaderBlendMode)) -> VectorScene {
+        let draws = primitives.enumerated().map { index, primitive in transform(index, primitive) }
+        let images = Array(draws.flatMap { [$0.fill.image, $0.stroke.image].compactMap(\.self) }.uniqued(on: { ObjectIdentifier($0) }))
+        let primitives = zip(self.primitives, draws).map { primitive, draw in
             var result = ImageGPU.attach(primitive, [(\.fillImage, draw.fill.image), (\.strokeImage, draw.stroke.image)])
             result.fillColor = draw.fill.tint
             result.strokeColor = draw.stroke.tint
             result.blendMode = UInt16(draw.blend.rawValue)
             return result
         }
-    }
-
-    public func painted(background: SIMD4<Float>? = nil, _ transform: (Int, VectorPrimitive) -> (fill: VectorPaint, stroke: VectorPaint, blend: ShaderBlendMode)) -> VectorScene {
-        VectorScene(self, background: background, paint: transform)
+        return VectorScene(self, coverage: coverage, background: background, primitives: primitives, images: images)
     }
 
     func match(_ target: any MTLTexture) throws(RenderingError) {
@@ -69,7 +93,7 @@ public final class VectorScene: Sendable {
     }
 
     func prefersRaster(_ target: any MTLTexture) -> Bool {
-        target.usage.contains(.renderTarget) && (!target.usage.contains(.shaderWrite) || tiles.byteCount > UInt64(min(target.allocatedSize, target.device.maxBufferLength)))
+        target.usage.contains(.renderTarget) && (!target.usage.contains(.shaderWrite) || tiles.byteCount > UInt128(min(target.allocatedSize, target.device.maxBufferLength)))
     }
 
     public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
@@ -133,14 +157,14 @@ private final class VectorTiles: Hashable, Sendable {
     let grid: SIMD2<UInt32>
     let ranges: [VectorTileRange]
 
-    let indexCount: UInt64
+    let indexCount: UInt128
     var tileCount: UInt64 { UInt64(grid.x) * UInt64(grid.y) }
-    var byteCount: UInt64 { tileCount * UInt64(MemoryLayout<VectorTileBin>.stride) + indexCount * UInt64(MemoryLayout<UInt32>.stride) }
+    var byteCount: UInt128 { UInt128(tileCount) * UInt128(MemoryLayout<VectorTileBin>.stride) + indexCount * UInt128(MemoryLayout<UInt32>.stride) }
 
     init(grid: SIMD2<UInt32>, ranges: [VectorTileRange]) {
         self.grid = grid
         self.ranges = ranges
-        indexCount = max(1, ranges.reduce(UInt64.zero) { count, range in count + UInt64(range.extent.x) * UInt64(range.extent.y) })
+        indexCount = max(1, ranges.reduce(UInt128.zero) { count, range in count + UInt128(UInt64(range.extent.x) * UInt64(range.extent.y)) })
     }
 
     static func == (lhs: VectorTiles, rhs: VectorTiles) -> Bool {
@@ -159,7 +183,7 @@ private final class VectorTiles: Hashable, Sendable {
         try RenderingError.require(tileCount <= tileLimit, .capacity(Int(clamping: tileCount), limit: Int(clamping: tileLimit)))
         let stride = MemoryLayout<UInt32>.stride
         let indexLimit = min(Int(UInt32.max), device.maxBufferLength / stride)
-        try RenderingError.require(indexCount <= UInt64(indexLimit), .capacity(Int(clamping: indexCount), limit: indexLimit))
+        try RenderingError.require(indexCount <= UInt128(indexLimit), .capacity(Int(clamping: indexCount), limit: indexLimit))
         let rangeBuffer = try device.buffer(copying: ranges.span, label: "VectorTileRanges")
         let tileBinBuffer = try device.buffer(of: VectorTileBin.self, count: Int(tileCount), options: .storageModePrivate, label: "VectorTileBins")
         let tilePrimitiveBuffer = try device.buffer(of: UInt32.self, count: Int(indexCount), options: .storageModePrivate, label: "VectorTilePrimitives")
@@ -223,8 +247,12 @@ actor VectorPreparation {
         case let cached?: tiles = cached
         case nil:
             let pipeline = try await library.computePipeline(functionName: "vector_tile_bins", reflection: PipelineLibrary.bindingReflection)
-            tiles = try scene.tiles.build(uniforms: geometry.uniforms, pipeline: pipeline)
-            bins.insert(tiles, forKey: scene.tiles)
+            switch bins.touch(scene.tiles) {
+            case let cached?: tiles = cached
+            case nil:
+                tiles = try scene.tiles.build(uniforms: geometry.uniforms, pipeline: pipeline)
+                bins.insert(tiles, forKey: scene.tiles)
+            }
         }
         return VectorSceneBuffers(geometry: geometry, tiles: tiles, scene: scene, owner: owner)
     }

@@ -25,24 +25,27 @@ public sealed record Disclosure(string Title, Bound<bool> Open, Func<View> Conte
         Key toggleKey = new Key.Named(nameof(Toggle)).Under(Open.Key);
         Key bodyKey = ContentKey.IfNone(() => new Key.Named(nameof(Content)).Under(Open.Key));
         BoxSizing width = BoxSizing.Content with { Width = Sizing.Fill };
+        HashSet<StyleState> marks = DisclosureState.Marks(open, Open.Settable);
         View trigger = new Flex(PhysicalAxis.Horizontal,
-            Seq<View>(new Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } })
+            Seq<View>(new Layers { Style = new(StyleRole.Chevron) { States = marks } })
             + Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + Seq<View>(new Text(Title) { Role = TypeRole.Heading, MaxLines = 1, BoxSizing = width })
             + Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
             Key = toggleKey,
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Header) { States = DisclosureState.Marks(open, Open.Settable).Union(Borderless ? [StyleState.Borderless] : []) },
+            Style = new(StyleRole.Header) { States = marks.Union(Open.Marks).Union(Borderless ? [StyleState.Borderless] : []) },
             BoxSizing = width,
             Behavior = Behavior.None with {
                 Part = Open.Settable ? Some<Part>(new Part.Press(_ => Open.Edited(new Edit<bool>(EditPhase.Commit, static current => !current) { Value = open }))) : None,
+                Help = Open.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }),
             },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Disclosure,
                 Label = Title,
-                Help = Note || Open.Help,
+                Help = Open.Refused.Map(static error => error.Message) || Note || Open.Help,
                 Expanded = open,
                 Relations = new AccessRelations { Controls = bodyKey },
+                Validation = Open.Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
             },
         };
         View header = Actions.IsEmpty ? trigger : new Flex(PhysicalAxis.Horizontal, trigger.Cons(Actions)) { Align = UnitPoint.Center, BoxSizing = width };
@@ -56,7 +59,7 @@ public sealed record Disclosure(string Title, Bound<bool> Open, Func<View> Conte
             Key = Open.Key,
             Gap = Gap.Row,
             BoxSizing = width,
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Title },
+            Spoken = Spoken.Combine(Accessible.Derived with { Role = AccessRole.Group, Label = Title }),
         };
     }
 }
@@ -75,20 +78,20 @@ public sealed record Accordion(Seq<AccordionSection> Sections, Bound<HashSet<Key
     public bool Collapsible { get; init; } = true;
     public bool Borderless { get; init; }
 
-    public override View Drawn(Context context)
-        => new Flex(PhysicalAxis.Vertical, Sections.Map((section, index) => {
-            bool isOpen = Open.Value.Exists(opened => opened.Contains(section.Key));
-            Bound<bool> sectionOpen = Open.Focused<bool>(opened => opened.Contains(section.Key),
-                (opened, want) => (Exclusive, want) switch {
+    public override View Drawn(Context context) {
+        Seq<AccordionSection> sections = toSeq(Sections.DistinctBy(static section => section.Key)).Strict();
+        Bound<HashSet<Key>> opened = Open with { Value = Open.Value.IfNone([]) };
+        return new Flex(PhysicalAxis.Vertical, sections.Map((section, index) => {
+            bool isOpen = opened.Value.Exists(keys => keys.Contains(section.Key));
+            Bound<bool> sectionOpen = opened.Focused<bool>(keys => keys.Contains(section.Key),
+                (keys, want) => (Exclusive, want) switch {
                     (true, true) => HashSet(section.Key),
-                    (true, false) => Collapsible ? HashSet<Key>() : opened,
-                    (false, true) => opened.TryAdd(section.Key),
-                    (false, false) => opened.Remove(section.Key),
+                    (false, true) => keys.TryAdd(section.Key),
+                    (_, false) => Collapsible ? keys.Remove(section.Key) : keys,
                 }) with {
                 Key = section.Key.Under(Open.Key),
                 Name = section.Title,
-                Value = isOpen,
-                Settable = Open.Settable && !section.Disabled && !(Exclusive && !Collapsible && isOpen),
+                Settable = Open.Settable && !section.Disabled && (Collapsible || !isOpen),
                 Help = section.Note,
             };
             return (View)new Disclosure(section.Title, sectionOpen, section.Content) {
@@ -97,7 +100,7 @@ public sealed record Accordion(Seq<AccordionSection> Sections, Bound<HashSet<Key
                 Actions = section.Actions,
                 Borderless = Borderless,
                 Spoken = Accessible.Derived with {
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = Sections.Count, Selected = isOpen },
+                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = sections.Count, Selected = isOpen },
                 },
             };
         })) {
@@ -106,4 +109,5 @@ public sealed record Accordion(Seq<AccordionSection> Sections, Bound<HashSet<Key
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Open.Name, Help = Open.Help },
         };
+    }
 }

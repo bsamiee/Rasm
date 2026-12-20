@@ -24,14 +24,11 @@
     constexpr auto wrap = metal_wrap_mode_code_periodic;
     const auto sample = [&](const float2 at) { return bilinear(parameters.tile, at, wrap, wrap, offset); };
     const float2 width = float2(metal::length(frame[0]), metal::length(frame[1]));
-    const float2 taps = metal::saturate(width - 1.0F) / (2.0F * metal::sqrt(3.0F));
-    const auto filtered = [&] {
-        const float2 dx = frame[0] * taps.x;
-        const float2 dy = frame[1] * taps.y;
-        const auto axis = [&](const float2 p) { return taps.x > 0.0F ? 0.5F * (sample(p - dx) + sample(p + dx)) : sample(p); };
-        return taps.y > 0.0F ? 0.5F * (axis(site - dy) + axis(site + dy)) : axis(site);
-    };
-    output.write(metal::any(taps > 0.0F) ? filtered() : sample(site), position);
+    const float2 taps = metal::sqrt(metal::saturate(1.0F - safe_div(float2(1.0F), width * width))) * (0.5F * metal::rsqrt(3.0F));
+    const float2 dx = frame[0] * taps.x;
+    const float2 dy = frame[1] * taps.y;
+    const auto row = [&](const float2 p) { return width.x > 1.0F ? 0.5F * (sample(p - dx) + sample(p + dx)) : sample(p); };
+    output.write(width.y > 1.0F ? 0.5F * (row(site - dy) + row(site + dy)) : row(site), position);
 }
 
 [[kernel]] void noise(

@@ -4,7 +4,6 @@ using Darkroom.Looks;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -12,7 +11,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
-using Rasm.Traversals;
 using Rhino;
 
 namespace Darkroom.Queue.Planning;
@@ -42,20 +40,6 @@ internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Ra
             : this;
 }
 
-internal closed record CameraFraming {
-    internal sealed record FieldOfView(double Radians) : CameraFraming;
-
-    internal sealed record Width(double Extent, LengthUnit Unit) : CameraFraming;
-
-    internal bool Fits(CameraView camera) => (this is Width) == (camera.Pose.Lens is CameraLens.Parallel);
-
-    internal Fin<CameraView> Apply(CameraView camera)
-        => this switch {
-            FieldOfView field => camera.WithHorizontalFieldOfView(field.Radians),
-            Width width => camera.WithHorizontalWidth(width.Extent * LengthUnit.Scale(width.Unit, camera.Unit)),
-        };
-}
-
 internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : IDomains<QueuedRender> {
     public static Seq<DomainRule<QueuedRender>> Domains { get; } = [DomainRule.Of(static (QueuedRender entry) => entry.Overscan, static _ => Scale.Percent)];
 
@@ -72,6 +56,8 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     public Option<AnimationSeries> Series { get; init; }
     public Option<CameraFraming> Framing { get; init; }
     public Option<Guid> SourceId { get; init; }
+
+    internal QueuedRender RenderIdentity() => this with { Series = Series.Map(static series => series with { Sequence = series.Sequence.Canonical() }) };
 
     public int Frames => Series.Map(static series => series.Count).IfNone(1);
 

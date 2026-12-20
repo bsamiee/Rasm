@@ -29,8 +29,8 @@ public sealed partial class CornerTrim {
         IO<Seq<Curve>> corners = Calls.Many<Curve>(() => sides.Zip(sides.Tail, static (before, after) =>
             new LineCurve(Tip(before.Curve, before.Entry is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start), Tip(after.Curve, after.Entry))));
         return Map(
-            joined: Scopes.Acquired(corners).Bind(lines => joining.Run(conditions, toSeq(sides.Map(static side => side.Curve).Interleave(lines)))
-                .Bind(static joined => joined.Only).Map(static only => Seq(only))).Bracket(),
+            joined: Scopes.Acquired(corners).Bind(lines => joining.Single(conditions, toSeq(sides.Map(static side => side.Curve).Interleave(lines))))
+                .Map(static only => Seq(only)).Bracket(),
             trimmed: (from lines in Scopes.Acquired(corners)
                       from copies in Scopes.Transfer(sides.Map(static side => Calls.Of(side.Curve.DuplicateCurve)))
                       select toSeq(copies.Interleave(lines)).Strict()).BracketFail(),

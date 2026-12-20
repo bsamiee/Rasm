@@ -16,11 +16,11 @@ public sealed class TriedDisposeTests : CSharpRuleTest<EffectReleaseRule> {
         internal static class Released {
             internal static Fin<Unit> Disposed() {
                 MemoryStream created = new();
-                return {|TRZ1024:Try.lift(created.Dispose).Run()|};
+                return {|TNET0903:Try.lift(created.Dispose).Run()|};
             }
             internal static Fin<Unit> Closed() {
                 MemoryStream created = new();
-                return {|TRZ1024:Try.lift(() => created.Dispose()).Run()|};
+                return {|TNET0903:Try.lift(() => created.Dispose()).Run()|};
             }
             internal static Fin<Unit> Passed(IDisposable resource) => Try.lift(resource.Dispose).Run();
             internal static Try<Unit> Deferred() {

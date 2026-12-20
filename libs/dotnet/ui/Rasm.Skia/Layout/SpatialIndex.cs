@@ -1,7 +1,6 @@
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
@@ -13,11 +12,11 @@ public sealed class SpatialIndex<T> where T : notnull {
     private static readonly EnvelopeDistance s_distance = new();
 
     private readonly ImmutableArray<(Envelope Bounds, SpatialEntry<T> Entry)> _entries;
-    private readonly Option<STRtree<SpatialEntry<T>>> _tree;
+    private readonly Option<STRtree<(Envelope Bounds, SpatialEntry<T> Entry)>> _tree;
 
     internal SpatialIndex(Seq<(SKRect Bounds, T Item)> items) {
         _entries = [.. items.Map(static (item, order) => new SpatialEntry<T>(item.Bounds, item.Item, order))
-            .Filter(static entry => Finite(entry.Bounds))
+            .Filter(static entry => SpatialIndex.Finite(entry.Bounds))
             .Map(static entry => (EnvelopeOf(entry.Bounds), entry with { Bounds = entry.Bounds.Standardized }))];
         _tree = _entries.Length <= SpatialIndex.TreeThreshold ? None : Some(Build(_entries));
     }
@@ -31,48 +30,56 @@ public sealed class SpatialIndex<T> where T : notnull {
     public Seq<SpatialEntry<T>> QueryEntries(SKPoint point)
         => float.IsFinite(point.X) && float.IsFinite(point.Y) ? QueryEntries(new Envelope(point.X, point.X, point.Y, point.Y)) : [];
 
-    public Seq<SpatialEntry<T>> QueryEntries(SKRect region) => Finite(region) ? QueryEntries(EnvelopeOf(region)) : [];
+    public Seq<SpatialEntry<T>> QueryEntries(SKRect region) => SpatialIndex.Finite(region) ? QueryEntries(EnvelopeOf(region)) : [];
+
+    public bool Overlaps(SKRect region) {
+        SKRect box = region.Standardized;
+        return box is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(box)
+            && _tree.Match(Some: tree => tree.Query(EnvelopeOf(box)).Any(Intersects), None: () => _entries.Any(Intersects));
+
+        bool Intersects((Envelope Bounds, SpatialEntry<T> Entry) item)
+            => item.Entry.Bounds is { Width: > 0f, Height: > 0f } bounds && bounds.IntersectsWith(box);
+    }
 
     public Option<T> Nearest(SKPoint point, float maxDistance = float.PositiveInfinity) {
-        Envelope probe = new(point.X, point.X, point.Y, point.Y);
-        return Count > 0 && float.IsFinite(point.X) && float.IsFinite(point.Y) && maxDistance >= 0f
-            ? _tree.Match(
+        return Count > 0 && float.IsFinite(point.X) && float.IsFinite(point.Y) && maxDistance >= 0f ? Search() : None;
+
+        Option<T> Search() {
+            Envelope probe = new(point.X, point.X, point.Y, point.Y);
+            return _tree.Match(
                 Some: tree => {
-                    SpatialEntry<T> first = tree.NearestNeighbour(probe, item: default, s_distance);
-                    double distance = EnvelopeOf(first.Bounds).Distance(probe);
+                    (Envelope bounds, _) = tree.NearestNeighbour(probe, item: default, s_distance);
+                    double distance = bounds.Distance(probe);
                     return distance <= maxDistance
-                        ? toSeq(tree.Query(new Envelope(
+                        ? Some(tree.Query(new Envelope(
                                 double.BitDecrement(point.X - distance), double.BitIncrement(point.X + distance),
                                 double.BitDecrement(point.Y - distance), double.BitIncrement(point.Y + distance)))
-                            .Where(entry => EnvelopeOf(entry.Bounds).Distance(probe) == distance)
-                            .MaxItemsBy(static entry => entry.Order)).Head.Map(static entry => entry.Item)
+                            .Where(item => item.Bounds.Distance(probe) == distance)
+                            .MaxBy(static item => item.Entry.Order).Entry.Item)
                         : None;
                 },
                 None: () => Some(_entries.Select(entry => (entry.Entry, Distance: entry.Bounds.Distance(probe)))
                         .MinBy(static entry => (entry.Distance, -entry.Entry.Order)))
-                    .Filter(entry => entry.Distance <= maxDistance).Map(static entry => entry.Entry.Item))
-            : None;
+                    .Filter(entry => entry.Distance <= maxDistance).Map(static entry => entry.Entry.Item));
+        }
     }
 
-    private static STRtree<SpatialEntry<T>> Build(ImmutableArray<(Envelope Bounds, SpatialEntry<T> Entry)> entries) {
-        STRtree<SpatialEntry<T>> tree = new();
-        toSeq(entries).Iter(entry => tree.Insert(entry.Bounds, entry.Entry));
+    private static STRtree<(Envelope Bounds, SpatialEntry<T> Entry)> Build(ImmutableArray<(Envelope Bounds, SpatialEntry<T> Entry)> entries) {
+        STRtree<(Envelope Bounds, SpatialEntry<T> Entry)> tree = new();
+        toSeq(entries).Iter(entry => tree.Insert(entry.Bounds, entry));
         tree.Build();
         return tree;
     }
 
     private Seq<SpatialEntry<T>> QueryEntries(Envelope region)
         => _tree.Match(
-            Some: tree => toSeq(tree.Query(region).OrderBy(static entry => entry.Order)).Strict(),
+            Some: tree => toSeq(tree.Query(region).Select(static item => item.Entry).OrderBy(static entry => entry.Order)).Strict(),
             None: () => toSeq(from item in _entries where item.Bounds.Intersects(region) select item.Entry));
-
-    private static bool Finite(SKRect rect)
-        => float.IsFinite(rect.Left) && float.IsFinite(rect.Top) && float.IsFinite(rect.Right) && float.IsFinite(rect.Bottom);
 
     private static Envelope EnvelopeOf(SKRect rect) => new(rect.Left, rect.Right, rect.Top, rect.Bottom);
 
-    private sealed class EnvelopeDistance : IItemDistance<Envelope, SpatialEntry<T>> {
-        public double Distance(IBoundable<Envelope, SpatialEntry<T>> item1, IBoundable<Envelope, SpatialEntry<T>> item2)
+    private sealed class EnvelopeDistance : IItemDistance<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> {
+        public double Distance(IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item1, IBoundable<Envelope, (Envelope Bounds, SpatialEntry<T> Entry)> item2)
             => item1.Bounds.Distance(item2.Bounds);
     }
 }
@@ -81,6 +88,10 @@ public sealed class SpatialIndex<T> where T : notnull {
 
 public static class SpatialIndex {
     internal const int TreeThreshold = 24;
+
+    internal static bool Finite(SKRect rect)
+        => float.IsFinite(rect.Left) && float.IsFinite(rect.Top) && float.IsFinite(rect.Right) && float.IsFinite(rect.Bottom)
+            && float.IsFinite(rect.Width) && float.IsFinite(rect.Height);
 
     public static SpatialIndex<T> Of<T>(Seq<(SKRect Bounds, T Item)> items) where T : notnull => new(items);
 }

@@ -6,7 +6,7 @@ using LanguageExt.Traits;
 namespace Taraz.Templates;
 
 internal static class LanguageExtTemplates {
-    [Rule("TRZ1036")]
+    [Rule("TNET0816")]
     internal static Template[] WrappedAction() => [
         new((Action step) => IO.lift(step), (Action step) => IO.lift(Prelude.fun(step))),
         new((Action step) => Try.lift(step), (Action step) => Try.lift(Prelude.fun(step))),
@@ -15,12 +15,12 @@ internal static class LanguageExtTemplates {
         new((Fin<Unit> result, Action<Error> step) => result.IfFail(step), (Fin<Unit> result, Action<Error> step) => result.IfFail(Prelude.fun(step))),
     ];
 
-    [Rule("TRZ1036")]
+    [Rule("TNET0816")]
     internal static Template[] WrappedAction<TLeft>() => [
         new((Either<TLeft, Unit> either, Action<TLeft> step) => either.IfLeft(step), (Either<TLeft, Unit> either, Action<TLeft> step) => either.IfLeft(Prelude.fun(step))),
     ];
 
-    [Rule("TRZ1026")]
+    [Rule("TNET1002")]
     internal static Template[] IndexedIter<F, A>() where F : Foldable<F> => [
         new((K<F, A> items, Action<A, int> step) => items.ToIterable().Iter(step),
             (K<F, A> items, Action<A, int> step) => items.Iter((index, item) => step(item, index)),

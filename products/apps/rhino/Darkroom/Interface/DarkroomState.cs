@@ -43,6 +43,8 @@ namespace Darkroom.Interface;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectChain Stack) {
+    public Option<LookBasis> Basis { get; init; }
+
     public static LookDraft Of(string name, LookPlace place, EffectChain stack) => new(Guid.CreateVersion7(), name, place, stack);
 
     public static LookDraft Suggested(DarkroomState room) {
@@ -62,7 +64,7 @@ internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectCh
                 .OrderByDescending(static item => item.Weight)).Head
                 .Map(item => DarkroomWords.Write(culture, "Look.Changed", ("look", look.DisplayName(culture)), ("change", item.Change)))
                 .IfNone(() => look.DisplayName(culture)),
-                look.Place.Writable ? look.Place : LookPlace.Document, room.Stack),
+                look.Place.Writable ? look.Place : LookPlace.Document, room.Stack) with { Basis = Some(new LookBasis(look.Id, look.Effects)) },
             None: () => Of(DarkroomWords.Write(culture, "Look.New"), LookPlace.Document, room.Stack));
     }
 }
@@ -80,6 +82,7 @@ internal sealed record DarkroomView {
     public bool ShowViewport { get; init; }
     public Option<Guid> ModelReference { get; init; }
     public Option<ViewportComparison> ViewportComparison { get; init; }
+    public Seq<StyleVariation> StyleVariations { get; init; }
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }
@@ -94,11 +97,12 @@ internal sealed record DarkroomView {
     internal Option<WorkId> DeliveryRun { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
-    public Option<Fraction> ScopeColumn { get; init; }
+    public Option<WaveformCell> ScopeColumn { get; init; }
     public HashSet<Key> Visible { get; init; }
     public Option<Guid> Entry { get; init; }
     internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
     internal CameraLoop CameraLoop { get; init; }
+    internal bool CameraFields { get; init; } = true;
 
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
@@ -240,7 +244,7 @@ internal sealed record DarkroomState(
                 PictureTool.Changes => new PictureKind.Isolated(stack, new CoverageSource.Objects(toSeq(Picture.Changes.Objects.Keys)), DimOutside: false, s_outline),
                 PictureTool.Layers { Channel: var channel } => channel.Filter(source => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == source)))
                     .Map<PictureKind>(static source => new PictureKind.Channel(source)).IfNone(graded),
-                _ => graded,
+                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick => graded,
             }),
             _ => graded,
         };
@@ -250,6 +254,7 @@ internal sealed record DarkroomState(
         => side switch {
             CompareSide.Plain => Picture.Frame.IsSome,
             CompareSide.Prior => Picture.RegisteredPrevious.IsSome,
+            CompareSide.Look look => Picture.Frame.IsSome && Looks.FindStack(look.Id).IsSome,
             CompareSide.Model model => Picture.LiveViewport == Some(model.Viewport),
             CompareSide.Channel channel => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == channel.Source)),
         };
@@ -292,7 +297,7 @@ internal sealed record DarkroomState(
             { CameraPlayback.IsSome: true } => Some(CameraNavigation.Stop(Document)),
             { CameraFrame.IsSome: true } => Some(writeView(static view => view with { CameraFrame = None })),
             { OutputProof.IsSome: true } when session.Tool == DarkroomInterface.Files => Some(OutputProof.Cancel(Document) >> OutputProof.Back(writeView)),
-            { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = None })),
+            { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = view.ViewportComparison.Bind(static held => held.Back) })),
             { SceneLight.IsSome: true } when session.Tool == DarkroomInterface.Render => Some(SceneLighting.Focus(Document, None)),
             { Preview: var proof } when proof.Exists(static current => current is PicturePreview.Layer) => Some(writeView(static view => view with { Preview = None })),
             _ when View.Held<PictureTool.Layers>().Exists(static tool => tool.Channel.IsSome) => Some(writeView(static view => view with {
@@ -358,15 +363,13 @@ internal sealed record DarkroomState(
             static room => (new DarkroomSnapshot(room.Stack, room.ActiveLook), room.Queue, room.View, room.Looks, room.Run));
         state = StateSource.Join(state, new StateReading<DeliveryReading>(delivery.Read.Map(static states => states.Head.IfNone(DeliveryReading.Idle)), delivery.Changed),
             static (room, current) => room with { Delivery = current }, static room => room);
-        PictureCache cache = PictureCache.Of(doc);
-        return state with { Read = state.Read.Bind(rooms => rooms.MapM(cache.Standing)) };
+        return state.Displayed(PictureCache.Of(doc).Standing);
     }
 
     internal static StateSource<DarkroomState> Mounted(RhinoDoc doc) {
-        StateSource<DarkroomState> state = StateSource.Join(Of(doc), SceneLighting.Reading(doc),
-            static (room, lights) => room with { SceneLights = lights }, static room => room);
-        return state with {
-            Read = state.Read.Bind(static rooms => rooms.MapM(DeliveryReading.Displayed)),
+        StateSource<DarkroomState> state = StateSource.Join(Of(doc), SceneLighting.Source(doc),
+            static (room, lights) => room with { SceneLights = lights }, static room => (room with { SceneLights = [] }, room.SceneLights));
+        return state.Displayed(DeliveryReading.Displayed) with {
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),
         };
     }

@@ -31,11 +31,11 @@ internal sealed partial class RuiReason : IFaultReason {
     public string Message { get; }
 
     internal static (string Code, string Message)[] Diagnostics(Error error)
-        => [.. error.FoldM(static leaf => Seq((leaf is Fault<RuiReason> fault ? fault.Reason.IfNone(Failed).Key : Failed.Key, Described(leaf)))).As()];
+        => [.. error.FoldM(static leaf => Seq((
+            leaf is Fault<RuiReason> fault ? fault.Reason.IfNone(Failed).Key : Failed.Key,
+            string.Join(": ", Seq(leaf.Messages().ReplaceLineEndings(": ")) + Origin(leaf).ToSeq())))).As()];
 
     private static readonly Option<string> s_repository = Repository(typeof(RuiReason).Assembly);
-
-    private static string Described(Error error) => string.Join(": ", Seq(error.Messages().ReplaceLineEndings(": ")) + Origin(error).ToSeq());
 
     private static Option<string> Origin(Error error)
         => from thrown in error.Causes().Choose(static cause => cause.Exception).Last

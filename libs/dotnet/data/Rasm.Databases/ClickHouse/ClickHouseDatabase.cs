@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using ClickHouse.Driver;
 using ClickHouse.Driver.ADO;
 using LinqToDB;
@@ -76,16 +77,28 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
             ? Source.DisposeAsync()
             : ValueTask.CompletedTask;
 
-    internal IO<long> CopyRows<TRow>(IEnumerable<TRow> rows) where TRow : class
-        => IO.lift(Insertion<TRow>())
-            .Bind(insert => IO.liftAsync(env => insert(rows, env.Token)));
+    internal Fin<Func<IEnumerable<TRow>, IO<long>>> CopyRows<TRow>() where TRow : class
+        => Insertion<TRow>().Map<Func<IEnumerable<TRow>, IO<long>>>(insert => rows =>
+            IO.lift(static () => Guid.CreateVersion7().ToString("N")).Bind(queryId =>
+                IO.liftVAsync(env => IO.liftAsync(() => insert(rows, queryId, env.Token))
+                    .MapFail(error => Interrupted<TRow>(error, queryId, 0L, WriteDisposition.Unknown)).Uninterrupted.RunAsync(env))));
 
-    internal IO<long> CopyStream<TRow>(IAsyncEnumerable<TRow> rows) where TRow : class
-        => IO.lift(Insertion<TRow>())
-            .Bind(insert => IO.liftVAsync(env => rows.Chunk(InsertBatchSize)
-                .AggregateAsync(0L, async (count, chunk, token) => count + await insert(chunk, token).ConfigureAwait(false), env.Token)));
+    internal Fin<IO<long>> CopyStream<TRow>(IAsyncEnumerable<TRow> rows) where TRow : class
+        => Insertion<TRow>().Map(insert => IO.lift(static () => Guid.CreateVersion7().ToString("N")).Bind(queryId =>
+            Effects.FoldWhileM<TRow[], (long Rows, int Blocks), long>(rows.Chunk(InsertBatchSize), (0L, 0), (held, chunk) => {
+                string id = string.Create(CultureInfo.InvariantCulture, $"{queryId}-{held.Blocks + 1}");
+                return IO.liftVAsync(env => IO.liftAsync(() => insert(chunk, id, env.Token))
+                    .Map(count => Next.Loop<(long Rows, int Blocks), long>((held.Rows + count, held.Blocks + 1)))
+                    .MapFail(error => Interrupted<TRow>(error, id, held.Rows, WriteDisposition.Unknown))
+                    .Uninterrupted.RunAsync(env));
+            }, static held => held.Rows, (held, error) => IO.pure<Error>(Interrupted<TRow>(error, queryId, held.Rows,
+                held.Blocks is 0 ? WriteDisposition.NotStarted : WriteDisposition.Partial)))));
 
-    private Fin<Func<IEnumerable<TRow>, CancellationToken, Task<long>>> Insertion<TRow>() where TRow : class {
+    private static StorageFailure Interrupted<TRow>(Error error, string queryId, long acknowledged, WriteDisposition disposition)
+        => new(disposition, (Row: typeof(TRow), QueryIdPrefix: queryId, AcknowledgedRows: acknowledged),
+            ClickHouseInterpreter.Faulted(typeof(TRow), error));
+
+    private Fin<Func<IEnumerable<TRow>, string, CancellationToken, Task<long>>> Insertion<TRow>() where TRow : class {
         EntityDescriptor entity = Mapping.GetEntityDescriptor(typeof(TRow));
         ColumnDescriptor[] writable = [.. entity.Columns.Where(static column => !column.SkipOnInsert)];
         return from table in ClickHouseTypes.TableName(entity)
@@ -93,26 +106,34 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
                from nonEmpty in Fault.Unless(writable.Length > 0, StorageReason.Invalid, (Row: typeof(TRow), Columns: columns))
                select Prepared(table, [.. columns]);
 
-        Func<IEnumerable<TRow>, CancellationToken, Task<long>> Prepared(string table, string[] fields) {
-            InsertOptions options = new() { BatchSize = InsertBatchSize };
-            return (rows, token) => Source.GetClient().InsertBinaryAsync(
-                table, fields, rows.Select(row => writable.Select(column => column.GetProviderValue(row)).ToArray()), options, token);
-        }
+        Func<IEnumerable<TRow>, string, CancellationToken, Task<long>> Prepared(string table, string[] fields)
+            => (rows, queryId, token) => Source.GetClient().InsertBinaryAsync(table, fields,
+                rows.Select(row => writable.Select(column => column.GetProviderValue(row)).ToArray()),
+                new InsertOptions { BatchSize = InsertBatchSize, QueryId = queryId }, token);
     }
 }
 
-internal sealed class ClickHouseBatch(ClickHouseDatabase database, DataConnection connection) {
-    private readonly Atom<Seq<(Type Row, IEnumerable<object> Items, Func<IEnumerable<object>, IO<long>> Copy)>> _pending =
-        Atom(Seq<(Type Row, IEnumerable<object> Items, Func<IEnumerable<object>, IO<long>> Copy)>());
+internal sealed class ClickHouseBatch(DataConnection connection) {
+    private readonly Atom<Seq<InsertGroup>> _pending = Atom(Seq<InsertGroup>());
 
     internal DataConnection Rows { get; } = connection;
 
-    internal IO<IO<long>> Insert<TRow>(Seq<TRow> rows) where TRow : class => _pending.SwapIO(held => held.Add((typeof(TRow), rows.AsEnumerable(), Copy<TRow>))).Map(_ => IO.pure((long)rows.Count));
+    internal IO<IO<long>> Insert<TRow>(Seq<TRow> rows, Func<IEnumerable<TRow>, IO<long>> copy) where TRow : class {
+        InsertGroup NewGroup() => new(typeof(TRow), Seq<IEnumerable<object>>(rows.AsEnumerable()), items => copy(items.Cast<TRow>()));
 
-    internal IO<Unit> Flush()
-        => _pending.ValueIO.Bind(static pending => toSeq(pending.GroupBy(static entry => entry.Row))
-            .IterM(static entries => entries.First().Copy(entries.SelectMany(static entry => entry.Items)).Map(static _ => unit)));
+        return _pending.SwapIO(held => held.Head.Match(
+                Some: first => first.Row == typeof(TRow)
+                    ? (first with { Inputs = first.Inputs.Add(rows.AsEnumerable()) }).Cons(held.Tail)
+                    : NewGroup().Cons(held),
+                None: () => Seq(NewGroup())))
+            .Map(_ => IO.pure((long)rows.Count));
+    }
 
-    private IO<long> Copy<TRow>(IEnumerable<object> items) where TRow : class
-        => database.CopyRows(items.Cast<TRow>()).MapFail(static error => ClickHouseInterpreter.Faulted(typeof(TRow), error));
+    private sealed record InsertGroup(Type Row, Seq<IEnumerable<object>> Inputs, Func<IEnumerable<object>, IO<long>> Copy);
+
+    internal IO<Seq<object>> Flush()
+        => _pending.ValueIO.Bind(pending => pending.Rev().FoldM(Seq<object>(), (sent, group) =>
+            group.Copy(group.Inputs.SelectMany(static rows => rows))
+                .Map(count => sent.Add((group.Row, count)))
+                .MapFail(error => new StorageFailure(WriteDisposition.Unknown, (Acknowledged: sent, Attempted: group.Row), error))));
 }

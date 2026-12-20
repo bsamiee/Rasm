@@ -1,4 +1,5 @@
 using System.Globalization;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Diagnostics.Tests;
@@ -33,14 +34,13 @@ public sealed class FaultsTests {
 
     [Fact]
     public void MissingInputBypassesTheReaderWhileAnEmptyStringCanBeRejected() {
-        Func<string, Fin<string>> read = static text => Fault.Of(ValidationReason.Unreadable, text);
+        Func<string, Fin<string>> read = static _ => Fault<ValidationReason>.Create("missing content");
 
         Assert.Equal((null, null), Fault.Validate(value: null, read, ValidationReason.Unreadable));
         (Fault<ValidationReason>? failure, string? item) = Fault.Validate("", read, ValidationReason.Unreadable);
 
         Assert.Null(item);
-        Assert.NotNull(failure);
-        Assert.Equal("\"\" could not be read", failure.Message);
+        Assert.Equal("\"\" could not be read", Assert.IsType<Fault<ValidationReason>>(failure).ToString());
     }
 
     [Fact]
@@ -57,11 +57,8 @@ public sealed class FaultsTests {
     public void OneRecognizedFaultCannotHideASiblingFailure() {
         Error errors = Error.Many(Fault.Of(ValidationReason.Positive, -1, 0), Error.New("truncated input"));
 
-        Fault<ValidationReason>? failure = Fault.Rejection(Fin.Fail<int>(errors), ValidationReason.Unreadable);
-
-        Assert.NotNull(failure);
-        Assert.Equal(Some(ValidationReason.Unreadable), failure.Reason);
-        Assert.Equal(Some(errors), failure.Inner);
+        Fault<ValidationReason> failure = Assert.IsType<Fault<ValidationReason>>(Fault.Rejection(Fin.Fail<int>(errors), ValidationReason.Unreadable));
+        Assert.Equal((Some(ValidationReason.Unreadable), Some(errors)), (failure.Reason, failure.Inner));
     }
 
     // --- [COMBINATORS]
@@ -75,7 +72,7 @@ public sealed class FaultsTests {
 
         Assert.True(passed.IsSucc);
         Assert.Equal(1, calls);
-        Fault<ValidationReason> fault = Assert.IsType<Fault<ValidationReason>>(failed.Match(Succ: static _ => Errors.None, Fail: identity));
+        Fault<ValidationReason> fault = Assert.IsType<Fault<ValidationReason>>(failed.RequireFailure());
         Assert.Equal("1 must be positive at index 2", fault.Message);
     }
 
@@ -83,7 +80,7 @@ public sealed class FaultsTests {
     public void ContextualizePreservesCancellationsAndWrapsFailuresForTypedQueries() {
         Error cancelled = Error.Many(Errors.Cancelled, Errors.Cancelled);
         Error nested = Fault.Contextualize(
-            Error.Many(Fault.Of(ValidationReason.Positive, -4, 0), Error.New("detail")),
+            Error.Many(Fault.Of(ValidationReason.Positive, -4, 0).MapReason<IFaultReason>(static reason => reason), Error.New("detail")),
             ValidationReason.Unreadable,
             "input");
 
@@ -92,6 +89,6 @@ public sealed class FaultsTests {
         Assert.True(nested.HasReason(ValidationReason.Positive));
         Assert.True(nested.HasReason<ValidationReason>(static reason => reason == ValidationReason.Unreadable));
         Assert.False(nested.HasReason(ValidationReason.Missing));
-        Assert.Equal(Some(0), nested.FindFault(ValidationReason.Positive).Bind(static fault => fault.Index));
+        Assert.Equal(Some(0), nested.FindFault<IFaultReason>(ValidationReason.Positive).Bind(static fault => fault.Index));
     }
 }

@@ -25,7 +25,7 @@ namespace imaging {
 TEST_CASE("A lattice interpolates by trilinear weights or by walking the fraction axes from largest to smallest, and a single entry answers every color", "[gpu][color]") {
     const auto size = GENERATE(1U, 2U);
     const auto [interpolation, combine] = GENERATE(table<Lut_interpolation_code, float (*)(float, float)>(
-        {{lut_interpolation_code_trilinear, [](float a, float b) { return a * b; }}, {lut_interpolation_code_tetrahedral, [](float a, float b) { return std::min(a, b); }}}));
+        {{lut_interpolation_code_trilinear, [](float across, float down) { return across * down; }}, {lut_interpolation_code_tetrahedral, [](float across, float down) { return std::min(across, down); }}}));
     CAPTURE(size, interpolation);
     constexpr auto colors = std::to_array<std::array<float, 4>>({{2, 1, 0, 0.5F}, {2, 0, 1, 0.5F}});
     constexpr float floor = 0.125F;
@@ -56,12 +56,12 @@ TEST_CASE("A lattice interpolates by trilinear weights or by walking the fractio
                 CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
             });
         };
+        const auto input = image.plane(colors, colors.size());
         std::ranges::for_each(magic_enum::enum_values<Program_linkage>(), [&](Program_linkage linkage) {
             CAPTURE(linkage);
-            matches(image.color_program("cube", planar, colors, {lattice}, linkage));
-            matches(image.color_program("cube3d", cube(interpolation), colors, {volume}, linkage));
+            matches(image.color_program("cube", planar, input, {lattice}, linkage));
+            matches(image.color_program("cube3d", cube(interpolation), input, {volume}, linkage));
         });
-        const auto input = image.plane(colors, colors.size());
         const auto origin = image.uniform(metal_grid_origin{});
         const bool tetrahedral = interpolation == lut_interpolation_code_tetrahedral;
         const auto opposite = tetrahedral ? lut_interpolation_code_trilinear : lut_interpolation_code_tetrahedral;

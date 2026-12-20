@@ -12,9 +12,15 @@ namespace Rasm.Metal.Frames;
 
 public static class ImageDecoding {
     public static IO<PixelFrame> Read(string path, Option<string> layer = default)
-        => layer.IsSome ? ImageFile.Read(path, layer) : Expanded(path).Bind(expanded => expanded.Match(
-            Some: static frame => IO.pure(frame),
-            None: () => ImageFile.Read(path) | @catch(Unknown, _ => FromSource(path, Decoded))));
+        => layer.IsSome ? ImageFile.Read(path, layer)
+            : FromUrl(path, address => IO.lift(() => {
+                using NSDictionary options = new CIImageInitializationOptions { AuxiliaryHdrGainMap = true }.Dictionary;
+                using CIImage? gain = CIImage.FromUrl(address, options);
+                return gain is not null;
+            }).Bind(gain => gain ? Formed(address, path).Map(Some) : IO.pure(Option<PixelFrame>.None)))
+                .Bind(expanded => expanded.Match(
+                    Some: static frame => IO.pure(frame),
+                    None: () => ImageFile.Read(path) | @catch(Unknown, _ => FromSource(path, Decoded))));
 
     public static IO<FileMetadata> Metadata(string path)
         => ImageFile.Metadata(path) | @catch(Unknown, _ => FromSource(path, source =>
@@ -42,21 +48,13 @@ public static class ImageDecoding {
         => FromUrl(path, address => use(IO.lift(() => Optional(CGImageSource.FromUrl(address)).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
             .Bind(source => IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, path)).Bind(_ => read(source))));
 
-    private static IO<Option<PixelFrame>> Expanded(string path)
-        => FromUrl(path, address => IO.lift(() => {
-            using NSDictionary options = new CIImageInitializationOptions { AuxiliaryHdrGainMap = true }.Dictionary;
-            using CIImage? gain = CIImage.FromUrl(address, options);
-            return gain is not null;
-        }).Bind(gain => gain ? Formed(address, path).Map(Some) : IO.pure(Option<PixelFrame>.None)));
-
     private static IO<T> FromUrl<T>(string path, Func<NSUrl, IO<T>> read)
         => use(() => NSUrl.FromFilename(path)).Bind(read).Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<T>(Fault.Contextualize(error, ImagingReason.Unreadable, path)));
 
     private static IO<PixelFrame> Formed(NSUrl address, string path)
         => from key in IO.lift(ColorPixels.ExpandToHdr.Value)
-           from expand in use(static () => NSNumber.FromBoolean(value: true))
-           from settings in use(() => new NSMutableDictionary { [key] = expand })
+           from settings in use(() => new NSMutableDictionary { [key] = NSNumber.FromBoolean(value: true) })
            let options = new CIImageInitializationOptions(settings) { ApplyOrientationProperty = true }
            from image in use(IO.lift(() => Optional(CIImage.FromUrl(address, options)).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
            from light in IO.lift(AppleColorSpaces.LinearSrgb.Value)

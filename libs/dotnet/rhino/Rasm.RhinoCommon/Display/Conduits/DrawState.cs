@@ -174,7 +174,7 @@ public closed record DrawState {
                 }, pipeline, subject))
                 .Bind(prior => Popped(pipeline, body, () => (
                     Try.lift(pipeline.Flush).Run(),
-                    prior == nint.Zero ? Fin.Succ(unit) : Native.Value<Unit>(subject,
+                    prior == nint.Zero ? unit : Native.Value<Unit>(subject,
                         _ => HostNative.rhino_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rhino_prior_frame*)prior), pipeline))
                     .Apply(static (_, _) => unit).As()))
             : Fault.Of(RhinoReason.Unavailable, subject);

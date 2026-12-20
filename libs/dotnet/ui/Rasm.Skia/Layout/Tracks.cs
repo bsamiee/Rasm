@@ -6,6 +6,7 @@ using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
@@ -30,7 +31,7 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
     public Seq<(float Start, float End)> PixelSpans(float origin, float extent)
         => float.IsFinite(origin) && extent is > 0f and < float.PositiveInfinity
             ? FromEdges(Edges.Map(edge => edge is 0f or 1f ? edge
-                : (float.Round(float.FusedMultiplyAdd(edge, extent, origin), MidpointRounding.ToEven) - origin) / extent)).Spans
+                : (float)((double.Round(double.FusedMultiplyAdd(edge, extent, origin), MidpointRounding.ToEven) - origin) / extent))).Spans
             : throw new ArgumentOutOfRangeException(!float.IsFinite(origin) ? nameof(origin) : nameof(extent));
 
     public static TrackPartition Equal(int count)
@@ -40,7 +41,7 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, count);
         double other = (1d - double.Max((float)share, 1d / count)) / int.Max(count - 1, 1);
-        return FromEdges(toSeq(Range(0, count + 1)).Map(edge => (float)(edge <= index ? edge * other : 1d - (count - edge) * other)));
+        return new(toSeq(Range(0, count + 1)).Map(edge => (float)(edge <= index ? edge * other : 1d - (count - edge) * other)).Strict());
     }
 
     public static TrackPartition Weighted(Seq<Fraction> weights) => FromWidths(weights.Map(static weight => (float)weight));
@@ -56,7 +57,7 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
     public static TrackPartition FromWidths(Seq<float> widths) {
         Seq<double> offsets = widths.Scan(0d, static (total, width) => total + (float.IsFinite(width) && width > 0f ? width : 0d)).Strict();
         double sum = offsets[^1];
-        return sum > 0d ? FromEdges(offsets.Map(edge => (float)(edge / sum))) : Equal(offsets.Count - 1);
+        return sum > 0d ? new(offsets.Map(edge => (float)(edge / sum)).Strict()) : Equal(offsets.Count - 1);
     }
 
     public static Seq<float> MaxWidths(Seq<TrackPartition> states, float overshoot = 1f) {
@@ -76,68 +77,107 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
         : float.PositiveInfinity;
 }
 
-public sealed record TrackSample(Key Target, TrackPartition Value, NodaTime.Duration Elapsed, Seq<double> Velocities, bool Settled);
+public sealed record TrackSample(Key Target, TrackPartition Value, NodaTime.Duration Elapsed, Seq<double> Velocities, bool Settled) {
+    public Option<double> PointExtent { get; init; }
+}
 
 public sealed record TrackMotion {
-    private const double EdgeTolerance = 1e-6;
     private static readonly TimingCurve s_instant = new TimingCurve.Instant();
     private readonly Seq<TimingCurve> _curves;
+    private Option<(double From, double To)> Extents { get; init; }
 
-    private TrackMotion(Key target, TrackPartition from, TrackPartition to, Seq<TimingCurve> curves, NodaTime.Duration start, TimingCurve curve)
-        => (Target, From, Value, _curves, Start, Curve) = (target, from, to, curves, start, curve);
+    private TrackMotion(Key target, TrackPartition from, TrackPartition to, Seq<TimingCurve> curves, NodaTime.Duration start, TimingCurve curve, Seq<Key> keys)
+        => (Target, From, Value, _curves, Start, Curve, Keys) = (target, from, to, curves, start, curve, keys);
 
     public Key Target { get; }
     public TrackPartition From { get; }
     public TrackPartition Value { get; }
     public NodaTime.Duration Start { get; }
     public TimingCurve Curve { get; }
+    public Seq<Key> Keys { get; }
+    public Option<double> PointExtent => Extents.Map(static extents => extents.To);
 
-    public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now)
-        => new(target, partition, partition, partition.Edges.Map(static _ => s_instant).Strict(), now, s_instant);
+    public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now, Seq<Key> keys = default)
+        => new(target, partition, partition, [], now, s_instant, keys.Strict());
 
-    public static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, NodaTime.Duration now, TimingCurve curve)
+    public static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
         => curve.Animates && from.Count == to.Count && from != to
-            ? new(target, from, to, from.Edges.Zip(to.Edges, (start, end) => start == end ? s_instant : curve).Strict(), now, curve)
-            : Settled(target, to, now);
+            ? new(target, from, to, [], now, curve, keys.Strict())
+            : Settled(target, to, now, keys);
+
+    public static TrackMotion Between(Key target, Seq<float> from, Seq<float> to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default) {
+        TrackPartition start = TrackPartition.FromWidths(from);
+        TrackPartition end = TrackPartition.FromWidths(to);
+        double before = Sum(from);
+        double after = Sum(to);
+        return curve.Animates && start.Count == end.Count && (start != end || before.CompareTo(after) is not 0)
+            ? new TrackMotion(target, start, end, [], now, curve, keys.Strict()) { Extents = Some((before, after)) }
+            : Settled(target, end, now, keys) with { Extents = Some((after, after)) };
+    }
 
     public TrackSample Sample(NodaTime.Duration now) {
         NodaTime.Duration elapsed = NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
-        Seq<(float Edge, double Velocity, bool Moving)> samples = From.Edges.Zip(Value.Edges, static (start, end) => (Start: start, End: end))
-            .Zip(_curves, (edges, curve) => curve.At(elapsed).Filter(_ => double.Abs(edges.End - edges.Start) > EdgeTolerance).Match(
-                Some: at => ((float)double.Lerp(edges.Start, edges.End, at.Progress), double.IsFinite(at.Rate) ? at.Rate * (edges.End - edges.Start) : 0d, true),
-                None: () => (edges.End, 0d, false))).Strict();
-        TrackPartition shown = TrackPartition.FromEdges(samples.Map(static sample => sample.Edge));
+        (double before, double after) = Extents.IfNone((1d, 1d));
+        Seq<(double Edge, double Velocity, bool Moving)> samples = From.Edges.Zip(Value.Edges, (start, end) => (Start: start * before, End: end * after))
+            .Map((edges, index) => edges.Start.CompareTo(edges.End) is 0 ? (Edge: edges.End, Velocity: 0d, Moving: false)
+                : _curves.At(index).IfNone(Curve).At(elapsed).Match(
+                    Some: at => (Edge: double.Lerp(edges.Start, edges.End, at.Progress),
+                        Velocity: double.IsFinite(at.Rate) ? at.Rate * (edges.End - edges.Start) : 0d, Moving: true),
+                    None: () => (Edge: edges.End, Velocity: 0d, Moving: false))).Strict();
+        double extent = double.Max(0d, samples.Last.Map(static sample => sample.Edge).IfNone(after));
+        Seq<double> edges = samples.Scan(0d, (prior, sample) => double.Clamp(sample.Edge, prior, extent)).Tail.Strict();
+        bool settled = samples.ForAll(static sample => !sample.Moving);
+        TrackPartition shown = settled ? Value : extent is 0d ? TrackPartition.Equal(Value.Count)
+            : TrackPartition.FromEdges(edges.Map(edge => (float)(edge / extent)));
         return new(Target, shown, elapsed,
-            samples.Zip(shown.Edges, static (sample, edge) => sample.Edge.CompareTo(edge) is 0 ? sample.Velocity : 0d).Strict(),
-            samples.ForAll(static sample => !sample.Moving));
+            samples.Zip(edges, static (sample, edge) => sample.Edge.CompareTo(edge) is 0 ? sample.Velocity : 0d).Strict(), settled) {
+            PointExtent = Extents.Map(_ => extent),
+        };
     }
 
-    public TrackMotion Retarget(Key target, TrackPartition to, NodaTime.Duration now, TimingCurve curve) {
-        return (Target == target && Value == to && Curve == curve, curve.Animates && to.Count == Value.Count) switch {
+    public TrackMotion Retarget(Key target, TrackPartition to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
+        => Retarget(target, to, PointExtent, now, curve, keys);
+
+    public TrackMotion Retarget(Key target, Seq<float> to, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys = default)
+        => Retarget(target, TrackPartition.FromWidths(to), Some(Sum(to)), now, curve, keys);
+
+    private TrackMotion Retarget(Key target, TrackPartition to, Option<double> extent, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys) {
+        Seq<Key> order = keys.IsEmpty && Keys.Count == to.Count ? Keys : keys.Strict();
+        bool sameKeys = Keys == order;
+        return (Target == target && Value == to && Curve == curve && sameKeys && PointExtent == extent, curve.Animates && to.Count == Value.Count && sameKeys) switch {
             (true, _) => this,
-            (false, false) => Settled(target, to, now),
+            (false, false) => AtTarget(),
             (false, true) => Retimed(Sample(now)),
         };
 
+        TrackMotion AtTarget() => Settled(target, to, now, order) with { Extents = extent.Map(points => (points, points)) };
+
         TrackMotion Retimed(TrackSample sample) {
-            Seq<TimingCurve> curves = sample.Value.Edges.Zip(to.Edges, static (start, end) => (double)end - start)
-                .Zip(sample.Velocities, (change, rate) => double.Abs(change) <= EdgeTolerance ? s_instant : curve.WithVelocity(rate / change)).Strict();
+            double before = sample.PointExtent.IfNone(() => extent.IfNone(1d));
+            double after = extent.IfNone(1d);
+            double velocityScale = sample.PointExtent.IsNone ? before : 1d;
+            Seq<TimingCurve> curves = sample.Value.Edges.Zip(to.Edges, (start, end) => end * after - start * before)
+                .Zip(sample.Velocities, (change, rate) => change is 0d ? s_instant : curve.WithVelocity(velocityScale * rate / change)).Strict();
             return curves.ForAll(static item => !item.Animates)
-                ? Settled(target, to, now)
-                : new(target, sample.Value, to, curves, now, curve);
+                ? AtTarget() : new TrackMotion(target, sample.Value, to, curves, now, curve, order) { Extents = extent.Map(_ => (before, after)) };
         }
     }
+
+    private static double Sum(Seq<float> widths) => widths.Sum(static width => width is > 0f and < float.PositiveInfinity ? (double)width : 0d);
 }
 
 public sealed class VirtualExtentIndex {
     private readonly double[] _starts;
     private readonly float[] _extents;
     private readonly FrozenDictionary<Key, int> _positions;
+    private readonly float _defaultExtent;
+    private readonly Option<Func<Key, float>> _estimate;
+    private readonly Option<Func<Key, float>> _exact;
 
-    private VirtualExtentIndex(Seq<Key> keys, int perLine, float gap, double[] starts, float[] extents,
-        FrozenDictionary<Key, int> positions, HashMap<Key, float> measured)
-        => (Keys, PerLine, Gap, _starts, _extents, _positions, Measured)
-            = (keys, perLine, gap, starts, extents, positions, measured);
+    private VirtualExtentIndex(Seq<Key> keys, int perLine, float defaultExtent, float gap, Option<Func<Key, float>> estimate, Option<Func<Key, float>> exact,
+        double[] starts, float[] extents, FrozenDictionary<Key, int> positions, HashMap<Key, float> measured)
+        => (Keys, PerLine, _defaultExtent, Gap, _estimate, _exact, _starts, _extents, _positions, Measured)
+            = (keys, perLine, defaultExtent, gap, estimate, exact, starts, extents, positions, measured);
 
     public Seq<Key> Keys { get; }
     public int Count => Keys.Count;
@@ -148,21 +188,30 @@ public sealed class VirtualExtentIndex {
     public HashMap<Key, float> Measured { get; }
 
     public static VirtualExtentIndex Build(Seq<Key> keys, int perLine, float defaultExtent, float gap,
-        Option<Func<Key, float>> estimate = default, HashMap<Key, float> measured = default) {
+        Option<Func<Key, float>> estimate = default, HashMap<Key, float> measured = default, Option<Func<Key, float>> exact = default)
+        => Build(keys, perLine, defaultExtent, gap, estimate, measured, exact, None);
+
+    internal static VirtualExtentIndex Build(Seq<Key> keys, int perLine, float defaultExtent, float gap,
+        Option<Func<Key, float>> estimate, HashMap<Key, float> measured, Option<Func<Key, float>> exact, Option<VirtualExtentIndex> prior) {
         Seq<Key> strict = keys.Strict();
         int columns = int.Max(1, perLine);
         float fallback = Usable(defaultExtent) ? defaultExtent : 1f;
         float space = float.IsFinite(gap) ? float.Max(gap, 0f) : 0f;
-        float[] extents = columns is 1 ? [.. strict.Map(Extent)]
-            : [.. strict.AsEnumerable().Chunk(columns).Select(line => line.Max(Extent))];
-        double[] starts = [.. toSeq(extents).Scan(0d, (start, extent) => start + extent + space)];
-        return new(strict, columns, space, starts, extents,
-            strict.AsIterable().Select(static (key, index) => (key, index)).DistinctBy(static held => held.key)
-                .ToFrozenDictionary(static held => held.key, static held => held.index), measured);
+        return prior.Filter(held => held.PerLine == columns && held.Gap == space && held._defaultExtent == fallback
+            && held.Keys == strict && held.Measured == measured && Layouts.OptionRefEqual(held._estimate, estimate)
+            && Layouts.OptionRefEqual(held._exact, exact)).IfNone(Index);
 
-        float Extent(Key key) => measured.Find(key).Filter(Usable).IfNone(() =>
-            estimate.Map(fn => fn(key)).Filter(Usable).IfNone(fallback));
+        VirtualExtentIndex Index() {
+            FrozenDictionary<Key, int> positions = strict.AsIterable().Select(static (key, index) => (key, index)).DistinctBy(static held => held.key)
+                .ToFrozenDictionary(static held => held.key, static held => held.index);
+            float[] extents = columns is 1 ? [.. strict.Map(Extent)]
+                : [.. strict.AsEnumerable().Chunk(columns).Select(line => line.Max(Extent))];
+            double[] starts = [.. toSeq(extents).Scan(0d, (start, extent) => start + extent + space)];
+            return new(strict, columns, fallback, space, estimate, exact, starts, extents, positions, measured);
+        }
 
+        float Extent(Key key) => (exact.Map(fn => fn(key)).Filter(static value => value is >= 0f and < float.PositiveInfinity)
+            || measured.Find(key).Filter(Usable) || estimate.Map(fn => fn(key)).Filter(Usable)).IfNone(fallback);
         static bool Usable(float extent) => extent is > 0f and < float.PositiveInfinity;
     }
 
@@ -170,16 +219,16 @@ public sealed class VirtualExtentIndex {
         => line >= 0 && line < LineCount ? ((float)_starts[line], _extents[line]) : (0f, 0f);
 
     public Option<(int Line, int Track, float Start, float Extent)> SlotOf(Key key)
-        => _positions.TryGetValue(key, out int index) ? Some(int.DivRem(index, PerLine)).Map(slot => (
-            slot.Quotient, slot.Remainder, (float)_starts[slot.Quotient], _extents[slot.Quotient])) : None;
+        => _positions.TryGetValue(key, out int index) && int.DivRem(index, PerLine) is var slot
+            ? Some((Line: slot.Quotient, Track: slot.Remainder, Start: (float)_starts[slot.Quotient], Extent: _extents[slot.Quotient])) : None;
 
     public Option<(float Start, float Extent)> SpanOf(Key key)
         => SlotOf(key).Map(static slot => (slot.Start, slot.Extent));
 
     public int LineAt(float offset)
-        => LineCount <= 1 || !float.IsFinite(offset) || offset <= 0f ? 0
+        => LineCount <= 1 || float.IsNaN(offset) || offset <= 0f ? 0
             : offset >= Total ? LineCount - 1
-            : System.Array.BinarySearch(_starts, (double)offset) switch {
+            : System.Array.BinarySearch(_starts, 0, LineCount, (double)offset) switch {
                 >= 0 and var found => found,
                 var missing => int.Clamp(~missing - 1, 0, LineCount - 1),
             };
@@ -191,30 +240,30 @@ public sealed class VirtualExtentIndex {
 
     public Option<Key> FirstVisibleKey(float offset) => Keys.At(LineAt(offset) * PerLine);
 
-    public float AnchorDelta(VirtualExtentIndex prior, float currentOffset, Option<Key> explicitAnchor = default)
-        => (from anchor in explicitAnchor | prior.FirstVisibleKey(currentOffset)
-            from was in prior.SpanOf(anchor)
-            from now in SpanOf(anchor)
-            let delta = now.Start - was.Start
-            where float.IsFinite(delta)
-            select delta).IfNone(0f);
-
-    internal Ruler ToRuler() => new(LineCount, Total, LineSpan);
+    public float AnchorDelta(VirtualExtentIndex prior, float currentOffset, Option<Key> explicitAnchor = default) {
+        int first = prior.LineAt(currentOffset) * prior.PerLine;
+        return (explicitAnchor.Filter(key => prior._positions.ContainsKey(key) && _positions.ContainsKey(key))
+            || prior.Keys.Skip(first).Find(_positions.ContainsKey)
+            || prior.Keys.Take(first).Rev().Find(_positions.ContainsKey)).Map(key =>
+                (float)(_starts[_positions[key] / PerLine] - prior._starts[prior._positions[key] / prior.PerLine])).Filter(float.IsFinite).IfNone(0f);
+    }
 }
 
 internal sealed record Ruler(int Count, float Total, Func<int, (float Start, float Extent)> At) {
-    internal static Ruler Uniform(int count, float extent, float gap) => new(count, count * extent + gap * int.Max(0, count - 1), index => (index * (extent + gap), extent));
+    internal static Ruler Uniform(int count, float extent, float gap)
+        => new(count, (float)((double)count * extent + (double)gap * int.Max(0, count - 1)), index => ((float)(index * ((double)extent + gap)), extent));
 
     internal static Ruler Of(Seq<float> extents, float gap) {
-        Seq<(float Start, float Extent)> spans = toSeq(extents.Offsets(0f, (start, extent) => start + extent + gap,
-            static (extent, start) => (Start: start, Extent: extent))).Strict();
-        return new(spans.Count, spans.Last.Map(static last => last.Start + last.Extent).IfNone(0f), index => spans[index]);
+        Seq<(double Start, float Extent)> spans = extents.Offsets(0d, (start, extent) => start + extent + gap, static (extent, start) => (Start: start, Extent: extent)).Strict();
+        return new(spans.Count, spans.Last.Map(static last => (float)(last.Start + last.Extent)).IfNone(0f), index => {
+            (double start, float extent) = spans[index];
+            return ((float)start, extent);
+        });
     }
 }
 
 internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<Lattice.Cell> Cells) {
     internal UnitPoint Align { get; init; }
-    internal Option<VirtualExtentIndex> Variable { get; init; }
 
     private float Gap => Layouts.Gap(Layout);
 
@@ -275,7 +324,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         float gap = Layouts.Gap(layout);
         Seq<Sizing> sizes = Sizes(tracks, period);
         float widest = sizes.Exists(size => size is Sizing.Fit or Sizing.Grow || (size is Sizing.Share && !float.IsFinite(space)))
-            ? Layouts.IntrinsicSize.MaxContent.Widest(layout.Members, across)
+            ? layout.Members.Map(member => Layouts.Basis(member, across, float.PositiveInfinity)).Max(0f)
             : 0f;
         int bound = int.Clamp((most - 1) / period + 1, 1, int.MaxValue / period);
         return period * Fitting(1, bound);
@@ -295,24 +344,37 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
 
     private static HashMap<int, float> Widest(Seq<(int Index, int Span, LayoutNode Layout)> spans, PhysicalAxis along)
         => toHashMap(spans.Filter(static span => span.Span is 1)
-            .AggregateBy(static span => span.Index, 0f, (most, span) => float.Max(most, Layouts.IntrinsicSize.MaxContent.Reach(span.Layout, along)))
+            .AggregateBy(static span => span.Index, 0f, (most, span) => float.Max(most, Layouts.Basis(span.Layout, along, float.PositiveInfinity)))
             .Select(static entry => (entry.Key, entry.Value)));
 
-    private Ruler Ruled(PhysicalAxis along, Seq<(int Index, int Span, LayoutNode Layout)> spans, float space)
-        => (along == Axis ? Variable.Map(static index => index.ToRuler()) : None)
-            .IfNone(() => Line.Filter(_ => along == Axis).Map(extent => Ruler.Uniform(Count, extent, Gap)).IfNone(() => {
-                HashMap<int, float> widest = Widest(spans, along);
-                HashMap<int, float> reached = along != Axis ? widest : spans.Filter(static span => span.Span > 1).Fold(widest, (held, span) => {
-                    float rest = Layouts.Basis(span.Layout, along, float.PositiveInfinity) - Gap * (span.Span - 1)
-                        - toSeq(Range(span.Index, span.Span - 1)).Sum(line => held.Find(line).IfNone(0f));
-                    return held.AddOrUpdate(span.Index + span.Span - 1, extent => float.Max(extent, rest), float.Max(0f, rest));
+    private Ruler Ruled(PhysicalAxis along, Seq<(int Index, int Span, LayoutNode Layout)> spans, float space) {
+        bool lines = along == Axis;
+        float gap = Gap;
+        return (lines ? Layout.Virtual.Map(static held => new Ruler(held.Index.LineCount, held.Index.Total, held.Index.LineSpan))
+            || Line.Map(extent => Ruler.Uniform(Count, extent, gap)) : None).IfNone(Solved);
+
+        Ruler Solved() {
+            HashMap<int, float> widest = Widest(spans, along);
+            float room = lines ? float.PositiveInfinity : Layouts.WithoutGaps(space, gap, Tracks.Count);
+            SolvedTheme theme = Layout.Cascade.Theme;
+            Seq<(float Basis, float Most, float Weight, float Floor, Option<int> Tier)> tracks = lines
+                ? toSeq(Range(0, Count)).Map(index => (Basis: widest.Find(index).IfNone(0f), Most: float.PositiveInfinity, Weight: 0f, Floor: 0f, Tier: Option<int>.None)).Strict()
+                : Tracks.Map((sizing, index) => sizing.Track(
+                    float.Max(widest.Find(index).IfNone(0f), sizing is Sizing.Fit ? Layout.Columns.Find(index).IfNone(0f) : 0f), room, theme)).Strict();
+            HashMap<int, float> expanded = spans.Filter(static span => span.Span > 1).Fold(HashMap<int, float>(), (held, span) => {
+                Seq<(float Minimum, float Maximum, float Weight)> covered = toSeq(Range(span.Index, span.Span)).Map(index => {
+                    (float basis, float most, float weight, _, _) = tracks[index];
+                    float minimum = held.Find(index).IfNone(basis);
+                    float growth = lines ? (index == span.Index + span.Span - 1 ? 1f : 0f) : Tracks[index] is Sizing.Fit ? 1f : weight;
+                    return (Minimum: minimum, Maximum: growth > 0f ? most : minimum, Weight: growth);
                 });
-                Seq<float> content = Tracks.Map((size, track) => float.Max(widest.Find(track).IfNone(0f),
-                    size is Sizing.Fit ? Layout.Columns.Find(track).IfNone(0f) : 0f));
-                return Ruler.Of(along == Axis
-                    ? toSeq(Range(0, Count)).Map(line => reached.Find(line).IfNone(0f)).Strict()
-                    : Sizing.Shared(Tracks, content, Layouts.WithoutGaps(space, Gap, Tracks.Count), Layout.Cascade.Theme), Gap);
-            }));
+                float target = Layouts.WithoutGaps(Layouts.Basis(span.Layout, along, float.PositiveInfinity), gap, span.Span);
+                return held.AddOrUpdateRange(Sizing.Shared(covered, target).Map((width, index) => (span.Index + index, width)));
+            });
+            return Ruler.Of(Layouts.Distribute(tracks.Map((track, index) =>
+                (Basis: expanded.Find(index).IfNone(track.Basis), track.Most, track.Weight, track.Floor, track.Tier)), room), gap);
+        }
+    }
 
     internal float Extent(PhysicalAxis along) {
         Seq<(int Index, int Span, LayoutNode Layout)> spans = Spans(along).Strict();
@@ -324,20 +386,24 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     internal Seq<LayoutNode> Arranged(AvailableSpace available) {
         Seq<(int Index, int Span, LayoutNode Layout)> spans = Spans(available.Along).Strict();
         Ruler ruler = Ruled(available.Along, spans, available.Space);
-        return (from span in spans
-                let head = ruler.At(span.Index)
-                let last = span.Span is 1 ? head : ruler.At(span.Index + span.Span - 1)
-                select Layouts.Aligned(available, span.Layout, available.Start + head.Start,
-                    available.Along != Axis && span.Span > 1 && span.Index + span.Span == ruler.Count
-                        ? available.Space - head.Start : last.Start + last.Extent - head.Start, available.Along.Of(Align))).Strict();
+        bool exact = available.Along == Axis && Layout.View is View.List { ExactExtent.IsSome: true };
+        Seq<LayoutNode> placed = spans.Map(span => {
+            (float start, float first) = ruler.At(span.Index);
+            (float last, float tail) = span.Span is 1 ? (start, first) : ruler.At(span.Index + span.Span - 1);
+            float extent = span.Span is 1 ? first : last + tail - start;
+            float room = available.Along != Axis && span.Span > 1 && span.Index + span.Span == ruler.Count
+                ? float.Max(extent, available.Space - start) : extent;
+            float origin = available.Start + start;
+            return exact ? Layouts.Placed(available.Pass, span.Layout, available.Along, available.Flowed(origin, room), room)
+                : Layouts.Aligned(available, span.Layout, origin, room, available.Along.Of(Align));
+        }).Strict();
+        return Layout.View is View.Grid ? Gutter.Shared(available, Gutter.Shared(available, placed, PhysicalAxis.Vertical, index => Cells[index].Line),
+            PhysicalAxis.Horizontal, index => Cells[index].Track) : placed;
     }
 
-    internal Seq<LayoutNode> Guttered(AvailableSpace available)
-        => Gutter.Shared(available, Gutter.Shared(available, Arranged(available), PhysicalAxis.Vertical, index => Cells[index].Line),
-            PhysicalAxis.Horizontal, index => Cells[index].Track);
-
     internal static HashMap<Key, HashMap<int, float>> Columns(LayoutNode root)
-        => toHashMap(root.Preorder.Bind(static layout => layout.View.Case<View.Grid>().ToSeq()
+        => !root.HasSharedColumns ? [] : toHashMap(toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Children.Filter(static child => child.HasSharedColumns)))
+            .Bind(static layout => layout.View.Case<View.Grid>().ToSeq()
             .Bind(grid => grid.Columns.Shared.ToSeq().Map(key => (Key: key, Lattice: Of(layout, grid))))
             .Bind(held => toSeq(Widest(held.Lattice.Spans(PhysicalAxis.Horizontal), PhysicalAxis.Horizontal)
                 .Filter((track, _) => held.Lattice.Tracks.At(track).Exists(static size => size is Sizing.Fit))
@@ -347,82 +413,86 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             .GroupBy(static entry => entry.Key.Grid)
             .Select(static group => (group.Key, toHashMap(group.Select(static entry => (entry.Key.Track, entry.Value))))));
 
-    // --- [WINDOWS]
-
-    internal int LineAt(float step, float at)
-        => (step, at) switch {
-            ( > 0f, > float.NegativeInfinity and < float.PositiveInfinity) => (int)float.Clamp(MathF.Floor(at / step), 0f, float.Max(0f, Count - 1)),
-            (_, > 0f) => int.Max(0, Count - 1),
-            _ => 0,
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Layouts {
-    internal static VirtualExtentIndex VirtualIndex(LayoutNode layout, View.List list, int perLine, float defaultExtent)
-        => layout.Virtual.Filter(held => held.PerLine == perLine && held.Gap.CompareTo(Gap(layout)) is 0 && held.Keys == list.Keys && held.Measured == layout.MeasuredExtents)
-            .IfNone(() => VirtualExtentIndex.Build(list.Keys, perLine, defaultExtent, Gap(layout), list.Estimate, layout.MeasuredExtents));
+    private static readonly Tracks s_singleTrack = new(Sizing.Fill);
 
-    internal static Lattice Listed(LayoutNode layout, View.List list) {
-        Tracks across = list.Across.IfNone(() => new Tracks(Sizing.Fill));
+    internal static int LineTrackCount(LayoutNode layout, View.List list)
+        => layout.Virtual.Map(static held => held.Index.PerLine).IfNone(() =>
+            Lattice.PerLine(layout, list.Across.IfNone(s_singleTrack), list.Axis.Cross, list.Keys.Count));
+
+    private static Lattice Listed(LayoutNode layout, View.List list, Seq<(Key Key, float Extent)> measured = default) {
+        Tracks across = list.Across.IfNone(s_singleTrack);
         int perLine = Lattice.PerLine(layout, across, list.Axis.Cross, list.Keys.Count);
         float defaultExtent = list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[StyleLength.Extent]);
-        Option<VirtualExtentIndex> variable = list.UsesVariableExtent
-            ? Some(VirtualIndex(layout, list, perLine, defaultExtent))
+        float cross = list.Axis.Cross.Of(layout.ContentBox.Size);
+        Option<(float CrossExtent, VirtualExtentIndex Index)> current = list.UsesVariableExtent
+            ? Some((cross, VirtualExtentIndex.Build(list.Keys, perLine, defaultExtent, Gap(layout), list.Estimate,
+                layout.Virtual.Filter(held => held.Index.PerLine == perLine && held.CrossExtent.CompareTo(cross) is 0).Map(held => {
+                    HashMap<Key, float> extents = held.Index.Measured;
+                    return extents.IsEmpty || held.Index.Keys == list.Keys ? extents : Retained(extents);
+                }).IfNone([]).AddOrUpdateRange(measured), list.ExactExtent, layout.Virtual.Map(static held => held.Index))))
             : None;
-        return new(layout, list.Axis, (list.Keys.Count + perLine - 1) / perLine,
-            variable.IsSome ? None : Some(defaultExtent),
+        return new(current == layout.Virtual ? layout : layout with { Virtual = current }, list.Axis,
+            list.Keys.IsEmpty ? 0 : 1 + (list.Keys.Count - 1) / perLine, current.IsSome ? None : Some(defaultExtent),
             Lattice.Sizes(across, perLine),
             layout.Members.Zip(layout.Ordinals.Map(ordinal => int.DivRem(ordinal, perLine)),
-                static (member, at) => new Lattice.Cell(at.Quotient, at.Remainder, member))) {
-            Align = list.Align,
-            Variable = variable,
-        };
+                static (member, at) => new Lattice.Cell(at.Quotient, at.Remainder, member))) { Align = list.Align };
+
+        HashMap<Key, float> Retained(HashMap<Key, float> extents) {
+            HashSet<Key> active = toHashSet(list.Keys);
+            return extents.Filter((key, _) => active.Contains(key));
+        }
     }
 
-    internal static Seq<(Key Key, int Index)> Visible(LayoutPass pass, LayoutNode layout, View.List list) {
-        Lattice lattice = Listed(layout, list);
+    private static Seq<(Key Key, int Index)> Visible(LayoutPass pass, Lattice lattice, View.List list) {
+        LayoutNode layout = lattice.Layout;
         SKRect shown = layout.Flowed(pass.Shown.Find(layout.Path).IfNone(SKRect.Create(pass.Width, pass.Width)), pass.Mirrors);
         Vector2 offset = shown.Location - layout.ContentBox.Location;
         Vector2 viewport = shown.Size.ToPoint();
         Vector2 low = offset - viewport;
         Vector2 high = offset + 2f * viewport;
-        Option<(int First, int Last)> lines = lattice.Variable.Match(
-            Some: index => index.LineCount > 0 ? Some(index.VisibleLines(list.Axis.Of(low), list.Axis.Of(high))) : None,
-            None: () => lattice.Line.Map(extent => {
-                float step = extent + Gap(layout);
-                int first = step > 0f ? lattice.LineAt(step, list.Axis.Of(low)) : 0;
-                int last = step > 0f ? lattice.LineAt(step, list.Axis.Of(high)) : lattice.Count - 1;
-                return (first, last);
-            }));
-        return lines.Map(range => {
-            if (range.Last < range.First) return Seq<(Key Key, int Index)>();
+        (int first, int last) = layout.Virtual.Map(held => held.Index.VisibleLines(list.Axis.Of(low), list.Axis.Of(high)))
+            .IfNone(() => lattice.Line.Map(extent => ((double)extent + Gap(layout)) switch {
+                > 0d and var step => (FirstLine: FixedLine(list.Axis.Of(low), step), LastLine: FixedLine(list.Axis.Of(high), step)),
+                _ => (FirstLine: 0, LastLine: lattice.Count - 1),
+            }).IfNone((FirstLine: 0, LastLine: -1)));
+        return lattice.Count is 0 || last < first ? [] : Window();
+
+        int FixedLine(float at, double step) => int.Clamp(int.CreateSaturating(double.Floor(at / step)), 0, int.Max(0, lattice.Count - 1));
+
+        Seq<(Key Key, int Index)> Window() {
             Option<Ruler> definite = lattice.Definite;
             Seq<int> tracks = toSeq(Range(0, lattice.Tracks.Count)).Filter(track => definite.Map(ruler => ruler.At(track))
                 .ForAll(held => held.Start + held.Extent >= list.Axis.Cross.Of(low) && held.Start <= list.Axis.Cross.Of(high))).Strict();
-            return toSeq(from line in toSeq(Range(range.First, range.Last - range.First + 1)) from track in tracks select line * lattice.Tracks.Count + track)
-                .Choose(index => list.Keys.At(index).Map(key => (Key: key, Index: index))).Strict();
-        }).IfNone([]);
+            return toSeq(from line in toSeq(Range(first, last - first + 1))
+                         from track in tracks
+                         let index = (long)line * lattice.Tracks.Count + track
+                         where index < list.Keys.Count
+                         select (Key: list.Keys[(int)index], Index: (int)index)).Strict();
+        }
     }
 
     internal static bool Listed(LayoutPass pass, LayoutNode layout)
         => layout.Bearing(NodeTrait.Listing).ForAll(node => pass.Prior.Find(node.Path).ForAll(held => held.View.Case<View.List>()
-            .ForAll(list => Visible(pass with { Mirrors = held.Mirrors }, held, list).Map(static row => row.Key) == held.Members.Choose(static member => member.Path.Last))));
+            .ForAll(list => Visible(pass with { Mirrors = held.Mirrors }, Listed(held, list), list).Map(static row => row.Key) == held.Members.Choose(static member => member.Path.Last))));
 
     internal static Option<SKRect> Reserved(LayoutNode layout, View.List list, Key key) {
         Lattice lattice = Listed(layout, list);
         SKRect box = layout.ContentBox;
-        return lattice.Variable.Match(
-            Some: index => from slot in index.SlotOf(key)
-                           let span = list.Axis.Spanned(box, list.Axis.Of(box.Location) + slot.Start, slot.Extent)
-                           select layout.Flowed(lattice.Definite.Map(ruler => ruler.At(slot.Track))
-                               .Map(track => list.Axis.Cross.Spanned(span, list.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span), layout.Mirrors),
+        Option<(int Track, float Start, float Extent)> slot = lattice.Layout.Virtual.Match(
+            Some: index => index.Index.SlotOf(key).Map(static held => (held.Track, held.Start, held.Extent)),
             None: () => from index in list.Keys.Position(key)
                         from extent in lattice.Line
                         let at = int.DivRem(index, lattice.Tracks.Count)
-                        let span = list.Axis.Spanned(box, list.Axis.Of(box.Location) + at.Quotient * (extent + Gap(layout)), extent)
-                        select layout.Flowed(lattice.Definite.Map(ruler => ruler.At(at.Remainder))
-                            .Map(track => list.Axis.Cross.Spanned(span, list.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span), layout.Mirrors));
+                        select (Track: at.Remainder, Start: (float)(at.Quotient * ((double)extent + Gap(layout))), Extent: extent));
+        return slot.Map(held => {
+            SKRect span = list.Axis.Spanned(box, list.Axis.Of(box.Location) + held.Start, held.Extent);
+            return layout.Flowed(lattice.Definite.Map(ruler => ruler.At(held.Track))
+                .Map(track => list.Axis.Cross.Spanned(span, list.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span), layout.Mirrors);
+        });
     }
 }

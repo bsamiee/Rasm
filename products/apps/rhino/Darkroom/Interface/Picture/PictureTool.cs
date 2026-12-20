@@ -12,6 +12,7 @@ namespace Darkroom.Interface.Picture;
 internal closed record CompareSide {
     internal sealed record Plain : CompareSide;
     internal sealed record Prior : CompareSide;
+    internal sealed record Look(Guid Id) : CompareSide;
     internal sealed record Model(Guid Mode, Guid Viewport) : CompareSide;
     internal sealed record Channel(RenderChannel Source) : CompareSide;
 }
@@ -24,7 +25,9 @@ internal closed record PictureKind {
     internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<IsolationHatch> Hatch = default) : PictureKind {
         public Option<Guid> Effect { get; init; }
     }
-    internal sealed record Film(EffectChain Stack, Guid Effect, DifferenceGain Gain, bool LightTheme) : PictureKind;
+    internal sealed record Film(EffectChain Stack, Guid Effect, DifferenceGain Gain, bool LightTheme) : PictureKind {
+        internal Option<PixelExtent> Analysis { get; init; }
+    }
     internal sealed record Channel(RenderChannel Source) : PictureKind;
     internal sealed record ModelCapture(CameraView Camera, Guid Mode) : PictureKind;
 }
@@ -70,7 +73,9 @@ internal closed record PictureTool {
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
         public bool SafeFrames { get; init; }
     }
-    internal sealed record Part(Guid Effect, PartBy By) : PictureTool;
+    internal sealed record Part(Guid Effect, PartBy By) : PictureTool {
+        internal int Occurrence { get; init; }
+    }
     internal sealed record Vary(Guid Effect, Key Setting) : PictureTool;
     internal sealed record HuePick(Guid Effect, Key Setting) : PictureTool;
     internal sealed record Changes : PictureTool;
@@ -87,9 +92,10 @@ internal closed record PicturePreview {
     internal EffectChain Applied(EffectChain stack)
         => this switch {
             Chain chain => chain.Stack,
-            Layer layer => stack.Find(layer.Id).Bind(effect => stack.Applied(new EffectEdit.Replace(effect with {
-                On = layer.Mode is not LayerProof.Bypassed,
-            })).ToOption()).IfNone(stack),
+            Layer layer => (layer.Mode is LayerProof.Enabled ? stack.Through(layer.Id) : stack)
+                .Bind(visible => visible.Find(layer.Id).ToFin(Fault.Of(DarkroomReason.Missing, layer.Id)).Bind(effect =>
+                    visible.Applied(new EffectEdit.Replace(effect with { On = layer.Mode is not LayerProof.Bypassed }))))
+                .IfFail(stack),
         };
 }
 

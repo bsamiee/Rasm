@@ -101,7 +101,7 @@ public static class StyleHolds {
         };
 
         private Fin<Unit> Applied(RhinoDoc doc, int layer, int index) {
-            InheritedViewports.Iter(viewport => Snapshot.DeletePerViewportSettings(viewport));
+            InheritedViewports.Iter(Snapshot.DeletePerViewportSettings);
             return Fault.Unless(doc.Layers.Modify(Snapshot, layer, quiet: true), RhinoReason.Declined, Id, index);
         }
     }

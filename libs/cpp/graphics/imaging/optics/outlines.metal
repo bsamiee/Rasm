@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/grid.h"
+#include "graphics/imaging/optics/edges.h"
 #include "graphics/imaging/optics/outlines.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
@@ -16,7 +17,7 @@ namespace {
 template <typename Edge>
 inline auto marked(const metal::texture2d<float, metal::access::read> depth, const metal::texture2d<float, metal::access::read> prior, const uint first, const uint2 position, const Edge edge)
     -> float4 {
-    const int2 extent(texture_extent(depth));
+    const int2 extent = int2(texture_extent(depth));
     const auto crossed = [&](const int2 offset) {
         const int2 partner = int2(position) + offset;
         return metal::all(partner >= 0 && partner < extent) && edge(uint2(partner)) ? depth.read(uint2(partner)).r : NAN;
@@ -71,18 +72,20 @@ INSTANTIATE_KERNEL("outlines_int_identity", outlines_identity, int);
     const int2 at = int2(position);
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const auto tap = [&](const int2 offset) { return guide.read(edge, at, offset).r; };
-    const auto level_of = [&](const float depth) { return surface_depth(depth) ? (parameters.orthographic == 0U ? 1.0F / depth : depth) : 0.0F; };
+    const auto level_of = [&](const float distance) { return surface_depth(distance) ? (parameters.orthographic == 0U ? 1.0F / distance : distance) : 0.0F; };
     const auto steep = [&](const auto bend, const float level) { return bend * bend > parameters.step_squared * level * level; };
     const float depth_at_center = tap(int2(0));
     const float center = level_of(depth_at_center);
-    const float4 neighbors(level_of(tap(int2(-1, 0))), level_of(tap(int2(0, -1))), level_of(tap(int2(1, 0))), level_of(tap(int2(0, 1))));
+    const float4 depths(tap(int2(-1, 0)), tap(int2(0, -1)), tap(int2(1, 0)), tap(int2(0, 1)));
+    const float4 neighbors(level_of(depths.x), level_of(depths.y), level_of(depths.z), level_of(depths.w));
     const float2 across = neighbors.xy - 2.0F * center + neighbors.zw;
     const bool2 own = steep(across, center);
     const auto bent = [&](const uint2 partner) {
         const int2 offset = int2(partner) - at;
         const uint axis = uint(offset.y != 0);
-        const float level = neighbors[axis + 2U * uint(offset[axis] > 0)];
-        const bool occlusion = (center > 0.0F && tap(offset) >= depth_background_limit) || (level > 0.0F && depth_at_center >= depth_background_limit);
+        const uint neighbor = axis + 2U * uint(offset[axis] > 0);
+        const float level = neighbors[neighbor];
+        const bool occlusion = (center > 0.0F && depths[neighbor] >= depth_background_limit) || (level > 0.0F && depth_at_center >= depth_background_limit);
         return occlusion || (own[axis] && steep(center + level_of(tap(2 * offset)) - 2.0F * level, level));
     };
     output.write(marked(depth, prior, parameters.first, position, bent), position);
@@ -124,17 +127,17 @@ INSTANTIATE_KERNEL("outlines_int_identity", outlines_identity, int);
         return pixel + parameters.wobble * float2(gradient_noise(site, branch(seed, 0U)), gradient_noise(site, branch(seed, 1U)));
     };
     const float2 at = parameters.wobble > 0.0F ? wandering() : pixel;
-    const float4 seeds = clamped(labels, int2(metal::rint(at)));
-    const float2 distances = metal::select(float2(INFINITY), float2(metal::length_squared(at - seeds.xy), metal::length_squared(at - seeds.zw)), seeds.xz >= 0.0F);
     const float4 held = parameters.first != 0 ? float4(0.0F) : layer.read(position);
-    const auto painted = [&](const float2 point, const float alignment, const float squared_distance) {
+    const auto painted = [&](const float2 point, const float alignment) {
+        const float2 offset = at - point;
+        const float distance = metal::length(offset);
         const float2 center = point + 0.5F;
         const float2 uv = center / float2(texture_extent(output));
         const float pixels = varied(parameters.pixels, uv);
         const float depth = parameters.has_world != 0U || parameters.has_taper != 0U ? claims.read(uint2(point)).z : 0.0F;
         const auto projected_width = [&] {
             const auto lens = parameters.camera.lens;
-            const float2 normal = squared_distance > 0.0F ? (at - point) * metal::rsqrt(squared_distance) : float2(1.0F, 0.0F);
+            const float2 normal = distance > 0.0F ? offset / distance : float2(1.0F, 0.0F);
             const float2 half_pixel = 0.5F * normal;
             const float span = metal::distance(projection_point(lens, center - half_pixel, depth), projection_point(lens, center + half_pixel, depth));
             return present(span) && span > 0.0F ? metal::min(parameters.meters / span, pixels) : pixels;
@@ -142,7 +145,7 @@ INSTANTIATE_KERNEL("outlines_int_identity", outlines_identity, int);
         const float width = parameters.has_world != 0U && surface_depth(depth) ? projected_width() : pixels;
         const float3 scale = parameters.has_taper != 0U ? ramp_sample(taper, 0U, taper.get_width(), 0.0F, surface_depth(depth) ? parameters.near / depth : 0.0F).rgb : float3(1.0F);
         const float spread = (1.0F + alignment) * width * metal::max3(scale.r, scale.g, scale.b);
-        const float coverage = field_stroke(metal::sqrt(squared_distance), spread, 1.0F);
+        const float coverage = stroke_coverage(offset, distance, spread);
         const auto unbroken = [&] {
             const float shade = 0.5F + 0.5F * gradient_noise(point / parameters.spacing, branch(seed, 2U));
             const float feather = metal::min(1.0F / parameters.spacing, 0.25F);
@@ -150,9 +153,14 @@ INSTANTIATE_KERNEL("outlines_int_identity", outlines_identity, int);
         };
         return coverage > 0.0F && parameters.breaks > 0.0F ? coverage * unbroken() : coverage;
     };
-    const float front = seeds.x >= 0.0F ? painted(seeds.xy, -parameters.alignment, distances.x) : 0.0F;
-    const float back = seeds.z >= 0.0F ? painted(seeds.zw, parameters.alignment, distances.y) : 0.0F;
-    const float coverage = metal::max(front, back);
+    const auto inked = [&](const float4 seeds) {
+        const float front = seeds.x >= 0.0F ? painted(seeds.xy, -parameters.alignment) : 0.0F;
+        const float back = seeds.z >= 0.0F ? painted(seeds.zw, parameters.alignment) : 0.0F;
+        return metal::max(front, back);
+    };
+    constexpr auto clamp = metal_wrap_mode_code_clamp;
+    const float coverage =
+        parameters.wobble > 0.0F ? bilinear(labels, at + 0.5F, clamp, clamp, float2(0.0F), [&](const float4 seeds) { return float4(inked(seeds)); }).r : inked(labels.read(position));
     output.write(coverage > 0.0F ? blend_normal_premul(coverage * light.read(uint2(0U)), held) : held, position);
 }
 

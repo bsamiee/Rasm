@@ -1,11 +1,12 @@
 using System.Collections.Generic;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
+using Rhino.Input.Custom;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
-
 
 public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
     where TSelf : DefinedCurveObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {

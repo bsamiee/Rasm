@@ -31,7 +31,7 @@ internal sealed partial class LayerReader {
 
     private static ChannelNaming Layers(string beauty, string depth, string position, Matrix4x4 fromZUp, Matrix4x4 viewAxes)
         => new(beauty, role => role.Map(depth: depth, normal: nameof(GuideRole.Normal), albedo: "DiffCol", objectId: "IndexOB", materialId: "IndexMA"),
-            position, nameof(FramePlaneKind.InverseDepth), fromZUp, viewAxes);
+            position, nameof(FramePlaneKind.InverseDepth), fromZUp, viewAxes) { MatteLayer = static role => role.Channel.Channel.ToString() };
 }
 
 [SmartEnum<string>]
@@ -109,17 +109,35 @@ internal partial record OutputTarget {
             Exr { HasLayers: true } exr => Seq<LayerKey>(new LayerKey.Beauty(), new LayerKey.Raw())
                 + Guides(channels.IfNone(s_standard), exr.Mattes, ids: exr.Reader.IsSome, inverse: true, position: exr.Position),
             Exr => Seq<LayerKey>(new LayerKey.Beauty()),
-            Layered layered => TiffKeys(layered, stack)
+            Layered layered => layered.Mode.Map(
+                byEffect: stack.Effects.Filter(effect => effect.Runs && effect.Kind.Stage != EffectStage.Formation && !stack.IsBase(effect))
+                    .Map<LayerKey>(static effect => new LayerKey.Effect(effect.Id)),
+                byStage: Seq<LayerKey>(new LayerKey.Stage(EffectStage.Display), new LayerKey.Stage(EffectStage.SceneLight)),
+                mattesOnly: Seq<LayerKey>()).Add(new LayerKey.Raw())
                 + Guides(channels.IfNone(s_standard), mattes: true, ids: layered.Mode != LayeredMode.MattesOnly,
                         inverse: layered.Mode != LayeredMode.MattesOnly, position: layered.Position && layered.Mode != LayeredMode.MattesOnly)
                     .Filter(key => layered.Mode != LayeredMode.MattesOnly
-                        || key is LayerKey.Matte or LayerKey.Channel { Source: RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } })
-                    .Add(new LayerKey.Raw()),
+                        || key is LayerKey.Matte or LayerKey.Channel { Source: RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } }),
             Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => Seq<LayerKey>(new LayerKey.Beauty()),
         };
 
     public Seq<LayerKey> IncludedLayers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
         => Layers(stack, channels).Filter(key => !SupportsLayers || !Omissions.Contains(key));
+
+    internal Option<LayerKey> Cover(EffectChain stack, Seq<LayerKey> included)
+        => this is Layered layered ? TiffCover(layered, stack, included.Filter(static layer => layer is LayerKey.Raw or LayerKey.Effect or LayerKey.Stage))
+            || included.Head
+            : included.Find(static layer => layer is LayerKey.Beauty) || included.Head;
+
+    private static Option<LayerKey> TiffCover(Layered target, EffectChain stack, Seq<LayerKey> pictures) {
+        bool display = target.Depth.Levels.IsSome;
+        EffectStage preferred = display ? EffectStage.Display : EffectStage.SceneLight;
+        return pictures.Filter(layer => layer switch {
+            LayerKey.Stage stage => stage.Value == preferred,
+            LayerKey.Effect effect => display || stack.Effects.Exists(held => held.Id == effect.Id && held.Kind.Stage == EffectStage.SceneLight),
+            LayerKey.Beauty or LayerKey.Raw or LayerKey.Channel or LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position => false,
+        }).Last || pictures.Last;
+    }
 
     internal Seq<LayerKey> UnavailableGuides(EffectChain stack, Seq<RenderChannel> channels)
         => IncludedLayers(stack).Filter(key => Supplies(key).Exists(channel => !channels.Exists(held => held == channel)));
@@ -155,8 +173,8 @@ internal partial record OutputTarget {
         return long.CreateSaturating(((Int128)extent.Width * extent.Height * bits + 7) / 8);
     }
 
-    internal IO<PixelFrame> Proof(FramePrint print, EffectChain stack, LayerKey key, Option<DifferenceGain> difference = default)
-        => (this, key) switch {
+    internal IO<PixelFrame> Proof(FramePrint print, EffectChain stack, LayerKey key, Option<DifferenceGain> difference = default) {
+        return (this, key) switch {
             (Exr exr, LayerKey.Beauty or LayerKey.Raw) => Prepared(print, stack.Through(EffectStage.SceneLight), exr.Depth)
                 .Bind(prepared => ExrPicture(print.Window, prepared.Pixels, prepared.Graph, key)),
             (Layered layered, LayerKey.Effect effect) when difference.IsSome =>
@@ -179,11 +197,24 @@ internal partial record OutputTarget {
                 from row in IO.lift(TiffImages(layered, stack, graph).Find(row => row.Key == key).ToFin(Fault.Of(DarkroomReason.Missing, key)))
                 from pixels in TiffPicture(print, stack.Formation, prepared.Pixels, row, formed, encoding)
                 select pixels,
-            (_, LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position or LayerKey.Channel) => GuideProof(print, stack, key),
+            (_, LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position or LayerKey.Channel) => GuideProof(),
             _ => Rendered(print, stack),
         };
 
-    private static IO<ImageFile> ExrDocument(FramePrint print, EffectChain stack, Exr exr)
+        IO<PixelFrame> GuideProof()
+            => from run in DarkroomEffect.Definition.Run(Some(print.Document), stack)
+               let working = print.Frame switch { GradedFrame kept => kept.Working, FrameSource source => source.Working, _ => run.Working }
+               from guides in GuidePictures(print, working, [key])
+               from pixels in IO.lift(guides.Head.Bind(static row => row.Planes.Head.Map(static plane => plane.Layer) | row.Mattes.Head)
+                   .Map(static layer => layer.Pixels).ToFin(Fault.Of(DarkroomReason.Missing, key)))
+               let source = new ColorEncoding(working, new Transfer.Linear())
+               from shown in this is Layered layered
+                   ? TiffGuidePixels(pixels, source, TiffEncoding(layered, stack.Formation, run.Display, source))
+                   : IO.pure(pixels.Content is PixelContent.Colors { Stated.IsNone: true } ? pixels.As(pixels.Content.Encoded(source)) : pixels)
+               select shown;
+    }
+
+    private static IO<Rasm.Imaging.Files.ImageFile> ExrDocument(FramePrint print, EffectChain stack, Exr exr)
         => from prepared in Prepared(print, stack.Through(EffectStage.SceneLight), exr.Depth)
            let graph = prepared.Graph
            let naming = exr.Reader.IfNone(LayerReader.Blender).Naming
@@ -193,30 +224,27 @@ internal partial record OutputTarget {
                    : exr.HasLayers ? naming.Beauty(pixels, exr.Alpha) : new ExrLayer<PixelFrame>(None, pixels, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb)))
            from guides in exr.AvailableGuides(print, stack, graph.Start.Working)
            let extra = guides.Bind(static row => row.Planes.Map(static plane => plane.Layer) + row.Mattes)
-           select (ImageFile)new ImageFile.Exr(pictures + extra, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
+           select (Rasm.Imaging.Files.ImageFile)new Rasm.Imaging.Files.ImageFile.Exr(pictures + extra, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
 
     private static IO<PixelFrame> ExrPicture(Option<Rectangle> window, FramePixels pixels, EffectGraph graph, LayerKey key)
         => Raster(window, pixels, key is LayerKey.Raw ? new PixelPass.Frame() : graph.Root.Converted(graph.Context.Encoding, graph.Start.Encoding),
             graph.Start.Encoding);
 
-    private static IO<ImageFile> TiffDocument(FramePrint print, EffectChain stack, Layered layered)
+    private static IO<Rasm.Imaging.Files.ImageFile> TiffDocument(FramePrint print, EffectChain stack, Layered layered)
         => from prepared in Prepared(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, layered.Depth)
            let graph = prepared.Graph
            let display = layered.Depth.Levels.IsSome
            let formation = stack.Formation
            let encoding = TiffEncoding(layered, formation, graph.Start.Display, graph.Start.Encoding)
            let images = TiffImages(layered, stack, graph).Filter(row => !layered.Omitted.Contains(row.Key)).Strict()
-           let visible = images.Filter(row => display
-                   ? (row.Key is LayerKey.Stage { Value: var stage } && stage == EffectStage.Display) || row.Key is LayerKey.Effect
-                   : (row.Key is LayerKey.Stage { Value: var light } && light == EffectStage.SceneLight) || (row.Key is LayerKey.Effect && !row.Context.Formed))
-               .Last.Map(static row => row.Key) || images.Last.Map(static row => row.Key)
+           let visible = TiffCover(layered, stack, images.Map(static row => row.Key))
            from pictures in images.MapM(row =>
                from pixels in TiffPicture(print, formation, prepared.Pixels, row, display, encoding)
                select (DocumentLayer)new DocumentLayer.Raster(row.Key.Title(stack, CultureInfo.InvariantCulture), pixels, BlendingMode.Normal, 1f, visible == Some(row.Key)))
            from guides in layered.AvailableGuides(print, stack, graph.Start.Working)
            from sheets in TiffGuides(guides, graph.Start.Encoding, encoding)
-           from file in ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => PassEncoder.Rendered(pass, extent))
-           select (ImageFile)file;
+           from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => PassEncoder.Rendered(pass, extent))
+           select (Rasm.Imaging.Files.ImageFile)file;
 
     private static Seq<(LayerKey Key, PixelPass Pass, EffectContext Context)> TiffImages(Layered target, EffectChain stack, EffectGraph graph) {
         (PixelPass light, EffectContext context) = graph.LightStep;
@@ -231,11 +259,6 @@ internal partial record OutputTarget {
         });
     }
 
-    private static Seq<LayerKey> TiffKeys(Layered target, EffectChain stack)
-        => target.Mode.Map(byEffect: stack.Effects.Filter(effect => effect.Runs && effect.Kind.Stage != EffectStage.Formation && !stack.IsBase(effect))
-                .Map<LayerKey>(static effect => new LayerKey.Effect(effect.Id)),
-            byStage: Seq<LayerKey>(new LayerKey.Stage(EffectStage.Display), new LayerKey.Stage(EffectStage.SceneLight)), mattesOnly: Seq<LayerKey>());
-
     private static ColorEncoding TiffEncoding(Layered target, ImageFormation formation, DisplayDevice display, ColorEncoding source)
         => target.Depth.Levels.IsSome ? formation.Shown(display).Encoding : source;
 
@@ -244,18 +267,6 @@ internal partial record OutputTarget {
         => IO.lift(((display && row.Key is LayerKey.Effect) || (row.Key is LayerKey.Stage { Value: var stage } && stage == EffectStage.Display))
                ? Formed(row.Pass, row.Context, formation) : (row.Pass, row.Context.Encoding))
             .Bind(pass => Raster(print.Window, source, pass.Pass.Converted(pass.Encoding, encoding), encoding));
-
-    private IO<PixelFrame> GuideProof(FramePrint print, EffectChain stack, LayerKey key)
-        => from run in DarkroomEffect.Definition.Run(Some(print.Document), stack)
-           let working = print.Frame is GradedFrame kept ? kept.Working : run.Working
-           from guides in GuidePictures(print, working, [key])
-           from pixels in IO.lift(guides.Head.Bind(static row => row.Planes.Head.Map(static plane => plane.Layer) | row.Mattes.Head)
-               .Map(static layer => layer.Pixels).ToFin(Fault.Of(DarkroomReason.Missing, key)))
-           let source = new ColorEncoding(working, new Transfer.Linear())
-           from shown in this is Layered layered
-               ? TiffGuidePixels(pixels, source, TiffEncoding(layered, stack.Formation, run.Display, source))
-               : IO.pure(pixels.Content is PixelContent.Colors { Stated.IsNone: true } ? pixels.As(pixels.Content.Encoded(source)) : pixels)
-           select shown;
 
     private static Option<RenderChannel> Supplies(LayerKey key) => key switch {
         LayerKey.Channel channel => Some(channel.Source),

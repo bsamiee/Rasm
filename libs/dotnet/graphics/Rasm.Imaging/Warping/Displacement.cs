@@ -34,7 +34,7 @@ public sealed partial class MapReading {
         }, None: () => input.Content is PixelContent.Values ? input.Opaque : input.Straight);
         double sigma = softness.Pixels(extent);
         Matrix3x2 gain = Matrix3x2.CreateScale(-amount * extent.ShortSide) * Matrix3x2.CreateRotation(-rotation);
-        return Switch<CoordinateMap>(
+        return Switch(
             gradient: () => new CoordinateMap.Gradient(Relief(), gain * -float.Max(EdgeOperator.Sobel.Gain, (float)(double.Sqrt(double.Tau) * sigma / 8d)), None, sampling, (wrap, wrap)),
             luma: () => Shifted(Relief(), 1f),
             offsets: () => Shifted(plane, -1f));

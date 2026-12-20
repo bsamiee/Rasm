@@ -1,7 +1,6 @@
 using Darkroom.Interface.Picture;
 using Rasm.Imaging.Effects;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
@@ -61,21 +60,8 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
 
 internal sealed record Film(DarkroomState Room, Effect Effect, bool Emphasized) : View.Component {
     public override View Drawn(Context context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)) {
-        Presentation = Some<Func<Content<ImageSource>, View>>(static content => content switch {
-            Content<ImageSource>.Failed { Error: var error } => new View.Flex(PhysicalAxis.Vertical,
-                new View.Text(error.Message) { MaxLines = 3, Role = TypeRole.Note }) {
-                Align = UnitPoint.Center,
-                Style = new(StyleRole.Well) { States = [StyleState.Refused] },
-                Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = error.Message },
-            }.Grown(),
-            Content<ImageSource>.Pending or Content<ImageSource>.Ready => content.Current.Map<View>(static source => new View.Image(source) {
-                Rules = new ImageRules { Fit = ImageFit.Contain },
-            }.Grown()).IfNone(Backing),
-            Content<ImageSource>.Empty => Backing(),
-        }),
+        Rules = ImageRules.Default with { Fit = ImageFit.Contain },
     }.Grown();
-
-    private static View Backing() => new View.Layers { Style = new(StyleRole.Well) }.Grown();
 
     internal static ItemPicture.Live Pictured(DarkroomState room, Effect effect, bool emphasized, bool light)
         => new((room.Picture.SourceId, room.Picture.Revision, room.Stack, effect.Id, emphasized, light),

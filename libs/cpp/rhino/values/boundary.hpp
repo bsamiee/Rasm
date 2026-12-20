@@ -4,7 +4,6 @@
 #import <Foundation/NSString.h>
 #include <os/log.h>
 
-#include <algorithm>
 #include <concepts>
 #include <exception>
 #include <expected>
@@ -13,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -37,6 +37,9 @@ auto unpooled_catch(Recover&& recover, Operation&& operation) noexcept -> std::i
 } catch (const std::bad_alloc&) {
     os_log_error(OS_LOG_DEFAULT, "out of memory");
     return std::invoke(std::forward<Recover>(recover), rhino_status_out_of_memory);
+} catch (const std::length_error& caught) {
+    os_log_error(OS_LOG_DEFAULT, "%{private}@", @(caught.what()));
+    return std::invoke(std::forward<Recover>(recover), rhino_status_out_of_range);
 } catch (const std::exception& caught) {
     os_log_error(OS_LOG_DEFAULT, "%{private}@", @(caught.what()));
     return std::invoke(std::forward<Recover>(recover), rhino_status_failed);
@@ -80,17 +83,24 @@ template <typename Out, typename... Lent, std::invocable<Lent&...> Work>
     requires std::is_trivially_copyable_v<Out>
 auto boundary(std::optional<Out&> out, Work&& work, std::optional<Lent&>... lent) noexcept -> rhino_status {
     return pooled_catch(std::identity{}, [&] {
-        std::ranges::for_each(out, [](Out& held) static noexcept { held = Out{}; });
+        if (out) {
+            *out = Out{};
+        }
         return (out && ... && lent) ? status_of(std::invoke(std::forward<Work>(work), *lent...), *out) : rhino_status_invalid;
     });
 }
 
 // --- [ROWS]
 
-constexpr auto receiver_of(const rhino_rows& rows [[clang::lifetimebound]]) noexcept -> std::optional<const rhino_rows&> {
-    return rows.receive == nullptr ? std::nullopt : std::optional<const rhino_rows&>{rows};
+template <typename Receiver>
+    requires std::same_as<Receiver, rhino_rows> || std::same_as<Receiver, rhino_owned_rows>
+constexpr auto receiver_of(const Receiver& rows [[clang::lifetimebound]]) noexcept -> std::optional<const Receiver&> {
+    return rows.receive == nullptr ? std::nullopt : std::optional<const Receiver&>{rows};
 }
 
-auto deliver(const rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void { receiver.receive(receiver.context, std::as_bytes(std::span{rows}).data(), std::ranges::size(rows)); }
+auto deliver(const rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void {
+    const std::span held{rows};
+    receiver.receive(receiver.context, static_cast<const void*>(held.data()), held.size());
+}
 
 }

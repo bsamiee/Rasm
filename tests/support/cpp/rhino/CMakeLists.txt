@@ -9,10 +9,10 @@ project(rasm-rhino-bench LANGUAGES CXX OBJCXX)
 set(document_headers geometry_kernel.hpp headless_document.hpp library_session.hpp top_view.hpp)
 set_source_files_properties(${document_headers} evaluated_list.hpp PROPERTIES LANGUAGE OBJCXX)
 
-add_library(rasm-rhino-document-fixture INTERFACE)
-target_sources(rasm-rhino-document-fixture INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES ${document_headers})
-target_link_libraries(rasm-rhino-document-fixture INTERFACE rasm-rhino-abi rhino_sdk_cpp::RhCore Boost::scope)
-target_frameworks(rasm-rhino-document-fixture INTERFACE CoreFoundation)
+add_library(rasm-rhino-document-fixture STATIC geometry_kernel.mm)
+target_sources(rasm-rhino-document-fixture PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ${document_headers})
+target_link_libraries(rasm-rhino-document-fixture PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore Boost::scope)
+target_frameworks(rasm-rhino-document-fixture PUBLIC CoreFoundation)
 
 add_library(rasm-rhino-scene-fixture INTERFACE)
 target_sources(rasm-rhino-scene-fixture INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES evaluated_list.hpp)
@@ -20,9 +20,8 @@ target_link_libraries(rasm-rhino-scene-fixture INTERFACE rasm-rhino-abi rhino_sd
 target_frameworks(rasm-rhino-scene-fixture INTERFACE Foundation)
 
 if(TARGET rasm-test-catch2)
-    add_library(rasm-rhino-suite OBJECT geometry_kernel.mm)
-    target_include_directories(rasm-rhino-suite PRIVATE ..)
-    target_link_libraries(rasm-rhino-suite PRIVATE Catch2::Catch2 Boost::scope "$<LINK_ONLY:rhino_sdk_cpp::RhCore>" INTERFACE rasm-rhino-document-fixture)
+    add_library(rasm-rhino-suite OBJECT geometry_kernel_run.mm)
+    target_link_libraries(rasm-rhino-suite PRIVATE Catch2::Catch2 PUBLIC rasm-rhino-document-fixture)
 endif()
 
 if(TARGET rasm-bench AND TARGET rhino_sdk_cpp::OpenImageIO)

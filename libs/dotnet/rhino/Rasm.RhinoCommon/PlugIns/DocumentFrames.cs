@@ -64,9 +64,11 @@ public abstract record ChunkFrame(uint TypeCode) {
             { WriteSelectedObjectsOnly: true } => FrameWritePolicy.SelectedOnly,
             { UpdateDocumentPath: false } => FrameWritePolicy.Autosave | FrameWritePolicy.Clipboard,
             _ => FrameWritePolicy.Normal,
-        })) != FrameWritePolicy.None;
+        })) is not FrameWritePolicy.None;
 
-    internal abstract IO<Option<Func<BinaryArchiveWriter, IO<Unit>>>> Writer(Guid plugInId, RhinoDoc doc, FileWriteOptions options);
+    internal abstract IO<bool> HasData(Guid plugInId, RhinoDoc doc, FileWriteOptions options);
+
+    internal abstract IO<Option<(uint TypeCode, int Major, int Minor, ArchivableDictionary Payload)>> Prepare(Guid plugInId, RhinoDoc doc, FileWriteOptions options);
 
     internal abstract Fin<(bool Skipped, IO<Unit> Apply)> ReadPayload(Guid plugInId, RhinoDoc doc, BinaryArchiveReader reader, int major, int minor);
 
@@ -89,11 +91,16 @@ public sealed record ChunkFrame<T>(
         => IO.lift(() => DocumentArchive.Preserved(doc, plugInId).Find(TypeCode)
             .Match<Fin<Unit>>(Some: raw => Codec.Refusal(raw.Payload), None: static () => unit));
 
-    internal override IO<Option<Func<BinaryArchiveWriter, IO<Unit>>>> Writer(Guid plugInId, RhinoDoc doc, FileWriteOptions options)
+    internal override IO<bool> HasData(Guid plugInId, RhinoDoc doc, FileWriteOptions options)
+        => IO.lift(() => DocumentArchive.Preserved(doc, plugInId).Find(TypeCode).IsSome)
+            .Bind(preserved => preserved ? IO.pure(value: true) : Held(doc, options).Map(held => !held.Equals(Default)));
+
+    internal override IO<Option<(uint TypeCode, int Major, int Minor, ArchivableDictionary Payload)>> Prepare(Guid plugInId, RhinoDoc doc, FileWriteOptions options)
         => IO.lift(() => DocumentArchive.Preserved(doc, plugInId).Find(TypeCode)).Bind(stored => stored.Match(
-            Some: raw => IO.pure(Some<Func<BinaryArchiveWriter, IO<Unit>>>(writer => DocumentArchive.WriteChunk(writer, TypeCode, raw.Major, raw.Minor, raw.Payload))),
-            None: () => Held(doc, options).Map(held => Conversions.Present<Func<BinaryArchiveWriter, IO<Unit>>>(!held.Equals(Default), writer =>
-                IO.lift(() => Codec.ToDictionary(held)).Bind(dictionary => DocumentArchive.WriteChunk(writer, TypeCode, major: 1, minor: 0, dictionary))))));
+            Some: raw => IO.pure(Some((TypeCode, raw.Major, raw.Minor, raw.Payload))),
+            None: () => Held(doc, options).Bind(held => held.Equals(Default)
+                ? IO.pure(Option<(uint TypeCode, int Major, int Minor, ArchivableDictionary Payload)>.None)
+                : IO.lift(() => Codec.ToDictionary(held).Map(dictionary => Some((TypeCode, Major: 1, Minor: 0, Payload: dictionary)))))));
 
     internal override Fin<(bool Skipped, IO<Unit> Apply)> ReadPayload(Guid plugInId, RhinoDoc doc, BinaryArchiveReader reader, int major, int minor)
         => DocumentArchive.ReadDictionary(reader, TypeCode).Bind(dictionary => Decode(dictionary).Map(envelope => envelope switch {
@@ -185,20 +192,20 @@ public static class DocumentArchive {
 
     public static IO<bool> ShouldWrite(Guid plugInId, RhinoDoc doc, FileWriteOptions options, Seq<ChunkFrame> frames)
         => frames.Filter(frame => frame.MatchesWrite(options))
-            .ExistsM(frame => frame.Writer(plugInId, doc, options).Map(static write => write.IsSome))
-            .Map(filled => filled || !options.WriteGeometryOnly && options.WriteUserData && !PreservedUnknown(doc, plugInId, frames).IsEmpty);
+            .ExistsM(frame => frame.HasData(plugInId, doc, options))
+            .Map(filled => filled || (!options.WriteGeometryOnly && options.WriteUserData && !PreservedUnknown(doc, plugInId, frames).IsEmpty));
 
     public static IO<Unit> Write(Guid plugInId, RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options, Seq<ChunkFrame> frames) {
         Seq<ChunkFrame> matching = frames.Filter(frame => frame.MatchesWrite(options)).Strict();
         IO<Unit> work =
-            from valid in IO.lift(() => matching.Traverse(static frame =>
-                Fault.Unless(IsValidUserTypeCode(frame.TypeCode), RhinoReason.Invalid, frame.TypeCode)).As())
-            from writtenFrames in matching.IterM(frame => frame.Writer(plugInId, doc, options)
-                .Bind(write => write.Match(Some: apply => apply(archive), None: static () => unitIO)))
             from preserved in IO.lift(() => !options.WriteGeometryOnly && options.WriteUserData
                 ? PreservedUnknown(doc, plugInId, frames)
                 : Seq<(uint TypeCode, PreservedChunk Chunk)>())
-            from writtenUnknown in preserved.IterM(row => WriteChunk(archive, row.TypeCode, row.Chunk.Major, row.Chunk.Minor, row.Chunk.Payload))
+            from valid in IO.lift(() => (matching.Map(static frame => frame.TypeCode) + preserved.Map(static row => row.TypeCode))
+                .Traverse(static code => Fault.Unless(IsValidUserTypeCode(code), RhinoReason.Invalid, code)).As())
+            from prepared in matching.MapM(frame => frame.Prepare(plugInId, doc, options))
+            let chunks = prepared.Somes() + preserved.Map(static row => (row.TypeCode, row.Chunk.Major, row.Chunk.Minor, row.Chunk.Payload))
+            from written in chunks.IterM(chunk => WriteChunk(archive, chunk.TypeCode, chunk.Major, chunk.Minor, chunk.Payload))
             select unit;
         return work | @catch(error => IO.lift(() => ignore(archive.WriteErrorOccured = true)) >> IO.fail<Unit>(error));
     }

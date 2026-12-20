@@ -1,4 +1,5 @@
 using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ThrowingForm;
@@ -24,7 +25,7 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                 """),
             }, },
             ExpectedDiagnostics = {
-                Diagnostic("TRZ3111").WithLocation(0).WithArguments("Numbers.Count(text)", nameof(int.TryParse)),
+                Diagnostic("TNET0112").WithLocation(0).WithArguments("Numbers.Count(text)", nameof(int.TryParse)),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -50,7 +51,7 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                 """),
             }, },
             ExpectedDiagnostics = {
-                Diagnostic("TRZ3111").WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"),
+                Diagnostic("TNET0112").WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -113,10 +114,10 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                 }
             }
             """,
-            Diagnostic("TRZ3110").WithLocation(0).WithArguments("registry.Find(name)", "TryFind"),
-            Diagnostic("TRZ3110").WithLocation(1).WithArguments("Catalog.Registry.Parse(text)", nameof(int.TryParse)),
-            Diagnostic("TRZ3110").WithLocation(2).WithArguments("registry.Pick<T>(name)", "TryPick"),
-            Diagnostic("TRZ3110").WithLocation(3).WithArguments("registry.Locate(name)", "TryLocate"));
+            Diagnostic("TNET0111").WithLocation(0).WithArguments("registry.Find(name)", "TryFind"),
+            Diagnostic("TNET0111").WithLocation(1).WithArguments("Catalog.Registry.Parse(text)", nameof(int.TryParse)),
+            Diagnostic("TNET0111").WithLocation(2).WithArguments("registry.Pick<T>(name)", "TryPick"),
+            Diagnostic("TNET0111").WithLocation(3).WithArguments("registry.Locate(name)", "TryLocate"));
 
     [Fact]
     public Task ReportsReadsOfCallerSuppliedMapsAndKeepsDerivedTablesAndExactGuards()
@@ -132,7 +133,7 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                     other.ContainsKey(key) ? {|#2:entries[key]|} : -1;
                 internal static int Guarded(IDictionary<string, int> entries, string key) => entries.ContainsKey(key) ? entries[key] : -1;
                 internal static int RemovedNow(Dictionary<string, int> entries, string key) =>
-                    entries.Remove(key) ? {|TRZ3110:entries[key]|} : -1;
+                    entries.Remove(key) ? {|TNET0111:entries[key]|} : -1;
 
                 internal static int Present(Dictionary<string, int> entries, string key) =>
                     entries.TryGetValue(key, out _) ? entries[key] : -1;
@@ -165,12 +166,12 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                     other.Keys.Select(key => {|#4:entries[key]|});
             }
             """,
-            Diagnostic("TRZ3110").WithLocation(1).WithArguments("""entries["unit"]""", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(2).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(3).WithArguments("map[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(4).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(5).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(6).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)));
+            Diagnostic("TNET0111").WithLocation(1).WithArguments("""entries["unit"]""", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TNET0111").WithLocation(2).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TNET0111").WithLocation(3).WithArguments("map[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TNET0111").WithLocation(4).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TNET0111").WithLocation(5).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TNET0111").WithLocation(6).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)));
 
     [Fact]
     public Task ChecksLiteralByteWidthAndTheLengthGuardOfTheSpanActuallyRead()
@@ -199,16 +200,16 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
                 internal static int FixedNumber => int.Parse("123");
             }
             """,
-            Diagnostic("TRZ3110").WithLocation(0)
+            Diagnostic("TNET0111").WithLocation(0)
                 .WithArguments("""BinaryPrimitives.ReadUInt32BigEndian("é"u8)""", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
-            Diagnostic("TRZ3110").WithLocation(1)
+            Diagnostic("TNET0111").WithLocation(1)
                 .WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
-            Diagnostic("TRZ3110").WithLocation(2)
+            Diagnostic("TNET0111").WithLocation(2)
                 .WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
-            Diagnostic("TRZ3110").WithLocation(3)
+            Diagnostic("TNET0111").WithLocation(3)
                 .WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
-            Diagnostic("TRZ3110").WithLocation(4).WithArguments("int.Parse(text)", nameof(int.TryParse)),
-            Diagnostic("TRZ3110").WithLocation(5).WithArguments("int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)", nameof(int.TryParse)));
+            Diagnostic("TNET0111").WithLocation(4).WithArguments("int.Parse(text)", nameof(int.TryParse)),
+            Diagnostic("TNET0111").WithLocation(5).WithArguments("int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)", nameof(int.TryParse)));
 
     [Fact]
     public Task EveryCallerOfTheEarlyReturnWrapperMustBeAbleToForwardTheSameInputs()
@@ -234,13 +235,13 @@ public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
             """),
                 ("/Orders.cs", """
             internal static class Orders {
-                internal static int Quantity(string text) => {|TRZ3111:Reader.Take(text)|};
+                internal static int Quantity(string text) => {|TNET0112:Reader.Take(text)|};
                 internal static int Chosen(string text, string fallback) => Reader.First(text, fallback);
             }
             """),
                 ("/Inventory.cs", """
             internal static class Inventory {
-                internal static int Remaining(string text) => {|TRZ3111:Reader.Take(text)|} - 1;
+                internal static int Remaining(string text) => {|TNET0112:Reader.Take(text)|} - 1;
             }
             """),
             }, },

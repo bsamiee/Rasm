@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NodaTime;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
@@ -17,8 +18,6 @@ internal abstract record RegisteredCodec(string Region, string Identity) {
 
 internal sealed record RegisteredCodec<TValue>(string Region, string Identity, StoreCodec<TValue> Codec) : RegisteredCodec(Region, Identity) {
     internal override Type ValueType => typeof(TValue);
-
-    internal CodecKind Kind => Codec.Kind;
 }
 
 public sealed record TieredCacheAddress(
@@ -26,12 +25,10 @@ public sealed record TieredCacheAddress(
     Option<(string Configuration, string KeyPrefix)> Distributed = default,
     Option<string> Backplane = default,
     Option<CacheEntryPolicy> DefaultPolicy = default,
-    Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress {
-    public const long DefaultMemorySizeLimit = 10_000L;
-
+    Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress, IHostedStoreAddress {
     public bool InvalidateAcrossNodes { get; init; } = true;
 
-    public Option<long> MemorySizeLimit { get; init; } = DefaultMemorySizeLimit;
+    public Option<long> MemorySizeLimit { get; init; } = 10_000L;
 
     public Option<Action<ConfigurationOptions>> ConfigureConnection { get; init; }
 
@@ -74,6 +71,16 @@ public sealed record TieredCacheAddress(
             .Match<Fin<Unit>>(
                 Some: conflict => Fault.Of(StorageReason.Invalid, (Name, conflict.Region, conflict.ValueType, conflict.Identity)),
                 None: static () => unit);
+
+    TelemetryPlan IHostedStoreAddress.Telemetry
+        => new(Redis: Distributed.IsSome || Invalidation.IsSome,
+            CacheTraces: new CacheLevels(Memory: false, Distributed: true, Backplane: Invalidation.IsSome),
+            CacheMetrics: new CacheLevels(Memory: true, Distributed: Distributed.IsSome, Backplane: Invalidation.IsSome));
+
+    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with {
+        Loggers = Optional(provider.GetService<ILoggerFactory>()),
+        Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
+    };
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => Shared.Match(

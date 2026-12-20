@@ -70,7 +70,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         static StoreSchema Labels(Seq<SchemaSpec<Label>> specs) => StoreSchema.Empty.Entity(static map => map
             .HasAttribute(new TableAttribute("labels") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Code), specs);
 
-        Operation<long[]> identities = SqliteAddress.Read(static db => IO.liftAsync(env =>
+        Operation<long[]> identities = SqliteAddress.Session(static db => IO.liftAsync(env =>
             db.QueryToArrayAsync<long>("SELECT rowid FROM labels ORDER BY rowid", env.Token)));
         long[] before;
         await using (Store seed = await new SqliteAddress(path, Labels([])).Open(Now).RunAsync(token)) {

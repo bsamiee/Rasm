@@ -30,7 +30,9 @@ public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
         }
 
         [ValueObject<int>]
-        internal sealed partial class UnvalidatedTag;
+        internal sealed partial class UnvalidatedTag {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int value) => value = int.Max(value, 0);
+        }
 
         [ValueObject<int>(SkipFactoryMethods = true)]
         internal sealed partial class Saturated {
@@ -50,11 +52,11 @@ public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
                 Units = range.Map(x => Progress.Create(x, range.Count));
             }
 
-            internal Progress Reported(int value) => {|TRZ1104:Progress.Create(value, total)|};
+            internal Progress Reported(int value) => {|TNET1101:Progress.Create(total: total, done: value)|};
 
-            internal Seq<Progress> Totals(Seq<long> dones, Seq<long> totals) => dones.Zip(totals, {|TRZ1104:Progress.Create|});
+            internal Seq<Progress> Totals(Seq<long> dones, Seq<long> totals) => dones.Zip(totals, {|TNET1101:Progress.Create|});
 
-            internal CustomAmount CustomNamed(int amount) => {|TRZ1104:CustomAmount.Make(amount)|};
+            internal CustomAmount CustomNamed(int amount) => {|TNET1101:CustomAmount.Make(amount)|};
 
             internal static Progress LiteralsOnly() {
                 const long done = 1;
@@ -99,13 +101,13 @@ public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
         [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
         internal sealed partial class Code {
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) {
-                {|TRZ1104:ArgumentException.ThrowIfNullOrWhiteSpace(value)|};
-                Kind looked = {|TRZ1104:Kind.Get(value)|};
-                Kind castKind = {|TRZ1104:(Kind)value|};
-                int parsed = {|TRZ1104:int.Parse(value, CultureInfo.InvariantCulture)|};
-                DateTime exact = {|TRZ1104:DateTime.ParseExact(value, "O", CultureInfo.InvariantCulture)|};
+                {|TNET1101:ArgumentException.ThrowIfNullOrWhiteSpace(value)|};
+                Kind looked = {|TNET1101:Kind.Get(value)|};
+                Kind castKind = {|TNET1101:(Kind)value|};
+                int parsed = {|TNET1101:int.Parse(value, CultureInfo.InvariantCulture)|};
+                DateTime exact = {|TNET1101:DateTime.ParseExact(value, "O", CultureInfo.InvariantCulture)|};
                 value = value.Length > 8 + parsed + exact.Year + looked.Key.Length + castKind.Key.Length
-                    ? {|TRZ1104:throw new ArgumentOutOfRangeException(nameof(value))|}
+                    ? {|TNET1101:throw new ArgumentOutOfRangeException(nameof(value))|}
                     : value.Trim();
             }
         }
@@ -127,8 +129,8 @@ public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
             internal int Tax { get; }
 
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int amount, ref int tax) {
-                Cents created = {|TRZ1104:Cents.Create(amount)|};
-                Cents cast = {|TRZ1104:(Cents)tax|};
+                Cents created = {|TNET1101:Cents.Create(amount)|};
+                Cents cast = {|TNET1101:(Cents)tax|};
                 validationError = created.CompareTo(cast) >= 0 ? null : new ValidationError("tax exceeds amount");
             }
         }
@@ -164,7 +166,7 @@ public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
             internal sealed partial class Amount {
                 static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int value) {
                     Rejection.Describe(value);
-                    if (value < 0) {|TRZ1104:Guard.Reject()|};
+                    if (value < 0) {|TNET1101:Guard.Reject()|};
                 }
             }
             """);

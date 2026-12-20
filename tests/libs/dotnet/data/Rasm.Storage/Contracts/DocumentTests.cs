@@ -38,9 +38,11 @@ public abstract class ListingTests(Func<string, Operation<Unit>> insert, Func<st
 }
 
 public abstract class DocumentTests() : ListingTests(
-    static key => Document.Put("drafts", key, 1, Number).Map(static _ => unit),
+    static key => s_drafts.Put(key, 1).Map(static _ => unit),
     static key => Document.Delete("drafts", key),
     static page => Document.List("drafts", page).Map(static rows => rows.Map(static row => row.Key))) {
+    private static readonly DocumentSet<int> s_drafts = new("drafts", Number);
+
     [Fact]
     public async Task TwoEditorsOfOneRevisionCannotBothCommitOrMixTheirPayloads() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -48,15 +50,15 @@ public abstract class DocumentTests() : ListingTests(
         ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(1)));
         await using Store first = await address.Open(Now, policy).RunAsync(token);
         await using Store second = await address.Open(Now, policy).RunAsync(token);
-        Revision prior = await first.Run(Document.Put("drafts", "page", 0, Number)).RunAsync(token);
+        Revision prior = await first.Run(s_drafts.Put("page", 0)).RunAsync(token);
         async Task<(int Value, Fin<Revision> Result)> EditAsync(Store writer, int value)
-            => (value, await Expect.RunSafeAsync(writer.Run(Document.Put("drafts", "page", value, Number, new Precondition.Matching(prior)))));
+            => (value, await Expect.RunSafeAsync(writer.Run(s_drafts.Put("page", value, new Precondition.Matching(prior)))));
         (int Value, Fin<Revision> Result)[] results = await Fixtures.TogetherAsync(() => EditAsync(first, -1), () => EditAsync(second, 65536));
         (int winningValue, Fin<Revision> revision) = Assert.Single(results, static result => result.Result.IsSucc);
         _ = Expect.FailedReason(Assert.Single(results, static result => result.Result.IsFail).Result, StorageReason.Conflict);
 
         await using Store reader = await address.Open(Now).RunAsync(token);
-        Stored<int> row = Assert.Single((await reader.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).Present.ToSeq());
+        Stored<int> row = Assert.Single((await reader.Run(s_drafts.Read("page")).RunAsync(token)).Present.ToSeq());
         Assert.Equal((revision.ThrowIfFail(), winningValue), (row.Revision, row.Value));
     }
 
@@ -65,14 +67,14 @@ public abstract class DocumentTests() : ListingTests(
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
-        Revision old = await store.Run(Document.Put("drafts", "page", 2, Number)).RunAsync(token);
+        Revision old = await store.Run(s_drafts.Put("page", 2)).RunAsync(token);
         Precondition matching = new Precondition.Matching(old);
         Assert.True(await store.Run(Document.Delete("drafts", "page", matching)).RunAsync(token));
-        Revision replacement = await store.Run(Document.Put("drafts", "page", 3, Number, new Precondition.Absent())).RunAsync(token);
+        Revision replacement = await store.Run(s_drafts.Put("page", 3, new Precondition.Absent())).RunAsync(token);
 
-        _ = await Expect.FailReasonAsync(store.Run(Document.Put("drafts", "page", 4, Number, matching)), StorageReason.Conflict);
+        _ = await Expect.FailReasonAsync(store.Run(s_drafts.Put("page", 4, matching)), StorageReason.Conflict);
         _ = await Expect.FailReasonAsync(store.Run(Document.Delete("drafts", "page", matching)), StorageReason.Conflict);
-        Stored<int> current = Assert.Single((await store.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).Present.ToSeq());
+        Stored<int> current = Assert.Single((await store.Run(s_drafts.Read("page")).RunAsync(token)).Present.ToSeq());
         Assert.Equal((replacement, 3), (current.Revision, current.Value));
     }
 
@@ -85,11 +87,11 @@ public abstract class DocumentTests() : ListingTests(
         _ = await store.Run(Document.Put("drafts", "page", future, schemaVersion: 2)).RunAsync(token);
 
         Stored<EncodedBytes> held = Assert.IsType<Envelope<Stored<int>, Stored<EncodedBytes>>.Newer>(
-            await store.Run(Document.Get("drafts", "page", Number, 1)).RunAsync(token)).Raw;
+            await store.Run((s_drafts with { Schema = new SchemaRange(Maximum: 1) }).Read("page").MapFin(static entry => entry.Envelope())).RunAsync(token)).Raw;
         EncodedBytes original = held.Value;
         Assert.Equal(future.Bytes.ToArray(), original.Bytes.ToArray());
         Assert.Equal(future.Bytes.Length, held.ByteCount);
-        _ = await Expect.FailReasonAsync(store.Run(Document.Get("drafts", "page", Number, 2)), StorageReason.Unreadable);
+        _ = await Expect.FailReasonAsync(store.Run((s_drafts with { Schema = new SchemaRange(Maximum: 2) }).Read("page").MapFin(static entry => entry.Envelope())), StorageReason.Unreadable);
     }
 
     [Fact]
@@ -97,9 +99,9 @@ public abstract class DocumentTests() : ListingTests(
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
-        Revision revision = await store.Run(Document.Put("drafts", "page", 7, Number, schemaVersion: 1)).RunAsync(token);
-        _ = await Expect.FailReasonAsync(store.Run(Document.Put("drafts", "page", 9, Number, new Precondition.Absent(), 2)), StorageReason.Taken);
-        Stored<int> row = Assert.Single((await store.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).Present.ToSeq());
+        Revision revision = await store.Run((s_drafts with { WriteVersion = 1 }).Put("page", 7)).RunAsync(token);
+        _ = await Expect.FailReasonAsync(store.Run((s_drafts with { WriteVersion = 2 }).Put("page", 9, new Precondition.Absent())), StorageReason.Taken);
+        Stored<int> row = Assert.Single((await store.Run(s_drafts.Read("page")).RunAsync(token)).Present.ToSeq());
         Assert.Equal((revision, Some(1), 7), (row.Revision, row.SchemaVersion, row.Value));
     }
 
@@ -108,7 +110,7 @@ public abstract class DocumentTests() : ListingTests(
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
         Precondition version = new Precondition.AtVersion(0);
-        _ = Expect.FailedReason(store.Check(Document.Put("drafts", "a", 1, Number, version)), StorageReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(s_drafts.Put("a", 1, version)), StorageReason.Unsupported);
         _ = Expect.FailedReason(store.Check(Document.Put("drafts", "a", new EncodedBytes(CodecKind.MsgPack, new byte[] { 1 }), version)), StorageReason.Unsupported);
         _ = Expect.FailedReason(store.Check(Document.Delete("drafts", "a", version)), StorageReason.Unsupported);
     }

@@ -3,7 +3,6 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
 
@@ -31,9 +30,9 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
          from root in tree.Roots
          from node in toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Role.Composite ? [] : node.Children))
          let members = node.Role.Composite
-             ? toSeq(SuperEnumerable.TraverseDepthFirst(node, static parent => parent.Children).Skip(1)).Filter(Focusable)
+             ? toSeq(SuperEnumerable.TraverseDepthFirst(node, static parent => parent.Children).Skip(1)).Filter(static member => member.Focusable)
              : Seq<AccessibilityNode>()
-         let stop = members.IsEmpty && Focusable(node) ? Seq(node) : members
+         let stop = members.IsEmpty && node.Focusable ? Seq(node) : members
          where !stop.IsEmpty
          select (frame.Frame.Location, stop.Strict())).Strict());
 
@@ -81,8 +80,6 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
             > 0 => stop.Head,
             _ => stop.Last,
         };
-
-    private static bool Focusable(AccessibilityNode node) => !node.Phase.Has(StyleState.Disabled) && !node.Actions.IsEmpty;
 
     private static Option<float> Distance(SKRect origin, SKRect candidate, Bearing toward) {
         SKRect Facing(SKRect rect)

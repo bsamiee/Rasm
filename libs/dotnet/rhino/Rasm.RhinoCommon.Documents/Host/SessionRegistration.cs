@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.VisualStudio.Threading;
 using Rhino.PlugIns;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 

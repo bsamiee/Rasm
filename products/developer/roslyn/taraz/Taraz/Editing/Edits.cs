@@ -64,10 +64,10 @@ internal static class Edits {
 
     internal static Diagnostic? TryWith(
         this DiagnosticDescriptor rule, Location site, SemanticModel model, ImmutableArray<Edit> edits, CancellationToken token, params ImmutableArray<object?> arguments) {
-        ImmutableArray<Edit> flat = TextChanges.Substitute(edits, (replacement, target) => WriteTypes(replacement, target, model), token);
-        return new EditBinding(model, flat, token).PreservesMeaning
-            ? Diagnostic.Create(rule, site, TextChanges.ToLocations(flat), TextChanges.ToProperties(flat), [.. arguments])
-            : null;
+        ImmutableArray<Edit> flat = TextChanges.Compose(edits, token, (replacement, target) => WriteTypes(replacement, target, model));
+        if (!new EditBinding(model, flat, token).PreservesMeaning) return null;
+        (ImmutableArray<Location> locations, ImmutableDictionary<string, string?> properties) = TextChanges.Encode(flat);
+        return Diagnostic.Create(rule, site, locations, properties, [.. arguments]);
     }
 
     private static Edit.Replacement WriteTypes(Edit.Replacement replacement, Location target, SemanticModel model)

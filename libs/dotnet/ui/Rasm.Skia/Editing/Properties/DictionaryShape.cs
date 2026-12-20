@@ -15,54 +15,57 @@ public abstract record Indexed {
 }
 
 public sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where TKey : notnull {
-    private static readonly Func<TDictionary, IEqualityComparer<TKey>?> s_equality = Held<IEqualityComparer<TKey>>();
-    private static readonly Func<TDictionary, IComparer<TKey>?> s_order = Held<IComparer<TKey>>();
     private readonly IDictionaryTypeShape<TDictionary, TKey, TValue?> _shape;
 
     internal DictionaryForm(IDictionaryTypeShape<TDictionary, TKey, TValue> shape) => _shape = (IDictionaryTypeShape<TDictionary, TKey, TValue?>)shape;
 
-    public Seq<KeyValuePair<TKey, TValue?>> Pairs(TDictionary held) => toSeq(_shape.GetGetDictionary()(held));
+    private IReadOnlyDictionary<TKey, TValue?> Read(TDictionary held) => _shape.GetGetDictionary()(held);
 
-    public Option<TValue> Find(TDictionary held, TKey key) => _shape.GetGetDictionary()(held).TryGetValue(key, out TValue? found) ? Optional(found) : None;
+    public Seq<KeyValuePair<TKey, TValue?>> Pairs(TDictionary held) => toSeq(Read(held));
 
-    public CollectionConstructionOptions<TKey> Options(TDictionary held)
-        => _shape.SupportedComparer switch {
-            CollectionComparerOptions.EqualityComparer => new() { EqualityComparer = s_equality(held) },
-            CollectionComparerOptions.Comparer => new() { Comparer = s_order(held) },
+    public bool Contains(TDictionary held, TKey key) => Read(held).ContainsKey(key);
+
+    public Option<KeyValuePair<TKey, TValue?>> Entry(TDictionary held, TKey key)
+        => Read(held).TryGetValue(key, out TValue? found) ? Some(KeyValuePair.Create(key, found)) : None;
+
+    public Option<TValue> Find(TDictionary held, TKey key) => Entry(held, key).Bind(static found => Optional(found.Value));
+
+    public CollectionConstructionOptions<TKey> Options(TDictionary held) {
+        Option<object> comparer = _shape.SupportedComparer is CollectionComparerOptions.None
+            ? None
+            : Optional(held?.GetType()).ToSeq().Bind(static type => toSeq(type.GetProperties(BindingFlags.Public | BindingFlags.Instance)))
+                .Find(static property => property is { CanRead: true, Name: nameof(Dictionary<,>.Comparer) or nameof(ImmutableDictionary<,>.KeyComparer) })
+                .Bind(property => Optional(property.GetValue(held)));
+        return _shape.SupportedComparer switch {
+            CollectionComparerOptions.EqualityComparer => new() { EqualityComparer = comparer.ValueUnsafe() as IEqualityComparer<TKey> },
+            CollectionComparerOptions.Comparer => new() { Comparer = comparer.ValueUnsafe() as IComparer<TKey> },
             CollectionComparerOptions.None => default,
         };
-
-    public Option<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>> Made(CollectionConstructionOptions<TKey> options = default) => Construct.Map(make => make(options));
-
-    public Option<Func<TDictionary, TKey, TValue?, TDictionary>> Put
-        => Construct.Map<Func<TDictionary, TKey, TValue?, TDictionary>>(make => (held, key, value) => held switch {
-            IImmutableDictionary<TKey, TValue?> immutable when immutable.SetItem(key, value) is TDictionary updated => updated,
-            _ => Replaced(held, KeyValuePair.Create(key, value), make(Options(held))),
-        });
-
-    private TDictionary Replaced(TDictionary held, KeyValuePair<TKey, TValue?> entry, Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary> make) {
-        Seq<KeyValuePair<TKey, TValue?>> pairs = Pairs(held);
-        return _shape.ConstructionStrategy is CollectionConstructionStrategy.Mutable ? make(pairs.Add(entry)) : Rebuilt();
-
-        TDictionary Rebuilt() {
-            IReadOnlyDictionary<TKey, TValue?> key = _shape.GetGetDictionary()(make([entry]));
-            return make(pairs.Filter(pair => !key.ContainsKey(pair.Key)).Add(entry));
-        }
     }
 
-    private Option<Func<CollectionConstructionOptions<TKey>, Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>> Construct
+    public Option<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>> Made(CollectionConstructionOptions<TKey> options = default)
         => _shape.ConstructionStrategy switch {
-            CollectionConstructionStrategy.Parameterized => Some<Func<CollectionConstructionOptions<TKey>, Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>>(options => pairs =>
-                _shape.GetParameterizedConstructor()(pairs.AsSpan(), in options)),
-            CollectionConstructionStrategy.Mutable => Some<Func<CollectionConstructionOptions<TKey>, Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>>(options => pairs => {
-                DictionaryInserter<TDictionary, TKey, TValue?> insert = _shape.GetInserter(DictionaryInsertionMode.Overwrite);
-                return pairs.Fold(_shape.GetDefaultConstructor()(in options), (made, pair) => {
-                    insert(ref made, pair.Key, pair.Value);
+            CollectionConstructionStrategy.Parameterized
+                => Some<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>(pairs => _shape.GetParameterizedConstructor()(pairs.AsSpan(), in options)),
+            CollectionConstructionStrategy.Mutable
+                => Some<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>(pairs => pairs.Fold(_shape.GetDefaultConstructor()(in options), (made, pair) => {
+                    _shape.GetInserter()(ref made, pair.Key, pair.Value);
                     return made;
-                });
-            }),
+                })),
             CollectionConstructionStrategy.None => None,
         };
+
+    public Option<Func<TDictionary, TKey, TValue?, TDictionary>> Put
+        => Made().Map<Func<TDictionary, TKey, TValue?, TDictionary>>(_ => (held, key, value) =>
+            held is IImmutableDictionary<TKey, TValue?> immutable && immutable.SetItem(key, value) is TDictionary updated
+                ? updated
+                : Made(Options(held)).Map(make => {
+                    Func<TKey, bool> matches = Read(make([KeyValuePair.Create(key, value)])).ContainsKey;
+                    Seq<KeyValuePair<TKey, TValue?>> pairs = Pairs(held).Strict();
+                    return make(pairs.Exists(pair => matches(pair.Key))
+                        ? pairs.Map(pair => matches(pair.Key) ? KeyValuePair.Create(pair.Key, value) : pair).Strict()
+                        : pairs.Add(KeyValuePair.Create(key, value)));
+                }).IfNone(held));
 
     public override Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary)
         => dictionary is TDictionary held
@@ -76,11 +79,6 @@ public sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where T
                (TKey key, null) when default(TValue) is null => KeyValuePair.Create<TKey, TValue?>(key, default),
                var (key, value) => Fault.Of(SkiaReason.Unfit, (key.GetType(), value?.GetType(), typeof(TDictionary))),
            }).As()
-           from made in Optional<object>(make(pairs)).ToFin(Fault.Of(SkiaReason.Unfit, typeof(TDictionary)))
+           from made in Try.lift(() => Optional<object>(make(pairs)).ToFin(Fault.Of(SkiaReason.Unfit, typeof(TDictionary)))).Run()
            select made;
-
-    private static Func<TDictionary, TComparer?> Held<TComparer>() where TComparer : class
-        => Optional(typeof(TDictionary).GetProperties(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(static property =>
-                property.PropertyType == typeof(TComparer) && property.Name is nameof(Dictionary<,>.Comparer) or nameof(ImmutableDictionary<,>.KeyComparer)))
-            .Match<Func<TDictionary, TComparer?>>(Some: static property => held => property.GetValue(held) as TComparer, None: static () => static _ => null);
 }

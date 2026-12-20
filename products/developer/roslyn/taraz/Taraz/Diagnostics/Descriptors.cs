@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 
 namespace Taraz;
@@ -23,6 +22,6 @@ internal static partial class Descriptors {
             .Single(static attribute => string.Equals(attribute.Key, nameof(Help), StringComparison.Ordinal)).Value;
 
     private static DiagnosticDescriptor Create(
-        string id, string category, string title, string messageFormat, string description, string[]? tags = null, [CallerMemberName] string rule = "")
-        => new(id, title, messageFormat, category, DiagnosticSeverity.Error, isEnabledByDefault: true, description, Help + rule + ".md", tags ?? []);
+        string id, string category, string title, string messageFormat, string description, string[]? tags = null)
+        => new(id, title, messageFormat, category, DiagnosticSeverity.Error, isEnabledByDefault: true, description, Help + category + "/" + id + ".md", tags ?? []);
 }

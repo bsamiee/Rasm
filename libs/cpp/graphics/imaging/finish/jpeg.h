@@ -117,11 +117,11 @@ template <typename T, typename Sample>
 }
 
 static inline constexpr auto jpeg_layout(const Jpeg_color_code color) -> uint4 {
-    const uint2 chroma = color == jpeg_color_code_ratio422 ? uint2(1U, 0U)
-                        : color == jpeg_color_code_ratio420 ? uint2(1U, 1U)
-                        : color == jpeg_color_code_ratio411 ? uint2(2U, 0U)
-                        : color == jpeg_color_code_ratio410 ? uint2(2U, 1U)
-                                                           : uint2(0U);
+    const uint2 chroma = color == jpeg_color_code_ratio422   ? uint2(1U, 0U)
+                         : color == jpeg_color_code_ratio420 ? uint2(1U, 1U)
+                         : color == jpeg_color_code_ratio411 ? uint2(2U, 0U)
+                         : color == jpeg_color_code_ratio410 ? uint2(2U, 1U)
+                                                             : uint2(0U);
     const uint channels = color == jpeg_color_code_luminance ? 1U : color == jpeg_color_code_cmyk || color == jpeg_color_code_ycck ? 4U : 3U;
     const bool luma = color != jpeg_color_code_rgb && color != jpeg_color_code_cmyk;
     return uint4(chroma, channels, uint(luma));

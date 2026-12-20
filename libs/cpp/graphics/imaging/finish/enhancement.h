@@ -69,9 +69,7 @@ static_assert(sizeof(Detail_level) == 16U && alignof(Detail_level) == 8U);
 
 namespace enhancement {
 
-static inline auto guide_level(const float4 color, const packed_float3 coefficients) -> float {
-    return metal::dot(float3(coefficients), unpremultiply_translucent(color).rgb);
-}
+static inline auto guide_level(const float4 color, const packed_float3 coefficients) -> float { return metal::dot(float3(coefficients), unpremultiply_translucent(color).rgb); }
 
 }
 #endif

@@ -28,20 +28,18 @@ public static partial class FilePublication {
         internal const int InvalidArgument = 22;
         internal const int NotTty = 25;
         internal const int TextFileBusy = 26;
-        internal const int NoSpace = 28;
         internal const int ReadOnlyFs = 30;
         internal const int DarwinWouldBlock = 35;
         internal const int LinuxNoSys = 38;
         internal const int DarwinNotSupported = 45;
-        internal const int DarwinQuota = 69;
         internal const int LinuxOpNotSupported = 95;
         internal const int DarwinOpNotSupported = 102;
-        internal const int LinuxQuota = 122;
         internal const int AtSymlinkNoFollow = 0x0100;
         internal const int AtEmptyPath = 0x1000;
         internal const uint StatxBasicMask = 0x0101u;
         internal const ushort FileTypeMask = 0xF000;
         internal const ushort RegularFile = 0x8000;
+        internal const uint WinReplaceExisting = 0x1u;
         internal const uint FileReadAttributes = 0x0080u;
         internal const uint FileFlagBackupSemantics = 0x0200_0000u;
         internal const uint FileFlagBackupAndReparse = 0x0220_0000u;
@@ -52,18 +50,9 @@ public static partial class FilePublication {
         internal const int WinNotSameDevice = 17;
         internal const int WinSharingViolation = 32;
         internal const int WinLockViolation = 33;
-        internal const int WinHandleDiskFull = 39;
         internal const int WinNotSupported = 50;
         internal const int WinFileExists = 80;
-        internal const int WinDiskFull = 112;
         internal const int WinAlreadyExists = 183;
-        internal const int WinHResultInvalidFunction = unchecked((int)0x80070001);
-        internal const int WinHResultNotSameDevice = unchecked((int)0x80070011);
-        internal const int WinHResultSharingViolation = unchecked((int)0x80070020);
-        internal const int WinHResultLockViolation = unchecked((int)0x80070021);
-        internal const int WinHResultNotSupported = unchecked((int)0x80070032);
-        internal const int WinHResultFileExists = unchecked((int)0x80070050);
-        internal const int WinHResultAlreadyExists = unchecked((int)0x800700B7);
 
         [StructLayout(LayoutKind.Explicit, Size = 144)]
         internal readonly struct DarwinStat {
@@ -100,16 +89,17 @@ public static partial class FilePublication {
         [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
         internal static partial int Fsync(SafeFileHandle handle);
 
+        [LibraryImport("libc", EntryPoint = "rename", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        internal static partial int Rename(string source, string target);
+
         [LibraryImport("libc", EntryPoint = "renameatx_np", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         internal static partial int DarwinRenameAtX(int fromFd, string from, int toFd, string to, uint flags);
 
         [LibraryImport("libc", EntryPoint = "renameat2", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         internal static partial int LinuxRenameAt2(int oldDirFd, string oldPath, int newDirFd, string newPath, uint flags);
 
-#if !NET11_0_OR_GREATER
         [LibraryImport("libc", EntryPoint = "link", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         internal static partial int Link(string source, string target);
-#endif
 
         [LibraryImport("libc", EntryPoint = "pathconf", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         internal static partial nint PathConf(string path, int name);
@@ -140,6 +130,10 @@ public static partial class FilePublication {
 
         [LibraryImport("kernel32", EntryPoint = "CreateFileW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
         internal static partial SafeFileHandle CreateFile(string path, uint access, FileShare share, nint security, FileMode disposition, uint flags, nint template);
+
+        [LibraryImport("kernel32", EntryPoint = "MoveFileExW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static partial bool MoveFile(string path, string target, uint flags);
 
         [LibraryImport("kernel32", EntryPoint = "CreateDirectoryW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

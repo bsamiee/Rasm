@@ -452,6 +452,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Telemetry": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "Riok.Mapperly": "[5.0.0-next.15, )",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )",
           "System.IO.Hashing": "[11.0.1, )",
@@ -489,8 +490,10 @@
       "rasm.skia": {
         "type": "Project",
         "dependencies": {
+          "AngleSharp": "[1.11.3-beta.1081, )",
           "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "DiffPlex": "[1.9.0, )",
           "GraphShape": "[1.2.1, )",
           "HarfBuzzSharp": "[15.0.0.100, )",
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
@@ -498,7 +501,7 @@
           "IconPacks.Lucide": "[1.0.9768.17-build, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
-          "Markdig": "[1.6.0, )",
+          "Markdig": "[1.8.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "MessageFormat": "[8.0.0, )",
           "Meziantou.Framework.Unicode": "[2.0.19, )",
@@ -517,6 +520,7 @@
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "SkiaSharp.Resources": "[4.159.0, )",
           "SkiaSharp.Skottie": "[4.159.0, )",
+          "Sugiyama": "[0.20.2, )",
           "SuperLinq": "[6.5.0, )",
           "Svg.Animation": "[5.2.5, )",
           "Svg.Custom": "[5.2.5, )",
@@ -576,6 +580,7 @@
           "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.20.1, 1.21.0)",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.20.1, 1.21.0)",
           "OpenTelemetry.Resources.Process": "[1.20.1-rc.1, 1.21.0)",
+          "Rasm.Diagnostics": "[0.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
@@ -595,6 +600,12 @@
           "QuikGraph": "[2.5.0, )"
         }
       },
+      "AngleSharp": {
+        "type": "CentralTransitive",
+        "requested": "[1.11.3-beta.1081, )",
+        "resolved": "1.11.3-beta.1081",
+        "contentHash": "cQcBSriTbxXHVhiQzUcX6e7bCiWM88xqJMKw/A/H/czVZR0mh3mSa4ozzkd6Q1DqAzhbKUoIg6nctdkYnRXx3Q=="
+      },
       "BitFaster.Caching": {
         "type": "CentralTransitive",
         "requested": "[2.6.1, )",
@@ -606,6 +617,12 @@
         "requested": "[2.4.660, )",
         "resolved": "2.4.660",
         "contentHash": "Drd0fDFVrR3v19IJtqiDVnjgcVZoGlzFw/CYni1OQ5/xVYvjPNp18E9eu+dH/RmpIUw6Pn/JhE/H+Yc3kHI89A=="
+      },
+      "DiffPlex": {
+        "type": "CentralTransitive",
+        "requested": "[1.9.0, )",
+        "resolved": "1.9.0",
+        "contentHash": "Z4IDEH6iOb6d+Y2QUjsbq1Fp5I/kwZzNdr/evBTbCGq+ShAjE4baLm7lX1tfjV2p34QI3V9kctCQziFuuKqeCA=="
       },
       "GraphShape": {
         "type": "CentralTransitive",
@@ -715,9 +732,9 @@
       },
       "Markdig": {
         "type": "CentralTransitive",
-        "requested": "[1.6.0, )",
-        "resolved": "1.6.0",
-        "contentHash": "rJEpDfPM8wrfXUgkNejjg2bJN9bciy44uVyRwKUI+92CnSmbaLeJTLPYcCdvgM4RFsKrhs8d2H2hO78yZpMl3g=="
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "FSbvOVANd1gIM1kPUaMnAQra4kxmvy/OVj3tS7ZpijDH5rk8Hs253y7aMpmQwGy8myOXM/a6VMcACu45hzP/OQ=="
       },
       "MathNet.Numerics": {
         "type": "CentralTransitive",
@@ -1223,6 +1240,12 @@
           "SkiaSharp.Resources": "4.159.0",
           "SkiaSharp.SceneGraph": "4.159.0"
         }
+      },
+      "Sugiyama": {
+        "type": "CentralTransitive",
+        "requested": "[0.20.2, )",
+        "resolved": "0.20.2",
+        "contentHash": "yK57Xu344P5RemFUbWturCghCOLW9tZneJ/IFa1Jee480DH59QVn+DmJH3ZhOqywwLq28Ej3iBUK0OCNNmYDbA=="
       },
       "SuperLinq": {
         "type": "CentralTransitive",
@@ -2011,6 +2034,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Telemetry": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "Riok.Mapperly": "[5.0.0-next.15, )",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )",
           "System.IO.Hashing": "[11.0.1, )",
@@ -2048,8 +2072,10 @@
       "rasm.skia": {
         "type": "Project",
         "dependencies": {
+          "AngleSharp": "[1.11.3-beta.1081, )",
           "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "DiffPlex": "[1.9.0, )",
           "GraphShape": "[1.2.1, )",
           "HarfBuzzSharp": "[15.0.0.100, )",
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
@@ -2057,7 +2083,7 @@
           "IconPacks.Lucide": "[1.0.9768.17-build, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
-          "Markdig": "[1.6.0, )",
+          "Markdig": "[1.8.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "MessageFormat": "[8.0.0, )",
           "Meziantou.Framework.Unicode": "[2.0.19, )",
@@ -2076,6 +2102,7 @@
           "SkiaSharp.NativeAssets.Linux": "[4.159.0, )",
           "SkiaSharp.Resources": "[4.159.0, )",
           "SkiaSharp.Skottie": "[4.159.0, )",
+          "Sugiyama": "[0.20.2, )",
           "SuperLinq": "[6.5.0, )",
           "Svg.Animation": "[5.2.5, )",
           "Svg.Custom": "[5.2.5, )",
@@ -2135,6 +2162,7 @@
           "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.20.1, 1.21.0)",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.20.1, 1.21.0)",
           "OpenTelemetry.Resources.Process": "[1.20.1-rc.1, 1.21.0)",
+          "Rasm.Diagnostics": "[0.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
@@ -2154,6 +2182,12 @@
           "QuikGraph": "[2.5.0, )"
         }
       },
+      "AngleSharp": {
+        "type": "CentralTransitive",
+        "requested": "[1.11.3-beta.1081, )",
+        "resolved": "1.11.3-beta.1081",
+        "contentHash": "cQcBSriTbxXHVhiQzUcX6e7bCiWM88xqJMKw/A/H/czVZR0mh3mSa4ozzkd6Q1DqAzhbKUoIg6nctdkYnRXx3Q=="
+      },
       "BitFaster.Caching": {
         "type": "CentralTransitive",
         "requested": "[2.6.1, )",
@@ -2165,6 +2199,12 @@
         "requested": "[2.4.660, )",
         "resolved": "2.4.660",
         "contentHash": "Drd0fDFVrR3v19IJtqiDVnjgcVZoGlzFw/CYni1OQ5/xVYvjPNp18E9eu+dH/RmpIUw6Pn/JhE/H+Yc3kHI89A=="
+      },
+      "DiffPlex": {
+        "type": "CentralTransitive",
+        "requested": "[1.9.0, )",
+        "resolved": "1.9.0",
+        "contentHash": "Z4IDEH6iOb6d+Y2QUjsbq1Fp5I/kwZzNdr/evBTbCGq+ShAjE4baLm7lX1tfjV2p34QI3V9kctCQziFuuKqeCA=="
       },
       "GraphShape": {
         "type": "CentralTransitive",
@@ -2274,9 +2314,9 @@
       },
       "Markdig": {
         "type": "CentralTransitive",
-        "requested": "[1.6.0, )",
-        "resolved": "1.6.0",
-        "contentHash": "rJEpDfPM8wrfXUgkNejjg2bJN9bciy44uVyRwKUI+92CnSmbaLeJTLPYcCdvgM4RFsKrhs8d2H2hO78yZpMl3g=="
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "FSbvOVANd1gIM1kPUaMnAQra4kxmvy/OVj3tS7ZpijDH5rk8Hs253y7aMpmQwGy8myOXM/a6VMcACu45hzP/OQ=="
       },
       "MathNet.Numerics": {
         "type": "CentralTransitive",
@@ -2782,6 +2822,12 @@
           "SkiaSharp.Resources": "4.159.0",
           "SkiaSharp.SceneGraph": "4.159.0"
         }
+      },
+      "Sugiyama": {
+        "type": "CentralTransitive",
+        "requested": "[0.20.2, )",
+        "resolved": "0.20.2",
+        "contentHash": "yK57Xu344P5RemFUbWturCghCOLW9tZneJ/IFa1Jee480DH59QVn+DmJH3ZhOqywwLq28Ej3iBUK0OCNNmYDbA=="
       },
       "SuperLinq": {
         "type": "CentralTransitive",

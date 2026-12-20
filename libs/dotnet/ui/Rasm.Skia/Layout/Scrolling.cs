@@ -9,9 +9,9 @@ namespace Rasm.Skia.Layout;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Overflow(float Content, float Viewport) {
-    internal float Max => float.Max(0f, Content - Viewport);
+    internal float Max => float.Min(float.MaxNumber(Content - Viewport, 0f), float.MaxValue);
 
-    internal float Clamped(float offset) => float.Clamp(offset, 0f, Max);
+    internal float Clamped(float offset) => float.Min(float.MaxNumber(offset, 0f), Max);
 }
 
 internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Axis, float Value, Overflow Overflow, float ThumbRatio, float Step) {
@@ -19,17 +19,9 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
     internal bool KeepsEnd { get; init; }
     internal (float Start, float End) Fades { get; init; }
 
-    internal float Thumb
-        => ThumbRatio switch {
-            > 0f => Value / ThumbRatio,
-            _ => 0f,
-        };
+    internal float Thumb => ThumbRatio > 0f ? Value / ThumbRatio : 0f;
 
-    internal float Held(float value)
-        => (KeepsEnd, value - Overflow.Max) switch {
-            (true, >= 0f) => float.PositiveInfinity,
-            _ => value,
-        };
+    internal float Held(float value) => KeepsEnd && value >= Overflow.Max ? float.PositiveInfinity : value;
 
     internal Option<float> Navigated(Bearing toward)
         => toward.Along == Axis
@@ -64,7 +56,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
         => from node in owner.View.Case<View.Scroll>()
            let panes = Panes(owner).Strict()
            where !panes.IsEmpty
-           let overflow = new Overflow(panes.Map(content => node.Axis.Of(content.Frame.Size)).Max(0f), node.Axis.Of(owner.ContentBox.Size))
+           let overflow = new Overflow(panes.Map(content => ScrollExtent(content, node.Axis)).Max(0f), node.Axis.Of(owner.ContentBox.Size))
            let stored = KeyOf(owner, node)
            let value = overflow.Clamped(offsets.Find(stored).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f))
            let fade = owner.Style[StyleLength.EdgeFade]
@@ -94,8 +86,9 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
                     item.Node.View.Case<View.Scroll>().Map(scroll => (scroll.Axis, Stored: KeyOf(item.Node, scroll))) || item.Scroll))))
                 .Fold(offsets, (held, item) => (from view in item.Node.View.Case<View.List>().Filter(static list => list.UsesVariableExtent)
                                                 from scroll in item.Scroll.Filter(scroll => scroll.Axis == view.Axis)
-                                                from before in prior.Find(item.Node.Path).Bind(static node => node.Virtual)
-                                                from after in item.Node.Virtual
+                                                from before in prior.Find(item.Node.Path).Bind(static node => node.Virtual).Map(static held => held.Index)
+                                                from after in item.Node.Virtual.Map(static held => held.Index)
+                                                where !ReferenceEquals(before, after)
                                                 from current in held.Find(scroll.Stored).Filter(static value => float.IsFinite(value) && value > 0f)
                                                 let delta = after.AnchorDelta(before, current, view.Anchor)
                                                 where delta.CompareTo(0f) is not 0
@@ -108,7 +101,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
         Seq<LayoutNode> panes = contents.Map(content => scroll.Axis == available.Along
             ? Layouts.Placed(available.Pass, content, available.Along, available.Start, float.Max(Layouts.Basis(content, available.Along, float.PositiveInfinity), available.Space))
             : Layouts.Filled(available, content)).Strict();
-        Overflow overflow = new(panes.Map(pane => scroll.Axis.Of(pane.Frame.Size)).Max(0f), scroll.Axis.Of(available.Layout.ContentBox.Size));
+        Overflow overflow = new(panes.Map(pane => ScrollExtent(pane, scroll.Axis)).Max(0f), scroll.Axis.Of(available.Layout.ContentBox.Size));
         Seq<LayoutNode> all = panes + handles.Map(thumb => Seated(available, scroll, thumb, overflow)).Strict();
         return available.Layout with {
             Members = all,
@@ -117,10 +110,16 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
         };
     }
 
+    private static float ScrollExtent(LayoutNode pane, PhysicalAxis axis) {
+        float frame = axis.Of(pane.Frame.Size);
+        return pane.View is View.List list && list.Axis == axis
+            ? pane.Virtual.Map(held => float.Max(frame, held.Index.Total + 2f * pane.Inset)).IfNone(frame) : frame;
+    }
+
     private static LayoutNode Seated(AvailableSpace available, View.Scroll scroll, LayoutNode thumb, Overflow overflow) {
         float least = Layouts.Basis(thumb, available.Along, float.PositiveInfinity);
         float length = overflow.Max switch {
-            > 0f => float.Min(overflow.Viewport, float.Max(least, overflow.Viewport * overflow.Viewport / overflow.Content)),
+            > 0f => float.Min(overflow.Viewport, float.Max(least, (float)((double)overflow.Viewport * overflow.Viewport / overflow.Content))),
             _ => 0f,
         };
         (float start, float extent) = scroll.Axis == available.Along ? (available.Start, length) : (available.Flowed(available.Start + available.Space - least, least), least);

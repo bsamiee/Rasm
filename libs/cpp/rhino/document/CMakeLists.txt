@@ -7,3 +7,4 @@ project(rasm-rhino-document LANGUAGES CXX OBJCXX)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_rhino_subsystem(rasm-rhino-document Boost::scope)
+target_frameworks(rasm-rhino-document PUBLIC CoreFoundation CoreGraphics CoreText Foundation)

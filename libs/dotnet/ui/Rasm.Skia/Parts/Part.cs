@@ -1,6 +1,5 @@
 using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -33,15 +32,15 @@ public closed partial record Part {
             Press or Drag or Navigate or Trace or Select or Enter or Chord or Browse => [],
         };
 
-    internal Option<CursorShape> Cursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
+    internal Option<CursorShape> Cursor(HitTarget aim, SKPoint at)
         => this switch {
             Press => Some(aim.Owner.Layout.Style.Role == StyleRole.Link ? CursorShape.Pointer : CursorShape.Default),
             Choose choose => choose.HoverCursor(aim),
-            Drag drag => drag.HoverCursor(aim, at, modifiers),
-            Navigate navigate => aim.Frame.Map(_ => navigate.Boxed ? CursorShape.Crosshair : CursorShape.Grab),
+            Drag drag => drag.HoverCursor(aim, at),
+            Navigate navigate => navigate.HoverCursor(aim),
             Trace => aim.Frame.Map(static _ => CursorShape.Crosshair),
             Select => Some(CursorShape.Text),
-            Enter enter => enter.Text.Settable ? Some(CursorShape.Text) : None,
+            Enter enter => enter.Text.Settable || !enter.Rules.Secret ? Some(CursorShape.Text) : None,
             Chord or Browse => Some(CursorShape.Default),
         };
 
@@ -55,6 +54,9 @@ public closed partial record Part {
             Chord => act == Act.Cancel,
             Choose or Navigate or Trace => aim.Performed(this, new Gesture.Perform(act)).IsSome,
         };
+
+    private static Reply Carried(IO<Transfer> lifted, CursorShape cursor)
+        => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Cursor = cursor, Lifted = Some(lifted) }));
 
     // --- [CASES]
 

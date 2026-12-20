@@ -24,6 +24,8 @@ public closed record ThrustSubject {
 
     public sealed record Solids([property: MinLength(2)] Seq<Brep> Blocks) : ThrustSubject {
         public Option<Plane> Section { get; init; }
+
+        public Option<Point3d> IntradosAtStart { get; init; }
     }
 
     [Range(0d, double.MaxValue)]
@@ -46,7 +48,7 @@ public closed record ThrustSubject {
 
     private IO<ThrustSection> Ringed(Conditions conditions, Ring ring)
         => Calls.OnGeometry([ring.Intrados, ring.Extrados],
-            from open in IO.lift(Fault.Unless(!ring.Intrados.IsClosed && !ring.Extrados.IsClosed, RhinoReason.Mismatched, nameof(Curve.IsClosed)))
+            from open in IO.lift(() => Fault.Unless(!ring.Intrados.IsClosed && !ring.Extrados.IsClosed, RhinoReason.Mismatched, nameof(Curve.IsClosed)))
             from frame in IO.lift(() => ring.Intrados.TryGetPlane(out Plane plane, conditions.Tolerances.Absolute) && ring.Extrados.IsInPlane(plane, conditions.Tolerances.Absolute)
                     && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle)
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
@@ -79,20 +81,23 @@ public closed record ThrustSubject {
             from first in Springing(conditions, outlines[0], shared[0], 0)
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)
             let ends = first.Cons(shared).Add(last).Map(end => new Joint(Planar(frame, end.First), Planar(frame, end.Second))).Strict()
-            let chained = ends.Tail.Scan(ends[0], static (previous, end) =>
-                    System.Numerics.Complex.Abs(end.Intrados - previous.Intrados) <= System.Numerics.Complex.Abs(end.Extrados - previous.Intrados)
-                        ? end
-                        : new Joint(end.Extrados, end.Intrados))
-                .Strict()
-            from section in IO.lift(Sectioned(conditions, frame,
-                Reach(chained.Map(static joint => joint.Intrados)) <= Reach(chained.Map(static joint => joint.Extrados))
-                    ? chained
-                    : chained.Map(static joint => new Joint(joint.Extrados, joint.Intrados)).Strict(),
-                masses))
+            let travel = ends.Zip(ends.Tail, static (first, next) => next.Middle - first.Middle).Strict()
+            let ordered = ends.Zip(travel.Add(travel[^1]), static (joint, along) =>
+                (System.Numerics.Complex.Conjugate(along) * joint.Span).Imaginary > 0d ? joint : Reversed(joint)).Strict()
+            from reverse in IO.lift(solids.IntradosAtStart.Match<Fin<bool>>(
+                Some: point => Fault.Unless(point.IsValid && double.Abs(frame.DistanceTo(point)) <= conditions.Tolerances.Absolute, RhinoReason.Mismatched, point)
+                    .Bind<bool>(_ => Planar(frame, point) switch {
+                        var at when System.Numerics.Complex.Abs(ordered[0].Intrados - at) <= conditions.Tolerances.Absolute => false,
+                        var at when System.Numerics.Complex.Abs(ordered[0].Extrados - at) <= conditions.Tolerances.Absolute => true,
+                        _ => Fault.Of(RhinoReason.Mismatched, point),
+                    }),
+                None: () => ordered[^1].Middle.Real < ordered[0].Middle.Real))
+            from section in IO.lift(Sectioned(conditions, frame, reverse ? ordered.Map(Reversed).Strict() : ordered, masses))
             select section);
 
     private Fin<ThrustSection> Sectioned(Conditions conditions, Plane frame, Seq<Joint> joints, Seq<(double Measure, Point3d Centroid)> masses)
-        => from weights in masses.Traverse(mass => Load.Weight(mass.Measure, Planar(frame, mass.Centroid), Density)).As()
+        => from weights in Calls.Each(masses, (mass, index) => Load.Weight(mass.Measure, Planar(frame, mass.Centroid), Density)
+               .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, mass, index)))
            from placed in Calls.Each(Loads, (load, index) =>
                from block in Conversions.Within(load.Block, masses.Count)
                from valid in Fault.Unless(load.At.IsValid && load.Force.IsValid, RhinoReason.Invalid, load, index)
@@ -100,17 +105,16 @@ public closed record ThrustSubject {
                    && double.Abs(load.Force * frame.ZAxis) <= conditions.Tolerances.Relative * load.Force.Length, RhinoReason.Mismatched, load, index)
                select load)
            let applied = placed.ToLookup(static load => load.Block, load => new Load(Planar(frame, load.At), Planar(frame, load.Force)))
-           from ring in MasonryRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))),
-                   conditions.Tolerances.Absolute)
+           from ring in MasonryRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))), conditions.Tolerances.Absolute)
+               .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, joints))
            select new ThrustSection(frame, ring);
 
     // --- [SECTIONS]
 
     private static IO<Curve> Outline(Conditions conditions, Plane frame, Brep block, int index)
-        => from joined in Scopes.Acquired(Shapes<Curve>.Accepted(() => (
-               Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, joinCurves: true, out Curve[] curves, out _), [.. curves ?? []]), frame, minimum: 0, index))
-           from outline in IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, joined.Count, index))
-           select outline;
+        => Scopes.Acquired(Shapes<Curve>.Accepted(() => (
+                Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, joinCurves: true, out Curve[] curves, out _), [.. curves ?? []]), frame, minimum: 0, index))
+            .Bind(joined => IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, joined.Count, index)));
 
     private static Fin<(Point3d First, Point3d Second)> Shared(double tolerance, Curve outline, CurveEvents found, int index)
         => from complete in Fault.Unless(found.Invalid.IsEmpty, RhinoReason.Invalid, found.Invalid, index)
@@ -147,7 +151,7 @@ public closed record ThrustSubject {
                .ToFin(Fault.Of(RhinoReason.Missing, segments.Count, index)))
            select (face.PointAtStart, face.PointAtEnd);
 
-    private static double Reach(Seq<System.Numerics.Complex> points) => points.Zip(points.Tail).Sum(static pair => System.Numerics.Complex.Abs(pair.Second - pair.First));
+    private static Joint Reversed(Joint joint) => new(joint.Extrados, joint.Intrados);
 
     private static Fin<Plane> Upright(Point3d origin, Vector3d horizontal)
         => new Plane(origin, new Vector3d(horizontal.X, horizontal.Y, 0d), Vector3d.ZAxis) switch {

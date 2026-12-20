@@ -1,10 +1,8 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Warping;
 using Rasm.Skia.Editing.Properties;
 using Wacton.Unicolour;
 
@@ -45,8 +43,7 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
                 from valid in Fault.Unless(Downsample > 0 && EdgeTolerance is > 0f and <= 1f && EdgeTolerance * EdgeTolerance > 0f,
                     ImagingReason.Range, (Downsample, EdgeTolerance))
                 from imported in Guide.Traverse(context.Image).As()
-                let guide = imported.Map(frame => (PixelPass)new PixelPass.Filtered(
-                    PixelPass.Of(frame, context.Encoding), new ImageFilter.Scale(context.Extent, Sampling.Linear))).IfNone(input)
+                let guide = imported.Map(frame => PixelPass.Of(frame, context.Encoding)).IfNone(input)
                 let radius = (int)double.Round(double.Min(pixels, int.Max(context.Extent.Width, context.Extent.Height)), MidpointRounding.AwayFromZero)
                 select Some(context.Picture(new Enhancement.Guided(input, guide, radius, Downsample, EdgeTolerance * EdgeTolerance, context.Working.Luminance))),
         };

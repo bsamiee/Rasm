@@ -4,6 +4,7 @@ using GrasshopperIO;
 using GrasshopperIO.DataBase;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
 
@@ -87,18 +88,35 @@ public sealed record StorableCodec<T>(
         => Fault.Unless(!string.IsNullOrWhiteSpace(Name) && MinimumVersion >= 0 && Version >= MinimumVersion, RhinoReason.Invalid, (Name, Version, MinimumVersion));
 }
 
-internal sealed record StoredJson(string Address, int Version, int Minimum = 0) {
+internal sealed record StoredJson(string Address, int Version, int Minimum, string Raw, Option<(int Version, JsonObject Root)> Current) {
     private const string VersionField = "v";
     private const string DataField = "data";
     private const string BytesField = "bytes";
 
-    internal Fin<Envelope<T, JsonNode>> Read<T>(string raw, Seq<Func<JsonNode, Fin<JsonNode>>> migrations) where T : notnull
-        => Decode<T>(raw, DataField, (node, stored) => StorableCodec.Migrate(Address, node, stored, Version, migrations)
+    internal static Fin<StoredJson> Open(string address, int version, int minimum, Func<string, string> read)
+        => from valid in Fault.Unless(!string.IsNullOrWhiteSpace(address) && minimum >= 0 && version >= minimum,
+               RhinoReason.Invalid, (address, version, minimum))
+           let raw = read(address)
+           from current in Conversions.Present(raw).Traverse(text => DictionaryCodec.Decoded(address, () => JsonNode.Parse(text))
+               .Bind(node => node is JsonObject root && root[VersionField] is JsonValue field && field.TryGetValue(out int stored)
+                   ? Fin.Succ((stored, root)) : Fault.Of(RhinoReason.Unreadable, address))).As()
+           select new StoredJson(address, version, minimum, raw, current);
+
+    internal Fin<Option<string>> Changed(Func<StoredJson, Fin<Option<string>>> edit)
+        => Current.Filter(row => row.Version > Version).Match<Fin<Option<string>>>(
+            Some: row => Fault.Of(RhinoReason.Unreadable, (Address, Stored: row.Version, Current: Version)),
+            None: () => edit(this));
+
+    internal Fin<Envelope<T, JsonNode>> Read<T>(Seq<Func<JsonNode, Fin<JsonNode>>> migrations) where T : notnull
+        => Decode<T>(DataField, (node, stored) => StorableCodec.Migrate(Address, node, stored, Version, migrations)
             .Bind(migrated => DictionaryCodec.Decoded(Address, () => JsonSerializer.Deserialize(migrated, DictionaryCodec.Info<T>()))));
 
-    internal Fin<Option<ReadOnlyMemory<byte>>> ReadBytes(string raw)
-        => Decode<ReadOnlyMemory<byte>>(raw, BytesField, (node, _) => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(node.GetValue<string>())).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, Address, inner: error))).Map(static envelope => envelope.Present);
+    internal Fin<Option<string>> Modified<T>(Seq<Func<JsonNode, Fin<JsonNode>>> migrations, Func<Option<T>, Fin<Option<T>>> edit) where T : notnull
+        => Read<T>(migrations).Bind(current => edit(current.Present)).Bind(next => next.Traverse(Encode).As());
+
+    internal Fin<Envelope<ReadOnlyMemory<byte>, JsonNode>> Bytes
+        => Decode<ReadOnlyMemory<byte>>(BytesField, (node, _) => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(node.GetValue<string>())).Run()
+            .MapFail(error => Fault.Of(RhinoReason.Unreadable, Address, inner: error)));
 
     internal Fin<string> Encode<T>(T value) where T : notnull
         => Try.lift(() => JsonSerializer.SerializeToNode(value, DictionaryCodec.Info<T>())).Run()
@@ -108,24 +126,14 @@ internal sealed record StoredJson(string Address, int Version, int Minimum = 0) 
 
     internal Fin<string> EncodeBytes(ReadOnlyMemory<byte> bytes) => Encoded(BytesField, Convert.ToBase64String(bytes.Span));
 
-    internal Fin<Unit> Writable(string raw)
-        => string.IsNullOrEmpty(raw) ? unit : Parsed(raw).Bind(parsed =>
-            Fault.Unless(parsed.Version <= Version, RhinoReason.Unreadable, (Address, Stored: parsed.Version, Current: Version)));
-
     private string Encoded(string field, JsonNode value) => new JsonObject { [VersionField] = Version, [field] = value }.ToJsonString(DictionaryCodec.Options);
 
-    private Fin<Envelope<T, JsonNode>> Decode<T>(string raw, string field, Func<JsonNode, int, Fin<T>> read)
-        => string.IsNullOrEmpty(raw) ? new Envelope<T, JsonNode>.Absent()
-            : from parsed in Parsed(raw)
-              let payload = Optional(parsed.Object[field])
-              from decoded in Document.Decode(payload.IfNone(parsed.Object), _ => payload.ToFin(Fault.Of(RhinoReason.Unreadable, (Address, Field: field)))
-                  .Bind(node => read(node, parsed.Version)), parsed.Version, Version, Minimum)
-              select decoded;
-
-    private Fin<(int Version, JsonObject Object)> Parsed(string raw)
-        => DictionaryCodec.Decoded(Address, () => JsonNode.Parse(raw))
-            .Bind(node => node is JsonObject envelope && envelope[VersionField] is JsonValue version && version.TryGetValue(out int stored)
-                ? Fin.Succ((stored, envelope)) : Fault.Of(RhinoReason.Unreadable, Address));
+    private Fin<Envelope<T, JsonNode>> Decode<T>(string field, Func<JsonNode, int, Fin<T>> read)
+        => Current.Match<Fin<Envelope<T, JsonNode>>>(
+            Some: row => Document.Decode<T, JsonNode>(row.Root, _ => Optional(row.Root[field])
+                .ToFin(Fault.Of(RhinoReason.Unreadable, (Address, Field: field)))
+                .Bind(node => read(node, row.Version)), row.Version, Version, Minimum),
+            None: static () => new Envelope<T, JsonNode>.Absent());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

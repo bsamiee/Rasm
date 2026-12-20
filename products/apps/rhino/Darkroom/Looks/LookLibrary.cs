@@ -15,21 +15,37 @@ namespace Darkroom.Looks;
 internal sealed record LookLibrary {
     private readonly HashMap<Guid, Look> _byId;
 
-    internal LookLibrary(Seq<Look> looks, bool hasStudioFolder) => (Looks, HasStudioFolder, Stacks, _byId) =
-        (looks, hasStudioFolder, looks.Choose(static look => look is Look.Stack stack ? Some(stack) : None).Strict(),
+    internal LookLibrary(Seq<Look> looks, bool hasStudioFolder) => (Looks, HasStudioFolder, _byId) =
+        (looks, hasStudioFolder,
             toHashMap(looks.Map(static look => (look.Id, look))));
 
     public static LookLibrary Empty { get; } = new([], hasStudioFolder: false);
     public Seq<Look> Looks { get; }
     public bool HasStudioFolder { get; }
-    public Seq<Look.Stack> Stacks { get; }
+    public Seq<Look.Stack> Stacks => Looks.Choose(look => FindStack(look.Id))
+        .Filter(static look => look.Place != LookPlace.Included || look.Basis.IsNone).Strict();
     public Seq<LookPlace> SavePlaces => HasStudioFolder ? [LookPlace.Document, LookPlace.Library, LookPlace.Studio] : [LookPlace.Document, LookPlace.Library];
+
+    internal static Effect Basis(Option<Look.Stack> look, Effect effect) => look.Bind(held =>
+        held.Effects.Find(effect.Id).Filter(own => own.Kind == effect.Kind)
+        || held.Effects.Effects.Find(own => own.Kind == effect.Kind)).IfNone(effect.Kind.First);
 
     public Seq<Look.Single> Fitting(EffectKind kind) => Looks.Choose(look => look is Look.Single single && single.Effect.Kind == kind ? Some(single) : None);
 
-    public Option<Look> Find(Guid id) => _byId.Find(id);
+    public Option<Look> Find(Guid id) => FindStack(id).Map<Look>(static look => look) || _byId.Find(id);
 
-    public Option<Look.Stack> FindStack(Guid id) => Find(id).Bind(static look => look is Look.Stack stack ? Some(stack) : None);
+    public Option<Look.Stack> FindStack(Guid id) => FindStack(id, []);
+
+    private Option<Look.Stack> FindStack(Guid id, HashSet<Guid> visited)
+        => !visited.Contains(id) ? _byId.Find(id).Bind(look => look is Look.Stack stack ? Some(stack) : None)
+            .Map(stack => stack.Basis.Bind(basis => FindStack(basis.Look, visited.Add(id))
+                .Bind(source => new GradeChange(basis.Effects, stack.Effects).Over(source.Effects).ToOption()))
+                .Map(effects => stack with { Effects = effects }).IfNone(stack)) : None;
+
+    internal Seq<Look.Stack> Variations(Look.Stack look)
+        => Looks.Choose(candidate => FindStack(candidate.Id)).Filter(candidate => candidate.Basis.Exists(basis => basis.Look == look.Id)).Strict();
+
+    internal LookControls Controls(Look.Stack look) => new(look, Variations(look));
 
     public Option<Look.Stack> Matching(EffectChain stack) => Stacks.Find(look => look.Matches(stack));
 
@@ -90,7 +106,7 @@ internal sealed record LookLibrary {
     }
 
     private Fin<Seq<Look>> Edited(Guid id, Func<Look, Fin<Option<Look>>> change, DarkroomReason? missing = null)
-        => from found in Find(id).ToFin(Fault.Of(missing ?? DarkroomReason.Missing, id))
+        => from found in _byId.Find(id).ToFin(Fault.Of(missing ?? DarkroomReason.Missing, id))
            from allowed in Fault.Unless(found.Place.Writable, DarkroomReason.Included, id)
            from replaced in change(found)
            select Looks.Choose(look => look.Id == id ? replaced : Some(look));

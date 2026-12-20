@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using LinqToDB;
 using LinqToDB.Async;
@@ -22,10 +25,9 @@ namespace Rasm.Sqlite;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, Option<(DataConnection Db, Scope Scope)> ambient)
-    : SqlInterpreter(now, database.Dialect, database, ambient) {
-    private static readonly ConditionalWeakTable<StoreSchema, Lazy<Fin<SqliteSchema>>> s_schemas = [];
-    private static readonly ConditionalWeakTable<sqlite3, string> s_extensions = [];
+internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, JsonSerializerOptions json, Option<(DataConnection Db, Scope Scope)> ambient)
+    : SqlInterpreter(now, s_dialect, database, ambient) {
+    private static readonly ConditionalWeakTable<StoreSchema, ConcurrentDictionary<Option<string>, Lazy<Fin<SqliteSchema>>>> s_schemas = [];
     private static readonly HashMap<int, StorageReason> s_reasons = toHashMap(Seq<(StorageReason Reason, Seq<int> Codes)>(
             (StorageReason.Contended, [raw.SQLITE_BUSY, raw.SQLITE_LOCKED]),
             (StorageReason.Unavailable, [raw.SQLITE_IOERR, raw.SQLITE_FULL, raw.SQLITE_CANTOPEN, raw.SQLITE_NOMEM, raw.SQLITE_PROTOCOL, raw.SQLITE_NOLFS]),
@@ -34,36 +36,19 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             (StorageReason.Corrupt, [raw.SQLITE_CORRUPT, raw.SQLITE_NOTADB]),
             (StorageReason.AccessDenied, [raw.SQLITE_PERM, raw.SQLITE_READONLY, raw.SQLITE_AUTH]))
         .Bind(static row => row.Codes.Map(code => (code, row.Reason))));
-    private static readonly SqlDialect s_dialect = new(
-        SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft),
-        static error => error.Exception
-            .Bind(Unwrapped)
-            .Bind(sqlite => sqlite.SqliteErrorCode is raw.SQLITE_INTERRUPT
-                ? Some(Errors.Cancelled)
-                : (s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode))
-                    .Map<Error>(reason => Fault.Of(reason, typeof(SqliteInterpreter), inner: error)))
-            .IfNone(error)) { TablePrefix = "_" };
+    private static readonly SqlDialect s_dialect = new(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), FaultedSqlite) { TablePrefix = "_" };
 
     // --- [LIFECYCLE]
 
-    private SqliteDatabase Database { get; } = database;
-
-    protected override MappingSchema Mapping => Database.Schema.Mapping;
+    protected override MappingSchema Mapping => database.Schema.Mapping;
 
     protected override StoreCapabilities Capabilities => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search;
 
-    internal static IO<T> OffUi<T>(IO<T> work)
-        => IO.liftVAsync(env => SynchronizationContext.Current is null
-            ? work.RunAsync(env)
-            : new ValueTask<T>(Task.Run(() => work.RunAsync(env).AsTask(), env.Token)));
-
-    internal static IO<StoreInterpreter> Open(SqliteAddress address, IO<Instant> now, Option<string> vector)
-        => OffUi(
-            from schema in IO.lift(() => s_schemas.GetValue(address.Schema.IfNone(StoreSchema.Empty), declared => new Lazy<Fin<SqliteSchema>>(
-                   () => SqliteSchema.Of(Owned(declared, s_dialect), s_dialect, vector))).Value)
-            let baseBuilder = address.Path.Match(
+    internal static IO<StoreInterpreter> Open(SqliteAddress address, IO<Instant> now)
+        => SqliteDatabase.OffUi(
+            from baseBuilder in IO.lift(() => address.Path.Match(
                 Some: static path => new SqliteConnectionStringBuilder { DataSource = path.To(), ForeignKeys = true },
-                None: static () => new SqliteConnectionStringBuilder { DataSource = $"/{Guid.CreateVersion7():N}", Vfs = "memdb", ForeignKeys = true })
+                None: static () => new SqliteConnectionStringBuilder { DataSource = $"/{Guid.CreateVersion7():N}", Vfs = "memdb", ForeignKeys = true }))
             let busyMs = address.BusyTimeout.Match(
                 Some: static span => int.CreateSaturating(double.Ceiling(span.TotalMilliseconds)),
                 None: () => baseBuilder.DefaultTimeout * 1000)
@@ -71,125 +56,103 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             let reader = new SqliteConnectionStringBuilder(source) { Mode = SqliteOpenMode.ReadOnly, Pooling = address.PoolReaders }.ConnectionString
             let writerSource = new SqliteConnectionStringBuilder(source) { Pooling = false }.ConnectionString
             let json = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()))
-            from opened in Connected(writerSource, schema.Vec0, busyMs).MapFail(s_dialect.MapFault).Transferring(writer =>
-                IO.lift(() => new SqliteDatabase(address, s_dialect, schema, json, writer, reader, busyMs)).Transferring(database => {
-                    SqliteInterpreter interpreter = new(now, database, None);
-                    return interpreter.Opened(SqlAccess.Direct, None, interpreter.Prepared).MapFail(interpreter.Faulted).Map<StoreInterpreter>(_ => interpreter);
-                }, static database => IO.lift(database.WriterGate.Dispose).Ensuring(IO.lift(database.ReaderGate.Dispose))))
+            from opened in SqliteDatabase.Connect(writerSource, None, busyMs)
+                .MapFail(s_dialect.MapFault)
+                .Transferring(writer => OpenDatabase(address, writer, reader, busyMs))
+                .Transferring(database => new SqliteInterpreter(now, database, json, None).Ready())
             select opened);
+
+    private static IO<SqliteDatabase> OpenDatabase(SqliteAddress address, SqliteConnection writer, string reader, int busyMs)
+        => from handle in IO.lift(SqliteDatabase.Handle(writer))
+           from schema in IO.lift(() => MappingFor(address.Schema.IfNone(StoreSchema.Empty), SqliteNative.Vector(writer)))
+           select new SqliteDatabase(address, s_dialect, schema, writer, handle, reader, busyMs);
+
+    private static Fin<SqliteSchema> MappingFor(StoreSchema schema, Option<string> module)
+        => s_schemas.GetOrCreateValue(schema).GetOrAdd(module,
+            static (extension, declared) => new Lazy<Fin<SqliteSchema>>(() => SqliteSchema.Of(Owned(declared, s_dialect), s_dialect, extension)), schema).Value;
+
+    private IO<StoreInterpreter> Ready() {
+        IO<Unit> schema = ApplySchema(SchemaMode.ApplySafe).Map(unit)
+            | @catch(StorageReason.SchemaBlocked.IsCauseOf, static _ => unitIO);
+        return (database.Session(SqlAccess.Direct, None, Prepared) >> schema).Map<StoreInterpreter>(_ => this).MapFail(Faulted);
+    }
 
     private IO<Unit> Prepared(DataConnection db)
         => from vacuum in db.Executed("PRAGMA auto_vacuum = INCREMENTAL;")
-           from journal in when(Database.Address.Path.IsSome,
+           from journal in when(database.Address.Path.IsSome,
                IO.lift(() => db.Execute<string>("PRAGMA main.journal_mode = WAL;"))
                    .Bind(mode => IO.lift(Fault.Unless(string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase),
                        StorageReason.Unavailable, (Expected: "wal", Actual: mode))))).As()
-           from synchronous in (Database.Address.Synchronous || Some(SqliteSynchronous.Normal).Filter(_ => Database.Address.Path.IsSome))
+           from synchronous in (database.Address.Synchronous || Some(SqliteSynchronous.Normal).Filter(_ => database.Address.Path.IsSome))
                .Traverse(level => db.Executed($"PRAGMA synchronous = {level};")).As()
-           from checkpoint in Database.Address.WalAutoCheckpointPages
+           from checkpoint in database.Address.WalAutoCheckpointPages
                .Traverse(pages => db.Executed(string.Create(CultureInfo.InvariantCulture, $"PRAGMA wal_autocheckpoint = {pages};"))).As()
            from optimized in db.Executed("PRAGMA optimize = 0x10002;").MapFail(Faulted)
                | @catch(StorageReason.Contended.IsCauseOf, static _ => IO.pure(unit))
-           from applied in Database.Schema.Reconcile(db, SchemaMode.ApplySafe).Map(static _ => unit)
-               | @catch(StorageReason.SchemaBlocked.IsCauseOf, static _ => IO.pure(unit))
            select unit;
-
-    private static IO<SqliteConnection> Connected(string source, Option<string> vec0, int busyTimeoutMs)
-        => IO.lift(() => new SqliteConnection(source)).Transferring(connection =>
-            from opened in IO.lift(connection.Open)
-            from handle in IO.lift(SqliteDatabase.Handle(connection))
-            from timed in IO.lift(() => SqliteException.ThrowExceptionForRC(raw.sqlite3_busy_timeout(handle, busyTimeoutMs), handle))
-            from extended in vec0.Traverse(module => IO.lift(() => s_extensions.GetValue(handle, _ => {
-                connection.LoadExtension(module, "sqlite3_vec_init");
-                return module;
-            }))).As()
-            select connection);
 
     // --- [SESSIONS]
 
-    protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new SqliteInterpreter(now, Database, Some((db, scope)));
+    protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new SqliteInterpreter(now, database, json, Some((db, scope)));
 
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body)
-        => OffUi(access switch {
-            SqlAccess.Read => SqliteDatabase.Enter(Database.ReaderGate,
-                Connected(Database.Reader, Database.Schema.Vec0, Database.BusyTimeoutMs).Using(open => Transact(open, isolation, deferred: true, body))),
-            SqlAccess.Write or SqlAccess.Direct => SqliteDatabase.Enter(Database.WriterGate, Transact(Database.Writer, isolation, deferred: false, body)),
-        });
+        => database.Session(access, isolation, body);
 
-    private IO<T> Transact<T>(SqliteConnection open, Option<IsolationLevel> isolation, bool deferred, Func<DataConnection, IO<T>> body)
-        => isolation.Match(
-            Some: level => IO.lift(env => {
-                using SqliteInterrupt interrupt = new(open, env.Token);
-                return open.BeginTransaction(level, deferred);
-            }).Using(transaction => Attached(open, Some(transaction), body)),
-            None: () => Attached(open, None, body));
+    protected override IO<T> InSession<T>(DataConnection db, Func<IO<T>> body)
+        => from connection in IO.lift(() => (SqliteConnection)db.OpenDbConnection())
+           from handle in IO.lift(SqliteDatabase.Handle(connection))
+           from active in IO.lift(database.Active(handle))
+           from result in base.InSession(db, body)
+           select result;
 
-    private IO<T> Attached<T>(SqliteConnection open, Option<SqliteTransaction> transaction, Func<DataConnection, IO<T>> body)
-        => IO.lift(() => new DataConnection(transaction.Map(held => Database.Options.UseTransaction(Dialect.Provider, held))
-                .IfNone(() => Database.Options.UseConnection(Dialect.Provider, open, disposeConnection: false))))
-            .Using(db => IO.env.Bind(env => IO.lift(() => new SqliteInterrupt(open, env.Token)).Using(
-                _ => from value in body(db)
-                     from committed in transaction.Traverse(Commit).As()
-                     select value,
-                static interrupt => IO.lift(interrupt.Dispose))));
+    protected override IO<T> WithSavepoint<T>(DataConnection db, DbTransaction transaction, Func<IO<T>> work)
+        => database.Savepoint(db, transaction, work);
 
-    private static IO<Unit> Commit(SqliteTransaction transaction)
-        => IO.token.Bind(token => IO.liftAsync(() => transaction.CommitAsync(token).ToUnit()));
+    private static Error FaultedSqlite(Error error)
+        => error is ManyErrors group ? Error.Many(group.Errors.Map(FaultedSqlite)) : error.Exception
+            .Bind(Unwrapped)
+            .Bind(sqlite => sqlite.SqliteErrorCode is raw.SQLITE_INTERRUPT
+                ? Some(Errors.Cancelled)
+                : (s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode))
+                    .Map<Error>(reason => Fault.Of(reason, typeof(SqliteInterpreter), inner: error)))
+            .IfNone(error);
 
     private static Option<SqliteException> Unwrapped(Exception thrown)
-        => thrown switch {
-            SqliteException sqlite => Some(sqlite),
-            _ => Optional(thrown.InnerException).Bind(Unwrapped),
-        };
+        => thrown is SqliteException sqlite ? Some(sqlite) : Optional(thrown.InnerException).Bind(Unwrapped);
 
     // --- [SNAPSHOTS]
 
-    internal Fin<IO<IO<Unit>>> Backup(FilePath destination, int pagesPerStep, Option<Scope> scope) {
-        return (Fault.Unless(scope.IsNone && AmbientScope.IsNone, StorageReason.Unsupported, (Operation: nameof(Backup), Scope: scope || AmbientScope)),
+    internal Fin<Execution<Unit>> Backup(FilePath destination, TimeProvider clock, int pagesPerStep, Option<Scope> scope)
+        => (Fault.Unless(scope.IsNone && AmbientScope.IsNone, StorageReason.Unsupported, (Operation: nameof(Backup), Scope: scope || AmbientScope)),
                 Fault.Unless(pagesPerStep >= 1, StorageReason.Invalid, (Operation: nameof(Backup), PagesPerStep: pagesPerStep)))
-            .Apply(static (_, _) => unit)
-            .As()
-            .Bind(_ => Session(SqlAccess.Read, Snapshot));
+            .Apply((_, _) => Execution.Direct(FilePublication.WritePath(destination, staged =>
+                database.Session(SqlAccess.Read, None, db => SqliteBackup.Copy((SqliteConnection)db.OpenDbConnection(),
+                    staged, destination, pagesPerStep, database.BusyTimeoutMs, clock))).MapFail(Faulted), _ => destination))
+            .As();
 
-        IO<Unit> Snapshot(DataConnection db, Instant _)
-            => from live in Database.Address.Path.Traverse(static path => FilePublication.Identity(path, follow: true)).As()
-               from target in FilePublication.Identity(destination, follow: true)
-               from distinct in guard<Error>(!live.Exists(source => source.IsSome && source == target),
-                   () => Fault.Of(StorageReason.Invalid, (Operation: nameof(Backup), Destination: destination)))
-               let source = (SqliteConnection)db.OpenDbConnection()
-               from sourceHandle in IO.lift(SqliteDatabase.Handle(source))
-               from published in FilePublication.WritePath(
-                   destination,
-                   staged => SqliteBackup.Copy(sourceHandle, source.Database, staged, pagesPerStep, Database.BusyTimeoutMs))
-               select published;
-    }
-
-    internal Fin<IO<IO<(int LogPages, int CheckpointedPages)>>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope)
+    internal Fin<Execution<(int LogPages, int CheckpointedPages)>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope)
         => from valid in Fault.Unless(Enum.IsDefined(mode), StorageReason.Invalid, (typeof(SqliteAddress), mode))
-           from onDisk in Fault.Unless(Database.Address.Path.IsSome, StorageReason.Unsupported, (typeof(SqliteAddress), mode))
-           from plan in Session(SqlAccess.Direct, (_, _) => IO.lift(() => SqliteDatabase.Handle(Database.Writer)).Map(handle => {
-               int code = raw.sqlite3_wal_checkpoint_v2(handle, Database.Writer.Database, (int)mode, out int log, out int moved);
-               SqliteException.ThrowExceptionForRC(code, handle);
-               return (LogPages: log, CheckpointedPages: moved);
-           }), scope: scope)
+           from onDisk in Fault.Unless(database.Address.Path.IsSome, StorageReason.Unsupported, (typeof(SqliteAddress), mode))
+           from plan in Session(SqlAccess.Direct, db => Checkpointed(db, mode), scope: scope)
            select plan;
 
-    internal Fin<IO<IO<Unit>>> Optimize(Option<Scope> scope)
+    private static IO<(int LogPages, int CheckpointedPages)> Checkpointed(DataConnection db, SqliteCheckpoint mode)
+        => from connection in IO.lift(() => (SqliteConnection)db.OpenDbConnection())
+           from handle in IO.lift(SqliteDatabase.Handle(connection))
+           from pages in IO.lift(() => {
+               SqliteException.ThrowExceptionForRC(raw.sqlite3_wal_checkpoint_v2(handle, connection.Database, (int)mode, out int log, out int moved), handle);
+               return (LogPages: log, CheckpointedPages: moved);
+           })
+           select pages;
+
+    internal Fin<Execution<Unit>> Optimize(Option<Scope> scope)
         => Session(SqlAccess.Direct, static (db, _) => db.Executed("PRAGMA optimize;"), scope: scope);
 
     // --- [BLOBS]
 
-    internal Fin<IO<IO<TResult>>> ReadBlob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> consume,
-        Option<Scope> scope) where TRow : class
-        => Blob(column, rowId, consume, writable: false, None, scope);
-
-    internal Fin<IO<IO<TResult>>> WriteBlob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> write,
-        Option<long> allocateBytes, Option<Scope> scope) where TRow : class
-        => Blob(column, rowId, write, writable: true, allocateBytes, scope);
-
-    private Fin<IO<IO<TResult>>> Blob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> consume,
+    internal Fin<Execution<TResult>> Blob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> consume,
         bool writable, Option<long> allocateBytes, Option<Scope> scope) where TRow : class {
-        return from table in Database.Schema.Table(typeof(TRow))
+        return from table in database.Schema.Table(typeof(TRow))
                from descriptor in table.BlobColumn(column, writable)
                from sized in Fault.Unless(allocateBytes.ForAll(static bytes => bytes is >= 0 and <= int.MaxValue), StorageReason.Invalid,
                    (Row: typeof(TRow), Column: descriptor.MemberName, Bytes: allocateBytes))
@@ -210,11 +173,11 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                     .Bind(updated => IO.lift(Fault.Unless(updated > 0, StorageReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId))));
 
             IO<Unit> Existing()
-                => from stored in IO.liftAsync(env => db.QueryToArrayAsync<string>(
+                => from stored in IO.liftAsync(env => db.ExecuteAsync<string?>(
                        $"SELECT typeof({columnName.Quoted()}) FROM {tableName.Quoted()} WHERE {table.RowId.Quoted()} = @rowId", env.Token, key))
-                   from found in guard<Error>(stored.Length > 0, () => Fault.Of(StorageReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId)))
-                   from isBlob in guard<Error>(string.Equals(stored[0], "blob", StringComparison.Ordinal),
-                       () => Fault.Of(StorageReason.Invalid, (Table: tableName, Column: columnName, RowId: rowId, Type: stored[0])))
+                   from found in guard<Error>(stored is not null, () => Fault.Of(StorageReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId)))
+                   from isBlob in guard<Error>(stored is "blob",
+                       () => Fault.Of(StorageReason.Invalid, (Table: tableName, Column: columnName, RowId: rowId, Type: stored)))
                    select unit;
         }
 
@@ -223,28 +186,31 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     // --- [SCHEMA]
 
-    protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
+    protected override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode)
         => mode switch {
-            SchemaMode.PlanOnly => Session(SqlAccess.Read, (db, _) => Database.Schema.Reconcile(db, mode), Some(IsolationLevel.Serializable)),
-            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => Session(SqlAccess.Direct, (db, _) => Database.Schema.Reconcile(db, mode)),
+            SchemaMode.PlanOnly => Session(SqlAccess.Read, database.Schema.Inspect, Some(IsolationLevel.Serializable)),
+            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => Execution.Direct(ApplySchema(mode).MapFail(Faulted), static applied => applied),
         };
 
-    protected override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention) {
+    private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
+        => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
+
+    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) {
         return Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), retention.SilentSubscribers))
             .Bind(_ => Session(SqlAccess.Write, MaintainDatabase));
 
         IO<Seq<MaintenanceStep>> MaintainDatabase(DataConnection db, Instant at)
             => from cleared in Cleared<long>(db, at, mode, retention)
-               from merged in Database.Schema.Merged(db, mode)
+               from merged in database.Schema.Merged(db, mode)
                from freed in IO.liftAsync(env => db.ExecuteAsync<long>("SELECT freelist_count FROM pragma_freelist_count", env.Token))
                from settled in when(mode is MaintenanceMode.Apply, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
-               from found in Database.Schema.Damaged(db)
+               from found in database.Schema.Damaged(db)
                select cleared + merged + Emptied("freelist", freed) + found;
     }
 
     // --- [EVENTS]
 
-    protected override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
+    protected override Fin<Execution<StreamReceipt>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
         Seq<(string Kind, string Value)> tags)
         => from codec in Codec<TEvent>()
            from encoded in (Fault.Unless(!when.Exists(static rule => rule is Precondition.Matching), StorageReason.Unsupported, (Stream: stream, When: when)),
@@ -272,20 +238,19 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                })
                .As())
            let start = held.IfNone(0L)
-           let inserts = new Upsert<EventRow>(db)
-           from sequences in inserts
-               .Into(
-                   encoded.Map((data, offset) => new EventRow(Sequence: 0L, stream, start + offset + 1L, type, data.Bytes, at)),
-                   tail: Some($"RETURNING {inserts.Quoted(nameof(EventRow.Sequence))}"))
-               .MapM(statement => IO.liftAsync(env => db.QueryToArrayAsync<long>(statement.Sql, env.Token, statement.Cells)))
-               .Map(static chunks => chunks.Bind(static chunk => toSeq(chunk)).Strict())
+           let next = start + encoded.Count
+           from inserted in IO.liftAsync(env => db.BulkCopyAsync(
+               encoded.Map((data, offset) => new EventRow(0, stream, start + offset + 1L, type, data.Bytes, at)), env.Token))
+           from sequences in IO.liftAsync(env => db.GetTable<EventRow>()
+               .Where(row => row.Stream == stream && row.Version > start && row.Version <= next)
+               .Select(static row => row.Sequence).ToArrayAsync(env.Token)).Map(toSeq)
            from complete in IO.lift(Fault.Unless(sequences.Count == encoded.Count, StorageReason.Conflict, (Stream: stream, Expected: encoded.Count, Actual: sequences.Count)))
            from tagged in when(!tags.IsEmpty, IO
                .liftAsync(env => db.BulkCopyAsync(sequences.Bind(sequence => tags.Map(tag => new EventTagRow(tag.Kind, tag.Value, sequence))), env.Token))
                .Map(static _ => unit))
-           select new StreamReceipt(stream, start + sequences.Count, sequences.Max(0L));
+           select new StreamReceipt(stream, next, sequences.Max(0L));
 
-    protected override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
+    protected override Fin<Execution<Seq<RecordedEvent<TEvent>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
         Option<int> limit) => Codec<TEvent>().Bind(codec => Session(SqlAccess.Read, (db, _) => Read(db, codec, stream, tags, fromSequence, limit), Some(IsolationLevel.Serializable)));
 
     private static IO<Seq<RecordedEvent<TEvent>>> Read<TEvent>(DataConnection db, StoreCodec<TEvent> codec, Option<StreamKey> stream, Seq<(string Kind, string Value)> tags,
@@ -310,21 +275,15 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
         Fin<RecordedEvent<TEvent>> Decode(EventRow row, Seq<(string Kind, string Value)> labels)
             => codec.Decode(new EncodedBytes(CodecKind.Json, row.Data))
-                .Map(data => new RecordedEvent<TEvent>(
-                    row.Stream,
-                    row.Version,
-                    row.Sequence,
-                    row.At,
-                    data,
-                    labels));
+                .Map(data => new RecordedEvent<TEvent>(row.Stream, row.Version, row.Sequence, row.At, data, labels));
     }
 
-    private Fin<StoreCodec<TEvent>> Codec<TEvent>() => Try.lift(() => StoreCodec.Json<TEvent>(Database.Json)).Run().MapFail(static error => Fault.Of(StorageReason.Invalid, typeof(TEvent), inner: error));
+    private Fin<StoreCodec<TEvent>> Codec<TEvent>() => Try.lift(() => StoreCodec.Json<TEvent>(json)).Run().MapFail(static error => Fault.Of(StorageReason.Invalid, typeof(TEvent), inner: error));
 
     // --- [SEARCH]
 
-    protected override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
-        => (Database.Schema.Table(typeof(TRow)), filter.Traverse(held => held.Predicate(Mapping)).As())
+    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
+        => (database.Schema.Table(typeof(TRow)), filter.Traverse(held => held.Predicate(Mapping)).As())
             .Apply(static (table, predicate) => (table, predicate))
             .As()
             .Bind(search => Searched<TRow, long>(
@@ -334,13 +293,13 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 search.table.Lexical.ToSeq().Bind(static index => index.Columns.Map(static entry => entry.Column)),
                 search.predicate,
                 (rowId, lexemes, depth) => IndexQueries.Worded(search.table, rowId, lexemes, search.predicate, depth),
-                (rowId, embedding, depth) => IndexQueries.Embedded(Database.Schema.Vec0.IsSome, search.table, rowId, embedding, search.predicate, mode.VectorSearch, depth),
+                (rowId, embedding, depth) => IndexQueries.Embedded(database.Schema.Vec0.IsSome, search.table, rowId, embedding, search.predicate, mode.VectorSearch, depth),
                 search.table.Vector.Map(static vector => vector.Metric)));
 
-    protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
-        => from table in Database.Schema.Table(typeof(TRow))
+    protected override Fin<Execution<Unit>> RebuildIndex<TRow>()
+        => from table in database.Schema.Table(typeof(TRow))
            from indexed in Fault.Unless(table.Lexical.IsSome || table.Vector.IsSome, StorageReason.Invalid, (Table: table.Descriptor.Name.Name, Row: typeof(TRow)))
-           from vectorReady in Fault.Unless(table.Vector.IsNone || Database.Schema.Vec0.IsSome, StorageReason.Unavailable, (Row: typeof(TRow), Extension: "vec0"))
-           from plan in Session(SqlAccess.Write, (db, _) => IndexQueries.Rebuild(db, table), Some(IsolationLevel.Serializable))
+           from vectorReady in Fault.Unless(table.Vector.IsNone || database.Schema.Vec0.IsSome, StorageReason.Unavailable, (Row: typeof(TRow), Extension: "vec0"))
+           from plan in Session(SqlAccess.Write, (db, _) => table.Refills(hasVec0: true).IterM(statement => db.Executed(statement.Sql)), Some(IsolationLevel.Serializable))
            select plan;
 }

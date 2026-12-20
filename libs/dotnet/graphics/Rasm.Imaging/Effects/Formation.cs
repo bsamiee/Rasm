@@ -63,22 +63,36 @@ public closed record ToneMapping {
     private static WhiteLevel Whitened(Option<float> stops, Gamut working)
         => stops.Map<WhiteLevel>(static chosen => new WhiteLevel.Fixed(float.Exp2(chosen))).IfNone(() => new WhiteLevel.Measured(FrameStatistic.White, working));
 
-    public sealed record AgXView(Option<AgXLook> Look = default) : ToneMapping;
+    [Display(Name = "AgX")]
+    public sealed record AgXView(Option<AgXLook> Look = default) : ToneMapping, IDomains<AgXView> {
+        public static Seq<DomainRule<AgXView>> Domains { get; } = [DomainRule.Of(static (AgXView state) => state.Look, static _ => toSeq(AgXLook.Items))];
+    }
 
-    public sealed record AgXFalseColor(Option<AgXLook> Look = default) : ToneMapping;
+    [Display(Name = "AgX False Color")]
+    public sealed record AgXFalseColor(Option<AgXLook> Look = default) : ToneMapping, IDomains<AgXFalseColor> {
+        public static Seq<DomainRule<AgXFalseColor>> Domains { get; } = [DomainRule.Of(static (AgXFalseColor state) => state.Look, static _ => toSeq(AgXLook.Items))];
+    }
 
+    [Display(Name = "ACES Output")]
     public sealed record AcesOutput : ToneMapping;
 
+    [Display(Name = "ACES Fitted")]
     public sealed record AcesFitted : ToneMapping;
 
+    [Display(Name = "Filmic")]
     public sealed record FilmicView(FilmicLook Look) : ToneMapping {
         public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
     }
 
-    public sealed record FilmPrint(FilmStock Stock) : ToneMapping {
+    public sealed record FilmPrint(FilmStock Stock) : ToneMapping, IDomains<FilmPrint> {
+        public static Seq<DomainRule<FilmPrint>> Domains { get; } = [
+            DomainRule.Of(static (FilmPrint state) => state.Stock, static state => Seq(FilmStock.Default, FilmStock.Nostalgia, FilmStock.Silver, state.Stock).Distinct()),
+        ];
+
         public static FilmPrint Default { get; } = new(FilmStock.Default);
     }
 
+    [Display(Name = "Tony McMapface")]
     public sealed record TonyMcMapface : ToneMapping;
 
     public sealed record Sigmoid(
@@ -128,6 +142,7 @@ public closed record ToneMapping {
         public static Hable Default { get; } = new(0.15f, 0.5f, 0.1f, 0.2f, 0.02f, 0.3f, float.Log2(11.2f));
     }
 
+    [Display(Name = "PBR Neutral")]
     public sealed record PbrNeutral : ToneMapping;
 }
 

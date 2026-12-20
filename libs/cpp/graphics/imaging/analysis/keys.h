@@ -64,7 +64,7 @@ static_assert(sizeof(Geometry_key) == 24U && alignof(Geometry_key) == 4U);
 static inline auto hue_window(const float hue, const float low, const float high, const float softness) -> float {
     const float span = high - low;
     const float radius = 0.5F * (span >= 1.0F ? 1.0F : metal::fract(span));
-    const float center = hue - low - radius;
+    const float center = hue - metal::fract(low) - radius;
     const float distance = metal::abs(center - metal::rint(center)) - radius;
     return softness > 0.0F ? 1.0F - smootherstep(0.0F, softness, distance) : float(distance <= 0.0F);
 }

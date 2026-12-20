@@ -5,20 +5,26 @@
 #endif
 
 #import <Metal/Metal.h>
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
 
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "metal/compute.hpp"
@@ -27,6 +33,7 @@
 extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/color/grading.h"
+#include "graphics/shading/color.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
@@ -42,6 +49,8 @@ namespace bench::imaging {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Content : std::uint8_t { natural, flat, depth, normals, identities };
+
+enum class Sample_storage : std::uint8_t { float32, float16 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -69,14 +78,50 @@ struct Program_step {
 };
 
 struct Filter_spec {
-    Content content{Content::natural};
     std::size_t reads{1U};
     std::size_t iterations{1U};
+    metal_pixel_alpha alpha{metal_pixel_alpha_straight};
+    Content content{Content::natural};
+    Sample_storage storage{Sample_storage::float32};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto image_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, Content content = Content::natural) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
+auto image_of(const test::metal::Compute_harness& harness,
+    Extent extent,
+    std::uint32_t frame,
+    Content content = Content::natural,
+    metal_pixel_alpha alpha = metal_pixel_alpha_straight,
+    Sample_storage storage = Sample_storage::float32) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
+
+template <typename Input, std::size_t Frames>
+auto workload_of(
+    Extent extent, std::variant<id<MTLBuffer>, id<MTLTexture>> output, std::size_t bytes, std::size_t iterations, const std::array<Input, Frames>& inputs, std::invocable<const Input&> auto frame)
+    -> Gpu_workload {
+    constexpr test::metal::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
+    return {
+        .frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(),
+        .output = std::move(output),
+        .pixels = extent.pixels(),
+        .bytes = bytes,
+        .complexity = extent.pixels() * iterations
+    };
+}
+
+auto sampled_workload(const test::metal::Compute_harness& harness,
+    Extent extent,
+    std::variant<id<MTLBuffer>, id<MTLTexture>> output,
+    std::size_t additional_bytes,
+    Filter_spec spec,
+    std::invocable<id<MTLTexture>> auto frame) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    const auto make = [&](std::uint32_t index) { return image_of(harness, extent, index, spec.content, spec.alpha, spec.storage); };
+    const auto source_bytes = spec.storage == Sample_storage::float32 ? texel_bytes : half_texel_bytes;
+    return make(0U).and_then([&](id<MTLTexture> first) {
+        return make(1U).transform([&](id<MTLTexture> second) {
+            return workload_of(extent, std::move(output), extent.pixels() * source_bytes * spec.reads + additional_bytes, spec.iterations, std::array{first, second}, std::move(frame));
+        });
+    });
+}
 
 auto r32_plane_of(const test::metal::Compute_harness& harness, Extent extent, std::uint32_t frame, float scale = 1.0F) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
@@ -123,7 +168,7 @@ auto step(std::string function, const Payload& payload, std::vector<id<MTLAlloca
 }
 
 constexpr auto reduced(Extent extent, std::size_t level) noexcept -> Extent {
-    const auto dimension = [level](std::uint32_t length) { return std::cmp_less_equal(std::bit_width(length - 1U), level) ? 1U : 1U + ((length - 1U) >> level); };
+    const auto dimension = [level](std::uint32_t length) { return length == 0U ? 0U : std::cmp_less_equal(std::bit_width(length - 1U), level) ? 1U : 1U + ((length - 1U) >> level); };
     return {.width = dimension(extent.width), .height = dimension(extent.height)};
 }
 
@@ -195,6 +240,18 @@ auto sort_network_of(std::uint32_t width) -> std::vector<Row_sort_stage>;
 auto row_sort_passes(Extent sorted, id<MTLBuffer> _Nonnull network, std::size_t stages, id<MTLTexture> _Nonnull keys, std::array<id<MTLTexture>, 2> pair) -> std::vector<test::metal::Dispatch>;
 
 auto field_program_of(std::uint32_t shapes) -> Field_program;
+
+template <typename Build>
+[[gnu::aligned(128)]] auto workload_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, const Build& build) -> void {
+    @autoreleasepool {
+        run_workload(state, context, [&](const test::metal::Compute_harness& harness) { return std::invoke(build, harness, std::as_const(state)); });
+    }
+}
+
+template <typename Build, std::same_as<Parameter>... Axes>
+auto register_workload(const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::string_view name, Build build, const Axes&... axes) -> void {
+    sized(*benchmark::RegisterBenchmark(std::string{name}, workload_case<Build>, context, std::move(build)), resolutions, axes...);
+}
 
 auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 

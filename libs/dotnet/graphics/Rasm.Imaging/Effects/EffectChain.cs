@@ -158,7 +158,14 @@ public sealed record EffectChain {
 
     public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
         => (from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
-            from assets in files.Read(Needs)
-            select context with { Images = assets.Images, Luts = assets.Luts, SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))) })
+            from assets in files.Read(Needs with {
+                Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
+                Luts = Needs.Luts.Filter(path => !context.Luts.ContainsKey(path)),
+            })
+            select context with {
+                Images = context.Images.Union(assets.Images),
+                Luts = context.Luts.Union(assets.Luts),
+                SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
+            })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 }

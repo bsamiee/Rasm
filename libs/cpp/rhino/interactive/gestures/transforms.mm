@@ -12,7 +12,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
+#include <flat_set>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -23,6 +26,7 @@
 #include "rhino/interactive/gestures/constraints.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/lists.h"
+#include "rhino/interactive/picks.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
@@ -33,6 +37,8 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::gestures {
 
@@ -42,17 +48,10 @@ namespace rhino::interactive::gestures {
 
 namespace {
 
-auto mark_fault(scene::List& list, std::optional<bool> refused, scene::Clock::time_point now) -> void {
-    interact(list, now, [refused](scene::Interaction& next) {
-        next.pressed = next.pressed.transform([refused](const scene::Press& held) { return scene::Press{.part = held.part, .faulted = refused.value_or(held.faulted)}; });
-    });
-}
-
 auto edit_of(scene::List& list) -> std::shared_ptr<scene::Active_edit> {
     const auto opened = [&list] {
         auto edit = std::make_shared<scene::Active_edit>();
         list.editing = edit;
-        scene::hold(list);
         return edit;
     };
     auto shared = list.editing.lock();
@@ -62,41 +61,98 @@ auto edit_of(scene::List& list) -> std::shared_ptr<scene::Active_edit> {
 }
 
 struct Lowering::Loop final {
-    auto lower() const -> void {
-        const std::shared_ptr<scene::List> lowered = list.lock();
-        const auto following = values::borrowed(lowered.get()).and_then([](scene::List& held) {
-            return values::borrowed(magic_enum::enum_flags_test(held.rows->presence, rhino_presence_flags_follows) && !held.pending ? &held : nullptr);
-        });
-        std::ranges::for_each(following, [this](scene::List& held) {
-            const std::expected<void, values::Rhino_error> outcome = raise(held, {.kind = rhino_display_event_kind_moved});
-            mark_fault(held, outcome.error_or(values::Rhino_error::declined) == values::Rhino_error::declined ? std::optional{!outcome} : std::nullopt, marked);
-            scene::redraw(held);
+    struct Feedback {
+        Edit_sample sample;
+        std::weak_ptr<Authority> capture;
+        std::uint64_t version;
+        scene::Clock::time_point at;
+    };
+
+    auto lower() -> void {
+        const auto marked = std::exchange(pending, std::nullopt);
+        const auto source = list.lock();
+        std::ranges::for_each(marked, [&](const Feedback& feedback) {
+            const auto capture = feedback.capture.lock();
+            const auto owns = [&] { return capture && capture->active() && capture->sample_version == feedback.version; };
+            const auto delivery = source && owns() && magic_enum::enum_flags_test(source->rows->presence, rhino_presence_flags_follows)
+                                      ? values::borrowed(source.get())
+                                      : std::nullopt;
+            std::ranges::for_each(delivery, [&](scene::List& held) {
+                const Event event{.object = {.document = capture->document, .id = {}}, .kind = rhino_display_event_kind_moved};
+                const auto outcome = raise(held, event, feedback.sample);
+                const auto disposition = outcome ? std::optional{false} : outcome.error() == values::Rhino_error::declined ? std::optional{true} : std::nullopt;
+                const auto& contact = feedback.sample.contact;
+                const auto current = owns() && !capture->superseded_press && contact && disposition ? held.interaction.held(contact->hold) : std::nullopt;
+                if (current && (held.current(contact->definition) ? *current == contact->part : held.rows->part_index(contact->editing_part) == current)) {
+                    interact(held, feedback.at, [&](scene::Interaction& next) {
+                        next.pressed->faulted = *disposition;
+                    });
+                }
+                if (owns()) {
+                    scene::redraw(held);
+                }
+            });
         });
     }
 
     std::weak_ptr<scene::List> list;
-    scene::Clock::time_point marked{};
+    std::flat_set<std::uint32_t> components;
+    std::shared_ptr<scene::Active_edit> edit;
+    std::optional<std::uint32_t> part;
+    std::optional<Feedback> pending{};
 };
 
 Lowering::Lowering(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part)
-    : loop_{std::make_shared<Loop>(list)}, source_{dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0U, 0U, dispatch_get_main_queue())}, edit_{edit_of(*list)} {
-    edit_->parts.insert_range(part);
-    edit_->components.insert_range(components);
-    const std::shared_ptr<Loop> loop = loop_;
+    : loop_{
+          std::make_shared<Loop>(Loop{.list = list, .components = components | std::ranges::to<std::flat_set<std::uint32_t>>(), .edit = edit_of(*list), .part = part})},
+      source_{dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0U, 0U, dispatch_get_main_queue())} {
+    auto active = *loop_->edit;
+    active.parts.insert_range(part);
+    active.components.insert_range(components);
+    *loop_->edit = std::move(active);
+    scene::hold(*list, components);
+    const std::weak_ptr<Loop> loop = loop_;
     dispatch_source_set_event_handler(source_.get(), ^{
-        values::contain([&loop] { loop->lower(); });
+        values::contain([&loop] {
+            const auto held = loop.lock();
+            std::ranges::for_each(values::borrowed(held.get()), &Loop::lower);
+        });
     });
     dispatch_activate(source_.get());
 }
 
-auto Lowering::mark(scene::Clock::time_point at) -> void {
-    loop_->marked = at;
-    dispatch_source_merge_data(source_.get(), 1U);
+auto Lowering::mark(scene::Clock::time_point at, const Edit_sample& sample, const std::shared_ptr<Authority>& authority) -> void {
+    std::ranges::for_each(values::borrowed(authority.get()), [&](const Authority& held) {
+        loop_->pending = Loop::Feedback{.sample = sample, .capture = authority, .version = held.sample_version, .at = at};
+        dispatch_source_merge_data(source_.get(), 1U);
+    });
 }
 
-auto Lowering::stop() -> void {
-    edit_.reset();
+Lowering::~Lowering() { stop(); }
+
+auto Lowering::components() const noexcept -> const std::flat_set<std::uint32_t>& { return loop_->components; }
+
+auto Lowering::stop() noexcept -> void {
+    const auto stopped = std::exchange(loop_, nullptr);
+    std::ranges::for_each(values::borrowed(stopped.get()), [](Loop& loop) {
+        loop.pending.reset();
+        const auto remove = [](auto& entries, std::uint32_t index) {
+            const auto found = entries.find(index);
+            if (found != entries.end()) {
+                entries.erase(found);
+            }
+        };
+        std::ranges::for_each(loop.components, [&](std::uint32_t component) { remove(loop.edit->components, component); });
+        std::ranges::for_each(loop.part, [&](std::uint32_t part) { remove(loop.edit->parts, part); });
+        loop.edit.reset();
+    });
     source_.reset();
+}
+
+auto Unbind_getter::operator()() const noexcept -> void {
+    std::ranges::for_each(values::borrowed(authority.get()), [&](Authority& held) {
+        held.getter = held.getter.and_then([&](CRhinoGet& current) { return values::borrowed(&current == &getter.get() ? nullptr : &current); });
+    });
 }
 
 // --- [SUBJECTS]
@@ -112,7 +168,7 @@ namespace {
 
 auto input_at(const scene::List& list [[clang::lifetimebound]], std::uint32_t part, rhino_input_kind kind) -> std::optional<const rhino_input&> {
     const std::vector<rhino_part>& parts = list.rows->parts;
-    return values::borrowed(!list.pending && part < parts.size() && parts[part].input.kind == kind ? &parts[part].input : nullptr);
+    return values::borrowed(part < parts.size() && parts[part].input.kind == kind ? &parts[part].input : nullptr);
 }
 
 auto fallback_of(const scene::List& list) -> std::optional<std::uint32_t> {
@@ -136,13 +192,16 @@ public:
 
     auto last_at() const noexcept -> scene::Clock::time_point { return last_at_; }
 
+    auto authority() const -> std::shared_ptr<Authority> override { return state_ ? state_->authority : nullptr; }
+
     // --- [PRESSING]
 
     auto on_press(Defined_drag& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void override {
         last_at_ = pointer.at;
         const auto pick = [&] {
-            return scene::pick(*list_, viewport, pointer.screen, scene::Selection{.inputs = hold_inputs}, pointer.at).transform([](const scene::Hit& hit) { return hit.part; }).or_else([this] {
-                return fallback_of(*list_);
+            const scene::Selection selection{.inputs = hold_inputs};
+            return scene::pick_published(*list_, viewport, pointer.screen, selection, pointer.at).or_else([&] {
+                return scene::pick(*list_, viewport, pointer.screen, selection, pointer.at);
             });
         };
         const auto configure = [&](Hold active) {
@@ -152,37 +211,59 @@ public:
                 return std::move(active);
             });
         };
-        const auto part = state_ ? std::nullopt : pick();
-        std::ranges::for_each(part, [&](std::uint32_t chosen) { state_ = press(list_, chosen, pointer, document_, viewport).and_then(configure).value_or(Hold{}); });
+        list_->read(pointer.at, [&] {
+            const auto hit = state_ || list_->pending ? std::nullopt : pick();
+            std::ranges::for_each(hit, [&](const scene::Hit& chosen) {
+                Pointer sampled = pointer;
+                if (chosen.source) {
+                    sampled.point = chosen.contact_world.value_or(ON_3dPoint::UnsetPoint);
+                }
+                const auto origin = pointer_contact(viewport, sampled, sampled.device, sampled.dpi, chosen.source);
+                const auto capture = acquire(list_, chosen.part, document_, pointer.at, origin);
+                state_ = press(list_, chosen.part, pointer, document_, viewport, capture).and_then(configure).value_or(Hold{});
+            });
+        });
     }
 
     auto take(Hold held) -> void { state_ = std::move(held); }
 
     auto travelled() const -> bool { return !state_ || travelled_; }
 
+    auto owns() const -> bool { return !state_ || state_->authority->active(); }
+
     auto release() -> Hold { return std::move(state_); }
 
-    auto accept_number(std::optional<double> number) -> std::expected<void, values::Rhino_error> {
-        return number && state_ ? normalized(*number).and_then([this](double value) { return apply_move(*state_, state_->drag->primary, value, last_at_); })
-                                : std::expected<void, values::Rhino_error>{};
+    auto accept_number(std::optional<double> number, unsigned int serial) -> std::expected<void, values::Rhino_error> {
+        const auto apply = [&](double entered) {
+            return normalized(entered).and_then([&](double value) {
+                const auto shown = viewport::viewport_of(serial).and_then([&](const CRhinoViewport& port) {
+                    return values::borrowed(port.DocumentRuntimeSerialNumber() == document_ ? &port : nullptr);
+                });
+                state_->authority->contact.sampled = pointer_contact(shown);
+                state_->viewport = shown.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid);
+                return apply_move(*state_, state_->drag->primary, value, last_at_);
+            });
+        };
+        return state_ && owns() ? number.transform(apply).value_or(std::expected<void, values::Rhino_error>{}) : std::expected<void, values::Rhino_error>{};
     }
 
     // --- [MOVING]
 
     auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<Movement>, values::Rhino_error> override {
         last_at_ = pointer.at;
-        return values::borrowed(state_.get())
+        return values::borrowed(owns() ? state_.get() : nullptr)
             .transform([&](Holding& held) -> std::expected<std::optional<Movement>, values::Rhino_error> {
                 Drag& active = *held.drag;
-                travelled_ = travelled_ || past_grip_threshold(active.screen, viewport, pointer);
+                travelled_ = travelled_ || pointer.typed.has_value() || past_grip_threshold(active.screen, viewport, pointer);
                 const auto movement = [&](const ON_Xform& xform) { return std::optional{Movement{.xform = xform, .grip_scales = grip_scales(active)}}; };
                 const auto update = [&] {
-                    Pointer typed = pointer;
-                    typed.typed = pointer.typed.and_then([this](double number) {
-                        const auto value = normalized(number);
-                        return value ? std::optional{*value} : std::nullopt;
-                    });
-                    return apply_move(held, viewport, typed).transform(movement);
+                    return pointer.typed.transform([this](double number) { return normalized(number).transform([](double value) { return std::optional{value}; }); })
+                        .value_or(std::expected<std::optional<double>, values::Rhino_error>{})
+                        .and_then([&](std::optional<double> number) {
+                            Pointer typed = pointer;
+                            typed.typed = number;
+                            return apply_move(held, viewport, typed).transform(movement);
+                        });
                 };
                 return travelled_ ? update() : std::expected<std::optional<Movement>, values::Rhino_error>{movement(ON_Xform::IdentityTransformation)};
             })
@@ -190,8 +271,7 @@ public:
     }
 
     auto grip_scales(Drag& active) const -> std::optional<std::array<double, scene::coordinates>> {
-        const scene::Rows& rows = *list_->rows;
-        const auto motions = scene::drag_motions(rows, active.part);
+        const auto motions = scene::drag_motions(*active.base.snapshot.rows, active.part);
         const auto scaled = std::ranges::find_if(
             motions, [](const rhino_motion& motion) static { return motion.kind == rhino_motion_kind_scale && magic_enum::enum_flags_test(motion.flags, rhino_motion_flags_grip_frame); });
         const auto solved = [&](const rhino_motion& motion, const Motion_start& start) {
@@ -207,46 +287,49 @@ public:
     // --- [SHOWING]
 
     auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, scene::Clock::time_point now) -> void override {
-        last_at_ = now;
-        const bool drawn = drawing_.transform([&](scene::Scene& drawing) { return scene::draw(*list_, drawing, pipeline, scene::Selection{}, now).has_value(); }).value_or(true);
-        const auto active = drawn ? drag() : std::nullopt;
-        std::ranges::for_each(active, [&](const Drag& held) {
+        const bool drawn = owns() && drawing_.transform([&](scene::Scene& drawing) { return scene::draw(*list_, drawing, pipeline, scene::Selection{.preview = true}, now).has_value(); }).value_or(true);
+        const auto shown = viewport::active_viewport_of(pipeline);
+        const bool sampled = drawn && state_ && shown && shown->ViewportId() == state_->viewport;
+        const auto active = sampled ? state_->part() : std::nullopt;
+        std::ranges::for_each(active, [&](std::uint32_t part) {
+            const Drag& held = *state_->drag;
             scene::Evaluation& evaluation = scene::evaluation_of(*list_, pipeline, now);
+            const scene::Reader reader{*list_, evaluation, part};
             auto visible = std::ranges::ref_view{held.capture} | std::views::filter([](const Capture& capture) { return !capture.magnet || !capture.magnet->landmark; });
-            std::ranges::for_each(visible, [&](const Capture& capture) { show(pipeline, evaluation, held, capture, now); });
-            const scene::Reader reader{*list_, evaluation, held.part};
+            std::ranges::for_each(visible, [&](const Capture& capture) { show(pipeline, reader, held.sampled, capture, now); });
             const auto fault = held.clamped ? std::optional{scene::look_with(reader, reader.row().style, rhino_style_state_faulted, now).stroke} : std::nullopt;
-            std::ranges::for_each(fault, [&](const ON_Color& color) { guide(pipeline, evaluation.placements[held.part].frame.origin, held.sampled, color); });
+            std::ranges::for_each(fault, [&](const ON_Color& color) { guide(pipeline, reader.placement().frame.origin, held.sampled, color); });
         });
     }
 
     auto pane() const -> std::optional<Pane> override {
-        return drag().transform([this](const Drag& held) {
-            const rhino_format& format = format_of(*list_, held.primary);
+        const auto part = state_ && owns() ? state_->part() : std::nullopt;
+        return part.transform([this](std::uint32_t active) {
+            const auto primary = state_->drag->primary;
+            const rhino_format& format = format_of(*list_, primary);
             return Pane{
-                .value = list_->values[held.primary].current * scene::scale_of(format), .distance = format.kind == rhino_format_kind_length, .drawn = list_->rows->parts[held.part].readout.count != 0U
+                .value = list_->values[primary].current * scene::scale_of(format), .distance = format.kind == rhino_format_kind_length, .drawn = list_->rows->parts[active].readout.count != 0U
             };
         });
     }
 
     auto prompt() const -> ON_wString override {
-        return drag()
-            .transform([](const Drag& active) { return active.part; })
-            .or_else([this] { return fallback_of(*list_); })
-            .transform([this](std::uint32_t part) { return scene::text_of(*list_->rows, list_->rows->parts[part].tooltip); })
+        const auto part = state_ && owns() ? state_->part() : std::nullopt;
+        return part.or_else([this] { return fallback_of(*list_); })
+            .transform([this](std::uint32_t active) { return scene::text_of(*list_->rows, list_->rows->parts[active].tooltip); })
             .value_or(ON_wString::EmptyString);
     }
 
 private:
-    auto show(CRhinoDisplayPipeline& pipeline, scene::Evaluation& evaluation, const Drag& active, const Capture& capture, scene::Clock::time_point now) -> void {
-        guide(pipeline, active.sampled, capture.at, RhinoApp().AppSettings().TrackingColor());
+    auto show(CRhinoDisplayPipeline& pipeline, const scene::Reader& reader, const ON_3dPoint& sampled, const Capture& capture, scene::Clock::time_point now) -> void {
+        guide(pipeline, sampled, capture.at, RhinoApp().AppSettings().TrackingColor());
         pipeline.DrawActivePoint(capture.at);
         const auto named = [&] {
             ON_Xform screen;
             return !capture.name.IsEmpty() && pipeline.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{screen * capture.at} : std::nullopt;
         };
         std::ranges::for_each(named(), [&](const ON_3dPoint& pixel) {
-            const scene::Look look = scene::look_of(scene::Reader{*list_, evaluation, active.part}, now);
+            const scene::Look look = scene::look_of(reader, now);
             const double dpi = scene::dpi_of(pipeline);
             const scene::Run& run = measured(caption_, {.text = capture.name, .rows = list_->rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
             scene::label(pipeline, run, scene::anchor_of(run, ON_2dPoint{pixel.x + (look.extent * dpi), pixel.y}, 0.0, look.row, dpi), look, false, *list_->rows);
@@ -283,7 +366,7 @@ auto picks_of(const CRhinoDoc& document, const CRhinoViewport& viewport, ON_2dPo
     std::ranges::for_each(context_at(viewport, screen), [&](CRhinoPickContext& context) {
         context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
         context.m_bSkipSelected = false;
-        context.UpdateClippingPlanes();
+        picks::set_clipping(context, viewport);
         document.PickObjects(context, picked, true);
     });
     return picked;
@@ -300,15 +383,25 @@ auto receiver_of(const CRhinoObjRefArray& picked, rhino_object_type onto) -> std
 
 class Carry_getter final : public CRhinoGetPoint {
 public:
-    Carry_getter(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, std::uint32_t part, scene::Clock::time_point now)
-        : state_{state}, list_{std::move(list)}, document_{document}, last_at_{now}, part_{part} {}
+    Carry_getter(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, std::uint32_t part, unsigned int viewport, Authority& authority)
+        : state_{state}, list_{std::move(list)}, document_{document}, authority_{authority}, origin_{.rows = list_->rows, .part = part}, viewport_{viewport} {}
 
-    auto last_at() const noexcept -> scene::Clock::time_point { return last_at_; }
+    auto part() const -> std::optional<std::uint32_t> { return list_->part_from(*origin_.rows, origin_.part); }
+
+    auto viewport() const -> std::optional<const CRhinoViewport&> {
+        return values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(viewport_)).and_then([&](const CRhinoViewport& shown) {
+            return values::borrowed(shown.ParentView() == View() && shown.DocumentRuntimeSerialNumber() == authority_.document ? &shown : nullptr);
+        });
+    }
+
+    auto OnMouseDown(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override {
+        viewport_ = viewport.RuntimeSerialNumber();
+        CRhinoGetPoint::OnMouseDown(viewport, flags, point, window);
+    }
 
     auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override {
         const scene::Clock::time_point now = scene::Clock::now();
         values::contain([&] {
-            last_at_ = now;
             viewport_ = viewport.RuntimeSerialNumber();
             receiver_ = receiver(viewport, point, values::borrowed(window), now);
             CRhinoGetPoint::OnMouseMove(viewport, flags, point, window);
@@ -318,43 +411,54 @@ public:
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override {
         const scene::Clock::time_point now = scene::Clock::now();
         values::contain([&] {
-            last_at_ = now;
-            std::ranges::for_each(input(), [&](const rhino_input& held) {
-                scene::Evaluation& evaluation = scene::evaluation_of(*list_, pipeline, now);
-                std::ranges::for_each(receiver_.and_then([](const CRhinoObjRef& reference) { return values::borrowed(reference.Object()); }),
-                    [&](const CRhinoObject& object) { pipeline.DrawObject(&object, nullptr, scene::style_look_of(*list_, evaluation, held.candidate_style, rhino_style_state_hover).stroke); });
-                pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[part_].frame.origin));
-                const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
-                return scene::draw(*list_, state_, pipeline, scene::Selection{.parts = rhino_range{.first = part_, .count = 1U}}, now);
+            const auto shown = viewport::active_viewport_of(pipeline);
+            const auto drawn = authority_.active() && shown && shown->RuntimeSerialNumber() == viewport_ ? part() : std::nullopt;
+            std::ranges::for_each(drawn, [&](std::uint32_t active) {
+                std::ranges::for_each(input_at(*list_, active, rhino_input_kind_carry), [&](const rhino_input& held) {
+                    scene::Evaluation& evaluation = scene::evaluation_of(*list_, pipeline, now);
+                    std::ranges::for_each(receiver_.and_then([](const CRhinoObjRef& reference) { return values::borrowed(reference.Object()); }),
+                        [&](const CRhinoObject& object) { pipeline.DrawObject(&object, nullptr, scene::style_look_of(*list_, evaluation, held.candidate_style, rhino_style_state_hover).stroke); });
+                    pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[active].frame.origin));
+                    const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
+                    return scene::draw(*list_, state_, pipeline, scene::Selection{.parts = rhino_range{.first = active, .count = 1U}}, now);
+                });
             });
             CRhinoGetPoint::DynamicDraw(pipeline, point);
         });
     }
 
-    auto received() -> std::optional<CRhinoObjRef> {
-        const CRhinoView* const view = View();
-        const CRhinoViewport* const last = CRhinoViewport::FromRuntimeSerialNumber(viewport_);
-        const auto viewport = values::borrowed<const CRhinoViewport>(view == nullptr ? nullptr : last != nullptr && last->ParentView() == view ? last : &view->ActiveViewport());
+    auto received(scene::Clock::time_point at) -> std::optional<CRhinoObjRef> {
         const ON_2iPoint window = Point2d();
-        return viewport.and_then([&](const CRhinoViewport& shown) { return receiver(shown, Point(), values::borrowed(window != ON_2iPoint::Unset ? &window : nullptr), last_at_); });
+        return viewport().and_then([&](const CRhinoViewport& shown) {
+            return receiver(shown, Point(), values::borrowed(window != ON_2iPoint::Unset ? &window : nullptr), at);
+        });
     }
 
 private:
-    auto input() const [[clang::lifetimebound]] -> std::optional<const rhino_input&> { return input_at(*list_, part_, rhino_input_kind_carry); }
-
     auto receiver(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) -> std::optional<CRhinoObjRef> {
-        const auto picked = pointer_at(viewport, point, *this, now, window).transform([&](const Pointer& pointer) { return picks_of(document_, viewport, pointer.screen); });
-        auto receiver = picked ? input().and_then([&](const rhino_input& held) { return receiver_of(*picked, held.onto); }) : std::nullopt;
-        mark_fault(*list_, picked && picked->Count() > 0 && !receiver, now);
-        return receiver;
+        const bool admitted = authority_.active() && viewport.DocumentRuntimeSerialNumber() == authority_.document
+                              && scene::hosted(state_, list_->handle, viewport, &scene::Host::shows);
+        const auto grabbed = admitted ? part() : std::nullopt;
+        return grabbed.and_then([&](std::uint32_t active) {
+            return input_at(*list_, active, rhino_input_kind_carry).and_then([&](const rhino_input& input) {
+                const auto pointer = pointer_at(viewport, point, *this, now, window);
+                const auto valid = authority_.active() ? values::borrowed(pointer ? &*pointer : nullptr) : std::nullopt;
+                return valid.and_then([&](const Pointer& sampled) {
+                    authority_.at = now;
+                    authority_.retarget(active);
+                    authority_.contact.sampled = pointer_contact(viewport, sampled, sampled.device, sampled.dpi);
+                    return receiver_of(picks_of(document_, viewport, sampled.screen), input.onto);
+                });
+            });
+        });
     }
 
     scene::Scene& state_;
     std::shared_ptr<scene::List> list_;
     const CRhinoDoc& document_;
+    Authority& authority_;
     std::optional<CRhinoObjRef> receiver_;
-    scene::Clock::time_point last_at_;
-    std::uint32_t part_;
+    Part_origin origin_;
     unsigned int viewport_{};
 };
 
@@ -366,10 +470,26 @@ private:
 
 namespace {
 
-auto accepts(CRhinoGet::result result) noexcept -> bool { return result == CRhinoGet::point || result == CRhinoGet::number || result == CRhinoGet::nothing; }
+auto accepts(CRhinoGet::result result) noexcept -> bool {
+    return std::ranges::contains(std::array{CRhinoGet::point, CRhinoGet::number, CRhinoGet::nothing}, result);
+}
 
-auto hold(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
-    -> std::optional<CRhinoCommand::result> {
+auto retire(scene::List& list, Authority& authority, scene::Clock::time_point at) -> bool {
+    const bool finished = authority.finish();
+    if (finished && !authority.superseded_press && list.interaction.held(authority.contact.hold)) {
+        interact(list, at, [](scene::Interaction& next) { next.pressed.reset(); });
+    }
+    return finished;
+}
+
+auto cancel_modal(scene::List& list, Authority& authority, scene::Clock::time_point at) -> void {
+    if (authority.list.lock().get() == &list && retire(list, authority, at) && authority.announced) {
+        notify(list, Event{.object = {.document = authority.document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = authority.contact});
+    }
+}
+
+auto hold(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now,
+    const std::shared_ptr<Authority>& authority) -> std::optional<CRhinoCommand::result> {
     const std::uint32_t serial = document.RuntimeSerialNumber();
     const Pointer pointer = pointer_of(mouse, mouse.MousePosition3d(), now);
     const auto run = [&](Hold held) {
@@ -377,143 +497,294 @@ auto hold(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CR
         Drag_subject subject{list, std::nullopt, serial, now};
         subject.take(std::move(held));
         const auto answer =
-            Defined_drag::run(subject, serial, settings).and_then([&subject](const Drag_result& ended) { return subject.accept_number(ended.number).transform([&ended] { return ended; }); });
+            Defined_drag::run(subject, serial, settings).and_then([&subject](const Drag_result& ended) { return subject.accept_number(ended.number, ended.viewport).transform([&ended] { return ended; }); });
         const bool travelled = subject.travelled();
+        const bool owned = subject.owns();
         Hold moved = subject.release();
         const auto close = [&](const Drag_result& ended) -> std::optional<CRhinoCommand::result> {
-            const auto kept = [&] { return accepts(ended.result) ? result_of(drop(std::move(moved), subject.last_at())) : ended.command; };
-            return ended.result == CRhinoGet::point && !travelled ? std::nullopt : std::optional{kept()};
+            if (!owned) {
+                return CRhinoCommand::cancel;
+            }
+            if (ended.result == CRhinoGet::point && !travelled) {
+                dismiss(std::move(moved), subject.last_at());
+                return std::nullopt;
+            }
+            return accepts(ended.result) ? result_of(drop(std::move(moved), subject.last_at())) : ended.command;
         };
         return answer.transform(close).or_else(
             [](values::Rhino_error refusal) { return std::expected<std::optional<CRhinoCommand::result>, values::Rhino_error>{result_of(std::unexpected{refusal})}; });
     };
     const auto outcome =
-        values::present(mouse.Viewport(), values::Rhino_error::missing).and_then([&](const CRhinoViewport& viewport) { return press(list, part, pointer, serial, viewport); }).and_then(run);
-    return outcome ? *outcome : std::optional{outcome.error() == values::Rhino_error::declined ? CRhinoCommand::nothing : CRhinoCommand::failure};
+        values::present(mouse.Viewport(), values::Rhino_error::missing).and_then([&](const CRhinoViewport& viewport) { return press(list, part, pointer, serial, viewport, authority); }).and_then(run);
+    return *outcome.or_else([&](values::Rhino_error error) -> std::expected<std::optional<CRhinoCommand::result>, values::Rhino_error> {
+        std::ranges::for_each(values::borrowed(authority.get()), [&](Authority& opened) { cancel_modal(*list, opened, now); });
+        return error == values::Rhino_error::declined ? CRhinoCommand::nothing : CRhinoCommand::failure;
+    });
 }
 
-auto carry(scene::Scene& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, scene::Clock::time_point now) -> std::optional<CRhinoCommand::result> {
-    const rhino_range tooltip = list->rows->parts[part].tooltip;
-    Carry_getter getter{state, list, document, part, now};
+auto carry(scene::Scene& state,
+    const std::shared_ptr<scene::List>& list,
+    std::uint32_t part,
+    const CRhinoDoc& document,
+    const CRhinoViewport& viewport,
+    scene::Clock::time_point now,
+    const std::shared_ptr<Authority>& authority,
+    std::invocable auto time) -> std::optional<CRhinoCommand::result> {
+    const auto rows = list->rows;
+    Carry_getter getter{state, list, document, part, viewport.RuntimeSerialNumber(), *authority};
     getter.SetDocument(document.RuntimeSerialNumber());
-    const auto prompt = tooltip.count == 0U ? std::nullopt : std::optional<const ON_wString&>{scene::text_of(*list->rows, tooltip)};
-    std::ranges::for_each(prompt, [&](const ON_wString& text) { getter.SetCommandPrompt(text); });
+    const auto tooltip = rows->parts[part].tooltip;
+    std::ranges::for_each(values::borrowed(tooltip.count != 0U ? &scene::text_of(*rows, tooltip) : nullptr), [&](const ON_wString& text) { getter.SetCommandPrompt(text); });
     getter.PermitObjectSnap(FALSE);
-    interact(*list, now, [part](scene::Interaction& next) { next.pressed = scene::Press{.part = part, .faulted = false}; });
-    const bool pointed = getter.GetPoint(nullptr, true) == CRhinoGet::point;
-    const std::optional<CRhinoObjRef> receiver = pointed ? getter.received() : std::nullopt;
-    const auto ran = receiver.and_then([](const CRhinoObjRef& reference) { return values::borrowed(reference.Object()); }).and_then([&](const CRhinoObject& object) {
-        return input_at(*list, part, rhino_input_kind_carry).transform([&](const rhino_input& held) {
-            return result_of(raise(*list, {.point = getter.Point(), .object = values::identity_of(object), .edit = held.edit, .kind = rhino_display_event_kind_ran}));
+    authority->claim({});
+    interact(*list, now, [part, hold = authority->contact.hold](scene::Interaction& next) { next.pressed = scene::Press{.part = part, .faulted = false, .hold = hold}; });
+    authority->announce();
+    const auto acquire = [&] {
+        const auto binding = bind_getter(authority, getter);
+        return getter.GetPoint(nullptr, true);
+    };
+    const auto result = authority->active() ? acquire() : CRhinoGet::cancel;
+    const auto ended = std::invoke(time);
+    const auto registered = result == CRhinoGet::point && authority->active() ? getter.received(ended) : std::nullopt;
+    const auto event = registered.and_then([&](const CRhinoObjRef& reference) {
+        return getter.part().and_then([&](std::uint32_t active) {
+            return input_at(*list, active, rhino_input_kind_carry).transform([&](const rhino_input& held) {
+                return Event{
+                    .point = getter.Point(),
+                    .object = {.document = authority->document, .id = std::bit_cast<rhino_uuid>(reference.ObjectUuid())},
+                    .component = std::bit_cast<rhino_component_index>(reference.GeometryComponentIndex()),
+                    .edit = held.edit,
+                    .kind = rhino_display_event_kind_ran,
+                    .viewport = std::bit_cast<ON_UUID>(authority->contact.sampled.viewport),
+                    .part = active,
+                    .contact = authority->contact
+                };
+            });
         });
     });
-    interact(*list, getter.last_at(), [](scene::Interaction& next) { next.pressed.reset(); });
-    return ran.or_else([&] { return std::optional{pointed ? CRhinoCommand::nothing : getter.CommandResult()}; });
+    const auto empty = !authority->active() ? CRhinoCommand::cancel : result == CRhinoGet::point ? CRhinoCommand::nothing : getter.CommandResult();
+    return list->read(ended, [&] {
+        const auto accepted = event.transform([&](const Event& ran) {
+            return retire(*list, *authority, ended) ? result_of(raise(*list, ran)) : empty;
+        });
+        if (!accepted) {
+            cancel_modal(*list, *authority, ended);
+        }
+        scene::settle(*list, ended);
+        return accepted.value_or(empty);
+    });
 }
 
-auto window_pick_of(CRhinoView& view, const ON_4iRect& rectangle) -> std::optional<CRhinoPickContext> {
-    const CRhinoViewport& viewport = view.ActiveViewport();
+auto window_pick_of(const CRhinoViewport& viewport, const ON_4iRect& rectangle) -> std::optional<CRhinoPickContext> {
     ON_2iPoint low{rectangle.left, rectangle.top};
     ON_2iPoint high{rectangle.right, rectangle.bottom};
+    CRhinoPickContext context;
     viewport.ClientToScreenPort(low);
     viewport.ClientToScreenPort(high);
-    CRhinoPickContext context;
-    return (viewport.SetClippingRegionTransformation(ON_4iRect{low.x, low.y, high.x, high.y}, context.m_pick_region) ? std::optional{context} : std::nullopt).transform([&](CRhinoPickContext held) {
-        held.m_view = &view;
+    int left{};
+    int right{};
+    int bottom{};
+    int top{};
+    const bool bounded = viewport.VP().GetScreenPort(&left, &right, &bottom, &top);
+    const ON_4iRect area{std::max(low.x, std::min(left, right)), std::max(low.y, std::min(top, bottom)), std::min(high.x, std::max(left, right)), std::min(high.y, std::max(top, bottom))};
+    const bool positioned = bounded && area.left < area.right && area.top < area.bottom && viewport.SetClippingRegionTransformation(area, context.m_pick_region);
+    return (positioned ? std::optional{context} : std::nullopt).transform([&](CRhinoPickContext held) {
+        held.m_view = viewport.ParentView();
         held.m_pick_style = CRhinoPickContext::window_pick;
-        held.UpdateClippingPlanes();
+        picks::set_clipping(held, viewport);
         return held;
     });
 }
 
-auto enclose(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
-    -> std::optional<CRhinoCommand::result> {
-    const std::uint32_t keys = modifiers();
-    const auto chooses = [keys](
-                             bool selected, bool inside) { return (keys & NSEventModifierFlagCommand) != 0U ? selected && !inside : inside || (selected && (keys & NSEventModifierFlagShift) != 0U); };
+auto enclose(const std::shared_ptr<scene::List>& list,
+    std::uint32_t part,
+    const CRhinoDoc& document,
+    const CRhinoMouseEventArgs& mouse,
+    const CRhinoViewport& viewport,
+    scene::Clock::time_point now,
+    const std::shared_ptr<Authority>& authority,
+    std::invocable auto time) -> std::optional<CRhinoCommand::result> {
+    const auto origin = list->rows;
+    const auto keys = pointer_of(mouse, mouse.MousePosition3d(), now).modifiers;
+    const auto chooses = [keys](bool selected, bool inside) {
+        return (keys & NSEventModifierFlagCommand) != 0U ? selected && !inside : inside || (selected && (keys & NSEventModifierFlagShift) != 0U);
+    };
     const ON_2fPoint client = mouse.MousePositionDP();
     const POINT corner{.x = static_cast<decltype(POINT::x)>(std::lround(client.x)), .y = static_cast<decltype(POINT::y)>(std::lround(client.y))};
     CRhinoGetPoint getter;
     getter.SetDocument(document.RuntimeSerialNumber());
-    const bool drawn = getter.Get2dRectangle(mouse.View(), &corner) == CRhinoGet::rect2d;
-    const auto picked = [&](const rhino_input& input, const CRhinoPickContext& context, const CRhinoDisplayPipeline& pipeline) {
-        const scene::Reader reader{*list, scene::evaluation_of(*list, pipeline, now), part};
+    const auto captured = viewport.RuntimeSerialNumber();
+    const auto parent = values::borrowed(viewport.ParentView()).transform([](const CRhinoView& view) { return view.RuntimeSerialNumber(); });
+    authority->claim({});
+    interact(*list, now, [part, hold = authority->contact.hold](scene::Interaction& next) { next.pressed = scene::Press{.part = part, .faulted = false, .hold = hold}; });
+    authority->announce();
+    const auto parent_view = authority->active() ? parent.and_then([](unsigned int serial) { return values::borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); }) : std::nullopt;
+    const auto result = parent_view.transform([&](CRhinoView& view) {
+        const auto binding = bind_getter(authority, getter);
+        return getter.Get2dRectangle(&view, &corner);
+    }).value_or(CRhinoGet::cancel);
+    const auto at = std::invoke(time);
+    const auto released = boost::scope::scope_exit{[&] noexcept {
+        values::contain([&] {
+            cancel_modal(*list, *authority, at);
+            scene::settle(*list, at);
+        });
+    }};
+    const bool drawn = result == CRhinoGet::rect2d && authority->active();
+    const auto picked = [&](std::uint32_t active, const rhino_input& input, const CRhinoPickContext& context, const CRhinoViewport& port, const CRhinoDisplayPipeline& pipeline) {
+        const scene::Reader reader{*list, scene::evaluation_of(*list, pipeline, at), active};
         const std::span<const rhino_join> members = scene::slice(list->rows->joins, input.joins);
-        const std::vector<std::uint32_t> flags = members | std::views::transform(&rhino_join::component) | std::ranges::to<std::vector>();
         const std::vector<ON_COMPONENT_INDEX> components = scene::enclosed(reader, context);
         const std::uint64_t defined = list->defined;
         const std::uint32_t edit = input.edit;
-        const auto writable = [&](const auto& entry) { return !scene::is_locked(*list->rows, std::get<1>(entry).component); };
-        const auto flagged = press(list, flags, document.RuntimeSerialNumber())
-                                 .transform([&](Hold held) {
-                                     const auto places = places_of(reader, input.places) | std::ranges::to<std::vector>();
-                                     return values::each(std::views::zip(places, members) | std::views::filter(writable), [&](const auto& entry) {
-                                         const auto& [place, join] = entry;
-                                         double depth = 0.0;
-                                         double distance = 0.0;
-                                         const bool inside = context.PickPoint(reader.placement().frame.sized * place, &depth, &distance);
-                                         return apply_move(*held, join.component, chooses(scene::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now);
-                                     }).and_then([&] { return drop(std::move(held), now); });
-                                 })
-                                 .value_or(std::expected<void, values::Rhino_error>{});
+        authority->at = at;
+        authority->retarget(active);
+        authority->contact.sampled = pointer_contact(port);
+        const auto contact = authority->contact;
+        auto places = places_of(reader, input.places);
+        std::flat_map<std::uint32_t, double> selected;
+        const auto writable = [&](const auto& entry) { return !scene::is_locked(reader.rows(), std::get<1>(entry).component); };
+        std::ranges::for_each(std::views::zip(places, members) | std::views::filter(writable), [&](const auto& entry) {
+            const auto& [place, join] = entry;
+            double depth{};
+            double distance{};
+            const bool inside = context.PickPoint(reader.placement().frame.sized * place, &depth, &distance);
+            const bool before = scene::equal(list->values[join.component].current, 1.0);
+            selected.insert_or_assign(join.component, chooses(before, inside) ? 1.0 : 0.0);
+        });
+        const auto apply = [&] {
+            return press(list, selected.keys(), document.RuntimeSerialNumber(), active, authority).and_then([&](Hold held) {
+                auto accepted = std::views::zip_transform([&](std::uint32_t column, double value) {
+                    const auto limit = scene::scale_of(reader.rows().components[column]).side_of(value);
+                    return std::clamp(value, limit.Min(), limit.Max());
+                }, selected.keys(), selected.values()) | std::ranges::to<std::vector>();
+                return resolve(*held, selected.keys(), selected.values(), accepted).and_then([&] {
+                    std::ranges::for_each(std::views::zip(selected.keys(), selected.values(), accepted), [&](const auto& sample) {
+                        const auto& [column, requested, value] = sample;
+                        scene::track(*list, column, value, requested);
+                    });
+                    return drop(std::move(held), at);
+                });
+            });
+        };
+        const auto flagged = selected.empty() ? std::expected<void, values::Rhino_error>{} : apply();
         return result_of(flagged.and_then([&] {
+            const bool publish = !selected.empty() || retire(*list, *authority, at);
+            if (!publish) {
+                return std::expected<void, values::Rhino_error>{std::unexpected{values::Rhino_error::declined}};
+            }
+            if (edit == std::numeric_limits<std::uint32_t>::max()) {
+                if (selected.empty()) {
+                    notify(*list, Event{.object = {.document = authority->document, .id = {}}, .kind = rhino_display_event_kind_canceled, .contact = contact});
+                }
+                return std::expected<void, values::Rhino_error>{};
+            }
+            auto event = Event::in(rhino_display_event_kind_ran, port, ON_3dPoint::Origin, edit, active);
+            event.contact = contact;
             return values::each(components, [&](const ON_COMPONENT_INDEX& component) {
-                return list->current(defined) ? raise(*list, {.component = std::bit_cast<rhino_component_index>(component), .edit = edit, .kind = rhino_display_event_kind_ran})
-                                              : std::expected<void, values::Rhino_error>{};
+                event.component = std::bit_cast<rhino_component_index>(component);
+                return list->current(defined) ? raise(*list, event) : std::expected<void, values::Rhino_error>{};
             });
         }));
     };
-    const auto selected = [&](const rhino_input& input) {
-        return values::borrowed(drawn ? getter.View() : nullptr)
-            .and_then([&](CRhinoView& view) {
-                return window_pick_of(view, getter.Rectangle2d()).and_then([&](const CRhinoPickContext& context) {
-                    return values::borrowed(view.ActiveViewport().DisplayPipeline()).transform([&](const CRhinoDisplayPipeline& pipeline) { return picked(input, context, pipeline); });
+    const auto selected = [&](std::uint32_t active) {
+        const auto* const port = drawn ? CRhinoViewport::FromRuntimeSerialNumber(captured) : nullptr;
+        return values::borrowed(port != nullptr && port->ParentView() == getter.View() && port->DocumentRuntimeSerialNumber() == authority->document ? port : nullptr)
+            .and_then([&](const CRhinoViewport& shown) {
+                return input_at(*list, active, rhino_input_kind_enclose).and_then([&](const rhino_input& input) {
+                    return window_pick_of(shown, getter.Rectangle2d()).and_then([&](const CRhinoPickContext& context) {
+                        return values::borrowed(shown.DisplayPipeline()).transform([&](const CRhinoDisplayPipeline& pipeline) { return picked(active, input, context, shown, pipeline); });
+                    });
                 });
             })
-            .value_or(getter.CommandResult());
+            .value_or(authority->active() ? getter.CommandResult() : CRhinoCommand::cancel);
     };
-    return input_at(*list, part, rhino_input_kind_enclose).transform(selected).value_or(CRhinoCommand::nothing);
+    return list->read(at, [&] { return list->part_from(*origin, part).transform(selected).value_or(drawn ? CRhinoCommand::nothing : CRhinoCommand::cancel); });
 }
 
-auto enter_number(const std::shared_ptr<scene::List>& list, double number, std::uint32_t document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    const std::optional<std::uint32_t> component = fallback_of(*list).and_then([&list](std::uint32_t part) { return step_of(*list, part); });
-    return component
-        .transform([&](std::uint32_t selected) {
-            return press(list, std::array{selected}, document).and_then([&](Hold held) {
-                return apply_move(*held, selected, number / scene::scale_of(format_of(*list, selected)), now).and_then([&] { return drop(std::move(held), now); });
+auto enter_number(const std::shared_ptr<scene::List>& list, double number, std::uint32_t document, unsigned int viewport, scene::Clock::time_point now, std::flat_map<std::uint64_t, double>& adjusted)
+    -> std::expected<void, values::Rhino_error> {
+    return fallback_of(*list)
+        .and_then([&](std::uint32_t part) {
+            return step_of(*list, part).transform([&](std::uint32_t selected) {
+                const auto* const shown = CRhinoViewport::FromRuntimeSerialNumber(viewport);
+                const auto view = values::borrowed(shown != nullptr && shown->DocumentRuntimeSerialNumber() == document ? shown : nullptr);
+                const auto authority = acquire(list, part, document, now, pointer_contact(view));
+                return press(list, std::array{selected}, document, part, authority).and_then([&](Hold held) {
+                    const auto id = list->rows->components[selected].id;
+                    authority->announce();
+                    return apply_move(*held, selected, number / scene::scale_of(format_of(*list, selected)), now).and_then([&] {
+                        adjusted.insert_or_assign(id, list->values[selected].current);
+                        return drop(std::move(held), now);
+                    });
+                });
             });
         })
         .value_or(std::expected<void, values::Rhino_error>{});
 }
 
-auto revert(scene::List& list, std::span<const double> start, std::uint32_t document) -> void {
-    const auto values = start.size() == list.values.size() ? start : std::span<const double>{};
-    std::ranges::for_each(scene::indices_of(values), [&](std::uint32_t component) { scene::track(list, component, values[component], values[component]); });
-    scene::hold(list);
-    notify(list, {.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_canceled});
+auto revert(scene::List& list, const scene::List_snapshot& start, const std::flat_map<std::uint64_t, double>& adjusted, std::uint32_t document, ON_UUID viewport) -> void {
+    const auto active = list.editing.lock();
+    auto columns = adjusted | std::views::transform([&](const auto& entry) {
+        const auto& [id, written] = entry;
+        return start.rows->component_index(id).and_then([&](std::uint32_t before) {
+            return list.rows->component_index(id).and_then([&](std::uint32_t live) {
+                const bool retained = (!active || !active->components.contains(live)) && scene::identical(list.values[live].current, written);
+                return retained ? std::optional{std::pair{live, start.values[before].current}} : std::nullopt;
+            });
+        });
+    }) | std::views::join;
+    std::vector<std::uint32_t> restored;
+    restored.reserve(adjusted.size());
+    std::ranges::for_each(columns, [&](const auto& entry) {
+        const auto& [column, value] = entry;
+        scene::track(list, column, value, value);
+        restored.push_back(column);
+    });
+    scene::hold(list, restored);
+    notify(list, {.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_canceled, .viewport = viewport});
     scene::redraw(list);
 }
 
-auto step_gizmo(scene::Scene& state, const std::shared_ptr<scene::List>& list, std::span<const double> start, std::uint32_t serial, scene::Clock::time_point& cursor)
-    -> std::optional<std::expected<void, values::Rhino_error>> {
+auto step_gizmo(scene::Scene& state,
+    const std::shared_ptr<scene::List>& list,
+    const scene::List_snapshot& start,
+    std::uint32_t serial,
+    scene::Clock::time_point& cursor,
+    ON_UUID& viewport,
+    std::flat_map<std::uint64_t, double>& adjusted) -> std::optional<std::expected<void, values::Rhino_error>> {
     Drag_subject subject{list, state, serial, cursor};
     const auto answer = Defined_drag::run(subject, serial);
     cursor = subject.last_at();
     const auto number = answer ? answer->number : std::nullopt;
-    const auto typed = subject.accept_number(number);
+    const auto typed = subject.accept_number(number, answer ? answer->viewport : 0U);
     Hold held = subject.release();
+    std::ranges::for_each(values::borrowed(held.get()), [&](const Holding& active) {
+        std::ranges::for_each(active.lowering.components(), [&](std::uint32_t column) {
+            const auto id = list->rows->components[column].id;
+            if (active.authority->superseded_columns.contains(column)) {
+                adjusted.erase(id);
+            } else {
+                adjusted.insert_or_assign(id, list->values[column].current);
+            }
+        });
+    });
+    const auto* const shown = answer ? CRhinoViewport::FromRuntimeSerialNumber(answer->viewport) : nullptr;
+    const auto observed = held && !ON_UuidIsNil(held->viewport) ? std::optional{held->viewport}
+        : values::borrowed(shown != nullptr && shown->DocumentRuntimeSerialNumber() == serial ? shown : nullptr).transform(&CRhinoViewport::ViewportId);
+    std::ranges::for_each(observed, [&](ON_UUID id) { viewport = id; });
     const auto interrupted = [&](values::Rhino_error refusal) {
         dismiss(std::move(held), cursor);
-        revert(*list, start, serial);
+        revert(*list, start, adjusted, serial, viewport);
         return std::optional{std::expected<void, values::Rhino_error>{std::unexpected{refusal}}};
     };
-    const auto advanced = [&](CRhinoGet::result result) -> std::optional<std::expected<void, values::Rhino_error>> {
+    const auto advanced = [&](const Drag_result& ended) -> std::optional<std::expected<void, values::Rhino_error>> {
         const std::expected<void, values::Rhino_error> placed =
             held ? typed.and_then([&] { return drop(std::move(held), cursor); })
-                 : number.transform([&](double value) { return enter_number(list, value, serial, cursor); }).value_or(std::expected<void, values::Rhino_error>{});
-        return result == CRhinoGet::nothing || placed.error_or(values::Rhino_error::declined) != values::Rhino_error::declined ? std::optional{placed} : std::nullopt;
+                 : number.transform([&](double value) { return enter_number(list, value, serial, ended.viewport, cursor, adjusted); }).value_or(std::expected<void, values::Rhino_error>{});
+        return ended.result == CRhinoGet::nothing || placed.error_or(values::Rhino_error::declined) != values::Rhino_error::declined ? std::optional{placed} : std::nullopt;
     };
-    const auto proceed = [&](const Drag_result& ended) { return accepts(ended.result) ? advanced(ended.result) : interrupted(refusal_of(ended.command)); };
+    const auto proceed = [&](const Drag_result& ended) { return accepts(ended.result) ? advanced(ended) : interrupted(refusal_of(ended.command)); };
     return answer ? proceed(*answer) : interrupted(answer.error());
 }
 
@@ -521,26 +792,46 @@ auto step_gizmo(scene::Scene& state, const std::shared_ptr<scene::List>& list, s
 
 auto gizmo(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const std::uint32_t serial = document.RuntimeSerialNumber();
-    const std::vector<double> start = scene::values_of(*list, &scene::Value::current);
+    const scene::List_snapshot start{.rows = list->rows, .values = list->values};
     return values::require(std::ranges::any_of(list->rows->parts, [](const rhino_part& part) { return part.input.kind == rhino_input_kind_hold; }), values::Rhino_error::declined).and_then([&] {
         scene::Clock::time_point cursor = now;
-        return settle([&] { return step_gizmo(state, list, start, serial, cursor); });
+        ON_UUID viewport{};
+        std::flat_map<std::uint64_t, double> adjusted;
+        return settle([&] { return step_gizmo(state, list, start, serial, cursor, viewport, adjusted); });
     });
 }
 
-auto drag(scene::Scene& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
-    -> std::optional<CRhinoCommand::result> {
-    const std::vector<rhino_part>& parts = list->rows->parts;
-    switch (part < parts.size() ? parts[part].input.kind : rhino_input_kind_passive) {
+auto drag(scene::Scene& state,
+    const std::shared_ptr<scene::List>& list,
+    std::uint32_t part,
+    const CRhinoDoc& document,
+    const CRhinoMouseEventArgs& mouse,
+    scene::Clock::time_point now,
+    const std::shared_ptr<Authority>& authority) -> std::optional<CRhinoCommand::result> {
+    const auto& parts = list->rows->parts;
+    const auto* const viewport = mouse.Viewport();
+    const auto serial = document.RuntimeSerialNumber();
+    const bool admitted = !list->pending && part < parts.size() && viewport != nullptr && viewport->DocumentRuntimeSerialNumber() == serial
+        && (!authority || (authority->active() && authority->list.lock() == list && authority->document == serial));
+    const auto capture = [&] {
+        const auto pointer = pointer_of(mouse, mouse.MousePosition3d(), now);
+        return authority ? authority : acquire(list, part, serial, now, pointer_contact(*viewport, pointer, pointer.device, pointer.dpi));
+    };
+    if (!admitted) {
+        std::ranges::for_each(values::borrowed(authority.get()), [&](Authority& opened) { cancel_modal(*list, opened, now); });
+        return CRhinoCommand::nothing;
+    }
+    switch (parts[part].input.kind) {
     case rhino_input_kind_hold:
-        return hold(list, part, document, mouse, now);
+        return hold(list, part, document, mouse, now, authority);
     case rhino_input_kind_enclose:
-        return enclose(list, part, document, mouse, now);
+        return enclose(list, part, document, mouse, *viewport, now, capture(), scene::Clock::now);
     case rhino_input_kind_carry:
-        return carry(state, list, part, document, now);
+        return carry(state, list, part, document, *viewport, now, capture(), scene::Clock::now);
     case rhino_input_kind_passive:
     case rhino_input_kind_press:
     case rhino_input_kind_choose:
+        std::ranges::for_each(values::borrowed(authority.get()), [&](Authority& opened) { cancel_modal(*list, opened, now); });
         return CRhinoCommand::nothing;
     }
     __builtin_verbose_trap("gestures", "input kind outside rhino_input_kind");

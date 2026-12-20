@@ -5,7 +5,6 @@ using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Mapping;
 using Microsoft.Data.Sqlite;
 using NodaTime;
-using Rasm.Sqlite.Connections;
 using Rasm.Sqlite.Search;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
@@ -23,12 +22,12 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     private enum Phase {
         Detach,
         Rename,
-        Loosen,
         Alter,
         Rebuild,
         Retire,
         Drop,
-        Create,
+        CreateTable,
+        Attach,
         Refill,
     }
 
@@ -87,59 +86,56 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
 
     // --- [PLAN]
 
+    private sealed record TableObservation(
+        SqliteTable Table, string Name, Option<string> Former, Option<HashSet<string>> Columns, Seq<(string Former, string Next)> Renames);
+
     private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Plan(Seq<SqliteObject> recorded, HashMap<string, HashSet<string>> live) {
-        Seq<SqliteTable> tables = toSeq(Tables.Values);
-        HashSet<string> declared = toHashSet(tables.Map(static table => table.Descriptor.Name.Name));
-        Seq<(string Former, string Next)> renames = tables.Choose(table => table.Former
-            .Filter(former => live.ContainsKey(former) && !live.ContainsKey(table.Descriptor.Name.Name))
-            .Map(former => (Former: former, Next: table.Descriptor.Name.Name)));
-        HashMap<string, string> formerTables = toHashMap(renames.Map(static rename => (rename.Next, rename.Former)));
-        Seq<SqliteObject> ledger = recorded.Map(row => renames.Fold(row, static (held, rename) => held.Reowned(rename.Former, rename.Next))).Strict();
-        ILookup<string, SqliteObject> owned = ledger.ToLookup(static row => row.Owner, StringComparer.Ordinal);
-        HashMap<string, HashSet<string>> columns = renames.Fold(
-            live,
-            static (held, rename) => held.Find(rename.Former).Map(names => held.Remove(rename.Former).Add(rename.Next, names)).IfNone(held));
-        ILookup<string, (string Former, string Next)> renamedColumns = tables.SelectMany(table => {
+        Seq<TableObservation> tables = toSeq(Tables.Values.OrderBy(static table => table.Descriptor.Name.Name, StringComparer.Ordinal)).Map(table => {
             string name = table.Descriptor.Name.Name;
-            return ColumnRenames(table, columns.Find(name)).Map(rename => (Table: name, Rename: rename));
-        }).ToLookup(static row => row.Table, static row => row.Rename, StringComparer.Ordinal);
-        HashMap<(string Table, string Next), string> formerColumns = toHashMap(renamedColumns
-            .SelectMany(static table => table.Select(rename => ((table.Key, rename.Next), rename.Former))));
-        string FormerTable(string next) => formerTables.Find(next).IfNone(next);
-        string FormerColumn(string tableName, string next) => formerColumns.Find((tableName, next)).IfNone(next);
-        (Seq<SqliteObject> retired, Seq<SqliteObject> kept) = ledger.Filter(row => !declared.Contains(row.Owner)).Partition(row => Retired.Contains(row.Owner));
-        Seq<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded)> changes = tables
-            .Map(table => Changed(table, toSeq(owned[table.Descriptor.Name.Name]), columns.Find(table.Descriptor.Name.Name), toSeq(renamedColumns[table.Descriptor.Name.Name]), FormerTable, FormerColumn))
-            .Strict();
+            Option<string> former = table.Former.Filter(old => live.ContainsKey(old.IdentifierKey()) && !live.ContainsKey(name.IdentifierKey()));
+            Option<HashSet<string>> columns = live.Find(former.IfNone(name).IdentifierKey());
+            Seq<(string Former, string Next)> renames = table.Columns.Choose(column => column.Former
+                .Filter(old => columns.Exists(names => names.Contains(old.IdentifierKey()) && !names.Contains(column.Name.IdentifierKey())))
+                .Map(old => (Former: old, Next: column.Name))).Strict();
+            return new TableObservation(table, name, former, columns, renames);
+        }).Strict();
+        HashMap<string, string> formerTables = toHashMap(tables.Choose(table => table.Former.Map(former => (table.Name.IdentifierKey(), former))));
+        HashMap<(string Table, string Column), string> formerColumns = toHashMap(tables.Bind(table => table.Renames
+            .Map(rename => ((table.Name.IdentifierKey(), rename.Next.IdentifierKey()), rename.Former))));
+        string FormerTable(string name) => formerTables.Find(name.IdentifierKey()).IfNone(name);
+        string FormerColumn(string table, string column) => formerColumns.Find((table.IdentifierKey(), column.IdentifierKey())).IfNone(column);
+
+        ILookup<string, SqliteObject> owned = recorded.ToLookup(static row => row.Owner.IdentifierKey(), StringComparer.Ordinal);
+        HashSet<string> declared = toHashSet(tables.Map(table => FormerTable(table.Name).IdentifierKey()));
+        HashSet<string> retiredTables = toHashSet(Retired.Map(static name => name.IdentifierKey()));
+        (Seq<SqliteObject> retired, Seq<SqliteObject> kept) = recorded.Filter(row => !declared.Contains(row.Owner.IdentifierKey()))
+            .Partition(row => retiredTables.Contains(row.Owner.IdentifierKey()));
+        Seq<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded)> changes = tables.Map(table => Changed(
+            table.Table, toSeq(owned[FormerTable(table.Name).IdentifierKey()]).Map(row => table.Former.Map(former => row.Reowned(former, table.Name)).IfNone(row)),
+            table.Columns, table.Renames, FormerTable, FormerColumn)).Strict();
         return (
-            toSeq((renames.Map(static rename => Altered(Phase.Rename, rename.Next, $"ALTER TABLE {rename.Former.Quoted()} RENAME TO {rename.Next.Quoted()}"))
+            toSeq((tables.Choose(table => table.Former.Map(former => Altered(Phase.Rename, table.Name,
+                        $"ALTER TABLE {former.Quoted()} RENAME TO {table.Name.Quoted()}")))
                     + changes.Bind(static change => change.Steps)
-                    + retired
-                        .Filter(row => row.Kind is SqliteObjectKind.Lexical || (row.Kind is SqliteObjectKind.Vector && Vec0.IsSome))
+                    + retired.Filter(row => row.Kind is SqliteObjectKind.Lexical || (row.Kind is SqliteObjectKind.Vector && Vec0.IsSome))
                         .Map(static row => Altered(Phase.Drop, row.Name, row.Dropped))
-                    + toSeq(Retired)
-                        .Filter(name => columns.ContainsKey(name) && !declared.Contains(name))
+                    + toSeq(Retired).Filter(name => live.ContainsKey(name.IdentifierKey()) && !declared.Contains(name.IdentifierKey()))
                         .Map(static name => Altered(Phase.Retire, name, $"DROP TABLE {name.Quoted()}")))
                 .OrderBy(static row => row.Phase)),
             changes.Bind(static change => change.Recorded) + kept + retired.Filter(row => row.Kind is SqliteObjectKind.Vector && Vec0.IsNone));
     }
 
-    private static Seq<(string Former, string Next)> ColumnRenames(SqliteTable table, Option<HashSet<string>> live)
-        => table.Columns.Choose(column => column.Former
-            .Filter(former => live.Exists(names => names.Contains(former) && !names.Contains(column.Name)))
-            .Map(former => (Former: former, Next: column.Name))).Strict();
-
     private (Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded) Changed(SqliteTable table, Seq<SqliteObject> ledger, Option<HashSet<string>> live,
         Seq<(string Former, string Next)> renames, Func<string, string> formerTable, Func<string, string, string> formerColumn) {
         string name = table.Descriptor.Name.Name;
-        Option<HashSet<string>> columns = live.Map(names => renames.Fold(names, static (held, rename) => held.Remove(rename.Former).Add(rename.Next)));
+        Option<HashSet<string>> columns = live.Map(names => renames.Fold(names, static (held, rename) => held.Remove(rename.Former.IdentifierKey()).Add(rename.Next.IdentifierKey())));
         (Seq<SqliteObject> frozen, Seq<SqliteObject> recorded) = ledger
             .Map(row => renames.Fold(row, static (held, rename) => held.RekeyedColumn(rename.Former, rename.Next)))
             .Partition(row => row.Kind is SqliteObjectKind.Vector && Vec0.IsNone);
-        HashSet<string> expected = toHashSet(recorded.Filter(static row => row.Kind is SqliteObjectKind.Column or SqliteObjectKind.RowId).Map(static row => row.Name));
+        HashSet<string> expected = toHashSet(recorded.Filter(static row => row.Kind is SqliteObjectKind.Column or SqliteObjectKind.RowId).Map(static row => row.Name.IdentifierKey()));
         return (
             (ledger.IsEmpty, columns.Map(names => names == expected).ToNullable()) switch {
-                (true, null) => (Phase.Create, (SchemaStep)new SchemaStep.Create(name, table.Created(name)))
+                (true, null) => (Phase.CreateTable, (SchemaStep)new SchemaStep.Create(name, table.Created(name)))
                     .Cons(Edits([], table.Objects.Filter(static part => part.IsAttached)).Bind(static edit => Replaced(edit.Was, edit.Now))),
                 (true, not null) => Seq(Halted(name, "live table has no recorded schema")),
                 (false, null) => Seq(Halted(name, "recorded table is missing from the database")),
@@ -192,14 +188,13 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     private static Seq<(Phase Phase, SchemaStep Step)> Replaced(Option<SqliteObject> was, Option<SqliteObject> now)
         => was.Map(static row => Altered(Departure(row.Kind), row.Path, row.Dropped)).ToSeq()
             + now.Map(row => row.IsAttached && was.IsNone
-                ? (Phase.Create, new SchemaStep.Create(row.Path, row.Added))
-                : Altered(row.IsAttached ? Phase.Create : Phase.Alter, row.Path, row.Added)).ToSeq();
+                ? (Phase.Attach, new SchemaStep.Create(row.Path, row.Added))
+                : Altered(row.IsAttached ? Phase.Attach : Phase.Alter, row.Path, row.Added)).ToSeq();
 
     private static Phase Departure(SqliteObjectKind kind)
         => kind switch {
             SqliteObjectKind.Index or SqliteObjectKind.Trigger => Phase.Detach,
-            SqliteObjectKind.Check => Phase.Loosen,
-            SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.RowId => Phase.Alter,
+            SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.RowId or SqliteObjectKind.Check or SqliteObjectKind.Catalog => Phase.Alter,
             SqliteObjectKind.Table => Phase.Retire,
             SqliteObjectKind.Lexical or SqliteObjectKind.Vector => Phase.Drop,
         };
@@ -210,23 +205,8 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
 
     // --- [APPLICATION]
 
-    internal IO<Seq<SchemaStep>> Reconcile(DataConnection db, SchemaMode mode)
-        => mode switch {
-            SchemaMode.PlanOnly => Planned(db).Map(static plan => plan.Steps.Map(static row => row.Step).Strict()),
-            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => (
-                from handle in IO.lift(() => SqliteDatabase.Handle((SqliteConnection)db.OpenDbConnection()))
-                from saved in ForeignKeys(handle, -1)
-                from disabled in use(ForeignKeys(handle, 0), _ => ForeignKeys(handle, saved).Map(static _ => unit))
-                from steps in Applied(db, mode)
-                select steps).Bracket(),
-        };
-
-    private static IO<int> ForeignKeys(sqlite3 handle, int enabled)
-        => IO.lift(() => {
-            int code = raw.sqlite3_db_config(handle, raw.SQLITE_DBCONFIG_ENABLE_FKEY, enabled, out int current);
-            SqliteException.ThrowExceptionForRC(code, handle);
-            return current;
-        });
+    internal IO<Seq<SchemaStep>> Inspect(DataConnection db)
+        => Planned(db).Map(static plan => plan.Steps.Map(static row => row.Step).Strict());
 
     private IO<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded, HashSet<(SqliteObjectKind Kind, string Name)> Attached)> Planned(DataConnection db)
         => from exists in IO.liftAsync(env => db.ExecuteAsync<long>(
@@ -235,47 +215,49 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                new DataParameter("ledger", db.MappingSchema.GetEntityDescriptor(typeof(SqliteObject)).Name.Name)))
            from recorded in exists is 0 ? IO.pure<SqliteObject[]>([]) : IO.liftAsync(env => db.GetTable<SqliteObject>().ToArrayAsync(env.Token))
            from columns in IO.liftAsync(env => db.QueryToArrayAsync(
-               static row => (Table: row.GetString(0), Name: row.GetString(1)),
-               "SELECT l.name, x.name FROM pragma_table_list AS l, pragma_table_xinfo(l.name, l.schema) AS x WHERE l.schema = 'main' AND l.type = 'table'",
+               static row => (Table: row.GetString(0), Name: row.GetString(1), Type: row.GetString(2), Strict: row.GetBoolean(3), RowId: !row.GetBoolean(4)),
+               "SELECT l.name, x.name, x.type, l.strict, l.wr FROM pragma_table_list AS l, pragma_table_xinfo(l.name, l.schema) AS x WHERE l.schema = 'main' AND l.type = 'table'",
                env.Token))
-           from attachments in IO.liftAsync(env => db.QueryToArrayAsync(
-               static row => (Type: row.GetString(0), Table: row.GetString(1), Name: row.GetString(2)),
-               """
-               SELECT type, tbl_name, name FROM main.sqlite_schema WHERE type IN ('index', 'trigger') AND sql IS NOT NULL
-               UNION ALL
-               SELECT type, name, name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual'
-               """,
-               env.Token))
-           let live = toHashSet(attachments)
-           let present = toSeq(recorded).Filter(row => row.Kind switch {
-               SqliteObjectKind.Index => live.Contains(("index", row.Owner, row.Name)),
-               SqliteObjectKind.Trigger => live.Contains(("trigger", row.Owner, row.Name)),
-               SqliteObjectKind.Lexical => live.Contains(("virtual", row.Name, row.Name)),
-               SqliteObjectKind.Vector => Vec0.IsNone || live.Contains(("virtual", row.Name, row.Name)),
-               SqliteObjectKind.Table or SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.Check or SqliteObjectKind.RowId => true,
-           })
-           let plan = Plan(
-               present,
-               toHashMap(columns
-                   .ToLookup(static column => column.Table, static column => column.Name, StringComparer.Ordinal)
-                   .Select(static table => (table.Key, toHashSet(table)))))
-           select (plan.Steps, plan.Recorded, toHashSet(
-               from row in recorded
+           from catalog in Catalog(db)
+           let definitions = toHashMap(catalog.Map(static row => ((row.Type, row.Name.IdentifierKey()), row.Sql)))
+           let previous = toSeq(recorded)
+           let present = previous.Filter(row => row.Kind is not SqliteObjectKind.Catalog &&
+               ((row.Kind is SqliteObjectKind.Vector && Vec0.IsNone) || row.CatalogKey.ForAll(definitions.ContainsKey)))
+           let shape = toHashMap(columns.Select(static column => ((column.Table.IdentifierKey(), column.Name.IdentifierKey()), column)))
+           let shapes = previous.Filter(static row => row.Kind is SqliteObjectKind.Column or SqliteObjectKind.RowId)
+               .Filter(row => shape.Find((row.Owner.IdentifierKey(), row.Name.IdentifierKey())).Exists(column =>
+                   !column.Strict || !column.RowId || !DeclaredType(row, column.Type)))
+               .Map(static row => Halted(row.Path, "live storage type or table mode differs from the declaration"))
+           let drift = previous.Filter(static row => row.Kind is SqliteObjectKind.Catalog)
+               .Filter(row => row.CatalogKey.Bind(definitions.Find).Exists(sql => !string.Equals(row.Sql, sql, StringComparison.Ordinal)))
+               .Map(static row => Halted(row.Name, "live definition changed outside reconciliation"))
+           let plan = Plan(present, toHashMap(columns.GroupBy(static row => row.Table.IdentifierKey(), StringComparer.Ordinal)
+               .Select(static table => (table.Key, toHashSet(table.Select(static column => column.Name.IdentifierKey()))))))
+           select (shapes + drift + plan.Steps, plan.Recorded, toHashSet(
+               from row in previous
                where row.Kind is SqliteObjectKind.Index or SqliteObjectKind.Trigger
-               select (row.Kind, row.Name)));
+               select (row.Kind, row.Name.IdentifierKey())));
 
-    private IO<Seq<SchemaStep>> Applied(DataConnection db, SchemaMode mode)
-        => IO.liftAsync(env => db.BeginTransactionAsync(env.Token)).Using(transaction =>
-                from plan in Planned(db)
-                from steps in IO.lift(StoreSchema.Gate(mode, plan.Steps.Map(static row => row.Step).Strict()))
-                from applied in steps.MapM(step => Execute(db, plan.Attached, step))
-                from orphans in plan.Steps.Exists(static row => row.Phase is Phase.Rebuild or Phase.Retire)
-                    ? IO.liftAsync(env => db.QueryToArrayAsync<string>("""SELECT "table" FROM pragma_foreign_key_check""", env.Token))
-                    : IO.pure<string[]>([])
-                from sound in IO.lift(Fault.Unless(orphans is [], StorageReason.SchemaBlocked, toSeq(orphans)))
-                from recorded in when(!steps.IsEmpty, Record(db, plan.Recorded))
-                from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
-                select applied);
+    private static bool DeclaredType(SqliteObject row, string type) {
+        string prefix = row.Name.Quoted() + " " + type;
+        return string.Equals(row.Sql, prefix, StringComparison.OrdinalIgnoreCase) || row.Sql.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IO<Seq<(string Type, string Name, string Sql)>> Catalog(DataConnection db)
+        => IO.liftAsync(env => db.QueryToArrayAsync(static row => (Type: row.GetString(0), Name: row.GetString(1), Sql: row.GetString(2)),
+               "SELECT type, name, sql FROM main.sqlite_schema WHERE sql IS NOT NULL", env.Token))
+            .Map(toSeq);
+
+    internal IO<Seq<SchemaStep>> Apply(DataConnection db, SchemaMode mode)
+        => from plan in Planned(db)
+           from steps in IO.lift(StoreSchema.Gate(mode, plan.Steps.Map(static row => row.Step).Strict()))
+           from applied in steps.MapM(step => Execute(db, plan.Attached, step))
+           from orphans in plan.Steps.Exists(static row => row.Phase is Phase.Rebuild or Phase.Retire)
+               ? IO.liftAsync(env => db.QueryToArrayAsync<string>("""SELECT "table" FROM pragma_foreign_key_check""", env.Token))
+               : IO.pure<string[]>([])
+           from sound in IO.lift(Fault.Unless(orphans is [], StorageReason.SchemaBlocked, toSeq(orphans)))
+           from recorded in when(!steps.IsEmpty, Record(db, plan.Recorded))
+           select applied;
 
     private static IO<SchemaStep> Execute(DataConnection db, HashSet<(SqliteObjectKind Kind, string Name)> attached, SchemaStep step)
         => from expanded in step is SchemaStep.Rebuild rebuild
@@ -288,7 +270,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                        env.Token,
                        new DataParameter("table", rebuild.ObjectName)))
                    .Map<SchemaStep>(held => rebuild with {
-                       Sql = rebuild.Sql + toSeq(held).Filter(row => !attached.Contains((row.Kind, row.Name))).Map(static row => row.Sql),
+                       Sql = rebuild.Sql + toSeq(held).Filter(row => !attached.Contains((row.Kind, row.Name.IdentifierKey()))).Map(static row => row.Sql),
                    })
                : IO.pure(step)
            from ran in (expanded switch {
@@ -296,19 +278,23 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                SchemaStep.Alter { Sql: var sql } => Seq(sql),
                SchemaStep.Rebuild { Sql: var statements } => statements,
                SchemaStep.Hazard => [],
-           }).MapM(db.Executed)
+           }).IterM(db.Executed)
            select expanded;
 
     private static IO<Unit> Record(DataConnection db, Seq<SqliteObject> ledger)
-        => from created in IO.liftAsync(env => db.CreateTableAsync<SqliteObject>(tableOptions: TableOptions.CreateIfNotExists, token: env.Token))
+        => from definitions in Catalog(db)
+           let tracked = toHashSet(ledger.Choose(static row => row.CatalogKey))
+           let catalog = definitions.Filter(row => tracked.Contains((row.Type, row.Name.IdentifierKey())))
+               .Map(static row => new SqliteObject(SqliteObjectKind.Catalog, row.Type, row.Name, row.Sql))
+           from created in IO.liftAsync(env => db.CreateTableAsync<SqliteObject>(tableOptions: TableOptions.CreateIfNotExists, token: env.Token))
            from cleared in IO.liftAsync(env => db.GetTable<SqliteObject>().DeleteAsync(env.Token))
-           from written in IO.liftAsync(env => db.BulkCopyAsync(ledger, env.Token))
+           from written in IO.liftAsync(env => db.BulkCopyAsync(ledger + catalog, env.Token))
            select unit;
 
     // --- [MAINTENANCE]
 
     internal IO<Seq<MaintenanceStep>> Merged(DataConnection db, MaintenanceMode mode) {
-        return toSeq(Tables.Values).Choose(static table => table.Lexical).MapM(Merge).Map(static rows => rows.Somes());
+        return toSeq(Tables.Values).Choose(static table => table.Lexical).ChooseM(Merge);
 
         IO<Option<MaintenanceStep>> Merge(SqliteLexical lexical)
             => from segments in IO.liftAsync(env => db.ExecuteAsync<long>($"SELECT count(DISTINCT segid) FROM {$"{lexical.Name}_idx".Quoted()}", env.Token))
@@ -334,16 +320,13 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                env.Token))
                from lexical in toSeq(Tables.Values)
                    .Choose(static table => table.Lexical)
-                   .MapM(Integrity)
-               let refills = toSeq(Tables.Values).Bind(table => table.Refills(hasVec0))
-               select (toSeq(rows) + lexical.Somes()).Map<MaintenanceStep>(damage => new MaintenanceStep.Finding(
-                   damage.Subject,
-                   damage.Reason,
-                   Some(string.Join("; ", refills.Filter(refill => string.Equals(refill.Name, damage.Subject, StringComparison.Ordinal)).Map(static refill => refill.Sql)))
-                       .Filter(static sql => sql is not "")));
+                   .ChooseM(Integrity)
+               let refills = Tables.Values.SelectMany(table => table.Refills(hasVec0)).ToLookup(static refill => refill.Name, static refill => refill.Sql, StringComparer.Ordinal)
+               select (toSeq(rows) + lexical).Map<MaintenanceStep>(damage => new MaintenanceStep.Finding(damage.Subject, damage.Reason,
+                   Optional(string.Join("; ", refills[damage.Subject])).Filter(static sql => sql.Length > 0)));
 
         IO<Option<(string Subject, string Reason)>> Integrity(SqliteLexical index)
-            => db.Executed($"INSERT INTO {index.Name.Quoted()}({index.Name.Quoted()}, rank) VALUES('integrity-check', 1)")
+            => db.Executed(index.Command("integrity-check", 1))
                 .Map(static _ => Option<(string Subject, string Reason)>.None)
                 | @catch(
                     static error => error.Exception.Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_CORRUPT }),

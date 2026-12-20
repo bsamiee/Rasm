@@ -34,7 +34,7 @@ struct Widgets : std::enable_shared_from_this<Widgets> {
 
     auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const ON_wString&;
 
-    auto edit(const std::shared_ptr<Object_binding>& binding, const Held_part& target) -> ON_wString;
+    auto edit(const std::shared_ptr<Object_binding>& binding, const Held_part& target, unsigned int viewport) -> ON_wString;
 
 private:
     ON_UUID product_;
@@ -46,8 +46,8 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto add_object(scene::Scene& display, Widgets& widgets, const Grips& grips, rhino_handle list, const rhino_object_host& object_host) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_object(scene::Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, const rhino_object_host& object_host, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto add_phantom(scene::Scene& display, Widgets& widgets, const Grips& grips, rhino_handle list, std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_phantom(scene::Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, std::uint32_t document, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

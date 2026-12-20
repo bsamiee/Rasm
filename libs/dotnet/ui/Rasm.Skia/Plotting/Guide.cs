@@ -1,14 +1,20 @@
-using SuperLinq;
 using System.Numerics;
+using System.Numerics.Tensors;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record Datum(float Value) {
+    public Option<string> Label { get; init; }
+    public StyleRole Role { get; init; } = StyleRole.Crosshair;
+}
 
 public sealed record Guide(PhysicalAxis Along) {
     public Fraction Edge { get; init; } = Fraction.MinValue;
@@ -16,12 +22,12 @@ public sealed record Guide(PhysicalAxis Along) {
     public Option<string> Title { get; init; }
     public Option<Func<float, string>> Format { get; init; }
     public Option<Seq<(float Value, bool Major)>> Ticks { get; init; }
+    public Seq<Datum> Datums { get; init; }
+    public Option<Metric> Stem { get; init; }
     public bool Grid { get; init; } = true;
     public float Angle { get; init; }
 
     public static Guide Secondary(PhysicalAxis along, Axis axis) => new(along) { Axis = axis, Edge = Fraction.MaxValue, Grid = false };
-
-    internal float Primary(PlotPlane plane, float value) => Axis.Map(axis => plane.Value(Along, axis.Fraction(value))).IfNone(value);
 }
 
 internal sealed record Gutter(Vector2 Start, Vector2 End) {
@@ -42,37 +48,109 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     // --- [PLOTS]
 
-    private sealed record Marked(Guide Guide, Option<float> Spacing, Seq<(float Value, bool Major)> Ticks, Seq<(float Value, LayoutNode Layout)> Labels, Option<LayoutNode> Title) {
-        internal Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> Placements(PlotFrame frame, float gap, bool fitLabels = true) {
-            SKRect data = frame.Box;
-            PhysicalAxis along = Guide.Along;
-            PhysicalAxis cross = along.Cross;
-            bool radial = frame.Plane is PlotPlane.Polar && along == PhysicalAxis.Horizontal;
-            float share = radial && Guide.Edge == Fraction.MinValue ? 1f : (float)Guide.Edge;
-            Vector2 edge = cross.With(Vector2.Zero, frame.Plane.Value(cross, share));
-            Seq<SKPoint> anchors = frame.Points(Labels.Map(label => along.With(edge, Guide.Primary(frame.Plane, label.Value))));
-            float outward = frame.Sign(cross) * MathF.CopySign(1f, share - (float)Fraction.Half);
-            float origin = outward < 0f ? cross.Of(data.Location) : cross.End(data);
-            Vector2 center = new(data.MidX, data.MidY);
-            Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> labels = Labels.Zip(anchors, (label, at) => {
-                SKSize turned = Turned(label.Layout);
-                Vector2 position = radial ? PolarAt(center, at, turned, gap) : OutsideAt(along.Of(at), gap, turned);
-                return Place(label.Layout, position, turned);
-            }).Strict();
-            Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> kept = fitLabels ? Nonoverlapping(labels, along, radial, gap) : labels;
-            return kept + Title.Map(title => {
+    private readonly record struct Line(Figure.Grid Figure, StyleRole Role, SKRect Frame);
+
+    private readonly record struct Placement(LayoutNode Layout, SKRect Frame, SKRect Reach) {
+        internal Placement(LayoutNode layout, SKSize turned, Vector2 center) : this(layout, Centered(center, layout.Intrinsic), Centered(center, turned)) { }
+
+        internal bool Placed => float.IsFinite(Reach.Left) && float.IsFinite(Reach.Top);
+
+        internal bool Clears(Placement other, float gap) => !SKRect.Inflate(Reach, gap, gap).IntersectsWith(other.Reach);
+
+        internal static bool Spaced(Seq<Placement> row, float gap)
+            => row.Count <= 1 || row.Zip(row.Count > 2 ? row.Tail.Add(row[0]) : row.Tail).ForAll(pair => pair.First.Clears(pair.Second, gap));
+
+        private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - size.Width / 2f, center.Y - size.Height / 2f, size.Width, size.Height);
+    }
+
+    private readonly record struct Rail(Guide Guide, PlotFrame Frame) {
+        private bool Polar => Frame.Plane is PlotPlane.Polar;
+
+        private bool Outward => Polar || (float)Guide.Edge > 0.5f;
+
+        private Vector2 Center => new(Frame.Box.MidX, Frame.Box.MidY);
+
+        internal bool Radial => Polar && Guide.Along == PhysicalAxis.Horizontal;
+
+        internal float Share => Radial && Guide.Edge == Fraction.MinValue ? 1f : (float)Guide.Edge;
+
+        internal SKPoint At(float share) => Frame.Projected(Guide.Along.With(new Vector2(Share), share));
+
+        internal Option<AxisRange> Across(float stem)
+            => AxisRange.Validated(Share, Share + (Outward ? stem : -stem) / Frame.Pixels(Guide.Along.Cross)).ToOption();
+
+        internal SKRect Reach(float stem)
+            => Polar ? SKRect.Inflate(Frame.Box, stem, stem) : SKRect.Union(Frame.Box, SKRect.Create(Beside(At(0.5f), SKSize.Empty, stem), SKSize.Empty));
+
+        internal Vector2 Beside(SKPoint at, SKSize size, float clear) {
+            (PhysicalAxis cross, SKRect box) = (Guide.Along.Cross, Frame.Box);
+            int sign = Frame.Sign(cross);
+            Vector2 ray = Ray(Radial ? at : At(1f));
+            return Polar ? Beyond(at, Radial ? ray : new Vector2(ray.Y, -ray.X), size, clear)
+                : Beyond(cross.With(at, cross.Of(box.Location) + (sign < 0 ? 1f - Share : Share) * cross.Of(box.Size)),
+                    cross.With(Vector2.Zero, Outward ? sign : -sign), size, clear);
+        }
+
+        internal Vector2 Titled(SKSize size, float gap, float stem, Seq<Placement> row) {
+            PhysicalAxis cross = Guide.Along.Cross;
+            return Radial ? Beyond(new Vector2(Center.X, row.Map(static held => held.Reach.Top).Min(Reach(stem).Top)), -Vector2.UnitY, size, gap)
+                : Polar ? Beyond(At(1f), Ray(At(1f)), size, 2f * gap)
+                : Beside(Guide.Along.With(Vector2.Zero, Guide.Along.Of(Center)), size, stem + 2f * gap + row.Map(held => cross.Of(held.Reach.Size)).Max(0f));
+        }
+
+        private Vector2 Ray(Vector2 at) => at == Center ? Vector2.UnitX : Vector2.Normalize(at - Center);
+
+        private static Vector2 Beyond(Vector2 from, Vector2 toward, SKSize size, float clear)
+            => from + toward * (clear + Vector2.Dot(Vector2.Abs(toward) / 2f, new Vector2(size.Width, size.Height)));
+    }
+
+    private sealed record Marked(Guide Guide, float Stem, Option<float> Spacing, Seq<(float Value, bool Major, float Share)> Ticks,
+        Seq<(float Value, float Share, LayoutNode Layout)> Labels, Seq<(Datum Datum, float Share, Option<LayoutNode> Label)> Datums, Option<LayoutNode> Title) {
+        internal Seq<Placement> Row(PlotFrame frame, float gap) {
+            Rail rail = new(Guide, frame);
+            return Labels.Map(label => Beside(rail, label.Share, label.Layout, gap)).Strict();
+        }
+
+        internal Seq<Placement> Placements(PlotFrame frame, float gap) {
+            Rail rail = new(Guide, frame);
+            Seq<Placement> labels = Row(frame, gap);
+            int origin = TensorPrimitives.IndexOfMinMagnitude<float>([.. Labels.Map(static label => label.Value)]);
+            Seq<Placement> thinned = labels.IsEmpty ? [] : Enumerable.Range(1, labels.Count)
+                .Select(stride => toSeq(labels.Where((held, index) => held.Placed && (index - origin) % stride is 0)).Strict())
+                .First(row => Placement.Spaced(row, gap));
+            Seq<Placement> named = Datums.Choose(datum => datum.Label.Map(label => Beside(rail, datum.Share, label, gap))).Filter(static held => held.Placed)
+                .Fold(Seq<Placement>(), (kept, held) => kept.ForAll(prior => prior.Clears(held, gap)) ? kept.Add(held) : kept);
+            Seq<Placement> row = named + thinned.Filter(held => named.ForAll(prior => prior.Clears(held, gap)));
+            return row + Title.Map(title => {
                 SKSize turned = Turned(title);
-                Vector2 position = radial
-                    ? new Vector2(data.MidX, kept.Map(static held => held.Reach.Top).Min(data.Top) - gap - turned.Height / 2f)
-                    : OutsideAt(along.Of(center), 2f * gap + kept.Map(held => cross.Of(held.Reach.Size)).Max(0f), turned);
-                return Place(title, position, turned);
+                return new Placement(title, turned, rail.Titled(turned, gap, Stem, row));
             }).ToSeq();
+        }
 
-            Vector2 OutsideAt(float at, float clear, SKSize turned)
-                => along.With(cross.With(Vector2.Zero, origin + outward * (clear + cross.Of(turned) / 2f)), at);
+        internal Seq<Line> Lines(PlotFrame frame) {
+            Rail rail = new(Guide, frame);
+            SKRect reach = rail.Reach(Stem);
+            return (Guide.Grid ? Ruled(AxisRange.Unit, AxisRange.Unit, frame.Box) : [])
+                + (from whole in rail.Across(Stem)
+                   from half in rail.Across(Stem / 2f)
+                   select Ruled(whole, half, reach).Add(new Line(new Figure.Grid(Guide.Along.Cross) { Positions = Seq((rail.Share, true)) }, StyleRole.Grid, reach))).IfNone([])
+                + Datums.Map(datum => new Line(Drawn([(datum.Datum.Value, true, datum.Share)]), datum.Datum.Role, frame.Box));
+        }
 
-            static (LayoutNode Layout, SKRect Frame, SKRect Reach) Place(LayoutNode layout, Vector2 at, SKSize turned)
-                => (layout, Centered(at, layout.Intrinsic), Centered(at, turned));
+        private Seq<Line> Ruled(AxisRange major, AxisRange minor, SKRect reach)
+            => Seq((Major: true, Across: major, Role: StyleRole.Grid), (Major: false, Across: minor, Role: StyleRole.GridFine))
+                .Filter(line => Ticks.Exists(tick => tick.Major == line.Major))
+                .Map(line => new Line(Drawn(Ticks) with { Major = line.Major, Across = line.Across, Spacing = Spacing }, line.Role, reach));
+
+        private Figure.Grid Drawn(Seq<(float Value, bool Major, float Share)> ticks)
+            => new(Guide.Along) {
+                Positions = ticks.Map(static tick => (tick.Share, tick.Major)).Strict(),
+                Ticks = Guide.Axis.IsNone ? ticks.Map(static tick => (tick.Value, tick.Major)).Strict() : None,
+            };
+
+        private Placement Beside(Rail rail, float share, LayoutNode label, float gap) {
+            SKSize turned = Turned(label);
+            return new Placement(label, turned, rail.Beside(rail.At(share), turned, gap + Stem));
         }
     }
 
@@ -94,28 +172,20 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         LayoutNode Measured() {
             RoleStyle tick = layout.Within(StyleRole.Tick);
             float gap = tick[StyleLength.Gap];
-            Seq<bool> fitting = [false, true];
-            (Gutter reached, Seq<Marked> marks, HashMap<Seq<Key>, LayoutNode> prior) = fitting
-                .Fold((Reached: this, Marks: Seq<Marked>(), Prior: Pathed(generated.Bind(static member => member.Members))), (pass, fitLabels) => {
+            (Gutter reached, Seq<Marked> marks, HashMap<Seq<Key>, LayoutNode> prior) = toSeq(Enumerable.Range(0, 2))
+                .Fold((Reached: this, Marks: Seq<Marked>(), Prior: Pathed(generated.Bind(static member => member.Members))), (pass, _) => {
                     SKRect box = pass.Reached.Inside(content);
                     PlotFrame probe = plot.Plane.In(box);
-                    Seq<Marked> marked = Marks(room, plot.Guides, probe, tick, fitLabels, pass.Prior);
-                    Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> placed = marked.Bind(mark => mark.Placements(probe, gap, fitLabels)).Strict();
-                    SKRect extent = placed.Fold(box, static (reach, label) => SKRect.Union(reach, label.Reach));
+                    Seq<Marked> marked = Marks(room, plot.Guides, probe, tick[StyleLength.Spacing], gap, pass.Prior);
+                    Seq<Placement> placed = marked.Bind(mark => mark.Placements(probe, gap)).Strict();
+                    SKRect extent = (placed.Map(static label => label.Reach) + marked.Filter(static mark => mark.Stem > 0f).Map(mark => new Rail(mark.Guide, probe).Reach(mark.Stem)))
+                        .Fold(box, static (held, reach) => SKRect.Union(held, reach));
                     return (pass.Reached.Max(Outside(box, extent)), marked, pass.Prior + Pathed(placed.Map(static label => label.Layout)));
                 });
             SKRect data = reached.Inside(content);
             PlotFrame frame = plot.Plane.In(data);
-            Seq<View.Mark> grids = from rule in marks.Filter(static mark => mark.Guide.Grid).Map(mark => (mark.Guide.Along, mark.Spacing,
-                                       Ticks: mark.Ticks.Map(tick => (Value: mark.Guide.Primary(plot.Plane, tick.Value), tick.Major)).Strict())).Distinct()
-                                   from role in Seq(StyleRole.Grid, StyleRole.GridFine)
-                                   let major = role == StyleRole.Grid
-                                   where rule.Ticks.Exists(at => at.Major == major)
-                                   select new View.Mark(new Figure.Grid(rule.Along) { Major = major, Spacing = rule.Spacing, Ticks = rule.Ticks }) {
-                                       Style = new(role),
-                                   };
-            return Place(data, frame, Contained(room, Key.Slot.Grid,
-                    grids.Map((grid, index) => (Layout: Built(room, Key.Slot.Grid, new Key.Ordinal((uint)index), None, grid, prior), Frame: data))),
+            return Place(data, frame, Contained(room, Key.Slot.Grid, marks.Bind(mark => mark.Lines(frame)).Distinct().Map((line, index) => (
+                    Layout: Built(room, Key.Slot.Grid, new Key.Ordinal((uint)index), None, new View.Mark(line.Figure) { Style = new(line.Role) }, prior), line.Frame))),
                 Contained(room, Key.Slot.Guides, marks.Bind(mark => mark.Placements(frame, gap)).Map(static placed => (placed.Layout, placed.Frame))), measured: true);
         }
     }
@@ -137,70 +207,52 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     // --- [LABELS]
 
-    private static Seq<Marked> Marks(AvailableSpace available, Seq<Guide> guides, PlotFrame frame, RoleStyle tick, bool fitLabels, HashMap<Seq<Key>, LayoutNode> earlier) {
+    private static Seq<Marked> Marks(AvailableSpace available, Seq<Guide> guides, PlotFrame frame, float spacing, float gap, HashMap<Seq<Key>, LayoutNode> earlier) {
         return guides.Map((guide, index) => (Guide: guide, Group: new Key.Ordinal((uint)index)))
             .Choose(row => from axis in row.Guide.Axis || frame.Plane.Dimension(row.Guide.Along)
-                           where frame.Pixels(row.Guide.Along) is > 0f and < float.PositiveInfinity
-                           select Measured(row.Guide, row.Group, axis)).Strict();
+                           let pixels = frame.Pixels(row.Guide.Along)
+                           where pixels is > 0f and < float.PositiveInfinity
+                           select Measured(row.Guide, row.Group, axis, pixels)).Strict();
 
-        Marked Measured(Guide guide, Key group, Axis axis) {
-            Func<float, string> format = guide.Format.IfNone(() => axis.Formatter(available.Pass.Format));
-            float spacing = tick[StyleLength.Spacing];
-            Seq<(float Value, bool Major)> ticks = MarksAt(spacing);
-            Seq<(float Value, LayoutNode Layout)> labels = Labels(ticks);
-            float gap = tick[StyleLength.Gap];
-            float widest = labels.Map(label => guide.Along.Of(Turned(label.Layout))).Max(0f) + gap;
-            float fitted = fitLabels ? float.Max(widest, spacing) : spacing;
-            Seq<(float Value, bool Major)> retained = guide.Ticks.IsNone && fitted > spacing ? MarksAt(fitted) : ticks;
-            Seq<(float Value, LayoutNode Layout)> measured = retained == ticks ? labels : Labels(retained);
-            Option<string> derivedTitle = guide.Title
-                || (from name in axis.Name from unit in axis.Unit select $"{name} ({unit})")
-                || axis.Name
-                || axis.Unit;
-            Option<LayoutNode> title = derivedTitle.Map(text => Text(text, TypeRole.Label, StyleRole.Caption, guide.Along.Map(horizontal: 0f, vertical: -90f), new Key.Named(nameof(Guide.Title))));
-            return new Marked(guide, Some(fitted).Filter(_ => guide.Ticks.IsNone), retained, measured, title);
+        Marked Measured(Guide guide, Key group, Axis axis, float pixels) {
+            PhysicalAxis along = guide.Along;
+            Seq<LayoutNode> captions = (guide.Title.ToSeq() + (from name in axis.Name from unit in axis.Unit select $"{name} ({unit})").ToSeq() + axis.Name.ToSeq() + axis.Unit.ToSeq())
+                .Map(text => Text(text, TypeRole.Label, new(StyleRole.Caption), along.Map(horizontal: 0f, vertical: -90f), new Key.Named(nameof(Guide.Title)))).Strict();
+            Option<LayoutNode> title = (captions.Find(caption => along.Of(Turned(caption)) <= along.Of(frame.Box.Size))
+                || toSeq(captions.OrderBy(caption => along.Of(Turned(caption)))).Head).Filter(static caption => caption.Intrinsic.Width > 0f);
+            return Fitted(spacing / pixels);
 
-            Seq<(float Value, bool Major)> MarksAt(float least)
-                => guide.Ticks.IfNone(() => axis.Ticks(least / frame.Pixels(guide.Along)))
-                    .Filter(at => float.IsFinite(at.Value) && axis.Domain.Contains(at.Value))
-                    .Map(static at => (Value: Samples.Canonical(at.Value), at.Major))
-                    .Distinct().Strict();
+            Marked Fitted(float least) {
+                Func<float, string> format = guide.Format.IfNone(() => axis.Formatter(available.Pass.Format, least));
+                Seq<(float Value, bool Major, float Share)> ticks = toSeq(axis.Placed(guide.Ticks, least).OrderBy(static tick => tick.Share)).Strict();
+                Marked marked = new(guide, guide.Stem.Map(available.Layout.Cascade.Theme.Points).IfNone(0f), guide.Ticks.IsNone ? Some(spacing) : None, ticks,
+                    ticks.Filter(static tick => tick.Major && Shown(tick.Share)).Choose(tick => Label(format(tick.Value), [], new Key.Ordinal(BitConverter.SingleToUInt32Bits(tick.Value)))
+                        .Map(layout => (tick.Value, tick.Share, layout))).Strict(),
+                    guide.Datums.Map((datum, index) => (Datum: datum, Share: axis.Fraction(datum.Value),
+                        Label: Label(datum.Label.IfNone(() => format(datum.Value)), [StyleState.Chosen], new Key.Ordinal((uint)index).Under(new Key.Named(nameof(Guide.Datums))))))
+                        .Filter(static datum => Shown(datum.Share)).Strict(), title);
+                float needed = (marked.Labels.Map(label => Extent(Turned(label.Layout))).Max(0f) + gap) / pixels;
+                return guide.Ticks.IsNone && needed > least && !Placement.Spaced(marked.Row(frame, gap), gap) ? Fitted(needed) : marked;
+            }
 
-            Seq<(float Value, LayoutNode Layout)> Labels(Seq<(float Value, bool Major)> marks)
-                => marks.Filter(static at => at.Major)
-                    .Map(at => (at.Value, Text(format(at.Value), TypeRole.Note, StyleRole.Tick, guide.Angle,
-                        new Key.Ordinal(BitConverter.SingleToUInt32Bits(at.Value))))).Strict();
+            float Extent(SKSize label) => frame.Plane is PlotPlane.Polar ? float.Max(label.Width, label.Height) : along.Of(label);
 
-            LayoutNode Text(string text, TypeRole type, StyleRole role, float degrees, Key key)
+            static bool Shown(float share) => share is >= 0f and <= 1f;
+
+            Option<LayoutNode> Label(string text, HashSet<StyleState> states, Key key)
+                => Some(text).Filter(static written => !string.IsNullOrWhiteSpace(written))
+                    .Map(written => Text(written, TypeRole.Note, new(StyleRole.Tick) { States = states }, guide.Angle, key));
+
+            LayoutNode Text(string text, TypeRole type, Look look, float degrees, Key key)
                 => Built(available, Key.Slot.Guides, group, key, new View.Text(text) {
                     Role = type,
                     MaxLines = 1,
-                    Style = new(role) { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
+                    Style = look with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
                 }, earlier);
         }
     }
 
-    private static Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> Nonoverlapping(
-        Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> labels, PhysicalAxis along, bool radial, float gap) {
-        Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> finite = labels.Filter(static held => float.IsFinite(held.Reach.Left) && float.IsFinite(held.Reach.Top));
-        Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> empty = [];
-        return radial
-            ? finite.Fold(empty, (kept, held) => kept.Exists(prior => SKRect.Inflate(prior.Reach, gap, gap).IntersectsWith(held.Reach)) ? kept : kept.Add(held))
-            : toSeq(finite.OrderBy(held => along.End(held.Reach)))
-                .Fold((End: float.NegativeInfinity, Kept: empty), (kept, held) => along.Of(held.Reach.Location) >= kept.End
-                    ? (along.End(held.Reach) + gap, kept.Kept.Add(held)) : kept).Kept;
-    }
-
     private static SKSize Turned(LayoutNode text) => text.View.Style.Transform.Map(turn => turn.MapRect(SKRect.Create(text.Intrinsic)).Size).IfNone(text.Intrinsic);
-
-    private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - size.Width / 2f, center.Y - size.Height / 2f, size.Width, size.Height);
-
-    private static Vector2 PolarAt(SKPoint center, SKPoint rim, SKSize turned, float gap) {
-        Vector2 delta = new(rim.X - center.X, rim.Y - center.Y);
-        float length = delta.Length();
-        Vector2 dir = length > 0f ? delta / length : Vector2.UnitX;
-        return new Vector2(rim.X + dir.X * (gap + turned.Width / 2f), rim.Y + dir.Y * (gap + turned.Height / 2f));
-    }
 
     private static HashMap<Seq<Key>, LayoutNode> Pathed(Seq<LayoutNode> layouts) => toHashMap(layouts.Map(static layout => (layout.Path, layout)));
 
@@ -229,17 +281,22 @@ public closed partial record Figure {
         public bool Major { get; init; } = true;
         public Option<float> Spacing { get; init; }
         public Option<Seq<(float Value, bool Major)>> Ticks { get; init; }
+        public AxisRange Across { get; init; } = AxisRange.Unit;
+        internal Option<Seq<(float Share, bool Major)>> Positions { get; init; }
 
-        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => System.Array.ForEach(Placed(frame, pen, Some(Major)), at => frame.Plane.GridLine(path, frame, pen, Along, at));
+        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
+            => Placed(frame, pen).Filter(tick => tick.Major == Major).Iter(tick => frame.Plane.GridLine(path, frame, pen, Along, tick.Share, Across));
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => false;
 
         internal override float Weight(PlotFrame frame, Pen pen)
-            => Major || (Ticks.IsSome && Spacing.IsNone) ? 1f : float.Clamp(Placed(frame, pen, None).Window(2, static pair => MathF.Abs(pair[1] - pair[0])).DefaultIfEmpty(0f).Min()
-                * frame.Pixels(Along) / Spacing.IfNone(pen.Spacing) - 1f, 0f, 1f);
+            => !Major && (Spacing.IsSome || (Ticks.IsNone && Positions.IsNone)) && Spacing.IfNone(pen.Spacing) is > 0f and var spacing
+                ? float.Clamp(Placed(frame, pen).Map(static tick => tick.Share).Distinct().Order().Window(2, static pair => pair[1] - pair[0])
+                    .Select(gap => gap * frame.Pixels(Along) / spacing - 1f).DefaultIfEmpty(1f).Min(), 0f, 1f)
+                : 1f;
 
-        private float[] Placed(PlotFrame frame, Pen pen, Option<bool> major)
-            => frame.Plane.Dimension(Along).Map(axis => axis.Fractions([.. Ticks.IfNone(() => axis.Ticks(Spacing.IfNone(pen.Spacing) / frame.Pixels(Along)))
-                .Filter(tick => float.IsFinite(tick.Value) && axis.Domain.Contains(tick.Value) && major.ForAll(wanted => tick.Major == wanted)).Map(static tick => tick.Value)]).ToArray()).IfNone([]);
+        private Seq<(float Share, bool Major)> Placed(PlotFrame frame, Pen pen)
+            => Positions.IfNone(() => frame.Plane.Dimension(Along)
+                .Map(axis => axis.Placed(Ticks, Spacing.IfNone(pen.Spacing) / frame.Pixels(Along)).Map(static tick => (tick.Share, tick.Major))).IfNone([]));
     }
 }

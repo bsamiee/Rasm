@@ -60,6 +60,7 @@
 
     <ItemGroup Label="Domain Modeling">
         <PackageReference Include="PolyType" />
+        <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
     </ItemGroup>

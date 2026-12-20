@@ -120,24 +120,24 @@ struct Scatter_reader {
     Coverage_place frame;
     shader_scatter placement;
     packed_float2 center;
-    float short_side;
+    packed_float2 scale;
     [[no_unique_address]] Color color;
 
     [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
-        const float2 position = float2(center) + site * short_side;
+        const float2 position = metal::fma(site, float2(scale), float2(center));
         const Coverage_place place{frame.bounds, position, frame.pixel, frame.encoding, frame.image};
         return number.least == 1.0F ? number.value : varied(number.value, number.least, covered(coverage, place, [sample = color, position] { return sample(position); }));
     }
 };
 
 template <typename Color>
-static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color, const float2 center, const float short_side) -> Scatter_reader<Color> {
-    return {frame, placement, packed_float2(center), short_side, color};
+static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color, const float2 center, const float2 scale) -> Scatter_reader<Color> {
+    return {frame, placement, packed_float2(center), packed_float2(scale), color};
 }
 
 template <typename Color>
 static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color) -> Scatter_reader<Color> {
-    return scatter_reader(placement, frame, color, swiftui_rect_center(frame.bounds), metal::min(frame.bounds.z, frame.bounds.w));
+    return scatter_reader(placement, frame, color, swiftui_rect_center(frame.bounds), float2(metal::min(frame.bounds.z, frame.bounds.w)));
 }
 
 struct Sampled_scatter_reader {
@@ -161,18 +161,18 @@ template <typename Color, typename Keep>
     const float finest,
     const Scatter_reader<Color> read,
     const Keep keep,
-    const float jitter = -1.0F,
+    const Scatter_population population,
     const float2 variation = float2(0.0F)) -> Scattered {
     const auto density_at = [&](const float2 site) __attribute__((always_inline)) { return read.at(read.placement.density, scatter.density, site); };
     const auto attributes_at = [&](const float2 site)
                                    __attribute__((always_inline)) { return float2(read.at(read.placement.size, scatter.size, site), read.at(read.placement.gain, scatter.gain, site)); };
-    return scatter_element_evaluated(scatter, lattice, cell, finest, keep, density_at, attributes_at, jitter, variation);
+    return scatter_element_evaluated(scatter, lattice, cell, finest, keep, density_at, attributes_at, population, variation);
 }
 
 template <typename Color>
 [[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Scatter_reader<Color> read)
     -> Scattered {
-    return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; });
+    return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; }, scatter_population(scatter));
 }
 
 template <typename Keep>
@@ -182,7 +182,7 @@ template <typename Keep>
     const float finest,
     const Sampled_scatter_reader read,
     const Keep keep,
-    const float jitter = -1.0F,
+    const Scatter_population population,
     const float2 variation = float2(0.0F)) -> Scattered {
     const bool fixed = scatter.density.least == 1.0F && scatter.size.least == 1.0F && scatter.gain.least == 1.0F;
     const auto plain = [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) { return number.value; };
@@ -196,12 +196,12 @@ template <typename Keep>
             return float2(scatter.size.least == 1.0F ? scatter.size.value : varied(scatter.size.value, scatter.size.least, values.y),
                 scatter.gain.least == 1.0F ? scatter.gain.value : varied(scatter.gain.value, scatter.gain.least, values.z));
         };
-        return scatter_element_evaluated(scatter, lattice, cell, finest, keep, density_at, attributes_at, jitter, variation);
+        return scatter_element_evaluated(scatter, lattice, cell, finest, keep, density_at, attributes_at, population, variation);
     };
-    return fixed ? scatter_element_when(scatter, lattice, cell, finest, plain, keep, jitter, variation) : sampled();
+    return fixed ? scatter_element_when(scatter, lattice, cell, finest, plain, keep, population, variation) : sampled();
 }
 
 [[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Sampled_scatter_reader read)
     -> Scattered {
-    return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; });
+    return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; }, scatter_population(scatter));
 }

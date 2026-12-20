@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Skia.Accessibility;
@@ -11,10 +12,16 @@ using SuperLinq;
 
 namespace Rasm.Skia.Mounting;
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
 internal sealed class LivePictures(LivePicturePolicy policy) {
     private readonly IScopedCache<(object Identity, SKSizeI Pixels), ImageSource> _cache =
         new ConcurrentLruBuilder<(object Identity, SKSizeI Pixels), ImageSource>()
             .WithCapacity(policy.CacheCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private readonly ConcurrentDictionary<long, EnvIO> _unsettled = new();
+    private long _nextToken;
+
+    internal sealed record Job(long Token, (object Identity, SKSizeI Pixels) Key, EnvIO Scope);
 
     internal sealed record Well(ItemPicture.Live Picture, SKSizeI Pixels, SKRect Frame, SKRect Clip) {
         internal (object Identity, SKSizeI Pixels) Key => (Picture.Identity, Pixels);
@@ -24,7 +31,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
 
     internal sealed record State {
         internal HashMap<Seq<Key>, Well> Wells { get; init; }
-        internal HashMap<(object Identity, SKSizeI Pixels), EnvIO> Jobs { get; init; }
+        internal HashMap<(object Identity, SKSizeI Pixels), Job> Jobs { get; init; }
         internal Seq<Lifetime<ImageSource>> Retiring { get; init; }
         internal int Starts { get; init; }
         internal bool Slow { get; init; }
@@ -43,6 +50,20 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         };
     }
 
+    internal sealed record Plan(
+        State Next,
+        Seq<EnvIO> Cancelled,
+        Seq<Lifetime<ImageSource>> Released,
+        Seq<(Well Well, Job Job)> Started,
+        bool Waits) {
+        internal void Abandon(State prior) {
+            Started.Iter(static job => job.Job.Scope.Dispose());
+            toSeq((Next.Leases + Next.Retiring).Except(prior.Leases + prior.Retiring)).Iter(static lease => lease.Dispose());
+        }
+    }
+
+    internal void MarkSettled(long token) => _ = _unsettled.TryRemove(token, out _);
+
     internal State Reconciled(State state, Mount mount, bool switched) {
         HashMap<Seq<Key>, Well> wells = toHashMap(mount.Laid.Pictured(policy).Map(at => {
             Well well = new(at.Picture, at.Size, at.Frame, at.Clip) {
@@ -55,30 +76,44 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         return state with { Wells = wells, Jobs = state.Jobs.Filter((key, _) => wanted.Contains(key)) };
     }
 
-    internal (State Next, Seq<IO<Unit>> Effects, bool Waits) Scheduled(State prior, State incoming, State next, Mount mount,
-        bool dragging, bool sameDrag, Option<Key> field, Func<EnvIO> scope, Func<Well, EnvIO, IO<Unit>> start) {
+    internal Plan Planned(State prior, State incoming, State next, Mount mount,
+        bool dragging, bool sameDrag, Option<Key> field, Func<EnvIO> scope) {
         int starts = dragging && sameDrag ? next.Starts : 0;
         bool slow = dragging && sameDrag && next.Slow;
-        int room = mount.Stage.Activity != Activity.Hidden && !mount.Laid.Panes.IsEmpty ? int.Max(0, policy.Concurrency - next.Jobs.Count) : 0;
+        int activeWorkers = int.Max(_unsettled.Count, next.Jobs.Count);
+        int room = mount.Stage.Activity != Activity.Hidden && !mount.Laid.Panes.IsEmpty ? int.Max(0, policy.Concurrency - activeWorkers) : 0;
         int budget = dragging ? int.Min(room, int.Max(0, policy.DragBudget - starts)) : room;
         Seq<Well> pending = room is 0 ? [] : Pending(next, mount, dragging, slow, field)
             .Take(budget == int.MaxValue ? budget : budget + 1).Strict();
-        Seq<(Well Well, EnvIO Scope)> started = pending.Take(budget).Map(well => (well, scope())).Strict();
+        Seq<(Well Well, Job Job)> started = pending.Take(budget)
+            .Map(well => (well, new Job(Interlocked.Increment(ref _nextToken), well.Key, scope()))).Strict();
         Seq<Lifetime<ImageSource>> retired = toSeq((prior.Retiring + prior.Leases + incoming.Leases).Except(next.Leases)).Strict();
         HashSet<ImageSource> drawn = retired.IsEmpty ? [] : toHashSet(mount.Panes.Bind(static pane => pane.Painting.Roots)
             .Bind(static root => root.Preorder).Choose(static layout => layout.View.Case<View.Image>().Map(static image => image.Source)));
         (Seq<Lifetime<ImageSource>> retain, Seq<Lifetime<ImageSource>> release) = retired.Partition(lease => drawn.Contains(lease.Value));
-        Seq<IO<Unit>> effects = toSeq(incoming.Jobs.AsIterable()).Filter(job => !next.Jobs.ContainsKey(job.Key)).Map(static job => IO.lift(job.Value.Source.Cancel))
-            + release.Map(static lease => IO.lift(lease.Dispose))
-            + started.Map(job => start(job.Well, job.Scope));
-        return (next with {
-            Jobs = next.Jobs.AddOrUpdateRange(started.Map(static job => (job.Well.Key, job.Scope))),
-            Retiring = retain,
-            Starts = starts + started.Count,
-            Slow = slow,
-            LastFrame = dragging ? next.LastFrame : None,
-        }, effects, dragging && pending.Count > budget && policy.DragBudget > 0);
+        HashSet<long> keptTokens = toHashSet(next.Jobs.Values.ToSeq().Map(static job => job.Token));
+        Seq<EnvIO> cancelled = toSeq((prior.Jobs.Values.ToSeq() + incoming.Jobs.Values.ToSeq())
+            .Filter(job => !keptTokens.Contains(job.Token))
+            .DistinctBy(static job => job.Token)
+            .Select(static job => job.Scope)).Strict();
+        return new Plan(
+            next with {
+                Jobs = next.Jobs.AddOrUpdateRange(started.Map(static job => (job.Well.Key, job.Job))),
+                Retiring = retain,
+                Starts = starts + started.Count,
+                Slow = slow,
+                LastFrame = dragging ? next.LastFrame : None,
+            },
+            cancelled,
+            release,
+            started,
+            dragging && pending.Count > budget && policy.DragBudget > 0);
     }
+
+    internal Seq<IO<Unit>> Enact(Plan plan, Func<Well, Job, IO<Unit>> start)
+        => plan.Cancelled.Map(static scope => IO.lift(() => CancelSafe(scope)))
+            + plan.Released.Map(static lease => IO.lift(lease.Dispose))
+            + plan.Started.Map(entry => IO.lift(() => _unsettled[entry.Job.Token] = entry.Job.Scope).Bind(_ => start(entry.Well, entry.Job)));
 
     private Seq<Well> Pending(State state, Mount mount, bool dragging, bool slow, Option<Key> field) {
         HitMap map = mount.Laid.Map;
@@ -110,8 +145,8 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
             };
     }
 
-    internal State Completed(State state, Well well, EnvIO scope, Fin<ImageSource> result, bool disposed)
-        => state.Jobs.Find(well.Key).Filter(job => !disposed && ReferenceEquals(job, scope)).Match(
+    internal State Completed(State state, Well well, Job job, Fin<ImageSource> result, bool disposed)
+        => state.Jobs.Find(well.Key).Filter(active => !disposed && active.Token == job.Token).Match(
             Some: _ => {
                 Fin<Lifetime<ImageSource>> shown = result.Bind(image => Published(well, image));
                 return state with {
@@ -143,8 +178,12 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
     }
 
     internal void Close(State state) {
-        toSeq(state.Jobs.Values).Iter(static scope => scope.Source.Cancel());
+        toSeq(state.Jobs.Values.ToSeq().Map(static job => job.Scope) + toSeq(_unsettled.Values))
+            .Distinct()
+            .Iter(static scope => ignore(CancelSafe(scope)));
         (state.Retiring + state.Leases).Distinct().Iter(static lease => lease.Dispose());
         _cache.Clear();
     }
+
+    private static Unit CancelSafe(EnvIO scope) => Try.lift(() => { scope.Source.Cancel(); return unit; }).Run().IfFail(unit);
 }

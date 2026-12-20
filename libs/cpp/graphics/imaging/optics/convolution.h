@@ -55,7 +55,7 @@ template <typename Read>
             const auto pair = [&](const float2 offset) {
                 const float3 a = straight(offset);
                 const float3 b = straight(-offset);
-                return metal::float3x3(metal::min(a, b), metal::max(a, b), a + b);
+                return metal::float3x3(metal::min(a, b), metal::max(a, b), (rgb - a) + (rgb - b));
             };
             const auto a = pair(first);
             const auto b = pair(second);
@@ -66,10 +66,10 @@ template <typename Read>
         const float3 low = metal::mix(cross[0], metal::min(cross[0], corners[0]), 0.5F);
         const float3 high = metal::mix(cross[1], metal::max(cross[1], corners[1]), 0.5F);
         const float3 weights = float3(settings.luminance);
-        const float luma = metal::max(metal::dot(rgb, weights), 0.0F);
+        const float luma = metal::abs(metal::dot(rgb, weights));
         const float contrast = metal::dot(high - low, weights) / metal::max(1.0F, luma);
         const float gain = settings.amount * (settings.ceiling > settings.onset ? 1.0F - metal::smoothstep(settings.onset, settings.ceiling, contrast) : float(contrast <= settings.onset));
-        const float3 detail = rgb - (0.15F * cross[2] + 0.10F * corners[2]);
+        const float3 detail = 0.15F * cross[2] + 0.10F * corners[2];
         return float4(center.a * metal::clamp(metal::fma(float3(gain), detail, rgb), low, high), center.a);
     };
     return center.a > 0.0F && settings.amount != 0.0F && settings.radius > 0.0F ? sharpened() : center;

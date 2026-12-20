@@ -1,56 +1,58 @@
+using System.Reflection;
+using PolyType.Abstractions;
+
 namespace Rasm.Skia.Editing.Properties;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Keying<T, TKey> where T : notnull where TKey : notnull {
-    private static readonly Option<(Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory)> s_form = BuildForm();
+internal static class KeyConversion<T, TKey> where T : notnull where TKey : notnull {
+    private static readonly Option<Func<TKey, IFormatProvider?, Fin<T>>> s_factory =
+        StateShape.Implemented(typeof(T), typeof(IObjectFactory<,,>)).Find(static held => held[0] == typeof(T) && held[1] == typeof(TKey))
+                .Bind(static held => Closed(nameof(Validated), held))
+            || (typeof(TKey) == typeof(string) ? StateShape.Implemented(typeof(T), typeof(IParsable<>)).Find(static held => held[0] == typeof(T)) : None)
+                .Bind(static held => Closed(nameof(Parsed), held));
+
+    private static readonly Lazy<Option<(Func<T, TKey> ToKey, Func<TKey, IFormatProvider?, Fin<T>> FromKey)>> s_form = new(static () => {
+        StateShape shape = StateShape.Of<T>();
+        return (typeof(T).IsAssignableTo(typeof(IConvertible<TKey>))
+                ? (s_factory || shape.DeclaredFactory<T, TKey>().Map<Func<TKey, IFormatProvider?, Fin<T>>>(static make => (key, _) => make(key)))
+                    .Map<(Func<T, TKey>, Func<TKey, IFormatProvider?, Fin<T>>)>(static make => (static value => ((IConvertible<TKey>)value).ToValue(), make))
+                : None)
+            || (shape.Source is ISurrogateTypeShape<T, TKey> { Marshaler: var marshaler }
+                ? Some<(Func<T, TKey>, Func<TKey, IFormatProvider?, Fin<T>>)>((
+                    value => marshaler.Marshal(value) is { } key ? key : Fault.Of(SkiaReason.Missing, typeof(TKey)).Throw<TKey>(),
+                    (key, _) => Unmarshal(marshaler, key)))
+                : None);
+    });
 
     internal static Option<(Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey)> For(IFormatProvider? provider)
-        => s_form.Map(held => (held.ToKey, new Func<TKey, Fin<T>>(key => held.Factory.FromKey(key, provider))));
+        => s_form.Value.Map(held => (held.ToKey, new Func<TKey, Fin<T>>(key => held.FromKey(key, provider))));
 
-    private static Option<(Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory)> BuildForm()
-        => typeof(T).IsAssignableTo(typeof(IConvertible<TKey>))
-            ? toSeq(typeof(T).GetInterfaces())
-                .Find(static iface => iface.IsGenericType
-                    && iface.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>)
-                    && iface.GenericTypeArguments[0] == typeof(T)
-                    && iface.GenericTypeArguments[1] == typeof(TKey))
-                .Map(static iface => iface.GenericTypeArguments[2])
-                .Match(
-                    Some: static errorType => Optional(Activator.CreateInstance(typeof(ObjectFactoryBridge<,,>).MakeGenericType(typeof(T), typeof(TKey), errorType)) as IKeyFactory<T, TKey>),
-                    None: static () => typeof(TKey) == typeof(string) && typeof(T).GetInterfaces().Any(static iface => iface.IsGenericType
-                        && iface.GetGenericTypeDefinition() == typeof(IParsable<>) && iface.GenericTypeArguments[0] == typeof(T))
-                        ? Optional(Activator.CreateInstance(typeof(ParsableBridge<>).MakeGenericType(typeof(T))) as IKeyFactory<T, TKey>)
-                        : StateShape.Of<T>().Factory<T, TKey>().Map(static IKeyFactory<T, TKey> (make) => new ShapeFactoryBridge<T, TKey>(make)))
-                .Map(static (Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory) (factory) => (static value => ((IConvertible<TKey>)value).ToValue(), factory))
+    internal static Option<Func<TKey, Fin<T>>> Factory(StateShape shape, IFormatProvider? provider)
+        => shape.Type == typeof(T)
+            ? shape.DeclaredFactory<T, TKey>()
+                || s_factory.Map<Func<TKey, Fin<T>>>(make => key => make(key, provider))
+                || (shape.Source is ISurrogateTypeShape<T, TKey> { Marshaler: var marshaler }
+                    ? Some<Func<TKey, Fin<T>>>(key => Unmarshal(marshaler, key)) : None)
             : None;
-}
 
-internal interface IKeyFactory<T, TKey> where T : notnull where TKey : notnull {
-    public Fin<T> FromKey(TKey key, IFormatProvider? provider);
-}
+    private static Option<Func<TKey, IFormatProvider?, Fin<T>>> Closed(string method, Type[] arguments)
+        => Optional(typeof(KeyConversion<T, TKey>).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static))
+            .Map(held => held.MakeGenericMethod(arguments).CreateDelegate<Func<TKey, IFormatProvider?, Fin<T>>>());
 
-file sealed class ObjectFactoryBridge<TItem, TValue, TValidationError> : IKeyFactory<TItem, TValue>
-    where TItem : notnull, IObjectFactory<TItem, TValue, TValidationError>
-    where TValue : notnull
-    where TValidationError : class, IValidationError<TValidationError> {
-    public Fin<TItem> FromKey(TValue key, IFormatProvider? provider)
+    private static Fin<TItem> Validated<TItem, TValue, TError>(TValue key, IFormatProvider? provider)
+        where TItem : notnull, IObjectFactory<TItem, TValue, TError> where TValue : notnull where TError : class, IValidationError<TError>
         => TItem.Validate(key, provider, out TItem? item) switch {
             null when item is not null => item,
             Error error => Fault.Of(SkiaReason.Unreadable, key, inner: error),
             var error => Fault.Of(SkiaReason.Unreadable, (key, error)),
         };
-}
 
-file sealed class ParsableBridge<TItem> : IKeyFactory<TItem, string>
-    where TItem : notnull, IParsable<TItem> {
-    public Fin<TItem> FromKey(string key, IFormatProvider? provider)
-        => TItem.TryParse(key, provider, out TItem? item) && item is not null
-            ? item
-            : Fault.Of(SkiaReason.Unreadable, key);
-}
+    private static Fin<TItem> Parsed<TItem>(string key, IFormatProvider? provider) where TItem : notnull, IParsable<TItem>
+        => TItem.TryParse(key, provider, out TItem? item) && item is not null ? item : Fault.Of(SkiaReason.Unreadable, key);
 
-file sealed class ShapeFactoryBridge<TItem, TValue>(Func<TValue, Fin<TItem>> make) : IKeyFactory<TItem, TValue>
-    where TItem : notnull where TValue : notnull {
-    public Fin<TItem> FromKey(TValue key, IFormatProvider? provider) => make(key);
+    private static Fin<T> Unmarshal(IMarshaler<T, TKey> marshaler, TKey key)
+        => Try.lift(() => marshaler.Unmarshal(key)).Run()
+            .MapFail(error => Fault.Of(SkiaReason.Unreadable, key, inner: error))
+            .Bind(made => Optional(made).ToFin(Fault.Of(SkiaReason.Unreadable, key)));
 }

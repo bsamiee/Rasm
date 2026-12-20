@@ -34,6 +34,34 @@ namespace rhino::viewport {
 
 namespace {
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Frame_capture final : public CRhinoDisplayConduit {
+public:
+    Frame_capture(CRhinoDisplayPipeline& exact, const std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)>& capture)
+        : CRhinoDisplayConduit{CSupportChannels::SC_POSTPROCESSFRAMEBUFFER}, pipeline_{exact}, capture_{capture} {
+        EnableConstantBinding(false);
+        Bind(pipeline_);
+    }
+
+    ~Frame_capture() override { Disable(); }
+
+    auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) noexcept -> bool override {
+        const bool outer = &pipeline == &pipeline_ && channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER && pipeline.NestLevel() == 0;
+        if (outer) {
+            outcome_ = values::unpooled_catch(values::outcome_of, [&] { return capture_(pipeline); });
+        }
+        return true;
+    }
+
+    auto outcome() const noexcept -> std::expected<void, values::Rhino_error> { return outcome_; }
+
+private:
+    CRhinoDisplayPipeline& pipeline_;
+    const std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)>& capture_;
+    std::expected<void, values::Rhino_error> outcome_{std::unexpected{values::Rhino_error::missing}};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [REGIONS]
@@ -129,11 +157,12 @@ auto Offscreen::draw(CRhinoDoc& document,
     const CDisplayPipelineAttributes& attributes,
     std::optional<const ObjectArray&> subjects,
     std::span<const ON_PlaneEquation> sections,
-    std::optional<const rhino_frame_mask&> mask) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
+    std::optional<const rhino_frame_mask&> mask,
+    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> capture) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
     const auto size = camera.ScreenPortSize();
     const auto render = [&](const ON_ClassId& requested) {
         CDisplayPipelineAttributes style{attributes};
-        style.m_bDisableConduits = true;
+        style.m_bDisableConduits = !capture;
         style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
         CRhinoViewport posed;
         posed.CopyFrom(source, true, false);
@@ -193,9 +222,17 @@ auto Offscreen::draw(CRhinoDoc& document,
                         values::Rhino_error::unsupported);
                 })
                 .and_then([&] {
-                    return mask ? draw_mask(drawing, bitmap_, style, size, *mask)
-                                : values::require(bitmap_.ReuseDib(size.cx, size.cy, std::numeric_limits<std::uint32_t>::digits, false) && drawing.DrawToDib(bitmap_, size.cx, size.cy, style),
-                                      values::Rhino_error::declined);
+                    const auto paint_frame = [&] {
+                        return mask ? draw_mask(drawing, bitmap_, style, size, *mask)
+                                    : values::require(bitmap_.ReuseDib(size.cx, size.cy, std::numeric_limits<std::uint32_t>::digits, false) && drawing.DrawToDib(bitmap_, size.cx, size.cy, style),
+                                          values::Rhino_error::declined);
+                    };
+                    const auto record = [&] {
+                        Frame_capture observed{drawing, capture};
+                        observed.Enable(document.RuntimeSerialNumber());
+                        return paint_frame().and_then([&] { return observed.outcome(); });
+                    };
+                    return capture ? record() : paint_frame();
                 });
         };
         return (sections.empty() ? values::all() : cut())

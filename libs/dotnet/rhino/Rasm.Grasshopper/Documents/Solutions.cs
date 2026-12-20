@@ -91,7 +91,7 @@ public sealed class DocumentEvaluation {
                let inside = SolutionReport.Of(solved)
                from accepted in (outer with { Messages = (outer.Messages + inside.Messages).Strict() }).Valid
                from rows in _outputs.Traverse(output => output.Parameter.State switch {
-                   { Phase: Phase.Completed, CurrentId: var id, Data: var data } when id <= revision && data.Tree() is { } tree
+                   { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id, Data: var data } when id <= revision && data.Tree() is { } tree
                        => Fin.Succ((output.Name, tree)),
                    _ => Fault.Of(RhinoReason.Unfinished, (revision, output.Name)),
                }).As()
@@ -159,7 +159,10 @@ public static class Solutions {
                 .Subscribe(faults.Enqueue)
             from captured in IO.lift(static () => Atom(Option<SolutionReport>.None))
             from watching in Stopped(document).Choose(args => Conversions.Present(args.Solution.Token == token, args.Solution))
-                .Subscribe(solution => ignore(captured.Swap(_ => Some(SolutionReport.Of(solution)))))
+                .Subscribe(solution => {
+                    SolutionReport report = SolutionReport.Of(solution);
+                    _ = captured.Swap(_ => Some(report));
+                })
             from started in IO.liftAsync(() => document.Solution.Start(source, valid))
                 .Map(static solution => Optional(solution))
                 | @catch(static error => error.IsCancellation || error.Is(Errors.Cancelled), static _ => IO.pure(Option<Solution>.None))
@@ -267,6 +270,6 @@ public static class Solutions {
         => HostEvent.Of<SolutionExceptionEventArgs>(handler => document.Solution.SolutionFaulted += handler, handler => document.Solution.SolutionFaulted -= handler)
             .Choose(static args => Some((args.Solution.Id, Error.New(args.Exception))));
 
-    private static HostEvent<SolutionEventArgs> Stopped(Document document)
+    internal static HostEvent<SolutionEventArgs> Stopped(Document document)
         => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler);
 }

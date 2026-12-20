@@ -19,7 +19,7 @@ inline void activated(const Operation operation, Bias bias, Output output, const
         const short index = short(lane);
         const auto leaky_relu = [&] {
             const float value = values[index];
-            return values[index] = value < 0.0F ? value * slope : value;
+            return values[index] = value < 0.0F ? slope == 0.0F ? 0.0F : value * slope : value;
         };
         return values.is_valid_element(index) ? leaky_relu() : 0.0F;
     });

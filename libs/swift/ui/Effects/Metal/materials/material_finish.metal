@@ -120,7 +120,7 @@ template <typename Pattern, Placement Mode>
                 const float4 inverse = safe_normalize(field.finish.projection) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
                 return rotated(metal_packed_quaternion(inverse), frame_axes[2]);
             };
-            const float coat = metal::saturate(field.finish.clear_coat);
+            const float coat = metal::is_same_v<Pattern, Metal_flake> ? 1.0F : metal::saturate(field.finish.clear_coat);
             const float2 exterior = change * float2(1.0F - coat, coat);
             return float4(projected && !metric ? fallback() : surface_relief(place.geometry, frame_axes, metal::float2x2(exterior, exterior)).substrate, opacity);
         }

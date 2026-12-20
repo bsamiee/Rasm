@@ -12,16 +12,13 @@ namespace Rasm.Sqlite.Schema;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum<string>]
-internal sealed partial class StrictType {
-    public static readonly StrictType Int = new(nameof(Int).ToUpperInvariant(), DataType.Int64);
-    public static readonly StrictType Integer = new(nameof(Integer).ToUpperInvariant(), DataType.Int64);
-    public static readonly StrictType Real = new(nameof(Real).ToUpperInvariant(), DataType.Double);
-    public static readonly StrictType Text = new(nameof(Text).ToUpperInvariant(), DataType.NVarChar);
-    public static readonly StrictType Blob = new(nameof(Blob).ToUpperInvariant(), DataType.VarBinary);
-    public static readonly StrictType Any = new(nameof(Any).ToUpperInvariant(), DataType.Undefined);
-
-    public DataType Kind { get; }
+internal enum StrictType {
+    Int,
+    Integer,
+    Real,
+    Text,
+    Blob,
+    Any,
 }
 
 internal static class SqliteStorage {
@@ -45,6 +42,8 @@ internal static class SqliteStorage {
             static (string text) => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)),
         Stored(StrictType.Text, static whole => whole.ToString(CultureInfo.InvariantCulture), static (string text) => ulong.Parse(text, CultureInfo.InvariantCulture)),
     ];
+    private static readonly FrozenDictionary<string, StrictType> s_sqlTypes = Enum.GetValues<StrictType>()
+        .ToFrozenDictionary(static type => type.Sql, StringComparer.OrdinalIgnoreCase);
     private static readonly FrozenDictionary<Type, StrictType> s_types = s_columns.ToFrozenDictionary(static row => row.Member, static row => row.Type);
 
     internal static MappingSchema Schema { get; } = new FluentMappingBuilder(s_columns
@@ -61,7 +60,7 @@ internal static class SqliteStorage {
     internal static Fin<StrictType> Declared(ColumnDescriptor column)
         => Optional(column.DbType)
             .Match(
-                Some: static stated => StrictType.TryGet(stated, out StrictType? type) ? Some(type) : None,
+                Some: static stated => s_sqlTypes.TryGetValue(stated, out StrictType type) ? Some(type) : None,
                 None: () => Typed(column.ValueConverter?.ToProviderExpression.ReturnType ?? column.MemberType))
             .ToFin(Fault.Of(StorageReason.Invalid, (Entity: column.EntityDescriptor.ObjectType, Member: column.MemberName, column.DbType, column.MemberType)));
 
@@ -75,14 +74,26 @@ internal static class SqliteStorage {
     private static Option<StrictType> Typed(Type stored)
         => (Nullable.GetUnderlyingType(stored) ?? stored) switch {
             { IsEnum: true } choice => Typed(choice.GetEnumUnderlyingType()),
-            var leaf => s_types.TryGetValue(leaf, out StrictType? type) ? Some(type) : None,
+            var leaf => s_types.TryGetValue(leaf, out StrictType type) ? Some(type) : None,
         };
 
     private static Seq<(Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered)> Native(StrictType type, params ReadOnlySpan<Type> members)
         => toSeq(members.ToArray()).Map(member => (Member: member, Type: type, Registered: new Func<MappingSchema, MappingSchema>(static schema => schema)));
 
     private static (Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered) Stored<TValue, TBound, TRead>(StrictType type, Func<TValue, TBound> bind,
-        Func<TRead, TValue> read) where TValue : notnull => (typeof(TValue), type, schema => schema.Stored(new SqlDataType(type.Kind, typeof(TValue)), bind, read));
+        Func<TRead, TValue> read) where TValue : notnull => (typeof(TValue), type, schema => schema.Stored(new SqlDataType(type.StorageType, typeof(TValue)), bind, read));
+
+    extension(StrictType type) {
+        internal string Sql => type.ToString().ToUpperInvariant();
+
+        private DataType StorageType => type switch {
+            StrictType.Int or StrictType.Integer => DataType.Int64,
+            StrictType.Real => DataType.Double,
+            StrictType.Text => DataType.NVarChar,
+            StrictType.Blob => DataType.VarBinary,
+            StrictType.Any => DataType.Undefined,
+        };
+    }
 
     // --- [STATEMENTS]
 
@@ -93,6 +104,14 @@ internal static class SqliteStorage {
     // --- [LITERALS]
 
     extension(string text) {
+        internal string IdentifierKey()
+            => text.Any(char.IsAsciiLetterUpper) ? string.Create(text.Length, text, static (target, source) => {
+                for (int index = 0; index < source.Length; index++) {
+                    char letter = source[index];
+                    target[index] = char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : letter;
+                }
+            }) : text;
+
         internal string Quoted(char mark = '"') => $"{mark}{text.Replace(new string(mark, 1), new string(mark, 2), StringComparison.Ordinal)}{mark}";
     }
 }

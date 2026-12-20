@@ -478,7 +478,10 @@ CustomChecks:
     - Name: static-local-state
       Query: |-
           let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
-          match varDecl(isStaticLocal(), unless(isConstexpr()), unless(hasAttr("attr::NoDestroy")), unless(allOf(hasType(isConstQualified()), c)), unless(isInstantiated())).bind("variable")
+          let published qualType(hasCanonicalType(atomicType(hasValueType(qualType(hasCanonicalType(pointerType(pointee(isConstQualified()))))))))
+          let publication hasType(qualType(hasCanonicalType(recordType(hasDeclaration(recordDecl(has(fieldDecl(hasType(published)))))))))
+          let stable allOf(c, anyOf(hasType(isConstQualified()), hasThreadStorageDuration(), publication))
+          match varDecl(isStaticLocal(), unless(isConstexpr()), unless(hasAttr("attr::NoDestroy")), unless(stable), unless(isInstantiated())).bind("variable")
       Diagnostic:
           - BindName: variable
             Message: 'Static local variable, declare it `constexpr` or pass its state as an argument'
@@ -635,7 +638,7 @@ CustomChecks:
             Message: "`gnu::constructor` or `gnu::destructor`, run the work from the interface's opening entry"
     - Name: try-boundary
       Query: |-
-          let generic functionDecl(anyOf(hasParent(functionTemplateDecl()), allOf(isTemplateInstantiation(), unless(cxxMethodDecl(ofClass(classTemplateSpecializationDecl())))))).bind("boundary")
+          let generic functionDecl(anyOf(hasParent(functionTemplateDecl()), allOf(isTemplateInstantiation(), unless(cxxMethodDecl(ofClass(classTemplateSpecializationDecl())))), hasAnyParameter(hasType(qualType(hasCanonicalType(blockPointerType())))))).bind("boundary")
           let parameter ignoringParenImpCasts(declRefExpr(to(parmVarDecl(hasDeclContext(functionDecl(equalsBoundNode("boundary")))))))
           let forward namedDecl(hasAnyName("::std::forward", "::std::forward_like", "::std::move"))
           let forwarded callExpr(callee(expr(ignoringParenImpCasts(expr(anyOf(declRefExpr(to(forward)), unresolvedLookupExpr(hasAnyDeclaration(forward))))))), hasArgument(0, parameter))

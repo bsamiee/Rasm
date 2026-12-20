@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -14,7 +10,6 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "dispatch.hpp"
 
@@ -25,23 +20,28 @@ extern "C" {
 namespace {
 
 using Catch::Matchers::WithinAbs;
-using shading::texture_probe;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Summed iris mass recovers the polygon or circle area under squeeze and central obstruction", "[gpu][shading][iris]") {
+TEST_CASE_METHOD(shading::Probes, "Summed iris mass recovers the polygon or circle area under squeeze and central obstruction", "[gpu][shading][iris]") {
     constexpr auto shaped = [](int blades, float roundness, float obstruction, float squeeze) static {
         return metal_iris_parameters{.blades = blades, .rotation = 0.23F, .roundness = roundness, .obstruction = obstruction, .squeeze = squeeze, .circumradius = 1};
     };
     constexpr std::array irises{shaped(5, 0, 0, 1), shaped(6, 0, 0.3F, 1.5F), shaped(7, 1, 0.4F, 2), shaped(5, 0.5F, 0.2F, 1.3F), shaped(5, 1, 0, 1), shaped(5, 1, 1, 1), shaped(5, 0, 0, 1)};
     constexpr std::array<float, irises.size()> radii{2.5F, 2.5F, 2.5F, 2.5F, 2.5F, 2.5F, 0};
-    constexpr double half = 0.5;
-    constexpr int side = 16;
-    const auto boxes = std::ranges::to<std::vector<std::array<float, 4>>>(std::views::indices(side * side) | std::views::transform([](auto index) {
-        const auto col = (index / side) - (side / 2);
-        const auto row = (index % side) - (side / 2);
-        return std::array<float, 4>{float(half * col), float(half * row), float(half * (col + 1)), float(half * (row + 1))};
-    }));
+    constexpr auto boxes = [] static {
+        constexpr auto side = 16UZ;
+        constexpr float half = static_cast<float>(side) * 0.5F;
+        std::array<std::array<float, 4>, side * side> cells{};
+        std::ranges::transform(std::views::indices(cells.size()), cells.begin(), [](std::size_t index) static {
+            const auto column = index / side;
+            const auto row = index % side;
+            const float left = 0.5F * (static_cast<float>(column) - half);
+            const float top = 0.5F * (static_cast<float>(row) - half);
+            return std::array{left, top, left + 0.5F, top + 0.5F};
+        });
+        return cells;
+    }();
     constexpr std::array<std::array<float, 4>, 8> rule{
         {{-0.960289856F, 0.101228536F},
             {-0.796666477F, 0.222381034F},
@@ -64,7 +64,8 @@ TEST_CASE("Summed iris mass recovers the polygon or circle area under squeeze an
         const double half_chord = curvature * std::sin(std::numbers::pi / iris.blades);
         const double segment = curvature > 0 ? (std::asin(half_chord) - (half_chord * std::sqrt(1 - (half_chord * half_chord)))) / (curvature * curvature) : 0;
         const double unsqueezed = polygon + (iris.blades * segment);
-        const double expected = unsqueezed * radius * radius * (1.0 - (double(iris.obstruction) * double(iris.obstruction))) / double(iris.squeeze);
+        const auto obstruction = double(iris.obstruction);
+        const double expected = unsqueezed * radius * radius * (1.0 - obstruction * obstruction) / double(iris.squeeze);
         CHECK_THAT(std::ranges::fold_left(result, 0.0, std::plus{}), WithinAbs(expected, 0.025));
         CHECK(std::ranges::all_of(result, [](float mass) { return mass >= 0 && mass <= 0.25001F; }));
     });

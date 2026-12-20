@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
@@ -19,15 +20,15 @@ public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
 
             internal static class CoveredEnum {
                 internal static int Of(Mode mode)
-                    => mode switch {
+                    => Enum.IsDefined(mode) ? mode switch {
                         Mode.First => 1,
                         Mode.Second => 2,
-                        {|TRZ3002:_ => throw new InvalidOperationException()|},
-                    };
+                        {|TNET0201:_ => throw new InvalidOperationException()|},
+                    } : throw new ArgumentOutOfRangeException(nameof(mode));
 
-                internal static int Combined(Mode mode) => mode switch { Mode.First or Mode.Second => 1, {|TRZ3002:_ => throw new InvalidOperationException()|} };
+                internal static int Combined(Mode mode) => Enum.IsDefined(mode) ? mode switch { Mode.First or Mode.Second => 1, {|TNET0201:_ => throw new InvalidOperationException()|} } : throw new ArgumentOutOfRangeException(nameof(mode));
 
-                internal static int Negated(Mode mode) => mode switch { Mode.First => 1, Mode.Second => 2, {|TRZ3002:not Mode.First => 3|} };
+                internal static int Negated(Mode mode) => Enum.IsDefined(mode) ? mode switch { Mode.First => 1, Mode.Second => 2, {|TNET0201:not Mode.First => 3|} } : throw new ArgumentOutOfRangeException(nameof(mode));
             }
             """,
             """
@@ -41,39 +42,31 @@ public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
 
             internal static class CoveredEnum {
                 internal static int Of(Mode mode)
-                    => mode {|CS8524:switch|} {
+                    => Enum.IsDefined(mode) ? mode {|CS8524:switch|} {
                         Mode.First => 1,
                         Mode.Second => 2,
-                    };
+                    } : throw new ArgumentOutOfRangeException(nameof(mode));
 
-                internal static int Combined(Mode mode) => mode {|CS8524:switch|} { Mode.First or Mode.Second => 1 };
+                internal static int Combined(Mode mode) => Enum.IsDefined(mode) ? mode {|CS8524:switch|} { Mode.First or Mode.Second => 1 } : throw new ArgumentOutOfRangeException(nameof(mode));
 
-                internal static int Negated(Mode mode) => mode {|CS8524:switch|} { Mode.First => 1, Mode.Second => 2 };
+                internal static int Negated(Mode mode) => Enum.IsDefined(mode) ? mode {|CS8524:switch|} { Mode.First => 1, Mode.Second => 2 } : throw new ArgumentOutOfRangeException(nameof(mode));
             }
             """);
 
     [Fact]
-    public Task ReportsACatchAllArmOverAnSdkEnumWithEveryMemberNamed()
-        => VerifyCodeFixAsync(
+    public Task KeepsACatchAllArmOverAnSdkEnumWithEveryMemberNamed()
+        => VerifyAnalyzerAsync(
             """
             using System.IO;
 
             internal static class Seeks {
-                internal static int Of(SeekOrigin origin) => origin switch { SeekOrigin.Begin => 0, SeekOrigin.Current => 1, SeekOrigin.End => 2, {|TRZ3002:_ => 3|} };
-            }
-            """,
-            """
-            using System.IO;
-
-            internal static class Seeks {
-                internal static int Of(SeekOrigin origin) => origin {|CS8524:switch|} { SeekOrigin.Begin => 0, SeekOrigin.Current => 1, SeekOrigin.End => 2 };
+                internal static int Of(SeekOrigin origin) => origin switch { SeekOrigin.Begin => 0, SeekOrigin.Current => 1, SeekOrigin.End => 2, _ => 3 };
             }
             """);
 
     [Fact]
-    public Task RemovingOverlappingFallbacksResolvesTheCompilerUnreachableArmError()
+    public Task TheCompilerOwnsUnreachableFallbacksWhenTheInputCanBeUnnamed()
         => new CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix> {
-            FixedState = { ExpectedDiagnostics = { DiagnosticResult.CompilerWarning("CS8524").WithLocation(1) } },
             TestCode = """
                     internal enum Mode { First, Second }
 
@@ -82,19 +75,8 @@ public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
                             => value switch {
                                 Mode.First => 1,
                                 Mode.Second => 2,
-                                {|TRZ3002:not Mode.First => 3|},
-                                {|TRZ3002:{|#0:_|} => 4|},
-                            };
-                    }
-                    """,
-            FixedCode = """
-                    internal enum Mode { First, Second }
-
-                    internal static class Sample {
-                        internal static int Of(Mode value)
-                            => value {|#1:switch|} {
-                                Mode.First => 1,
-                                Mode.Second => 2,
+                                not Mode.First => 3,
+                                {|#0:_|} => 4,
                             };
                     }
                     """,
@@ -108,7 +90,9 @@ public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
             internal enum Mode { First, Second }
 
             internal static class Bindings {
-                internal static string Select(Mode value) => Pick(value switch { Mode.First => 1, Mode.Second => 2, {|TRZ3002:_ => 3L|} });
+                internal static string Select(Mode value) => System.Enum.IsDefined(value)
+                    ? Pick(value switch { Mode.First => 1, Mode.Second => 2, {|TNET0201:_ => 3L|} })
+                    : throw new System.ArgumentOutOfRangeException(nameof(value));
 
                 private static string Pick(int value) => "int";
 

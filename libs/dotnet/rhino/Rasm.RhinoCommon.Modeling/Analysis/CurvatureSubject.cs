@@ -3,12 +3,15 @@ using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public enum MeshCurvatureMethod { Stored, Dihedral, Laplacian, Approximation }
 
 public closed record CurvatureSubject {
     public sealed record OnSurface(Surface Surface, Seq<Point2d> At) : CurvatureSubject;
@@ -17,6 +20,28 @@ public closed record CurvatureSubject {
     }
     public sealed record OnMesh(Mesh Mesh) : CurvatureSubject {
         public bool Laplacian { get; init; }
+
+        public IO<(MeshCurvatureMethod Method, Seq<Option<SurfaceCurvature>> Vertices)> Sampled(Option<MeshCurvatureMethod> method = default)
+            => Calls.OnGeometry([Mesh], IO.lift(() => Conversions.Known(method.IfNone(() =>
+                    Laplacian ? MeshCurvatureMethod.Laplacian
+                    : Mesh.HasPrincipalCurvatures ? MeshCurvatureMethod.Stored
+                    : Native.Available ? MeshCurvatureMethod.Dihedral : MeshCurvatureMethod.Approximation))
+                .Bind(selected => Read(selected).Map(values => (selected, values)))));
+
+        public IO<(MeshCurvatureMethod Method, MeshField Field)> Field(Func<SurfaceCurvature, double> evaluate, Option<MeshCurvatureMethod> method = default)
+            => Calls.OnGeometry([Mesh],
+                (from samples in Scopes.Captured(Sampled(method), static samples => samples.Vertices.Somes().AsEnumerable())
+                 let values = samples.Vertices.Map(sample => sample.Bind(value => Conversions.Present(evaluate(value)))).Strict()
+                 from field in IO.lift(MeshField.Validated(Mesh, MeshVertexSpace.Vertex, values))
+                 select (samples.Method, field)).Bracket());
+
+        private Fin<Seq<Option<SurfaceCurvature>>> Read(MeshCurvatureMethod method)
+            => method switch {
+                MeshCurvatureMethod.Stored => Mesh.HasPrincipalCurvatures ? Principal(Mesh, negate: false) : Fault.Of(RhinoReason.Missing, method),
+                MeshCurvatureMethod.Approximation => Approximated(Mesh),
+                MeshCurvatureMethod.Dihedral or MeshCurvatureMethod.Laplacian =>
+                    Native.Available ? Computed(Mesh, method is MeshCurvatureMethod.Laplacian) : Fault.Of(RhinoReason.Unavailable, method),
+            };
     }
 
     // --- [QUERIES]
@@ -37,29 +62,24 @@ public closed record CurvatureSubject {
                     : Checked(of.Surface.CurvatureAt(at.X, at.Y), of.Surface is BrepFace { OrientationIsReversed: true })))))),
             OnSubD of => Calls.OnGeometry([of.SubD], Scopes.Transfer(of.At.Map(parameter => IO.lift(() =>
                 Checked(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary)))))),
-            OnMesh of => Calls.OnGeometry([of.Mesh], IO.lift(() => of.Mesh.HasPrincipalCurvatures
-                ? Principal(of.Mesh, negate: false)
-                : Native.Available ? Computed(of.Mesh, of.Laplacian) : Approximated(of.Mesh))),
+            OnMesh of => of.Sampled().Map(static samples => samples.Vertices),
         };
 
     private static Option<SurfaceCurvature> Checked(SurfaceCurvature? curvature, bool reverse = false)
-        => curvature switch {
-            null => None,
-            { IsSet: true } when reverse => Reversed(curvature),
-            { IsSet: true } => Some(curvature),
-            _ => fun(curvature.Dispose)().Return(Option<SurfaceCurvature>.None),
-        };
+        => Optional(curvature).Map(held => reverse && held.IsSet ? Reversed(held) : held)
+            .Bind(static sample => sample.IsSet ? Some(sample) : fun(sample.Dispose)().Return(Option<SurfaceCurvature>.None));
 
-    private static Option<SurfaceCurvature> Reversed(SurfaceCurvature source) {
+    private static SurfaceCurvature Reversed(SurfaceCurvature source) {
         using SurfaceCurvature held = source;
         Vector3d across = held.Direction(0);
-        return Checked(held.UVPoint.IsValid && Plane.CreateFromFrame(held.Point, across, Vector3d.CrossProduct(across, held.Normal)) is { IsValid: true } frame
+        return held.UVPoint.IsValid && Plane.CreateFromFrame(held.Point, across, Vector3d.CrossProduct(across, held.Normal)) is { IsValid: true } frame
             ? SurfaceCurvature.Create(-held.Kappa(0), -held.Kappa(1), held.UVPoint, frame)
-            : SurfaceCurvature.CreateFromPrincipalCurvatures(-held.Kappa(0), -held.Kappa(1)));
+            : SurfaceCurvature.CreateFromPrincipalCurvatures(-held.Kappa(0), -held.Kappa(1));
     }
 
-    private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh, bool negate)
-        => toSeq(mesh.PrincipalCurvatures).Map(curvature => Checked(curvature, negate)).Strict();
+    private static Fin<Seq<Option<SurfaceCurvature>>> Principal(Mesh mesh, bool negate)
+        => Fault.Unless(mesh.PrincipalCurvatures.Count == mesh.Vertices.Count, RhinoReason.Mismatched, (mesh.PrincipalCurvatures.Count, mesh.Vertices.Count))
+            .Map(_ => toSeq(mesh.PrincipalCurvatures).Map(curvature => Checked(curvature, negate)).Strict());
 
     private static Fin<Seq<Option<SurfaceCurvature>>> Approximated(Mesh mesh) {
         Fin<Seq<double>> Values(CurvatureStyle style) => mesh.ComputeCurvatureApproximation((int)style, out double[] values) ? toSeq(values) : Fault.Of(RhinoReason.Declined, style);
@@ -79,7 +99,7 @@ public closed record CurvatureSubject {
         => Native.Geometry<Mesh>((mesh.ObjectType, laplacian), made => {
             rhino_mesh_edit edit = new() { kind = rhino_mesh_edit_kind.compute_curvature, data = new() { uses_laplacian = laplacian } };
             return ModelingNative.rhino_mesh_edit_apply((void*)Interop.NativeGeometryConstPointer(mesh), &edit, (void**)made);
-        }, mesh).Map(static copy => {
+        }, mesh).Bind(static copy => {
             using Mesh computed = copy;
             return Principal(computed, negate: true);
         });

@@ -6,7 +6,7 @@ using NodaTime.TimeZones;
 namespace Taraz.Templates;
 
 internal static class NodaTimeTemplates {
-    [Rule("TRZ3031")]
+    [Rule("TNET0602")]
     internal static Template[] ClockProjection() => [
         new((TimeProvider clock) => clock.GetCurrentInstant(),
             (TimeProvider clock) => clock.ToClock().GetCurrentInstant(),

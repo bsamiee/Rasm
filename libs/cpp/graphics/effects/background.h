@@ -7,7 +7,6 @@
 #include <stdint.h>
 #endif
 
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct shader_color_point {

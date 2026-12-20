@@ -3,7 +3,6 @@ using MathNet.Numerics.RootFinding;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
-using SuperLinq;
 
 namespace Rasm.Skia.Styling;
 
@@ -27,10 +26,16 @@ public sealed record Timing {
         => level.Switch(
             this,
             full: static timing => timing,
-            less: static timing => timing with {
-                Move = timing.Fade,
-                Throw = timing.Fade,
-                Roles = timing.Roles.Map(curve => curve.Animates ? timing.Fade : curve),
+            less: static timing => {
+                TimingCurve fade = timing.Fade.Reduced();
+                return timing with {
+                    Tone = timing.Tone.Reduced(),
+                    Fade = fade,
+                    Move = fade,
+                    Hue = timing.Hue.Reduced(),
+                    Throw = fade,
+                    Roles = timing.Roles.Map(curve => curve.Animates ? fade : s_cut),
+                };
             },
             none: static timing => timing with {
                 Tone = s_cut,
@@ -57,9 +62,13 @@ public sealed record MotionCycle {
             .Map(_ => new MotionCycle(period, repetitions));
 
     public Option<Fraction> At(NodaTime.Duration elapsed) {
-        double cycles = elapsed / Period;
-        return cycles >= 0d && cycles < Repetitions
-            ? Easing.At(Fraction.Clamped((float)((cycles + (float)Phase) % 1d))).Map(static sample => Fraction.Clamped((float)sample.Progress))
+        Int128 period = Period.ToInt128Nanoseconds();
+        Int128 passed = elapsed.ToInt128Nanoseconds();
+        double offset = (float)Phase % 1d;
+        double share = (double)(passed % period) / (double)period;
+        return passed >= 0 && passed < period * Repetitions
+            ? Easing.At(offset > 0d && share >= 1d - offset ? share - (1d - offset) : double.Min(double.BitDecrement(1d), share + offset))
+                .Map(static sample => Fraction.Clamped((float)sample.Progress))
             : None;
     }
 }
@@ -98,11 +107,13 @@ public closed record TimingCurve {
 
     // --- [CASES]
 
-    internal static readonly Factor s_atRest = new(0.001f);
+    private static readonly Factor s_atRest = new(0.001f);
 
     public sealed record Instant : TimingCurve;
 
-    public sealed record Eased(NodaTime.Duration Length, Easing Easing) : TimingCurve;
+    public sealed record Eased(NodaTime.Duration Length, Easing Easing) : TimingCurve {
+        public Option<double> Initial { get; init; }
+    }
 
     public sealed record Spring(NodaTime.Duration Response) : TimingCurve {
         public Bounce Bounce { get; init; }
@@ -116,11 +127,7 @@ public closed record TimingCurve {
         public Factor Rest { get; init; } = s_atRest;
 
         public double Initial {
-            get
-                => _initial.IfNone(() => Rate switch {
-                    var rate when rate is > 0d and < double.PositiveInfinity => rate,
-                    _ => 0d,
-                });
+            get => _initial.IfNone(() => Rate is > 0d and < double.PositiveInfinity and var rate ? rate : 0d);
             init => _initial = value;
         }
 
@@ -129,29 +136,47 @@ public closed record TimingCurve {
 
     // --- [SAMPLING]
 
-    internal bool Animates => this is not Instant;
+    public bool Animates => Duration > NodaTime.Duration.Zero;
 
-    internal Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed)
+    private NodaTime.Duration Duration
         => this switch {
-            Eased eased when !Settled(elapsed) => Fraction.Validated((float)(elapsed / eased.Length)).ToOption()
-                .Bind(eased.Easing.At)
-                .Map(sampled => (sampled.Progress, sampled.Slope / eased.Length.TotalSeconds)),
+            Instant => NodaTime.Duration.Zero,
+            Eased eased => eased.Length,
+            Spring spring => spring.Response,
+            Decay decay => decay.HalfLife,
+        };
+
+    public Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed)
+        => this switch {
+            Eased eased when !Settled(elapsed) =>
+                from sampled in eased.Easing.At(elapsed / eased.Length)
+                let seconds = eased.Length.TotalSeconds
+                let carried = eased.Initial.Bind(rate => eased.Easing.At(0d).Map(start => rate * seconds - start.Slope)).Filter(double.IsFinite).IfNone(0d)
+                let spent = elapsed / eased.Length * double.Max(1d, double.Abs(carried))
+                let left = double.Max(0d, 1d - spent)
+                select (sampled.Progress + carried * (elapsed / eased.Length) * left * left * left,
+                    (sampled.Slope + carried * left * left * (1d - 4d * spent)) / seconds),
             Spring spring => Moved(spring.Bounce.Damping, double.Tau / spring.Response.TotalSeconds, elapsed, spring.Initial, spring.Rest),
             Decay decay => Moved(1d, decay.Rate, elapsed, decay.Initial, decay.Rest),
             Instant or Eased => None,
         };
 
-    internal bool Settled(NodaTime.Duration elapsed)
+    public bool Settled(NodaTime.Duration elapsed)
+        => this is Eased eased ? elapsed < NodaTime.Duration.Zero || elapsed >= eased.Length : At(elapsed).IsNone;
+
+    internal TimingCurve Reduced()
         => this switch {
-            Eased { Length: var length } => elapsed < NodaTime.Duration.Zero || elapsed >= length,
-            Instant or Spring or Decay => At(elapsed).IsNone,
+            Instant => this,
+            Eased { Easing: { Y1: >= 0d and <= 1d, Y2: >= 0d and <= 1d } } eased => eased with { Initial = None },
+            Eased or Spring or Decay => new Eased(Duration, Easing.EaseOut),
         };
 
-    internal TimingCurve WithVelocity(double velocity)
+    public TimingCurve WithVelocity(double velocity)
         => (this, double.IsFinite(velocity) ? velocity : 0d) switch {
             (Spring spring, var initial) => spring with { Initial = initial },
             (Decay decay, var initial) => decay with { Initial = initial },
-            (Instant or Eased, _) => this,
+            (Eased eased, var initial) => eased with { Initial = Some(initial).Filter(static rate => rate is not 0d) },
+            (Instant, _) => this,
         };
 
     private static Option<(double Progress, double Rate)> Moved(double damping, double rate, NodaTime.Duration elapsed, double initial, Factor rest)
@@ -176,7 +201,7 @@ public closed record TimingCurve {
            }
            let remaining = parts.Even + (damping - start) * parts.Odd
            let moving = start * parts.Even + (1d - damping * start) * parts.Odd
-           let left = double.Max(double.Abs(remaining), double.Abs(moving))
+           let left = double.Hypot(remaining, moving)
            where double.IsFinite(left) && left >= (float)rest
            select (1d - remaining, rate * moving);
 }
@@ -203,33 +228,53 @@ public sealed partial class Easing {
         => validationError = x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2)
             ? null : Fault.Of(SkiaReason.Range, (x1, y1, x2, y2));
 
-    [IgnoreMember]
-    private (Polynomial Across, Polynomial Up)[] Orders
-        => field ??= [.. SuperEnumerable.Generate((Across: Cubic(X1, X2), Up: Cubic(Y1, Y2)), static held => (held.Across.Differentiate(), held.Up.Differentiate())).Take(4)];
+    public Option<(double Progress, double Slope)> At(Fraction time) => At((double)(float)time);
 
-    public Option<(double Progress, double Slope)> At(Fraction time) {
-        double at = (float)time;
-        (Polynomial across, Polynomial up) = Orders[0];
-        return across.Equals(up) ? Some((at, 1d)) : Curved(at is <= 0d or >= 1d ? at : Invert(across, at));
+    internal Option<(double Progress, double Slope)> At(double time) {
+        bool reversed = time > 0.5d;
+        (double x1, double x2, double y1, double y2, double elapsed) = reversed ? (1d - X2, 1d - X1, 1d - Y2, 1d - Y1, 1d - time) : (X1, X2, Y1, Y2, time);
+        return (elapsed, x1.CompareTo(y1), x2.CompareTo(y2)) switch {
+            (_, 0, 0) => Some((time, 1d)),
+            (0d, _, _) => Some((time, AtStart(x1, x2, y1, y2))),
+            _ => Parameter().Map(Sample),
+        };
 
-        Option<(double Progress, double Slope)> Curved(double parameter) {
-            double slope = toSeq(from order in Orders.Skip(1)
-                                 let run = order.Across.Evaluate(parameter)
-                                 let rise = order.Up.Evaluate(parameter)
-                                 where double.Abs(run) > 1e-12 || double.Abs(rise) > 1e-12
-                                 select double.Abs(run) <= 1e-12 ? double.CopySign(double.PositiveInfinity, rise) : rise / run)
-                .Head.IfNone(0d);
-            return Some((at is <= 0d or >= 1d ? at : up.Evaluate(parameter), slope));
+        Option<double> Parameter() => (x1, x2) switch {
+            (0d, 0d) => Some(double.Cbrt(elapsed)),
+            (1d, 0d) when double.Cbrt(1d - 2d * elapsed) is var mirror => Some(elapsed / (1d + mirror + mirror * mirror)),
+            _ => Brent.TryFindRoot(Residual, 0d, 1d, Precision.DoublePrecision * elapsed, maxIterations: 200, out double root)
+                || Bisection.TryFindRoot(Residual, 0d, 1d, Precision.DoublePrecision * elapsed, maxIterations: 200, out root) ? Some(root) : None,
+        };
+
+        double Residual(double at) => (Cubic(x1, x2, at) - elapsed) / elapsed;
+
+        (double, double) Sample(double at) {
+            double remain = 1d - at;
+            double square = at * at;
+            double cross = 2d * at * remain;
+            double run = double.Lerp(double.Lerp(square, cross, x2), double.Lerp((remain - at) * (remain - at), remain * remain, x2), x1);
+            double scale = double.Max(1d, double.Max(double.Abs(y1), double.Abs(y2)));
+            double first = y1 / scale;
+            double second = y2 / scale;
+            double rise = remain * (remain - 2d * at) * first + at * (2d * remain - at) * second + square / scale;
+            double slope = run is not 0d ? rise / run * scale
+                : double.CopySign(double.PositiveInfinity, rise is not 0d ? rise : 1d / scale - first - second);
+            double progress = Cubic(y1, y2, at);
+            return (reversed ? 1d - progress : progress, slope);
         }
     }
 
-    private static double Invert(Polynomial across, double target) {
-        double Residual(double value) => across.Evaluate(value) - target;
-        return Brent.TryFindRoot(Residual, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double root)
-            && double.Abs(Residual(root)) <= 1e-12
-            ? root
-            : Bisection.FindRoot(Residual, 0d, 1d, Precision.DoublePrecision, maxIterations: 100);
-    }
+    private static double AtStart(double x1, double x2, double y1, double y2) => (Lead(x1, x2), Lead(y1, y2)) switch {
+        ((var h, var run), (var v, var rise)) when h == v => rise / run,
+        ((var h, _), (var v, var rise)) when v < h => double.CopySign(double.PositiveInfinity, rise),
+        _ => 0d,
+    };
 
-    private static Polynomial Cubic(double first, double second) => new(0d, 3d * first, 3d * (second - 2d * first), 1d + 3d * (first - second));
+    private static (int Degree, double Coefficient) Lead(double first, double second)
+        => first is not 0d ? (1, first) : second is not 0d ? (2, second) : (3, 1d);
+
+    private static double Cubic(double first, double second, double time) {
+        double inverse = 1d - time;
+        return 3d * time * inverse * inverse * first + 3d * time * time * inverse * second + time * time * time;
+    }
 }

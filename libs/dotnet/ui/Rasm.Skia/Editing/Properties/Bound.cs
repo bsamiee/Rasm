@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Styling;
@@ -54,6 +55,7 @@ public abstract record Bound(Key Key, string Name) {
 
 public closed record FieldValue<T> where T : notnull {
     public sealed record Uniform(T Value) : FieldValue<T>;
+
     public sealed record Mixed(Seq<T> Samples, Option<T> Reference) : FieldValue<T> {
         public Option<(double Low, double High)> Range
             => Samples.Choose(Domain<T>.Number).Filter(double.IsFinite)
@@ -68,14 +70,20 @@ public closed record FieldValue<T> where T : notnull {
 }
 
 public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T>, IO<Unit>> Edited) : Bound(Key, Name) where T : notnull {
+    public Func<Edit<T>, IO<Unit>> Edited {
+        get;
+        init => (field, Staging) = (value, None);
+    } = Edited;
+
+    internal Option<Func<Edit<T>, StagedEdit>> Staging { get; init; }
     public Domain<T> Domain { get; init; } = new Domain<T>.Any();
     public Option<T> Default { get; init; }
-    internal Option<T> Reference { get; init; }
-    internal Seq<T> Samples { get; init; }
+    internal Seq<Option<T>> Observed { get; init; }
+    internal Option<T> Reference => Observed.Choose(static value => value).Head;
     internal Option<IO<Unit>> Restored { get; init; }
 
     public FieldValue<T> ValueState
-        => Mixed ? new FieldValue<T>.Mixed(Samples, Reference)
+        => Mixed ? new FieldValue<T>.Mixed(Observed.Choose(static value => value), Reference)
             : Value.Match<FieldValue<T>>(Some: static value => new FieldValue<T>.Uniform(value), None: static () => new FieldValue<T>.Absent());
 
     public override bool Changed => Default.Exists(rest => Some(rest) != Value);
@@ -93,18 +101,33 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
 
     public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
 
-    public Bound<TInner> Focused<TInner>(Func<T, Option<TInner>> read, Func<T, TInner, Fin<T>> write) where TInner : notnull
-        => new(Key, Name, Value.Bind(read), edit => Edited(edit.In(read, write))) {
+    public Fin<StagedEdit> Prepared(T value)
+        => (Settable ? Staging : None).Map(stage => stage(Edit.To(EditPhase.Commit, value))).ToFin(Fault.Of(SkiaReason.Derived, Key));
+
+    public Bound<TInner> Focused<TInner>(
+        Func<T, Option<TInner>> read,
+        Func<T, TInner, Fin<T>> write,
+        Option<Domain<TInner>> domain = default,
+        Option<IO<Unit>> restored = default) where TInner : notnull {
+        Seq<Option<TInner>> observed = Observed.Map(value => value.Bind(read)).Strict();
+        Option<TInner> first = observed.Head.Bind(static value => value);
+        bool mixed = observed.IsEmpty ? Mixed : observed.Tail.Exists(value => value != first);
+        Option<TInner> projected = Value.Bind(read);
+        Edit<T> Lifted(Edit<TInner> edit) => edit.In(read, write);
+        return new(Key, Name, mixed ? projected : projected || first, edit => Edited(Lifted(edit))) {
+            Staging = Staging.Map<Func<Edit<TInner>, StagedEdit>>(stage => edit => stage(Lifted(edit))),
             Help = Help,
             Settable = Settable,
-            Mixed = Mixed,
+            Mixed = mixed,
             Refused = Refused,
             DisplayFormat = DisplayFormat,
             CoordinateScale = CoordinateScale,
+            Domain = domain.IfNone(static () => new Domain<TInner>.Any()),
             Default = Default.Bind(read),
-            Reference = Reference.Bind(read),
-            Samples = Samples.Choose(read),
+            Observed = mixed ? observed : [],
+            Restored = restored,
         };
+    }
 
     public Bound<T> Above(Bound<T> low) => Scaled(scale => low.Value.Bind(Domain<T>.Number).Map(end => scale.Above(end)).IfNone(scale));
 
@@ -113,27 +136,27 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Bound<T> Within(double low, double high) => Scaled(scale => scale.Within(low, high));
 
     private Bound<T> Scaled(Func<Scale, Scale> change)
-        => this with {
-            Domain = new Domain<T>.Measured(change(Domain switch {
-                Domain<T>.Measured { Scale: var scale } => scale,
-                Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File => Scale.Free,
-            })),
-        };
+        => this with { Domain = new Domain<T>.Measured(change(Domain.Measure.IfNone(Scale.Free))) };
 
     public override Bound<T> Rescaled(double factor)
-        => Domain.Times(factor).Map(times => Focused(value => Domain<T>.Multiplied(value, times).ToOption(), (_, value) => Domain<T>.Multiplied(value, 1d / times)) with {
-            Domain = Domain.Rescaled(times),
-            CoordinateScale = CoordinateScale * factor,
-            Restored = Restored,
-        }).IfNone(this);
+        => (CoordinateScale * factor) is > 0d and < double.PositiveInfinity and var scale && double.IsFinite(1d / scale)
+            ? Domain.Times(factor).Map(times => Focused(
+                value => Domain<T>.Multiplied(value, times).ToOption(),
+                (_, value) => Domain<T>.Multiplied(value, 1d / times),
+                domain: Some(Domain.Rescaled(times)),
+                restored: Restored) with { CoordinateScale = scale }).IfNone(this)
+            : this;
 
-    public Bound<T> InBaseCoordinates() => Rescaled(1d / CoordinateScale);
+    public Bound<T> InBaseCoordinates() => CoordinateScale is 1d ? this : Rescaled(1d / CoordinateScale) with { CoordinateScale = 1d };
+
+    public Fin<T> FromBaseCoordinates(T value)
+        => Domain.Times(CoordinateScale).Map(times => Domain<T>.Multiplied(value, times)).IfNone(() => value);
 
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
-    public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Bound<T>? other)
+    public bool Equals([NotNullWhen(true)] Bound<T>? other)
         => other is not null && base.Equals(other) && Value == other.Value && Default == other.Default && Domain == other.Domain
-            && Reference == other.Reference && Samples == other.Samples;
+            && Observed == other.Observed;
 
-    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Value, Default, Domain, Reference, Samples);
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Value, Default, Domain, Observed);
 }

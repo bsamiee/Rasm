@@ -38,33 +38,36 @@ internal sealed class StageLease : IDisposable {
             .As();
 
     internal static IO<Revision> Put(Bucket owner, string key, Precondition condition, Instant expires)
-        => IO.lift(static () => UploadBody.Of(Guid.NewGuid().ToByteArray()))
-            .Bind(body => new S3Upload(
+        => IO.lift(Guid.NewGuid)
+            .Bind(id => new S3Upload(
                 owner,
                 key,
-                body,
+                UploadBody.Of(id.ToByteArray()),
                 new BlobHeaders(Metadata: Map((Expiration, InstantPattern.ExtendedIso.Format(expires)))),
                 HashMap<DigestKind, ContentDigest>(),
-                Some(condition)).Whole());
+                Some(condition), Some(id.ToString("N"))).Whole());
 
     internal IO<T> Run<T>(IO<T> body, IO<Unit>? completed = null)
         => IO.liftVAsync(env => Interlocked.CompareExchange(ref _busy, 1, 0) is 0
-            ? RunAsync(body, completed ?? IO.pure(unit), env.Token)
-            : IO.fail<T>(Fault.Of(StorageReason.Contended, Key)).RunAsync(env.Token));
+            ? RunAsync(body, completed ?? IO.pure(unit), env)
+            : IO.fail<T>(Fault.Of(StorageReason.Contended, Key)).RunAsync(env));
 
-    private async ValueTask<T> RunAsync<T>(IO<T> body, IO<Unit> completed, CancellationToken token) {
+    private async ValueTask<T> RunAsync<T>(IO<T> body, IO<Unit> completed, EnvIO env) {
         try {
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime);
-            bool active = await IsActive.RunAsync(token).ConfigureAwait(false);
-            await IO.lift(Fault.Unless(active, StorageReason.Contended, Key)).RunAsync(token).ConfigureAwait(false);
-            return await body.RunAsync(linked.Token).ConfigureAwait(false);
-        } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested && !token.IsCancellationRequested) {
-            return await IO.fail<T>(Fault.Of(StorageReason.Contended, Key)).RunAsync(token).ConfigureAwait(false);
+            using EnvIO settled = EnvIO.New(env.Resources, CancellationToken.None, env.Source, env.SyncContext);
+            return await IO.liftVAsync(OwnedAsync).Ensuring(completed).RunAsync(settled).ConfigureAwait(false);
         } finally {
+            Volatile.Write(ref _busy, 0);
+        }
+
+        async ValueTask<T> OwnedAsync() {
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _lifetime);
+            using EnvIO active = EnvIO.New(env.Resources, linked.Token, env.Source, env.SyncContext);
             try {
-                _ = await completed.RunAsync(CancellationToken.None).ConfigureAwait(false);
-            } finally {
-                Volatile.Write(ref _busy, 0);
+                return await IsActive.Bind(held => held ? body : IO.fail<T>(Fault.Of(StorageReason.Contended, Key)))
+                    .RunAsync(active).ConfigureAwait(false);
+            } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested && !env.Token.IsCancellationRequested) {
+                throw Fault.Of(StorageReason.Contended, Key).ToErrorException();
             }
         }
     }

@@ -1,18 +1,29 @@
 #include "rhino/interactive/scene/lettering.hpp"
 
+#include <CoreGraphics/CoreGraphics.h>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "rhino/document/annotation.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/interactive/scene/projections.hpp"
+#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
@@ -51,16 +62,6 @@ auto strings_of(std::span<const std::uint16_t> characters, std::span<const rhino
         .transform([&strings] { return std::move(strings); });
 }
 
-auto tabular_advance_of(const ON_Font& font) -> std::optional<int> {
-    auto advances = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) {
-        return values::borrowed(font.CodePointGlyph(point)).transform([](const ON_FontGlyph& glyph) { return glyph.GlyphBox().m_advance.i; });
-    }) | std::views::join;
-    const auto limits = std::ranges::fold_left(advances,
-        std::ranges::minmax_result<int>{.min = std::numeric_limits<int>::max(), .max = std::numeric_limits<int>::lowest()},
-        [](const auto& held, int advance) static { return std::ranges::minmax_result<int>{.min = std::min(held.min, advance), .max = std::max(held.max, advance)}; });
-    return limits.min < limits.max ? std::optional{limits.max} : std::nullopt;
-}
-
 auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, values::Rhino_error> {
     return values::build_from(
         [&rows, &font](ON_Font::Weight weight, ON_Font::Style style, ON_Font::Stretch stretch) {
@@ -76,7 +77,82 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
         from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),
         from_unsigned<&ON_Font::FontStyleFromUnsigned>(font.style),
         from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch))
-        .transform([](const ON_Font& face) { return Font{.face = face, .tabular = tabular_advance_of(face)}; });
+        .transform([](const ON_Font& face) static { return Font{.face = face}; });
+}
+
+// --- [GLYPHS]
+
+auto ends_line(wchar_t point) -> bool { return point == L'\0' || ON_FontGlyph::IsEndOfLineCodePoint(static_cast<ON__UINT32>(point)); }
+
+auto glyph_box(CGRect rectangle, ON_2dVector offset) -> ON_BoundingBox {
+    const ON_2dPoint low{CGRectGetMinX(rectangle), CGRectGetMinY(rectangle)};
+    const ON_2dPoint high{CGRectGetMaxX(rectangle), CGRectGetMaxY(rectangle)};
+    return !CGRectIsEmpty(rectangle) && low.IsValid() && high.IsValid() ? ON_BoundingBox{ON_3dPoint{low + offset}, ON_3dPoint{high + offset}} : ON_BoundingBox::EmptyBoundingBox;
+}
+
+auto glyphs_of(CTLineRef shape) -> std::vector<Glyph> {
+    const CFArrayRef runs = CTLineGetGlyphRuns(shape);
+    std::vector<Glyph> glyphs;
+    std::ranges::for_each(std::views::iota(CFIndex{0}, CFArrayGetCount(runs)), [&](CFIndex index) {
+        const auto run = static_cast<CTRunRef>(CFArrayGetValueAtIndex(runs, index));
+        const CFIndex count = CTRunGetGlyphCount(run);
+        std::vector<CFIndex> sources(static_cast<std::size_t>(count));
+        CTRunGetStringIndices(run, CFRangeMake(0, count), sources.data());
+        const auto cluster = [&](const auto& indices) {
+            const auto start = static_cast<CFIndex>(indices.begin() - sources.begin());
+            const auto range = CFRangeMake(start, std::ranges::distance(indices));
+            CGPoint point{};
+            CTRunGetPositions(run, CFRangeMake(start, 1), &point);
+            const ON_2dPoint position{point.x, point.y};
+            return Glyph{.run = run, .range = range, .position = position, .ink = glyph_box(CTRunGetImageBounds(run, nullptr, range), -ON_2dVector{position})};
+        };
+        glyphs.append_range(sources | std::views::chunk_by(std::equal_to<>{}) | std::views::transform(cluster));
+    });
+    return glyphs;
+}
+
+auto bitmap_box(const CRhinoDisplayPipeline& pipeline, const ON_BoundingBox& box) -> std::optional<ON_4iRect> {
+    ON_4iRect port{};
+    const bool positioned = pipeline.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
+    const auto clipped = [&] {
+        const auto [left, right] = std::ranges::minmax({port.left, port.right});
+        const auto [top, bottom] = std::ranges::minmax({port.top, port.bottom});
+        const double x = std::max(static_cast<double>(left), std::floor(box.m_min.x) - 1.0);
+        const double y = std::max(static_cast<double>(top), std::floor(box.m_min.y) - 1.0);
+        const double end_x = std::min(static_cast<double>(right), std::ceil(box.m_max.x) + 1.0);
+        const double end_y = std::min(static_cast<double>(bottom), std::ceil(box.m_max.y) + 1.0);
+        return end_x > x && end_y > y ? pixels_of(std::array{x, y, end_x, end_y}) : std::nullopt;
+    };
+    return positioned && box.IsValid() ? clipped() : std::nullopt;
+}
+
+auto rasterize(CRhinoDisplayEngine& engine, const ON_4iRect& region, std::invocable<CGContextRef> auto draw) -> void {
+    constexpr std::size_t channels = sizeof(std::uint32_t);
+    constexpr std::size_t bits = std::numeric_limits<std::uint8_t>::digits;
+    const auto width = static_cast<std::size_t>(region.Width());
+    const auto height = static_cast<std::size_t>(region.Height());
+    const std::unique_ptr<CGColorSpace, std::constant_wrapper<CGColorSpaceRelease>> space{CGColorSpaceCreateWithName(kCGColorSpaceSRGB)};
+    const auto format = CGBitmapInfo{kCGBitmapByteOrder32Big} | CGBitmapInfo{kCGImageAlphaPremultipliedLast};
+    std::vector<std::uint8_t> storage(width * height * channels);
+    const std::span pixels{storage};
+    const std::unique_ptr<CGContext, std::constant_wrapper<CGContextRelease>> context{
+        space ? CGBitmapContextCreate(pixels.data(), width, height, bits, width * channels, space.get(), format) : nullptr
+    };
+    const auto submit = [&](CGContextRef page) {
+        CGContextSetShouldSmoothFonts(page, false);
+        std::invoke(draw, page);
+        CGContextFlush(page);
+        std::ranges::for_each(std::views::indices(width * height), [&](std::size_t index) {
+            const auto pixel = pixels.subspan(index * channels).first<channels>();
+            const unsigned int alpha = pixel.back();
+            const auto straight = [alpha](unsigned int channel) { return static_cast<std::uint8_t>(std::min(255U, (channel * 255U + alpha / 2U) / alpha)); };
+            std::ranges::transform(pixel | std::views::take(alpha > 0U && alpha < 255U ? channels - 1U : 0U), pixel.begin(), straight);
+        });
+        engine.DrawBitmap(pixels.data(), region.Width(), region.Height(), CRhinoDisplayEngine::PixelFormat::RGBA8, region.left, region.top, region.Width(), region.Height());
+    };
+    if (context) {
+        submit(context.get());
+    }
 }
 
 }
@@ -84,6 +160,118 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
+
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed) -> Run {
+    const bool uppercase = magic_enum::enum_flags_test(row.flags, rhino_style_flags_uppercase);
+    const auto joined = [](wchar_t left, wchar_t right) static { return !ends_line(left) || ON_FontGlyph::IsCarriageReturnAndLineFeed(static_cast<ON__UINT32>(left), static_cast<ON__UINT32>(right)); };
+
+    struct Setting {
+        Run run{.lines = {}, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin};
+        double along{};
+        double baseline{};
+        double spacing{};
+    };
+
+    const auto set = [&](Setting begun, const Word& word) {
+        const double em = (word.size > 0.0 ? word.size : size) * dpi;
+        const ON_Font& font = rows.fonts[word.font].face;
+        const ON_FontMetrics& native = font.FontMetrics();
+        const double scale = em / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
+        const ON_wString cased = uppercase ? word.text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : word.text;
+        const std::wstring_view terminated{cased.Array(), cased.IsEmpty() || !ON_IsValidPositiveNumber(em) ? 0U : cased.UnsignedLength() + 1U};
+        const auto add = [&](Setting held, const auto& chunk) {
+            const auto end = std::ranges::find_if(chunk, ends_line);
+            const std::wstring_view text{chunk.begin(), end};
+            const auto shape = text.empty() ? nullptr : document::shape_line(font, text, em, true, row.tracking * dpi, word.tabular).value_or(nullptr);
+            CGFloat ascent = scale * native.Ascent();
+            CGFloat descent = -scale * native.Descent();
+            CGFloat leading = scale * native.LineSpace() - ascent - descent;
+            const double advance = shape ? CTLineGetTypographicBounds(shape.get(), &ascent, &descent, &leading) : 0.0;
+            const ON_2dVector origin{held.along, -held.baseline};
+            const ON_BoundingBox ink = shape ? glyph_box(CGRectUnion(CTLineGetImageBounds(shape.get(), nullptr), CTLineGetBoundsWithOptions(shape.get(), kCTLineBoundsUseGlyphPathBounds)), origin)
+                                             : ON_BoundingBox::EmptyBoundingBox;
+            const ON_BoundingBox extent{ON_3dPoint{ON_2dPoint{std::min(0.0, advance), -descent} + origin}, ON_3dPoint{ON_2dPoint{std::max(0.0, advance), ascent} + origin}};
+            auto box = united(extent, ink);
+            box.m_min.y -= word.refused ? 2.0 * dpi : 0.0;
+            held.run.min = ON_2dPoint{std::min(held.run.min.x, box.m_min.x), std::min(held.run.min.y, box.m_min.y)};
+            held.run.max = ON_2dPoint{std::max(held.run.max.x, box.m_max.x), std::max(held.run.max.y, box.m_max.y)};
+            held.run.lines.push_back(Line{
+                .shape = shape,
+                .glyphs = railed && shape ? glyphs_of(shape.get()) : std::vector<Glyph>{},
+                .origin = origin,
+                .box = box,
+                .field = word.field,
+                .format = word.format,
+                .accelerator = word.accelerator,
+                .refused = word.refused,
+                .accent = word.accent
+            });
+            const bool broken = end != std::ranges::end(chunk) && *end != L'\0';
+            const double spacing = std::max(held.spacing, ascent + descent + leading);
+            held.along = broken ? 0.0 : held.along + advance;
+            held.baseline += broken ? spacing : 0.0;
+            held.spacing = broken ? 0.0 : spacing;
+            return held;
+        };
+        return std::ranges::fold_left(terminated | std::views::chunk_by(joined), std::move(begun), add);
+    };
+    return std::ranges::fold_left(words, Setting{}, set).run;
+}
+
+auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void {
+    const auto written = [&](const ON_Color& ink, CRhinoDisplayEngine& engine) {
+        const ON_Color accent = painted(look.stroke, look.opacity).value_or(ink);
+        const auto at = [&](ON_2dPoint point) { return shifted(anchor.at, anchor.angle, ON_2dVector{point}); };
+        const auto draw = [&](const ON_4iRect& region, CGContextRef context) {
+            auto placed = anchor.glyphs.begin();
+            const auto paint = [&](Placed_glyph glyph, const ON_Color& color, const std::invocable auto& text) {
+                CGContextSaveGState(context);
+                CGContextSetRGBFillColor(context, color.FractionRed(), color.FractionGreen(), color.FractionBlue(), 1.0);
+                CGContextSetAlpha(context, 1.0 - color.FractionAlpha());
+                CGContextTranslateCTM(context, glyph.at.x - region.left, region.bottom - glyph.at.y);
+                CGContextRotateCTM(context, glyph.angle);
+                CGContextSetTextMatrix(context, CGAffineTransformIdentity);
+                std::invoke(text);
+                CGContextRestoreGState(context);
+            };
+            std::ranges::for_each(run.lines, [&](const Line& line) {
+                const ON_Color& color = line.accent ? accent : ink;
+                const auto line_at = [&] { return anchor.glyphs.empty() ? Placed_glyph{.at = at(ON_2dPoint{line.origin}), .angle = anchor.angle} : *placed++; };
+                const auto whole = [&] {
+                    const Placed_glyph glyph = line_at();
+                    if (line.shape) {
+                        paint(glyph, color, [&] {
+                            CGContextSetTextPosition(context, 0.0, 0.0);
+                            CTLineDraw(line.shape.get(), context);
+                        });
+                    }
+                };
+                const auto spread = [&] {
+                    std::ranges::for_each(line.glyphs, [&](const Glyph& glyph) {
+                        paint(*placed++, color, [&] {
+                            CGContextSetTextPosition(context, -glyph.position.x, -glyph.position.y);
+                            CTRunDraw(glyph.run, context, glyph.range);
+                        });
+                    });
+                };
+                line.glyphs.empty() || anchor.glyphs.empty() ? whole() : spread();
+            });
+        };
+        const auto plain_underline = [&](const Line& line) {
+            const double below = line.box.m_min.y + look.dpi;
+            return ON_Line{at(ON_2dPoint{line.box.m_min.x, below}), at(ON_2dPoint{line.box.m_max.x, below})};
+        };
+        auto underlines = run.lines | std::views::filter(&Line::refused) | std::views::transform(plain_underline);
+        const auto underline = [&](const ON_Line& line) {
+            const ON_2fPoint from{line.from};
+            const ON_2fPoint to{line.to};
+            pipeline.Draw2dLine(from.x, from.y, to.x, to.y, accent, pixel_length(look, 2.0), RhinoDashStyle::Solid, false);
+        };
+        std::ranges::for_each(bitmap_box(pipeline, anchor.box), [&](const ON_4iRect& region) { rasterize(engine, region, [&](CGContextRef context) { draw(region, context); }); });
+        anchor.glyphs.empty() ? static_cast<void>(std::ranges::for_each(underlines, underline)) : static_cast<void>(std::ranges::for_each(anchor.underlines, underline));
+    };
+    std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
+}
 
 auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Rows, Refusal> {
     return pool_of<rhino_display_pool_fonts, rhino_font>(list)

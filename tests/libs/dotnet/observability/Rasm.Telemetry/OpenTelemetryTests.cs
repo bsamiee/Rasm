@@ -32,7 +32,7 @@ public sealed class OpenTelemetryTests {
 
     [Fact]
     public void AChildReceivesTheCurrentSpanInW3CFormatWithoutAnInheritedTraceStateOrBaggage() {
-        TextMapPropagator original = Propagators.DefaultTextMapPropagator;
+        TextMapPropagator original = PropagatorScope.Current;
         Baggage previous = Baggage.Current;
         Dictionary<string, string?> variables = new(StringComparer.Ordinal) {
             ["_3D_PLOT_TRACEPARENT"] = "old",
@@ -62,7 +62,7 @@ public sealed class OpenTelemetryTests {
 
     [Fact]
     public void AWorkerReadsTheParentsPrefixedTraceAndReplacesItsAmbientBaggage() {
-        TextMapPropagator original = Propagators.DefaultTextMapPropagator;
+        TextMapPropagator original = PropagatorScope.Current;
         Baggage previous = Baggage.Current;
         const string Parent = "PLOT_TRACEPARENT";
         const string Items = "PLOT_BAGGAGE";
@@ -159,7 +159,7 @@ public sealed class OpenTelemetryTests {
 
     [Fact]
     public void PropagatorScopeRestoresThePriorPropagatorOnceWithoutClobberingANewerOne() {
-        TextMapPropagator initial = Propagators.DefaultTextMapPropagator;
+        TextMapPropagator initial = PropagatorScope.Current;
         BaggagePropagator first = new();
         TraceContextPropagator second = new();
         try {
@@ -186,13 +186,14 @@ public sealed class OpenTelemetryTests {
 
     [Theory]
     [InlineData("true", "local", false)]
-    [InlineData("false", "missing", false)]
-    [InlineData("false", "missing, local, LOCAL", true)]
-    public void OnlyASupportedEnabledTraceExporterCanRecordASpan(string disabled, string requested, bool recorded) {
+    [InlineData(" false ", "missing, NONE, local", true)]
+    [InlineData("false", "missing, local , LOCAL", false)]
+    public void TracingUsesTheHostSamplerUntilDisabledOrReconfigured(string disabled, string requested, bool recorded) {
         using ConfigurationManager settings = new() { ["OTEL_SDK_DISABLED"] = disabled, ["OTEL_TRACES_EXPORTER"] = requested };
-        using ActivitySource source = new(nameof(OnlyASupportedEnabledTraceExporterCanRecordASpan));
-        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => builder.WithTracing(tracing => tracing.AddSource(source.Name))
-            .UseConfiguredExporters(settings, ("local", static tracing => tracing.SetSampler(new AlwaysOnSampler()), null, null)));
+        using ActivitySource source = new(nameof(TracingUsesTheHostSamplerUntilDisabledOrReconfigured));
+        SignalExporter local = new("local", Traces: Some<Action<TracerProviderBuilder>>(static tracing => tracing.SetSampler(new AlwaysOffSampler())));
+        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => builder.WithTracing(tracing => tracing.AddSource(source.Name).SetSampler(new AlwaysOnSampler()))
+            .UseExporters(settings, local));
 
         using Activity? span = source.StartActivity("publish");
 
@@ -202,8 +203,8 @@ public sealed class OpenTelemetryTests {
     }
 
     [Fact]
-    public void DisabledSdkDoesNotInstallOrMutateTheGlobalPropagator() {
-        TextMapPropagator original = Propagators.DefaultTextMapPropagator;
+    public void DisabledSdkKeepsTheConfiguredPropagatorForItsLifetime() {
+        TextMapPropagator original = PropagatorScope.Current;
         using ConfigurationManager settings = new() {
             ["OTEL_SDK_DISABLED"] = "true",
             ["OTEL_PROPAGATORS"] = "baggage",
@@ -212,18 +213,19 @@ public sealed class OpenTelemetryTests {
         SignalExporter local = new("local", Traces: Some<Action<TracerProviderBuilder>>(static tracing => tracing.SetSampler(new AlwaysOnSampler())));
 
         ExportPlan plan = Exporters.Plan(settings, local);
-        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => builder.Apply(plan));
-
         Assert.True(plan.Disabled);
-        Assert.Equal(None, plan.Propagator);
         Assert.Empty(plan.Traces);
         Assert.Empty(plan.Rejections);
+        Assert.True(plan.Propagator.Exists(static propagator => propagator is BaggagePropagator));
+        using (OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => builder.Apply(plan)))
+            Assert.IsType<BaggagePropagator>(Propagators.DefaultTextMapPropagator);
+
         Assert.Same(original, Propagators.DefaultTextMapPropagator);
     }
 
     [Fact]
     public void EnabledPropagatorLivesWithTheSdkAndRestoresOnDisposal() {
-        TextMapPropagator original = Propagators.DefaultTextMapPropagator;
+        TextMapPropagator original = PropagatorScope.Current;
         using ConfigurationManager settings = new() {
             ["OTEL_SDK_DISABLED"] = "not-a-bool",
             ["OTEL_PROPAGATORS"] = "baggage, bogus",

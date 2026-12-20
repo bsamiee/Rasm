@@ -8,6 +8,7 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino/viewport/frames.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,6 +17,15 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct rhino_depth_view {
+    const rhino_region* _Nullable region;
+    int32_t width;
+    int32_t height;
+    bool color;
+    bool crops_color;
+    uint8_t reserved[6];
+} rhino_depth_view;
 
 typedef struct rhino_depth_object {
     const void* geometry;
@@ -33,10 +43,37 @@ typedef struct rhino_depth_frame {
     const rhino_pixels* _Nullable color;
 } rhino_depth_frame;
 
+typedef struct rhino_depth_snapshot {
+    rhino_depth_frame samples;
+    rhino_frame_pass pass;
+    uint32_t serial;
+    uint32_t document;
+} rhino_depth_snapshot;
+
 typedef struct rhino_depth_region {
     const rhino_plane* planes;
     size_t plane_count;
 } rhino_depth_region;
+
+typedef enum rhino_depth_comparison : uint32_t {
+    rhino_depth_comparison_nearer,
+    rhino_depth_comparison_nearer_or_equal,
+    rhino_depth_comparison_farther,
+    rhino_depth_comparison_farther_or_equal,
+    rhino_depth_comparison_always
+} rhino_depth_comparison;
+
+typedef enum rhino_depth_facing : uint32_t { rhino_depth_facing_both, rhino_depth_facing_front, rhino_depth_facing_back } rhino_depth_facing;
+
+typedef struct rhino_depth_band {
+    rhino_region area;
+    rhino_depth_comparison comparison;
+    rhino_depth_facing facing;
+    double* depths;
+    uint32_t* _Nullable ids;
+    size_t count;
+    rhino_cancellation cancellation;
+} rhino_depth_band;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -51,9 +88,11 @@ typedef struct rhino_depth_scene rhino_depth_scene;
 // The sample array has area.width * area.height elements and is borrowed during delivery
 [[gnu::nothrow]] rhino_status rhino_depth_view_read(uint32_t document, rhino_uuid viewport, const rhino_region* _Nullable region, bool color, rhino_rows frames);
 
+[[gnu::nothrow]] rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid viewport, const rhino_depth_view* request, rhino_rows snapshots);
+
 [[gnu::nothrow]] rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, float* depth);
 
-[[gnu::nothrow]] rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool* seen);
+[[gnu::nothrow]] rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool* visible);
 
 // --- [SCENES]
 
@@ -72,6 +111,8 @@ typedef struct rhino_depth_scene rhino_depth_scene;
 
 [[gnu::nothrow]] rhino_status rhino_depth_scene_render_interruptible(
     const rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count, rhino_cancellation cancellation);
+
+[[gnu::nothrow]] rhino_status rhino_depth_scene_sample(const rhino_depth_scene* scene, const rhino_depth_band* band);
 
 #pragma clang assume_nonnull end
 

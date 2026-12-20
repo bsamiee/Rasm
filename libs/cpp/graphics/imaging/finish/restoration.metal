@@ -13,10 +13,7 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
 [[kernel]] void deband(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float> source [[texture(1)]], const constant Deband& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const auto tap = [&](const float2 point) { return source.sample(restoration_pixel, point); };
-    const float2 center = float2(pixel) + 0.5F;
-    const float4 original = tap(center);
-    const bool active = original.a > 0.0F && (settings.radius > 0.0F || settings.dither != 0.0F);
-    output.write(active ? finishing::deband(tap, center, int2(pixel), settings) : original, pixel);
+    output.write(finishing::deband(tap, float2(pixel) + 0.5F, int2(pixel), settings), pixel);
 }
 
 [[kernel]] void antialias(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -55,8 +52,9 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
     const float2 uv = (float2(pixel) + 0.5F) / float2(texture_extent(output));
     const float4 color = standard.sample(restoration_uv, uv);
     const auto decoded = [&] {
-        const float3 sampled = unpremultiply(gain.sample(restoration_uv, uv)).rgb;
-        return finishing::gain_applied(color, gain_channels(sampled, settings.channels), settings);
+        const float4 sample = gain.sample(restoration_uv, uv);
+        const float3 signals = gain_channels(unpremultiply_translucent(sample).rgb, settings.channels);
+        return sample.a > 0.0F ? float4(metal::mix(color.rgb, finishing::gain_applied(color, signals, settings).rgb, metal::saturate(sample.a)), color.a) : color;
     };
     output.write(settings.weight > 0.0F && color.a > 0.0F ? decoded() : color, pixel);
 }

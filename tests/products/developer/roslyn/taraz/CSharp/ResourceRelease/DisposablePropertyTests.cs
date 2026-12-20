@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Resources;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
@@ -21,12 +21,12 @@ public sealed class DisposablePropertyTests : CSharpRuleTest<DisposablePropertyR
         }
 
         internal sealed class Documents(byte[]? content) : ISource {
-            internal MemoryStream Fresh => {|TRZ3044:new MemoryStream()|};
-            internal MemoryStream Content => content is null ? {|TRZ3044:new MemoryStream()|} : Held;
+            internal MemoryStream Fresh => {|TNET0404:new MemoryStream()|};
+            internal MemoryStream Content => content is null ? {|TNET0404:new MemoryStream()|} : Held;
             internal MemoryStream Held { get; } = new MemoryStream();
             internal MemoryStream Kept => field ??= new MemoryStream();
             internal Task Idle => new(static () => { });
-            internal IAsyncDisposable Session => {|TRZ3044:new Lease()|};
+            internal IAsyncDisposable Session => {|TNET0404:new Lease()|};
             internal Func<IAsyncDisposable> OpenSession => static () => new Lease();
             internal Func<MemoryStream> Delayed {
                 get {
@@ -35,7 +35,7 @@ public sealed class DisposablePropertyTests : CSharpRuleTest<DisposablePropertyR
                 }
             }
 
-            public MemoryStream Opened => {|TRZ3044:new()|};
+            public MemoryStream Opened => {|TNET0404:new()|};
         }
         """);
 
@@ -46,12 +46,12 @@ public sealed class DisposablePropertyTests : CSharpRuleTest<DisposablePropertyR
         using System.IO;
 
         internal sealed class Archive(byte[] data) {
-            private MemoryStream Fresh => {|TRZ3044:new(data)|};
+            private MemoryStream Fresh => {|TNET0404:new(data)|};
             private MemoryStream Held { get; } = new();
 
             internal Stream Opened {
                 get {
-                    MemoryStream stream = {|TRZ3044:new(data)|};
+                    MemoryStream stream = {|TNET0404:new(data)|};
                     return stream;
                 }
             }

@@ -9,120 +9,107 @@ using Rasm.Skia;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Parts;
 using SkiaSharp;
+using Wacton.Unicolour;
 
 namespace Rasm.Eto.Input;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
+[Register]
 internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
 
     // --- [STATE]
 
     private static readonly Class s_url = new(typeof(NSUrl));
 
-    private readonly string _text = Named(NSPasteboardType.String.GetConstant());
-    private readonly string _file = Named(NSPasteboardType.FileUrl.GetConstant());
-    private readonly string _color = Named(NSPasteboardType.Color.GetConstant());
-    private readonly string _kind = Guid.NewGuid().ToString();
-    private HashMap<string, (string Id, Transfer.Keys Keys)> _carried;
-    private HashMap<string, (nint ChangeCount, Option<Transfer> Value)> _boardCache;
-    private Option<(nint Sequence, Option<Transfer> Value)> _dragCache;
+    private static string TextType => Named(NSPasteboardType.String.GetConstant());
+    private static string FileType => Named(NSPasteboardType.FileUrl.GetConstant());
+    private static string ColorType => Named(NSPasteboardType.Color.GetConstant());
+    private HashMap<nint, string> _dragging;
+    private Option<(nint Sequence, nint ChangeCount, Option<Transfer> Value)> _dragCache;
 
     internal AppKitTransfer() { }
 
     internal AppKitTransfer(NativeHandle handle) : base(handle) { }
 
-    internal string[] Kinds => [_kind, _file, _color, _text];
+    internal static string[] Kinds => [LocalTransfer.Format, FileType, ColorType, TextType];
 
     private static string Named(NSString? constant) => constant?.ToString() ?? throw new UnreachableException();
 
     // --- [PASTEBOARD]
 
-    internal Fin<Unit> Written(NSPasteboard board, Transfer transfer) {
-        _boardCache = _boardCache.Remove(board.Name);
-        return WithWriters(board.Name, transfer, writers => {
-            ignore(board.ClearContents());
-            Fin<Unit> wrote = Fault.Unless(board.WriteObjects([.. writers]), SkiaReason.Refused, board.Name);
-            _boardCache = wrote.IsSucc ? _boardCache.AddOrUpdate(board.Name, (board.ChangeCount, Some(transfer))) : _boardCache.Remove(board.Name);
-            return wrote;
-        });
-    }
+    internal static Fin<Unit> Copy(Transfer transfer)
+        => LocalTransfer.Copied(transfer, token => WithWriters(transfer, token, writers => {
+            NSPasteboard board = NSPasteboard.GeneralPasteboard;
+            _ = board.ClearContents();
+            return Fault.Unless(board.WriteObjects([.. writers]), SkiaReason.Refused, board.Name);
+        }));
 
     internal Option<Transfer> Read(INSDraggingInfo sender) {
         nint sequence = sender.DraggingSequenceNumber;
-        return _dragCache.Filter(held => held.Sequence == sequence).Match(
-            Some: static held => held.Value,
-            None: () => {
-                Option<Transfer> resolved = Read(sender.DraggingPasteboard);
-                _dragCache = Some((sequence, resolved));
-                return resolved;
-            });
-    }
-
-    internal Option<Transfer> Read(NSPasteboard board) {
-        string name = board.Name;
+        NSPasteboard board = sender.DraggingPasteboard;
         nint count = board.ChangeCount;
-        return _boardCache.Find(name).Filter(held => held.ChangeCount == count).Match(
+        return _dragCache.Filter(held => held.Sequence == sequence && held.ChangeCount == count).Match(
             Some: static held => held.Value,
             None: () => {
-                Option<Transfer> resolved = Decoded(board);
-                _boardCache = _boardCache.AddOrUpdate(name, (count, resolved));
+                Option<Transfer> resolved = Read(board);
+                _dragCache = Some((sequence, count, resolved));
                 return resolved;
             });
     }
 
-    internal Unit ClearDragCache() {
-        _dragCache = None;
-        return unit;
-    }
-
-    private Option<Transfer> Decoded(NSPasteboard board)
-        => _carried.Find(board.Name).Filter(held => string.Equals(board.GetStringForType(_kind), held.Id, StringComparison.Ordinal))
-                .Map(static Transfer (held) => held.Keys)
+    internal static Option<Transfer> Read(NSPasteboard board, Func<Option<Transfer>>? otherFiles = null, bool clipboard = false)
+        => LocalTransfer.Resolve(Optional(board.GetStringForType(LocalTransfer.Format)), clipboard)
             || ReadFiles(board)
+            || (otherFiles?.Invoke() ?? None)
             || ReadColor(board)
-            || Optional(board.GetStringForType(_text)).Map(static Transfer (text) => new Transfer.Text(text));
+            || Optional(board.GetStringForType(TextType)).Map(static Transfer (text) => new Transfer.Text(text));
 
-    private Option<Transfer> ReadFiles(NSPasteboard board) {
-        if (board.GetAvailableTypeFromArray([_file]) is null) return None;
+    internal void ClearDragCache() => _dragCache = None;
+
+    private static Option<Transfer> ReadFiles(NSPasteboard board) {
+        if (board.GetAvailableTypeFromArray([FileType]) is null) return None;
         NSObject[]? items = board.ReadObjectsForClasses([s_url], options: null);
-        if (items is null || items.Length is 0) return None;
+        if (items is null) return None;
         try {
-            Seq<FileSystemInfo> files = toSeq(items.OfType<NSUrl>())
+            return EtoTransfer.Files(toSeq(items.OfType<NSUrl>())
                 .Filter(static url => url.IsFileUrl)
-                .Choose(static url => Optional(url.Path).Filter(static path => path.Length > 0))
-                .Map(static FileSystemInfo (path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path))
-                .Strict();
-            return files.IsEmpty ? None : Some<Transfer>(new Transfer.Files(files));
+                .Choose(static url => Optional(url.FilePathUrl?.Path ?? url.Path)));
         } finally {
             toSeq(items).Iter(static item => item.Dispose());
         }
     }
 
-    private Option<Transfer> ReadColor(NSPasteboard board) {
-        if (board.GetAvailableTypeFromArray([_color]) is null) return None;
+    private static Option<Transfer> ReadColor(NSPasteboard board) {
+        if (board.GetAvailableTypeFromArray([ColorType]) is null) return None;
         using NSColor? color = NSColor.FromPasteboard(board);
         return Optional(color).Bind(AppKitAppearance.Tone).Map(static Transfer (tone) => new Transfer.Color(tone));
     }
 
-    private Fin<T> WithWriters<T>(string board, Transfer transfer, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
-        _carried = _carried.Remove(board);
+    private static Fin<T> WithWriters<T>(Transfer transfer, Option<string> token, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
         return transfer switch {
-            Transfer.Keys keys => WithItem(board, _kind, Guid.NewGuid().ToString(), Some(keys), consume),
-            Transfer.Text text => WithItem(board, _text, text.Value, None, consume),
-            Transfer.Files { Entries.IsEmpty: true } => Fault.Of(SkiaReason.Missing, board),
+            Transfer.Keys => WithItem(static _ => true),
+            Transfer.Text text => WithItem(item => item.SetStringForType(text.Value, TextType)),
+            Transfer.Files { Entries.IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
             Transfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
                 urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
-            Transfer.Color color => Owned([() => AppKitAppearance.Tint(color.Value)], colors => consume(colors.Map(static INSPasteboardWriting (tint) => tint))),
+            Transfer.Color color => WithItem(item => ColorItem(item, color.Value)),
         };
-    }
 
-    private Fin<T> WithItem<T>(string board, string kind, string value, Option<Transfer.Keys> keys, Func<Seq<INSPasteboardWriting>, Fin<T>> consume)
-        => Owned<NSPasteboardItem, T>([static () => new()], items => Fault.Unless(items.ForAll(item => item.SetStringForType(value, kind)), SkiaReason.Refused, kind).Bind(_ => {
-            keys.Iter(held => _carried = _carried.AddOrUpdate(board, (value, held)));
-            return consume(items.Map(static INSPasteboardWriting (item) => item));
-        })).MapFail(error => ignore(_carried = _carried.Remove(board)).Return(error));
+        Fin<T> WithItem(Func<NSPasteboardItem, bool> fill) {
+            using NSPasteboardItem item = new();
+            return Fault.Unless(token.ForAll(identity => item.SetStringForType(identity, LocalTransfer.Format)) && fill(item), SkiaReason.Refused, transfer)
+                .Bind(_ => consume([item]));
+        }
+
+        static bool ColorItem(NSPasteboardItem item, Unicolour color) {
+            using NSColor native = AppKitAppearance.Tint(color);
+            using NSObject? encoded = native.GetPasteboardPropertyListForType(ColorType);
+            return encoded is { } value && (value is NSData data ? item.SetDataForType(data, ColorType) : item.SetPropertyListForType(value, ColorType))
+                && item.SetStringForType(color.ConvertToConfiguration(Configuration.Default).Hex, TextType);
+        }
+    }
 
     private static Fin<T> Owned<TItem, T>(Seq<Func<TItem>> made, Func<Seq<TItem>, Fin<T>> consume) where TItem : NSObject {
         Seq<Fin<TItem>> held = made.Map(static make => Try.lift(make).Run()).Strict();
@@ -142,12 +129,19 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
                                                         let width = Math.Max(1d, bounds.Width)
                                                         let height = Math.Max(1d, bounds.Height)
                                                         select (image, new CGRect(bounds.Left, bounds.Top, width, height));
-        string dragBoard = Named(NSPasteboardName.Drag.GetConstant());
-        _boardCache = _boardCache.Remove(dragBoard);
-        _dragCache = None;
-        return WithWriters(dragBoard, lifted.Transfer, writers =>
-            Owned(writers.Map(writer => new Func<NSDraggingItem>(() => DragItem(writer, picture, lifted.At))),
-                items => Optional(pane.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, lifted.Pane)).Map(static _ => unit)));
+        Option<string> token = LocalTransfer.Carry(lifted.Transfer);
+        return Try.lift(Fin<Unit> () => WithWriters(lifted.Transfer, token, writers =>
+                Owned(toSeq(writers.Index()).Map(held => new Func<NSDraggingItem>(() => DragItem(
+                    held.Item, held.Index is 0 ? picture : None, lifted.At))),
+                    items => Optional(pane.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, lifted.Pane))
+                        .Map(session => {
+                            token.Iter(identity => _dragging = _dragging.Add(session.DraggingSequenceNumber, identity));
+                            return unit;
+                        }))))
+            .Run().MapFail(error => {
+                token.Iter(LocalTransfer.Released);
+                return error;
+            });
     }
 
     private static NSDraggingItem DragItem(INSPasteboardWriting writer, Option<(NSImage Image, CGRect Frame)> picture, SKPoint at) {
@@ -163,24 +157,25 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
 
     [Export("draggingSession:sourceOperationMaskForDraggingContext:")]
     public NSDragOperation Masked(NSDraggingSession session, NSDraggingContext context)
-        => (context, _carried.ContainsKey(session.DraggingPasteboard.Name)) switch {
-            (NSDraggingContext.WithinApplication, _) => NSDragOperation.Copy | NSDragOperation.Move | NSDragOperation.Generic,
-            (NSDraggingContext.OutsideApplication, true) => NSDragOperation.None,
-            (NSDraggingContext.OutsideApplication, false) => NSDragOperation.Copy,
+        => context switch {
+            NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move,
+            NSDraggingContext.OutsideApplication => LocalTransfer.Resolve(_dragging.Find(session.DraggingSequenceNumber)
+                    || Optional(session.DraggingPasteboard.GetStringForType(LocalTransfer.Format)))
+                .Exists(static transfer => transfer is Transfer.Keys) ? NSDragOperation.None : NSDragOperation.Copy,
         };
 
     [Export("draggingSession:endedAtPoint:operation:")]
     public void Ended(NSDraggingSession session, CGPoint _, NSDragOperation _1) {
-        string name = session.DraggingPasteboard.Name;
-        _carried = _carried.Remove(name);
-        _boardCache = _boardCache.Remove(name);
-        _dragCache = None;
+        nint sequence = session.DraggingSequenceNumber;
+        _dragging.Find(sequence).Iter(LocalTransfer.Released);
+        _dragging = _dragging.Remove(sequence);
+        _dragCache = _dragCache.Filter(held => held.Sequence != sequence);
     }
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            _carried = [];
-            _boardCache = [];
+            _dragging.Iter(static (_, token) => LocalTransfer.Released(token));
+            _dragging = [];
             _dragCache = None;
         }
 

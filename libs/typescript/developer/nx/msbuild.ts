@@ -29,7 +29,7 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
                 ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
-                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'imports', 'bases', 'locks', 'restored', 'implicit', 'solutions', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
+                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'imports', 'bases', 'locks', 'restored', 'implicit', 'nativeAssets', 'solutions', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
                 platforms: Schema.Array(Schema.String).pipe(
                     Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
                         decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),

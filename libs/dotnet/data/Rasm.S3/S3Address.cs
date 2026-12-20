@@ -13,14 +13,26 @@ namespace Rasm.S3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Flags]
 public enum S3Conditions {
-    Verified,
-    Assumed,
+    None = 0,
+    PutAbsent = 1 << 0,
+    PutMatching = 1 << 1,
+    CopySource = 1 << 2,
+    CopyAbsent = 1 << 3,
+    CopyMatching = 1 << 4,
+    CompleteAbsent = 1 << 5,
+    CompleteMatching = 1 << 6,
+    ReadMatching = 1 << 7,
+    DeleteMatching = 1 << 8,
+    DeleteManyMatching = 1 << 9,
+    CopyPartSource = 1 << 10,
 }
 
 public enum S3Profile {
     Standard,
     CloudflareR2,
+    Compatible,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -30,15 +42,11 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
 
     public Option<IAmazonS3> Client { get; init; }
 
-    public S3Profile Profile { get; init; } = S3Profile.Standard;
+    public S3Profile Profile { get; init; } = S3Profile.Compatible;
 
-    public bool ForcePathStyle { get; init; } = true;
+    public Option<S3Conditions> Conditions { get; init; }
 
-    public RequestChecksumCalculation RequestChecksumCalculation { get; init; } = RequestChecksumCalculation.WHEN_REQUIRED;
-
-    public ResponseChecksumValidation ResponseChecksumValidation { get; init; } = ResponseChecksumValidation.WHEN_REQUIRED;
-
-    public S3Conditions Conditions { get; init; }
+    public bool OrderedListing { get; init; } = true;
 
     public Option<long> PartSizeBytes { get; init; }
 
@@ -46,14 +54,13 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
 
     public int WriterSpillBytes { get; init; } = 1 << 20;
 
-    /// <summary>Use the SDK's multipart downloader for whole objects.</summary>
     public bool ParallelDownloads { get; init; }
 
     public Option<Action<AmazonS3Config>> ConfigureClient { get; init; }
 
     public TimeSpan StageLeaseDuration { get; init; } = TimeSpan.FromMinutes(1);
 
-    public static S3Address Borrow(IAmazonS3 client, string bucket, Option<string> prefix = default) {
+    public static S3Address Borrow(IAmazonS3 client, string bucket, Option<string> prefix = default, S3Profile profile = S3Profile.Compatible) {
         Amazon.Runtime.Endpoints.Endpoint resolved = client.DetermineServiceOperationEndpoint(new ListObjectsV2Request { BucketName = bucket });
         string? region = client.Config.AuthenticationRegion is { Length: > 0 } auth
             ? auth
@@ -61,34 +68,32 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
         return new S3Address(new Uri(resolved.URL), bucket, region) {
             Client = Some(client),
             Prefix = prefix,
-            ForcePathStyle = client.Config is not AmazonS3Config { ForcePathStyle: false },
-            RequestChecksumCalculation = client.Config.RequestChecksumCalculation,
-            ResponseChecksumValidation = client.Config.ResponseChecksumValidation,
+            Profile = profile,
         };
     }
-
-    /// <summary>Consume an object stream while S3 holds the requested ETag precondition.</summary>
-    public static Operation<Option<T>> Read<T>(string key, Revision revision, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
-        => Operation.For<S3Interpreter, Option<T>>(Replay.Once, (store, scope) => store.Read(key, revision, read.IfNone(static () => new BlobRead.Full()), consume, scope));
 
     public static Operation<Uri> Presign(string key, HttpVerb verb, NodaTime.Duration expiry, Action<GetPreSignedUrlRequest> configure)
         => Operation.For<S3Interpreter, Uri>(Replay.Idempotent, (store, _) => store.Presign(key, verb, expiry, Some(configure)));
 
-    /// <summary>Visit objects in listing order and return the number visited. Returning false stops pagination.</summary>
-    public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit)
-        => Operation.For<S3Interpreter, long>(Replay.Once, (store, _) => store.Scan(page, visit));
-
     public static Operation<Seq<(string Key, string UploadId, Instant InitiatedAt)>> PendingUploads(Option<string> prefix = default)
         => Operation.For<S3Interpreter, Seq<(string Key, string UploadId, Instant InitiatedAt)>>(
             Replay.Idempotent,
-            (store, _) => store.Objects.Uploads(prefix).Bind(uploads => IO.lift(uploads.Traverse(upload => Pending(store.Objects, upload)).As())).Map(IO.pure));
+            (store, _) => Execution.Direct(store.Objects.Uploads(prefix)));
 
     public static Operation<Unit> AbortUpload(string key, string uploadId)
         => Operation.For<S3Interpreter, Unit>(
             Replay.Idempotent,
             (store, _) => (store.Objects.ValidKey(key), Fault.Unless(!string.IsNullOrWhiteSpace(uploadId), StorageReason.Invalid, (Key: key, UploadId: uploadId)))
-                .Apply((valid, _) => store.Objects.Abort(valid, uploadId).Map(IO.pure))
+                .Apply((valid, _) => Execution.Direct(store.Objects.Abort(valid, uploadId)))
                 .As());
+
+    public static Operation<WriteOutcome<FileReceipt>> ResumeUpload(string uploadId, BlobTarget.ContentAddressed target, BlobSource source, BlobHeaders headers)
+        => Operation.For<S3Interpreter, WriteOutcome<FileReceipt>>(Replay.Once, (store, scope) =>
+            (Fault.Unless(scope.IsNone && source is not BlobSource.Stored, StorageReason.Unsupported, (scope, source)),
+                Fault.Unless(!string.IsNullOrWhiteSpace(uploadId), StorageReason.Invalid, uploadId),
+                S3Upload.Write(store.Objects, target, source, headers, None, Some(uploadId)))
+            .Apply(static (_, _, write) => Execution.Direct(write, static result => result.Value))
+            .As());
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) {
         return use(IO.lift(() => (
@@ -106,19 +111,20 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
                 return Client.Match(
                     Some: borrowed => new Bucket(this, protocol, transfers, borrowed, ownsClient: false, normalizedPrefix, now),
                     None: () => {
-                        AmazonS3Config client = new();
-                        ConfigureClient.Iter(overrideConfig => overrideConfig(client));
+                        AmazonS3Config client = new() {
+                            ForcePathStyle = true,
+                            RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+                            ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
+                        };
+                        ConfigureClient.Iter(configure => configure(client));
                         client.ServiceURL = Endpoint.AbsoluteUri;
                         Optional(Region).Iter(region => client.AuthenticationRegion = region);
                         Credentials.Iter(credentials => client.DefaultAWSCredentials = credentials);
-                        client.ForcePathStyle = ForcePathStyle;
-                        client.RequestChecksumCalculation = RequestChecksumCalculation;
-                        client.ResponseChecksumValidation = ResponseChecksumValidation;
                         return new Bucket(this, protocol, transfers, new AmazonS3Client(client), ownsClient: true, normalizedPrefix, now);
                     });
             })
             .As()))
-            .Bind(bucket => bucket.Open().Map<StoreInterpreter>(_ => new S3Interpreter(now, bucket, new S3StageBackend(bucket, now))))
+            .Map<StoreInterpreter>(bucket => new S3Interpreter(now, bucket, new S3StageBackend(bucket, now)))
             .BracketFail();
 
         static Fin<Protocol> ProtocolFor(Uri endpoint)
@@ -130,7 +136,7 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
     }
 
     private Fin<Unit> ValidateTuning()
-        => (Fault.Unless(PartSizeBytes.ForAll(static size => size is >= S3Upload.MinimumPartSize and <= S3Upload.MaximumPartSize), StorageReason.Invalid, PartSizeBytes),
+        => (Fault.Unless(PartSizeBytes.ForAll(size => size >= S3Upload.MinimumPartSize && size <= S3Upload.PartLimit(Profile)), StorageReason.Invalid, PartSizeBytes),
                 Fault.Unless(ConcurrentServiceRequests.ForAll(static count => count > 0), StorageReason.Invalid, ConcurrentServiceRequests),
                 Fault.Unless(WriterSpillBytes >= 0, StorageReason.Invalid, WriterSpillBytes))
             .Apply(static (_, _, _) => unit)
@@ -148,11 +154,4 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Opti
                     : Fault.Of(StorageReason.Invalid, (Member: nameof(Prefix), Value: raw));
             },
             None: static () => "");
-
-    private static Fin<(string Key, string UploadId, Instant InitiatedAt)> Pending(Bucket objects, MultipartUpload upload)
-        => upload switch {
-            { Key: { Length: > 0 } key, UploadId: { Length: > 0 } uploadId, Initiated: { } initiated } =>
-                objects.PublicKey(key).Map(publicKey => (publicKey, uploadId, initiated.ToUniversalTime().ToInstant())),
-            _ => Fault.Of(StorageReason.Unreadable, (upload.Key, upload.UploadId)),
-        };
 }

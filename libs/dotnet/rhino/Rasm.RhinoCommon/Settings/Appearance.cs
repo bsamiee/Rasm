@@ -165,7 +165,7 @@ public static class Appearance {
     public static Preference<CommandPromptLocation> PromptLocation { get; } = Prompt(
         s_presentationStyle.Call<CommandPromptLocation>(static _ => { },
             static args => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? location) ? Some(location) : None)
-            .MapFail(static error => RhinoReason.Declined.IsCauseOf(error) ? Fault.Of(RhinoReason.Unsupported, s_presentationStyle.Name, inner: error) : error),
+            .MapFail(static error => error.HasReason(RhinoReason.Declined) ? Fault.Of(RhinoReason.Unsupported, s_presentationStyle.Name, inner: error) : error),
         static location => $"_Location=_{location.Name}");
 
     private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle = Stored<CommandPromptStyle>(SettingsNode.Options, nameof(CommandPromptStyle));

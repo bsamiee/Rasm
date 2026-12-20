@@ -18,7 +18,7 @@ internal sealed record NodePlace(SKPoint Origin, SKRect Clip, Option<PlotFrame> 
 
     internal static NodePlace Root(LayoutNode layout, SKRect window) => new NodePlace(SKPoint.Empty, window, None).Turned(layout);
 
-    internal static SKRect Absolute(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location + origin, frame.Size);
+    internal static SKRect Absolute(SKRect frame, SKPoint origin) => new(frame.Left + origin.X, frame.Top + origin.Y, frame.Right + origin.X, frame.Bottom + origin.Y);
 
     internal Option<SKPoint> Local(SKPoint at) => _inverse.Map(held => held.MapPoint(at));
 
@@ -26,15 +26,11 @@ internal sealed record NodePlace(SKPoint Origin, SKRect Clip, Option<PlotFrame> 
 
     internal NodePlace Within(LayoutNode parent, LayoutNode child, HashMap<Seq<Key>, float> offsets) {
         SKRect frame = Absolute(parent.Frame, Origin);
-        SKPoint origin = frame.Location + Scroller.Of(parent, Some(child).Filter(static held => held.IsHandle), offsets)
+        SKPoint origin = frame.Location + Scroller.Of(parent, child.IsHandle ? Some(child) : None, offsets)
             .Map(scroller => (SKPoint)scroller.Axis.With(Vector2.Zero, child.IsHandle ? scroller.Thumb : -scroller.Value)).IfNone(SKPoint.Empty);
-        SKPoint stuck = child.View.BoxSizing.Sticks.Map(axis => {
-            float start = axis.Of(origin + child.Frame.Location);
-            float limit = toSeq(parent.Children.SkipWhile(sibling => !ReferenceEquals(sibling, child)).Skip(1)).Find(sibling => sibling.View.BoxSizing.Sticks == Some(axis))
-                .Map(next => axis.Of(origin + next.Frame.Location)).IfNone(() => axis.Of(origin) + axis.End(parent.ContentBox));
-            return (SKPoint)axis.With(Vector2.Zero, float.Clamp(axis.Of(Clip.Location), start, float.Max(start, limit - axis.Of(child.Frame.Size))) - start);
-        }).IfNone(SKPoint.Empty);
-        return (this with { Origin = origin + stuck, Clip = parent.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plot = Plotted(parent) }).Turned(child);
+        SKRect clip = !parent.Clips(child.View) ? Clip
+            : SKRect.Intersect(Clip, frame) is { Width: > 0f, Height: > 0f } clipped ? clipped : SKRect.Empty;
+        return (this with { Origin = origin + parent.Stuck(child, origin, Clip), Clip = clip, Plot = Plotted(parent) }).Turned(child);
     }
 
     private NodePlace Turned(LayoutNode layout)
@@ -56,7 +52,8 @@ internal sealed class Placements(HashMap<Seq<Key>, LayoutNode> index, HashMap<Se
     internal Seq<PlacedNode> PaintOrder(LayoutNode root)
         => At(root.Path).Filter(static placed => placed.Layout.Visible).ToSeq()
             .Bind(placed => toSeq(SuperEnumerable.TraverseDepthFirst(placed, parent => parent.Layout.PaintOrder
-                .Filter(static child => child.Visible).Map(child => parent.Within(child, offsets)))));
+                .Filter(static child => child.Visible).Map(child => _found.GetOrAdd(child.Path, static (_, state) => state.Parent.Within(state.Child, state.Offsets),
+                    (Parent: parent, Child: child, Offsets: offsets))))));
 }
 
 internal sealed record PlacedNode(LayoutNode Layout, NodePlace Place) {

@@ -86,14 +86,14 @@ public static class Icons {
     private const int MaxIconSide = 256;
     private const int IcoHeaderSize = 22;
     private static class Cache<T> where T : class, IDisposable {
-        internal static readonly ConditionalWeakTable<HostSession, Dictionary<(IconResource Icon, bool Dark, System.Drawing.Size Size), T>> Images = [];
+        internal static readonly ConditionalWeakTable<HostSession, Dictionary<(IconResource Icon, bool Dark, System.Drawing.Size Size), T>> s_images = [];
     }
 
     public static IO<Unit> ClearCache
-        => IO.lift(() => {
-            Cache<Icon>.Images.Clear();
-            Cache<System.Drawing.Bitmap>.Images.Clear();
-            Cache<System.Drawing.Icon>.Images.Clear();
+        => IO.lift(static () => {
+            Cache<Icon>.s_images.Clear();
+            Cache<System.Drawing.Bitmap>.s_images.Clear();
+            Cache<System.Drawing.Icon>.s_images.Clear();
         }).OnMainThread;
 
     // --- [ETO]
@@ -183,7 +183,7 @@ public static class Icons {
                 .Bind(_ => ResolveSvg(icon, dark)).Bind(render));
             IO<TImage> rendered = Session.Current.ToOption().Match(
                 Some: session => {
-                    Dictionary<(IconResource, bool, System.Drawing.Size), TImage> cache = Cache<TImage>.Images.GetOrCreateValue(session);
+                    Dictionary<(IconResource, bool, System.Drawing.Size), TImage> cache = Cache<TImage>.s_images.GetOrCreateValue(session);
                     return cache.TryGetValue((icon, dark, pixels), out TImage? held)
                         ? IO.pure(held)
                         : Scopes.Acquired(make, static image => IO.lift(image.Dispose).OnMainThread)

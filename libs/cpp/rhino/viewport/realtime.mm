@@ -41,9 +41,12 @@ namespace rhino::viewport {
 
 class Realtime_engine final : public RhRdk::Realtime::DisplayMode, public std::enable_shared_from_this<Realtime_engine> {
     struct Run {
+        Run(std::uint32_t id, std::chrono::system_clock::time_point time) noexcept
+            : instance{id}, started{time} {}
+
         boost::scope::unique_resource<ON_UUID, render::Dispose_session> session{};
-        std::uint32_t instance{};
-        std::chrono::system_clock::time_point started{std::chrono::system_clock::now()};
+        std::uint32_t instance;
+        std::chrono::system_clock::time_point started;
         rhino_realtime_state state{};
         ON_wString status{};
 
@@ -67,10 +70,10 @@ public:
                 return values::require(run && run->instance == instance, values::Rhino_error::missing).transform([&] {
                     run->state = stated;
                     run->status = std::move(status);
-                    return run == running_;
+                    return values::borrowed(run == running_ ? this : nullptr);
                 });
             })
-            .transform([this](bool visible) { std::ranges::for_each(visible ? values::borrowed(this) : std::nullopt, &Realtime_engine::SignalUpdate); });
+            .transform([](std::optional<Realtime_engine&> visible) static { std::ranges::for_each(visible, &Realtime_engine::SignalUpdate); });
     }
 
     // --- [RENDERER]
@@ -78,23 +81,32 @@ public:
     auto ClassId() const -> const UUID& override { return id_; }
 
     auto StartRenderer(const ON_2iSize& size, const CRhinoDoc& document, const ON_3dmView& view, const ON_Viewport& viewport, const DisplayMode* parent) -> bool override {
+        const auto started = std::chrono::system_clock::now();
         return values::contain(false, [&] {
             const values::Protected_region region;
             const auto mode = mode_.lock();
-            const auto run = std::make_shared<Run>();
             const auto reserve = [&] {
-                const std::scoped_lock local{gate_};
-                const std::scoped_lock registry{mode->gate};
-                return values::require(!pending_, values::Rhino_error::declined).and_then([&] { return values::bounded_count<std::uint32_t>(mode->next); }).transform([&](std::uint32_t instance) {
-                    mode->engines.emplace(instance, weak_from_this());
-                    ++mode->next;
-                    run->instance = instance;
-                    pending_ = run;
+                return gate_.run([&] {
+                    return mode->gate.run([&] {
+                        return values::require(!pending_ && mode->live.load(std::memory_order_acquire), values::Rhino_error::declined)
+                            .and_then([&] { return values::bounded_count<std::uint32_t>(mode->next); })
+                            .transform([&](std::uint32_t instance) {
+                                const auto run = std::make_shared<Run>(instance, started);
+                                mode->engines.emplace(instance, weak_from_this());
+                                ++mode->next;
+                                pending_ = run;
+                                return run;
+                            });
+                    });
                 });
             };
-            const auto start = [&] {
+            const auto start = [&](const std::shared_ptr<Run>& run) {
                 auto abandon = boost::scope::make_scope_exit([&] noexcept {
-                    gate_.run([&] { std::ranges::for_each(pending_ == run ? values::borrowed(&pending_) : std::nullopt, [](auto& held) static { held.reset(); }); });
+                    gate_.run([&] {
+                        if (pending_ == run) {
+                            pending_.reset();
+                        }
+                    });
                     mode->gate.run([&] { mode->engines.erase(run->instance); });
                 });
                 const auto accepted =
@@ -127,7 +139,7 @@ public:
                 };
                 return accepted && commit();
             };
-            return mode && mode->live.load(std::memory_order_acquire) && reserve() && start();
+            return mode && mode->live.load(std::memory_order_acquire) && reserve().transform(start).value_or(false);
         });
     }
 
@@ -219,7 +231,7 @@ public:
     auto UnlockRendererFrameBuffer() -> void override {
         values::contain([this] {
             const auto run = gate_.run([this] { return std::exchange(locked_, nullptr); });
-            std::ranges::for_each(run ? run->window() : std::nullopt, [this](IRhRdkRenderWindow& held) { UnlockRendererFrameBufferImpl(*this, held); });
+            std::ranges::for_each(values::borrowed(run.get()).and_then(&Run::window), [this](IRhRdkRenderWindow& held) { UnlockRendererFrameBufferImpl(*this, held); });
         });
     }
 
@@ -328,9 +340,14 @@ private:
 
     auto stop(const std::shared_ptr<Run>& run) const noexcept -> void {
         const auto mode = mode_.lock();
-        std::ranges::for_each(run && mode ? values::borrowed(run.get()) : std::nullopt, [&](const Run& ended) {
-            mode->gate.run([&] { mode->engines.erase(ended.instance); });
-            return raise(ended, rhino_realtime_event_kind_stop, [](rhino_realtime_event&) static {});
+        values::contain([&] {
+            return values::build_from(
+                [&](const Run& ended, Realtime_mode& registered) {
+                    registered.gate.run([&] { registered.engines.erase(ended.instance); });
+                    return raise(ended, rhino_realtime_event_kind_stop, [](rhino_realtime_event&) static {});
+                },
+                values::present(run.get(), values::Rhino_error::missing),
+                values::present(mode.get(), values::Rhino_error::missing));
         });
     }
 
@@ -433,7 +450,7 @@ auto register_mode(Displays& displays, const rhino_realtime_mode& mode, rhino_re
                 .and_then([&named] { return values::require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined); })
                 .and_then([&] {
                     return displays.modes.add([&] {
-                        auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks}, hud, mode.fast_draw, mode.capture_progress);
+                        auto held = std::make_shared<Realtime_mode>(values::Registration<rhino_realtime_callbacks>{callbacks}, hud, mode.fast_draw, mode.capture_progress);
                         named->gate.run([&] {
                             named->name = name;
                             named->live = held;
@@ -469,7 +486,7 @@ auto set_mode_state(Displays& displays, rhino_handle mode, std::uint32_t instanc
 extern "C" rhino_status rhino_realtime_camera_read(const void* view, const void* _Nullable viewport, rhino_realtime_camera* camera) noexcept {
     return values::boundary(
         [viewport](const ON_3dmView& source, rhino_realtime_camera& read) {
-            return render::read_camera(source, read.view, read).transform([&] {
+            return render::read_camera(source, values::borrowed(static_cast<ON_Viewport*>(read.view)), read).transform([&] {
                 const auto given = values::borrowed(static_cast<const ON_Viewport*>(viewport));
                 const auto copy = values::borrowed(static_cast<ON_Viewport*>(read.viewport));
                 std::ranges::for_each(std::views::zip(given, copy), [](auto pair) static { std::get<1>(pair) = std::get<0>(pair); });

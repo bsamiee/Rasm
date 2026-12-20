@@ -15,31 +15,30 @@ internal sealed class RetainedSurface : IDisposable {
     internal Fin<ResourceLease> Present(
         long generation, SKImageInfo format, SKRect bounds, Seq<SKRect> damage,
         Func<SKImageInfo, SKSurface?> create,
-        Func<SKCanvas, Seq<SKRect>, Fin<ResourceLease>> draw, Func<SKSurface, Fin<Unit>> present)
-        => Surface(generation, format, create).Bind(surface => {
-            using SKAutoCanvasRestore restored = new(surface.Canvas);
-            surface.Canvas.Scale(format.Width / bounds.Width, format.Height / bounds.Height);
-            surface.Canvas.Translate(-bounds.Left, -bounds.Top);
-            return draw(surface.Canvas, Initialized ? damage : []).Bind(lease =>
+        Func<SKCanvas, Seq<SKRect>, Fin<ResourceLease>> draw, Func<SKSurface, Fin<Unit>> present) {
+        Fin<SKSurface> storage = _current.Filter(held => held.Generation == generation && held.Format.Equals(format)).Map(static held => held.Surface)
+            .Match(Some: static held => held, None: () => Try.lift(() => Optional(create(format))).Run()
+                .Bind(surface => surface.ToFin(Fault.Of(SkiaReason.Refused, format))).Map(surface => {
+                    Option<(long Generation, SKImageInfo Format, SKSurface Surface)> prior = _current;
+                    (_current, Initialized) = (Some((generation, format, surface)), false);
+                    prior.Iter(static held => held.Surface.Dispose());
+                    return surface;
+                }));
+        return storage.Bind(surface => Try.lift(Fin<ResourceLease> () => {
+            SKCanvas canvas = surface.Canvas;
+            using SKAutoCanvasRestore restored = new(canvas);
+            canvas.Scale(format.Width / bounds.Width, format.Height / bounds.Height);
+            canvas.Translate(-bounds.Left, -bounds.Top);
+            return draw(canvas, Initialized ? damage : []).Bind(lease =>
                 Try.lift(Fin<Unit> () => present(surface)).Run().Map(_ => {
                     Initialized = true;
                     return lease;
                 }).MapFail(error => fun(lease.Dispose)().Return(error)));
+        }).Run()).MapFail(error => {
+            Invalidate();
+            return error;
         });
-
-    private Fin<SKSurface> Surface(long generation, SKImageInfo format, Func<SKImageInfo, SKSurface?> create)
-        => _current.Filter(held => held.Generation == generation && held.Format.Equals(format))
-            .Map(static held => held.Surface).Match(
-                Some: static held => held,
-                None: () => {
-                    Dispose();
-                    return Try.lift(() => Optional(create(format))).Run()
-                        .Bind(surface => surface.ToFin(Fault.Of(SkiaReason.Refused, format)))
-                        .Map(surface => {
-                            _current = Some((generation, format, surface));
-                            return surface;
-                        });
-                });
+    }
 
     public void Dispose() {
         Option<(long Generation, SKImageInfo Format, SKSurface Surface)> prior = _current;

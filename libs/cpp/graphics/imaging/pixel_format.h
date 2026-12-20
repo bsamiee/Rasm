@@ -27,12 +27,21 @@ typedef struct pixel_layout {
     bool srgb;
 } pixel_layout;
 
+typedef struct pixel_transfer {
+    size_t row_stride;
+    size_t image_stride;
+    size_t image_bytes;
+    size_t required_bytes;
+} pixel_transfer;
+
 static_assert(sizeof(pixel_block) == 3U * sizeof(size_t) && alignof(pixel_block) == alignof(size_t));
 static_assert(sizeof(pixel_layout) == 6U * sizeof(size_t) && alignof(pixel_layout) == alignof(size_t));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
+[[gnu::nothrow]] pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_t row_stride, size_t image_stride);
+[[gnu::nothrow]] size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type);
 [[gnu::nothrow]] size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block);
 
 #ifdef __cplusplus

@@ -72,7 +72,7 @@ public sealed class SubDEditTests {
         uint top = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 8d).Id;
         Point3d center = new(1, 2, 8);
         SubDEdit.FanFace fan = new(top) { Center = Some(center) };
-        using SubD split = await RhinoHost.RunAsync(RhinoHost.Bound(fan.Run(ModelGrid.Model, caps).Bind(static shapes => shapes.Only)));
+        using SubD split = await RhinoHost.RunAsync(RhinoHost.Bound(fan.Single(ModelGrid.Model, caps)));
         SubDFace bottom = Assert.Single(split.Faces, static face => face.EdgeCount is 4);
         RhinoHost.PointsClose(new Point3d(2.5, 1.5, 0), bottom.ControlNetCenterPoint, ModelGrid.Model.Absolute);
         SubDVertex hub = Assert.Single(split.Vertices, vertex => vertex.ControlNetPoint.DistanceTo(center) <= ModelGrid.Model.Absolute);
@@ -89,7 +89,7 @@ public sealed class SubDEditTests {
             using SubD? source = SubD.CreateSubDBox(box, SubDEdgeSharpness.CreaseValue, 1, 1, 1);
             Assert.NotNull(source);
             SubDEdit.Tag smooth = new([], SubDEdgeTag.Smooth);
-            using SubD rounded = await RhinoHost.RunAsync(RhinoHost.Bound(smooth.Run(ModelGrid.Model, source).Bind(static shapes => shapes.Only)));
+            using SubD rounded = await RhinoHost.RunAsync(RhinoHost.Bound(smooth.Single(ModelGrid.Model, source)));
             Assert.All(rounded.Vertices, vertex => {
                 Point3d limit = vertex.SurfacePoint();
                 double tolerance = ModelGrid.Model.Absolute;
@@ -111,7 +111,7 @@ public sealed class SubDEditTests {
         Assert.NotNull(source);
         Plane mirror = new(Point3d.Origin, direction * Vector3d.XAxis);
         SubDEdit.Symmetric reflection = new(new SubDSymmetry.Reflection(mirror));
-        using SubD reflected = await RhinoHost.RunAsync(RhinoHost.Bound(reflection.Run(ModelGrid.Model, source).Bind(static shapes => shapes.Only)));
+        using SubD reflected = await RhinoHost.RunAsync(RhinoHost.Bound(reflection.Single(ModelGrid.Model, source)));
         int reach = direction > 0 ? 2 : 1;
         Point3d[] expected = [.. from x in Enumerable.Range(-reach, 2 * reach + 1)
                               from y in Enumerable.Range(0, 2)
@@ -156,7 +156,7 @@ public sealed class SubDEditTests {
         SubDChain lower = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, bottom.EdgeAt(Baseline(bottom)).Id)));
         SubDChain upper = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, top.EdgeAt(Baseline(top)).Id)));
         SubDEdit.Bridge bridge = new(lower, upper);
-        using SubD bridged = await RhinoHost.RunAsync(bridge.Run(ModelGrid.Model, caps).Bind(static made => made.Only));
+        using SubD bridged = await RhinoHost.RunAsync(bridge.Single(ModelGrid.Model, caps));
         SubDEdge[] connecting = [.. bridged.Edges.Where(static edge => edge.VertexFrom.ControlNetPoint.Z != edge.VertexTo.ControlNetPoint.Z)];
         Assert.Equal(4, connecting.Length);
         Assert.All(connecting, static edge => {

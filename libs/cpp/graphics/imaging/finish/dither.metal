@@ -40,7 +40,11 @@ INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_threshold<blue_
     threadgroup float4 weights[64];
     const uint lanes = size.x * size.y;
     const float max_code = parameters.max_code;
-    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes);
-    const auto encoded = [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; };
+    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes, parameters.amount != 0.0F);
+    const auto encoded = [=](const float3 value) {
+        const float3 signal = metal::saturate(value);
+        const float3 entry = metal::round(max_code * signal) / max_code;
+        return metal::float2x3(entry, signal - entry);
+    };
     diffused(output, input, parameters.dither, weight, parameters.amount, encoded, carry, group, lane, lanes);
 }

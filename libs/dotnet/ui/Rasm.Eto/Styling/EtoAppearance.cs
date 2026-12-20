@@ -6,6 +6,7 @@ using Eto.Forms;
 using Microsoft.Win32;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
@@ -37,11 +38,12 @@ public static class EtoAppearance {
     // --- [READING]
 
     [SupportedOSPlatformGuard("windows")]
-    internal static bool Wpf(Widget widget) => widget.Platform.IsWpf;
+    internal static bool Wpf(Widget widget) => OperatingSystem.IsWindows() && widget.Platform.IsWpf;
 
     internal static Unit Invalidate() {
         CultureInfo.CurrentCulture.ClearCachedData();
         CultureInfo.CurrentUICulture.ClearCachedData();
+        SystemFonts.ClearCache();
         _ = s_version.Swap(static version => version + 1L);
         _ = s_metrics.Swap(static _ => None);
         return unit;
@@ -58,7 +60,8 @@ public static class EtoAppearance {
         Skia.Styling.Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
         return new HostAppearance(palette, metrics.Face, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), shaping) {
             CodeFace = metrics.Code,
-            Choices = Wpf(control) ? Chosen() : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [],
+            Choices = Wpf(control) ? Choices : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [],
+            Modifiers = Application.Instance.CommonModifier is Keys.Application ? ModifierConvention.Apple : ModifierConvention.Standard,
         };
     }
 
@@ -110,16 +113,18 @@ public static class EtoAppearance {
     public static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 
     [SupportedOSPlatform("windows")]
-    private static HashSet<DisplayChoice> Chosen() {
-        bool contrast = System.Windows.SystemParameters.HighContrast;
-        bool opaque = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0;
-        return toHashSet(Seq(
-                (Holds: contrast, Choice: DisplayChoice.MoreContrast),
-                (Holds: contrast, Choice: DisplayChoice.WithoutColor),
-                (Holds: opaque, Choice: DisplayChoice.LessTransparency),
-                (Holds: !System.Windows.SystemParameters.ClientAreaAnimation, Choice: DisplayChoice.LessMotion))
-            .Filter(static row => row.Holds)
-            .Map(static row => row.Choice));
+    internal static HashSet<DisplayChoice> Choices {
+        get {
+            bool contrast = System.Windows.SystemParameters.HighContrast;
+            bool opaque = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0;
+            return toHashSet(Seq(
+                    (Holds: contrast, Choice: DisplayChoice.MoreContrast),
+                    (Holds: contrast, Choice: DisplayChoice.WithoutColor),
+                    (Holds: opaque, Choice: DisplayChoice.LessTransparency),
+                    (Holds: !System.Windows.SystemParameters.ClientAreaAnimation, Choice: DisplayChoice.LessMotion))
+                .Filter(static row => row.Holds)
+                .Map(static row => row.Choice));
+        }
     }
 
     // --- [WATCHING]

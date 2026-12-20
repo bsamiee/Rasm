@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Async;
@@ -50,9 +51,12 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     protected abstract StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope);
 
+    protected virtual IO<T> InSession<T>(DataConnection db, Func<IO<T>> body) => IO.lift(body).Flatten();
+
     protected Error Faulted(Error error)
         => error switch {
             ManyErrors multiple => Error.Many(toSeq(multiple.AsIterable()).Map(Faulted)),
+            _ when error.IsType<StorageFailure>() => error,
             _ when error.Is(Errors.TimedOut) => Fault.Of(StorageReason.Unavailable, GetType(), inner: error),
             _ when Dialect.MapFault(error) is var mapped && !ReferenceEquals(mapped, error) => mapped,
             _ => error.Exception.Bind(SqlTables.LinqFault).Map<Error>(found => Fault.Of(found.Reason, found.Subject, inner: error)).IfNone(error),
@@ -60,29 +64,29 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     // --- [SESSIONS]
 
-    public Fin<IO<IO<T>>> Session<T>(SqlAccess access, Func<DataConnection, Instant, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default)
+    public Fin<Execution<T>> Session<T>(SqlAccess access, Func<DataConnection, Instant, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default)
         => Session(access, db => Now.Bind(at => body(db, at)), isolation, scope);
 
-    public Fin<IO<IO<T>>> Session<T>(SqlAccess access, Func<DataConnection, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default) {
+    public Fin<Execution<T>> Session<T>(SqlAccess access, Func<DataConnection, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default) {
         Option<Scope> current = AmbientScope || scope;
         return Fault
             .Unless(
                 current.ForAll(held => (access, held) is (SqlAccess.Read, Scope.ReadTransaction or Scope.WriteTransaction) or (SqlAccess.Write, Scope.WriteTransaction)),
                 StorageReason.Unsupported,
                 (Engine: GetType(), Access: access, Scope: current))
-            .Map(_ => ambient
+            .Map(_ => Execution.Direct(ambient
                 .Match(
-                    Some: held => IO.lift(() => body(held.Db)).Flatten(),
+                    Some: held => InSession(held.Db, () => body(held.Db)),
                     None: () => Opened(access, isolation, body))
-                .MapFail(Faulted)
-                .Map(IO.pure));
+                .MapFail(Faulted), access is SqlAccess.Write && ambient.IsNone ? result => (Engine: GetType(), Result: result) : null));
     }
 
-    protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => IO.lift(Entered(scope, scoped => IO.lift(() => plan(scoped)).Flatten().Flatten())).Flatten();
+    protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
+        => IO.lift(Entered(scope, scoped => IO.lift(() => plan(scoped)).Bind(static execution => execution.Run()))).Flatten();
 
-    protected internal override Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
-        => Entered(new Scope.WriteTransaction(isolation), work).Map(static transaction => transaction.Map(IO.pure));
+    protected internal override Fin<Execution<TResult>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
+        => Entered(new Scope.WriteTransaction(isolation), work)
+            .Map(transaction => Execution.Direct(transaction, result => (Engine: GetType(), Isolation: isolation, Result: result)));
 
     private Fin<IO<TResult>> Entered<TResult>(Scope scope, Func<StoreInterpreter, IO<TResult>> work) {
         return Fault.Unless(ambient.IsNone, StorageReason.Invalid, (Engine: GetType(), Scope: scope, Ambient: AmbientScope))
@@ -96,17 +100,20 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
             => Opened(access, Some(isolation), db => Now.Bind(at => work(Joined(IO.pure(at), db, scope)))).MapFail(Faulted);
     }
 
-    protected internal override Fin<IO<IO<TResult>>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work)
-        => ambient.Filter(static held => held.Scope is Scope.WriteTransaction)
-            .Bind(static held => Optional(held.Db.Transaction).Filter(static transaction => transaction.SupportsSavepoints))
+    protected internal override Fin<Execution<TResult>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work)
+        => (from held in ambient.Filter(static held => held.Scope is Scope.WriteTransaction)
+            from transaction in Optional(held.Db.Transaction).Filter(static transaction => transaction.SupportsSavepoints)
+            select (held.Db, Transaction: transaction))
             .ToFin(Fault.Of(StorageReason.Unsupported, (Engine: GetType(), Scope: AmbientScope)))
-            .Map(transaction => (from name in IO.lift(static () => nameof(Operation.Savepoint) + Guid.NewGuid().ToString("N"))
-                                 from _ in IO.liftAsync(env => transaction.SaveAsync(name, env.Token).ToUnit())
-                                 select name)
-                .Using(_ => work(this), (name, result) => when(result.IsFail, IO.liftAsync(() => transaction.RollbackAsync(name, CancellationToken.None).ToUnit()))
-                    .As().Bind(_ => IO.liftAsync(() => transaction.ReleaseAsync(name, CancellationToken.None).ToUnit())))
-                .MapFail(Faulted)
-                .Map(IO.pure));
+            .Map(held => Execution.Direct(InSession(held.Db,
+                () => WithSavepoint(held.Db, held.Transaction, () => work(this))).MapFail(Faulted)));
+
+    protected virtual IO<TResult> WithSavepoint<TResult>(DataConnection db, DbTransaction transaction, Func<IO<TResult>> work)
+        => (from name in IO.lift(static () => nameof(Operation.Savepoint) + Guid.NewGuid().ToString("N"))
+            from saved in IO.liftAsync(env => transaction.SaveAsync(name, env.Token).ToUnit())
+            select name)
+            .Using(_ => work(), (name, result) => when(result.IsFail, IO.liftAsync(() => transaction.RollbackAsync(name, CancellationToken.None).ToUnit()))
+                .As().Bind(_ => IO.liftAsync(() => transaction.ReleaseAsync(name, CancellationToken.None).ToUnit())));
 
     // --- [SCHEMA]
 
@@ -159,36 +166,33 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     // --- [ROWS]
 
-    protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
-        Option<Scope> scope) => SqlTables.Select(Mapping, where, order, limit).Bind(run => Session(SqlAccess.Read, run, scope: scope));
+    protected internal override Fin<Execution<Seq<TRow>>> SelectRows<TRow>(RowQuery<TRow> query, Option<Scope> scope)
+        => SqlTables.Select(Mapping, query).Bind(run => Session(SqlAccess.Read, run, scope: scope));
 
-    protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after, Option<int> limit,
-        Option<Scope> scope) => SqlTables.Select(Mapping, where, order, after, limit).Bind(run => Session(SqlAccess.Read, run, scope: scope));
-
-    protected internal override Fin<IO<IO<long>>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
+    protected internal override Fin<Execution<long>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
         => SqlTables.Count(Mapping, where).Bind(run => Session(SqlAccess.Read, run, scope: scope));
 
-    protected internal override Fin<IO<IO<bool>>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
+    protected internal override Fin<Execution<bool>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
         => SqlTables.Exists(Mapping, where).Bind(run => Session(SqlAccess.Read, run, scope: scope));
 
-    protected internal override Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope)
+    protected internal override Fin<Execution<Seq<TResult>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope)
         => Session(SqlAccess.Read, SqlTables.Query(build), scope: scope);
 
-    protected internal override Fin<IO<IO<TResult>>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
+    protected internal override Fin<Execution<TResult>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
         Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume, Option<Scope> scope)
         => Session(SqlAccess.Read, SqlTables.Query(build, consume), scope: scope);
 
-    protected internal override Fin<IO<IO<long>>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope)
+    protected internal override Fin<Execution<long>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope)
         => Session(SqlAccess.Write, db => SqlTables.Copy(db, rows), Some(IsolationLevel.ReadCommitted), scope);
 
-    protected internal override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
+    protected internal override Fin<Execution<long>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
         => SqlTables.Write(Mapping, mode, rows, Dialect)
             .Bind(run => Session(SqlAccess.Write, run, Some(IsolationLevel.ReadCommitted), scope));
 
-    protected internal override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
+    protected internal override Fin<Execution<long>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
         => SqlTables.Update(Mapping, where, updates).Bind(run => Session(SqlAccess.Write, run, scope: scope));
 
-    protected internal override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
+    protected internal override Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
         => SqlTables.Delete(Mapping, where).Bind(run => Session(SqlAccess.Write, run, scope: scope));
 
     // --- [MAINTENANCE]
@@ -222,7 +226,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     // --- [SEARCH]
 
-    protected Fin<IO<IO<Seq<Hit<TRow>>>>> Searched<TRow, TId>(SearchMode mode, int limit, string rowId, Seq<ColumnDescriptor> fields,
+    protected Fin<Execution<Seq<Hit<TRow>>>> Searched<TRow, TId>(SearchMode mode, int limit, string rowId, Seq<ColumnDescriptor> fields,
         Option<Expression<Func<TRow, bool>>> predicate,
         Func<Expression<Func<TRow, TId>>, Seq<(string Text, bool IsPhrase, bool IsExcluded)>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> lexical,
         Func<Expression<Func<TRow, TId>>, ReadOnlyMemory<float>, int, Fin<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>>> nearest,
@@ -233,42 +237,31 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
         Expression<Func<TRow, TId>> id = entity.Column<TRow, TId>(rowId);
         Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> words = mode.Words.Map(static query => query.Lexemes.Strict());
         bool fieldOnly = words.Exists(static lexemes => lexemes.IsEmpty);
-        if (mode is SearchMode.Lexical && fieldOnly)
-            return (
-                    Fault.Unless(!fields.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical))),
-                    predicate.ToFin(Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical)))))
-                .Apply(static (_, filter) => filter)
-                .As()
-                .Bind(filter => Session(
-                    SqlAccess.Read,
-                    db => IO
-                        .liftAsync(env => Ordered(
-                                db.GetTable<TRow>().TagQuery(nameof(QueryIndex)).Where(filter),
-                                entity,
-                                id)
-                            .Take(limit)
-                            .ToArrayAsync(env.Token))
-                        .Map(static rows => toSeq(rows).Map(static row => new Hit<TRow>(row, 0d, [])).Strict()),
-                    Some(IsolationLevel.RepeatableRead)));
-
         int depth = mode.CandidateDepth(limit);
-        Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> activeWords = words.Filter(static lexemes => !lexemes.IsEmpty);
-        Option<Func<string, Seq<System.Range>>> highlight = activeWords.Map(SearchQuery.Highlighter);
-        Func<DataConnection, IO<Seq<(TId Row, double Score)>>> unasked = static _ => IO.pure(Seq<(TId Row, double Score)>());
-        return (
-                SearchIndex.ValidateFusion(mode, vectorMetric),
-                fieldOnly ? Fault.Unless(!fields.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical))) : unit,
-                activeWords.Traverse(terms => lexical(id, terms, depth)).As(),
-                mode.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
-            .Apply((_, _, worded, embedded) => (Worded: worded.IfNone(unasked), Embedded: embedded.IfNone(unasked)))
-            .As()
-            .Bind(sides => Session(
-                SqlAccess.Read,
-                db => (from matches in sides.Worded(db)
-                       from vectors in sides.Embedded(db)
-                       from ranked in IO.lift(SearchIndex.Fuse(mode, matches, vectors, limit, vectorMetric, tieBreaker))
-                       select ranked).Bind(ranked => Read(db, highlight, id, fields, ranked)),
-                Some(IsolationLevel.RepeatableRead)));
+        Option<Seq<(string Text, bool IsPhrase, bool IsExcluded)>> active = words.Filter(static lexemes => !lexemes.IsEmpty);
+        return from enabled in Fault.Unless(!fieldOnly || !fields.IsEmpty, StorageReason.Unsupported, (Row: typeof(TRow), Mode: mode.GetType()))
+               from valid in SearchIndex.ValidateFusion(mode, vectorMetric)
+               from run in mode is SearchMode.Lexical && fieldOnly
+                   ? predicate.ToFin(Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical))))
+                       .Map<Func<DataConnection, IO<Seq<Hit<TRow>>>>>(filter => db => IO.liftAsync(env => Ordered(
+                               db.GetTable<TRow>().TagQuery(nameof(QueryIndex)).Where(filter), entity, id).Take(limit).ToArrayAsync(env.Token))
+                           .Map(static rows => toSeq(rows).Map(static row => new Hit<TRow>(row, 0d, [])).Strict()))
+                   : (active.Traverse(terms => lexical(id, terms, depth)).As(), mode.Nearest.Traverse(embedding => nearest(id, embedding, depth)).As())
+                       .Apply(Ranked).As()
+               from plan in Session(SqlAccess.Read, run, Some(IsolationLevel.RepeatableRead))
+               select plan;
+
+        Func<DataConnection, IO<Seq<Hit<TRow>>>> Ranked(
+            Option<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>> text,
+            Option<Func<DataConnection, IO<Seq<(TId Row, double Score)>>>> vectors) {
+            Option<Func<string, Seq<System.Range>>> highlight = active.Map(SearchQuery.Highlighter);
+            return db =>
+                from matches in text.Match(Some: run => run(db), None: static () => IO.pure(Seq<(TId Row, double Score)>()))
+                from nearestHits in vectors.Match(Some: run => run(db), None: static () => IO.pure(Seq<(TId Row, double Score)>()))
+                from ranked in IO.lift(SearchIndex.Fuse(mode, matches, nearestHits, limit, vectorMetric, tieBreaker))
+                from found in Read(db, highlight, id, fields, ranked)
+                select found;
+        }
 
         static IQueryable<TRow> Ordered(IQueryable<TRow> rows, EntityDescriptor descriptor, Expression<Func<TRow, TId>> fallback) {
             Seq<ColumnDescriptor> keys = descriptor.PrimaryKey;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Mapping;
 using Rasm.Storage.Serialization;
@@ -67,12 +68,10 @@ public sealed record ColumnRef<T> where T : class {
             ? column
             : throw new ArgumentException($"{property} is not an unambiguous readable column of {typeof(T)}", nameof(property));
 
-    internal bool Exact => IsExact(Leaf);
-
     private static bool IsExact(Type type) => type == typeof(decimal) || type == typeof(ulong) || (type.IsEnum && type.GetEnumUnderlyingType() == typeof(ulong));
 
     internal bool IsTextualExact(ColumnDescriptor column, MappingSchema mapping)
-        => (Exact || IsExact(StoreSchema.Underlying(column.GetConvertedDbDataType().SystemType)))
+        => (IsExact(Leaf) || IsExact(StoreSchema.Underlying(column.GetConvertedDbDataType().SystemType)))
             && (column.IsText || (column.GetDbDataType(completeDataType: true).DataType switch {
                 DataType.Undefined => mapping.GetDataType(Leaf).Type.DataType,
                 var type => type,
@@ -88,7 +87,7 @@ public sealed record ColumnRef<T> where T : class {
             .MapFail(error => Fault.Of(StorageReason.Invalid, (Row: typeof(T), Column: MemberName, Value: text), inner: error))
             .Bind(Validated);
 
-    internal Fin<FilterValue> Validated(FilterValue value) => WithValue(value, _ => value);
+    public Fin<FilterValue> Validated(FilterValue value) => WithValue(value, _ => value);
 
     private Fin<TResult> WithValue<TResult>(FilterValue value, Func<object, TResult> apply)
         => Try.lift(() => apply(_create(value.Scalar(Leaf)))).Run()
@@ -118,20 +117,26 @@ public sealed record ColumnRef<T> where T : class {
                 Access(row)));
 
     internal Fin<Expression> Compared(ParameterExpression row, ColumnDescriptor column, CompareOp op, FilterValue value, MappingSchema mapping)
-        => !Supports(op)
-            ? Fault.Of(StorageReason.Invalid, (Column: MemberName, Op: op, Value: value))
-            : op.IsOrdered && IsTextualExact(column, mapping)
-                ? Fault.Of(StorageReason.Unsupported, (Column: MemberName, Op: op, Value: value))
-                : Operands<Expression>(row, op.IsOrdered ? column : null, value, mapping, (access, constant) => op switch {
-                    CompareOp.Eq => Expression.Equal(access, constant),
-                    CompareOp.Contains => Expression.Call(access, ColumnRef.s_containsText, constant),
-                    CompareOp.StartsWith => Expression.Call(access, ColumnRef.s_startsWith, constant),
-                    CompareOp.EndsWith => Expression.Call(access, ColumnRef.s_endsWith, constant),
-                    CompareOp.Lt => Ordered(ExpressionType.LessThan, access, constant),
-                    CompareOp.Le => Ordered(ExpressionType.LessThanOrEqual, access, constant),
-                    CompareOp.Gt => Ordered(ExpressionType.GreaterThan, access, constant),
-                    CompareOp.Ge => Ordered(ExpressionType.GreaterThanOrEqual, access, constant),
-                });
+        => Operands<Expression>(row, op.IsOrdered ? column : null, value, mapping, (access, constant) => op switch {
+            CompareOp.Eq => Expression.Equal(access, constant),
+            CompareOp.Contains => Expression.Call(access, ColumnRef.s_containsText, constant),
+            CompareOp.StartsWith => Expression.Call(access, ColumnRef.s_startsWith, constant),
+            CompareOp.EndsWith => Expression.Call(access, ColumnRef.s_endsWith, constant),
+            CompareOp.Lt => Ordered(ExpressionType.LessThan, access, constant),
+            CompareOp.Le => Ordered(ExpressionType.LessThanOrEqual, access, constant),
+            CompareOp.Gt => Ordered(ExpressionType.GreaterThan, access, constant),
+            CompareOp.Ge => Ordered(ExpressionType.GreaterThanOrEqual, access, constant),
+        });
+
+    internal Fin<(DbDataType Type, object? Value)> ProviderValue(ColumnDescriptor column, FilterValue value, MappingSchema mapping)
+        => Converted(value, mapping).Bind(constant => Try.lift(() => {
+            DbDataType type = column.GetDbDataType(completeDataType: true);
+            Expression bound = column.ApplyConversions(constant, type, includingEnum: true);
+            return Expression.Lambda<Func<object?>>(Expression.Convert(bound, typeof(object))).Compile(preferInterpretation: true)() switch {
+                DataParameter parameter => (parameter.DbDataType, parameter.Value),
+                var scalar => (type, scalar),
+            };
+        }).Run().MapFail(error => Fault.Of(StorageReason.Invalid, (Column: MemberName, Value: value), inner: error)));
 
     private static BinaryExpression Ordered(ExpressionType kind, Expression access, Expression constant)
         => access.Type == typeof(string)
@@ -139,14 +144,12 @@ public sealed record ColumnRef<T> where T : class {
             : Expression.MakeBinary(kind, access, constant);
 
     internal Fin<(Expression Equal, Expression After)> Seek(ParameterExpression row, ColumnDescriptor column, SortOrder order, FilterValue value, MappingSchema mapping)
-        => IsTextualExact(column, mapping)
-            ? Fault.Of(StorageReason.Unsupported, (Column: MemberName, Order: order, Value: value))
-            : Operands(row, column, value, mapping, (access, bound) => (
-                StoreMapping.Equal(access, bound),
-                order switch {
-                    SortOrder.Ascending => StoreMapping.GreaterThan(access, bound),
-                    SortOrder.Descending => StoreMapping.LessThan(access, bound),
-                }));
+        => Operands(row, column, value, mapping, (access, bound) => (
+            StoreMapping.Equal(access, bound),
+            order switch {
+                SortOrder.Ascending => StoreMapping.GreaterThan(access, bound),
+                SortOrder.Descending => StoreMapping.LessThan(access, bound),
+            }));
 
     private Fin<TResult> Operands<TResult>(ParameterExpression row, ColumnDescriptor? column, FilterValue value, MappingSchema mapping,
         Func<Expression, Expression, TResult> apply)

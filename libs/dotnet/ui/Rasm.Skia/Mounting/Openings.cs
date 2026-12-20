@@ -1,3 +1,4 @@
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
@@ -15,6 +16,7 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal Seq<Act> Acts => Opening.Trigger.Acts;
     internal Option<NodaTime.Duration> Delay => Opening.Trigger.Hovered;
     internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty;
+    internal bool IsSubmenu => Opening.Tier == Tier.Menu && Owner.View.Spoken.Role == Some(AccessRole.MenuItem);
 
     internal bool Holds(Seq<Key> path) => path.Head == Some(Pane);
 
@@ -30,6 +32,7 @@ internal sealed record Openings {
     private static readonly Snapshot<Unit> s_commands = new([unit], static (_, _) => unitIO);
 
     internal HashMap<Seq<Key>, Option<SKPoint>> Open { get; init; }
+    internal HashSet<Seq<Key>> Hovered { get; init; }
     internal HashMap<Seq<Key>, Focus> Returns { get; init; }
 
     // --- [VIEWS]
@@ -66,15 +69,28 @@ internal sealed record Openings {
     internal (Openings Next, Seq<IO<Unit>> Dismissed) Toggled(Seq<OpenedView> shown, OpenedView held, Option<SKPoint> at) {
         Option<SKPoint> pointed = at.Filter(_ => held.Opening.Trigger.AtPointer);
         (Openings Next, Seq<IO<Unit>> Dismissed) others = Closed(shown.Filter(open => open.Dismisses && open.Anchor != held.Anchor && !open.Holds(held.Anchor)));
-        return (Open.ContainsKey(held.Anchor), pointed.IsSome) switch {
-            (true, false) => Closed([held]),
-            _ => (others.Next with { Open = others.Next.Open.AddOrUpdate(held.Anchor, pointed) }, others.Dismissed),
+        return (Open.ContainsKey(held.Anchor), Hovered.Contains(held.Anchor), pointed.IsSome) switch {
+            (true, true, false) => (others.Next with { Hovered = others.Next.Hovered.Remove(held.Anchor) }, others.Dismissed),
+            (true, false, false) => Closed([held]),
+            _ => (others.Next with {
+                Open = others.Next.Open.AddOrUpdate(held.Anchor, pointed),
+                Hovered = others.Next.Hovered.Remove(held.Anchor),
+            }, others.Dismissed),
         };
     }
 
-    internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(Seq<OpenedView> closing)
-        => (this with { Open = Open.RemoveRange(closing.Map(static held => held.Anchor)) },
+    internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(Seq<OpenedView> closing) {
+        Seq<Seq<Key>> anchors = closing.Map(static held => held.Anchor).Strict();
+        return (this with { Open = Open.RemoveRange(anchors), Hovered = Hovered.RemoveRange(anchors) },
             closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
+    }
+
+    internal Openings OpenedByHover(Seq<Seq<Key>> anchors)
+        => anchors.Filter(path => !Open.ContainsKey(path))
+            .Fold(this, static (held, path) => held with { Open = held.Open.TryAdd(path, None), Hovered = held.Hovered.TryAdd(path) });
+
+    internal Openings Kept(HashMap<Seq<Key>, Option<SKPoint>> open)
+        => this with { Open = open, Hovered = Hovered.Filter(open.ContainsKey) };
 
     internal static Option<OpenedView> Numbered(HitMap map, Option<Seq<Key>> focused, Option<Seq<Key>> hovered) {
         Seq<(OpenedView View, Option<Key> Scope)> entries = map.Triggers.Choose(static view =>
@@ -84,15 +100,13 @@ internal sealed record Openings {
             .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled))
             .Choose(node => entries.Find(entry => entry.View.Anchor == node.Path || (entry.View.Anchor.StartsWith(node.Path)
                 && entry.Scope.Match(Some: scope => node.View.Key == Some(scope),
-                    None: () => node.View.Spoken.Role == Some(Accessibility.AccessRole.Slider))))
+                    None: () => node.View.Spoken.Role == Some(AccessRole.Slider))))
                 .Map(static entry => entry.View)).Head).Head;
     }
 
     internal Openings Typed(HitMap map, Seq<Key> focus)
-        => this with {
-            Open = map.Triggers.Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor))
-            .Fold(Open, static (open, held) => open.TryAdd(held.Anchor, None)),
-        };
+        => map.Triggers.Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor))
+            .Fold(this, static (held, view) => held with { Open = held.Open.TryAdd(view.Anchor, None), Hovered = held.Hovered.Remove(view.Anchor) });
 
     internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
         => Layers(map).Filter(held => held.Holds(owner) && owner.Inits.Exists(prefix =>

@@ -13,14 +13,14 @@ namespace Rasm.Databases.Valkey;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal closed record CommandScope(IDatabaseAsync Target) {
+internal closed record CommandScope(IRespKeyspaceTarget Target) {
     internal sealed record Direct(IDatabase Database) : CommandScope(Database);
 
-    internal sealed record Batch(IBatch Pending) : CommandScope(Pending) {
-        internal Atom<Seq<Task>> Writes { get; } = Atom(Seq<Task>());
+    internal sealed record Batch(RespBatch Pending) : CommandScope(Pending) {
+        internal Atom<Seq<IO<Option<object>>>> Replies { get; } = Atom(Seq<IO<Option<object>>>());
     }
 
-    internal sealed record Transaction(ITransaction Pending) : CommandScope(Pending) {
+    internal sealed record Transaction(RespTransaction Pending) : CommandScope(Pending) {
         internal Atom<HashMap<(Keyspace Space, string Key), RedisValue[]>> Cells { get; } = Atom(HashMap<(Keyspace Space, string Key), RedisValue[]>());
 
         internal Atom<Seq<(ConditionResult Held, Error Moved)>> Guards { get; } = Atom(Seq<(ConditionResult Held, Error Moved)>());
@@ -67,7 +67,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             StorageReason.Unsupported,
             (Engine: typeof(ValkeyInterpreter), Scope: scope));
 
-    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
+    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
         => commands is not CommandScope.Direct
             ? IO.fail<TResult>(Fault.Of(StorageReason.Invalid, (Engine: typeof(ValkeyInterpreter), Scope: scope)))
             : scope switch {
@@ -76,22 +76,38 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 Scope.WriteTransaction or Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Scope: scope, Capabilities))),
             };
 
-    protected override Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
+    protected override Fin<Execution<TResult>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
         => Fault
             .Unless(commands is CommandScope.Direct, StorageReason.Invalid, (Engine: typeof(ValkeyInterpreter), Isolation: isolation))
             .Bind(_ => Fault.Unless(isolation is IsolationLevel.ReadCommitted, StorageReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Isolation: isolation)))
-            .Map(_ => Transacted<TResult>(open => work(new ValkeyInterpreter(Now, connection, pageSize, open)).Map(IO.pure))
-                .Map(IO.pure));
+            .Map(_ => Execution.Direct(Transacted<TResult>(
+                open => Execution.Direct(work(new ValkeyInterpreter(Now, connection, pageSize, open))))));
 
-    private IO<TResult> Transacted<TResult>(Func<CommandScope.Transaction, Fin<IO<IO<TResult>>>> plan)
-        => from open in IO.lift(() => new CommandScope.Transaction(connection.Database.CreateTransaction()))
-           from read in IO.lift(() => plan(open)).Flatten()
-           from committed in IO.liftAsync(() => open.Pending.ExecuteAsync()).MapFail(ValkeyConnection.Faulted)
-           from settled in committed
-               ? IO.liftAsync(env => Task.WhenAll(open.Queued.Value).WaitAsync(env.Token).ToUnit()).MapFail(ValkeyConnection.Faulted)
-               : IO.fail<Unit>(open.Refusal)
-           from value in read
-           select value;
+    private IO<TResult> Transacted<TResult>(Func<CommandScope.Transaction, Fin<Execution<TResult>>> plan)
+        => IO.lift(() => new CommandScope.Transaction(connection.Database.BeginTransaction())).Using(
+            open => from prepared in IO.lift(() => plan(open))
+                    from read in prepared.Submit()
+                    from result in IO.liftVAsync(env => Settled(open, read, env).Uninterrupted.RunAsync(env))
+                    select result,
+            static open => IO.lift(open.Pending.Dispose));
+
+    private static IO<TResult> Settled<TResult>(CommandScope.Transaction open, IO<TResult> read, EnvIO caller)
+        => from dispatched in IO.liftVAsync(() => open.Pending.ExecuteAsync(caller.Token)).Try().runFin.As()
+           from discarded in when(dispatched.IsFail, IO.lift(open.Pending.Dispose))
+           let replies = open.Queued.Value.ToArray()
+           from observed in IO.liftAsync(() => Task.WhenAll(replies).ToUnit()).Try().runFin.As()
+           let receipts = toSeq(replies.Index().Where(static slot => slot.Item.IsCompletedSuccessfully).Select(static slot => (object)slot.Index)).Strict()
+           from result in dispatched.Match(
+               Succ: ran => ran
+                   ? observed.Match(
+                       Succ: _ => IO.liftVAsync(() => read.RunAsync(caller)).MapFail(error => StorageFailure.After(receipts, error)),
+                       Fail: cause => IO.fail<TResult>(new StorageFailure(
+                           receipts.IsEmpty || StorageReason.Unavailable.IsCauseOf(ValkeyConnection.Faulted(cause)) ? WriteDisposition.Unknown : WriteDisposition.Partial,
+                           receipts, ValkeyConnection.Faulted(cause))))
+                   : IO.fail<TResult>(new StorageFailure(WriteDisposition.NotStarted, open.Pending.Count, open.Refusal)),
+               Fail: cause => IO.fail<TResult>(new StorageFailure(
+                   replies.Length > 0 && observed.IsSucc ? WriteDisposition.Committed : WriteDisposition.Unknown, receipts, ValkeyConnection.Faulted(cause))))
+           select result;
 
     private IO<RedisValue[]> Held(CommandScope.Transaction open, Keyspace space, string key, StorageReason moved)
         => open.Cells.ValueIO.Bind(cells => cells.Find((space, key)).Match(Some: IO.pure, None: () => Snapshot(open, space, key, moved)));
@@ -111,63 +127,47 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     // --- [WRITES]
 
-    private IO<IO<Revision>> Put(Keyspace space, string key, TimeSpan? lifetime, Option<Precondition> when, Func<Revision, long, Fin<RedisValue[]>> fields)
-        => from at in Now
-           let revision = Revision.Next(at)
-           from stored in IO.lift(fields(revision, at.ToUnixTimeTicks()))
-           from read in Written(space, key, Some((Fields: stored, Lifetime: lifetime)), when)
-           select read.Map(_ => revision);
+    private Execution<Revision> Put(Keyspace space, string key, TimeSpan? lifetime, Option<Precondition> when, Func<Revision, long, Fin<RedisValue[]>> fields) {
+        IO<(Revision Revision, RedisValue[] Fields)> resolved =
+            from at in Now
+            let revision = Revision.Next(at)
+            from stored in IO.lift(fields(revision, at.ToUnixTimeTicks()))
+            select (revision, stored);
+        return commands is CommandScope.Batch
+            ? Execution.Deferred(resolved.Bind(held => Write(held).Submit()), static revision => revision)
+            : Execution.Direct(resolved.Bind(held => Write(held).Run()), commands is CommandScope.Transaction ? null : static revision => revision);
 
-    private IO<IO<bool>> Written(Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when)
-        => commands switch {
-            CommandScope.Transaction open => Queued(open, space, key, content, when).Map(IO.pure),
-            CommandScope.Batch batch => Batched(batch, space, key, content, when),
-            CommandScope.Direct => space is Keyspace.Documents || when.ForAll(static stated => stated is Precondition.Absent or Precondition.Exists)
-                ? MutateDirect(space, key, content, when).Map(IO.pure)
-                : Transacted<bool>(open => Queued(open, space, key, content, when).Map(IO.pure)).Map(IO.pure),
-        };
-
-    private IO<bool> MutateDirect(Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when) {
-        (string channel, string publishCommand) = connection.ScriptNotice(space.Name);
-        RedisKey[] keys = [space.Stored(key), space.Index];
-        RedisValue[] args = space.MutationArgs(channel, publishCommand, key, content, when);
-        return IO.liftAsync(async env => Keyspace.ReadMutationCode(
-                await connection.EvaluateAsync(Keyspace.MutationSource, keys, args, env.Token).ConfigureAwait(false)))
-            .MapFail(ValkeyConnection.Faulted)
-            .Bind(code => IO.lift(space.InterpretMutation(code, key)));
+        Execution<Revision> Write((Revision Revision, RedisValue[] Fields) held)
+            => Written(space, key, Some((held.Fields, lifetime)), when).Map(_ => held.Revision);
     }
 
-    private IO<IO<bool>> Batched(CommandScope.Batch batch, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when) {
-        if (space is Keyspace.Values && when.Exists(static guard => guard is Precondition.Matching))
-            return IO.fail<IO<bool>>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Space: space.Name, When: when)));
+    private Execution<bool> Written(Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when)
+        => commands switch {
+            CommandScope.Transaction open => Execution.Direct(Queued(open, space, key, content, when)),
+            CommandScope.Batch batch => ValkeyConnection.Command(batch,
+                token => MutateAsync(batch.Pending, space, key, content, when, token), code => IO.lift(space.InterpretMutation(code, key)),
+                code => code is 1L ? Some<object>((space.Name, key)) : None),
+            CommandScope.Direct when space is Keyspace.Values && when.Exists(static guard => guard is Precondition.Matching)
+                => Execution.Direct(Transacted<bool>(open => Execution.Direct(Queued(open, space, key, content, when))),
+                    wrote => wrote ? (space.Name, key) : null),
+            CommandScope.Direct => Execution.Direct(IO.liftVAsync(env =>
+                    IO.liftAsync(() => MutateAsync(connection.Database, space, key, content, when, env.Token))
+                        .MapFail(error => new StorageFailure(WriteDisposition.Unknown, (space.Name, key), ValkeyConnection.Faulted(error)))
+                        .Uninterrupted.RunAsync(env)), code => code is 1L ? (space.Name, key) : null)
+                .Then(code => IO.lift(space.InterpretMutation(code, key))),
+        };
 
+    private async Task<long> MutateAsync(IRespKeyspaceTarget target, Keyspace space, string key,
+        Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when, CancellationToken token) {
         (string channel, string publishCommand) = connection.ScriptNotice(space.Name);
         RedisKey[] keys = [space.Stored(key), space.Index];
         RedisValue[] args = space.MutationArgs(channel, publishCommand, key, content, when);
-        return from resolved in IO.lift(SubmitAsync).MapFail(ValkeyConnection.Faulted)
-               from kept in batch.Writes.SwapIO(writes => writes.Add(resolved))
-               select IO.liftAsync(env => resolved.WaitAsync(env.Token))
-                   .MapFail(ValkeyConnection.Faulted)
-                   .Bind(code => IO.lift(space.InterpretMutation(code, key)));
-
-        async Task<long> SubmitAsync()
-            => Keyspace.ReadMutationCode(await batch.Pending.Scripts.EvaluateAsync(
-                Keyspace.MutationSource, keys, args, CommandFlags.NoScriptCache, CancellationToken.None).ConfigureAwait(false));
+        return Keyspace.ReadMutationCode(target is IDatabase
+            ? await connection.EvaluateAsync(Keyspace.MutationSource, keys, args, token).ConfigureAwait(false)
+            : await target.Scripts.EvaluateAsync(Keyspace.MutationSource, keys, args, CommandFlags.NoScriptCache, token).ConfigureAwait(false));
     }
 
     private IO<bool> Queued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when) {
-        ChangeKind kind = content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted;
-        IO<Unit> enqueue =
-            from data in IO.lift(() => space.WriteAsync(open.Pending, key, content))
-            from index in IO.lift(() => kind is ChangeKind.Upserted
-                ? open.Pending.SortedSets.AddAsync(space.Index, key, 0d, cancellationToken: CancellationToken.None).AsTask()
-                : open.Pending.SortedSets.RemoveAsync(space.Index, key, cancellationToken: CancellationToken.None).AsTask())
-            from notice in IO.lift(() => open.Pending.PubSub.PublishAsync(
-                connection.NoticeChannel(space.Name, prefixed: false),
-                NoticePayload.Encoded(key, kind),
-                cancellationToken: CancellationToken.None).AsTask())
-            from queued in open.Queued.SwapIO(tasks => tasks.Add(data).Add(index).Add(notice))
-            select unit;
         return from held in when.IsNone && content.IsSome
                    ? IO.pure<RedisValue[]>([RedisValue.Null])
                    : Held(open, space, key, when.Map(static stated => stated switch {
@@ -177,14 +177,19 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                    }).IfNone(StorageReason.Contended))
                from met in IO.lift(when.Traverse(stated => space.Met(stated, held, key)).As())
                let wrote = content.IsSome || !held[0].IsNull
-               from sent in iff(wrote, enqueue, IO.pure(unit))
+               from sent in iff(wrote, IO.lift(env => RecordAsync(env.Token)).Bind(task => open.Queued.SwapIO(tasks => tasks.Add(task))).Map(static _ => unit), unitIO)
                from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate((space, key), content.Map(static put => put.Fields).IfNone([RedisValue.Null])))
                select wrote;
+
+        async Task RecordAsync(CancellationToken token) {
+            long code = await MutateAsync(open.Pending, space, key, content, None, token).ConfigureAwait(false);
+            _ = space.InterpretMutation(code, key).ThrowIfFail();
+        }
     }
 
     // --- [PAGES]
 
-    private IO<IO<Seq<TRow>>> Paged<TRow>(
+    private Execution<Seq<TRow>> Paged<TRow>(
         Keyspace space,
         Page page,
         Func<Seq<string>, IO<(Seq<TRow> Live, Seq<RedisValue> Ghosts)>> verify,
@@ -208,14 +213,13 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             from live in +Monad.recur(
                 (Cursor: start, Exclude: after.IsSome ? Exclude.Start | stop : stop, Found: Seq<TRow>(), Chunk: initialChunk),
                 state => NextPage(state, cells))
-            let rows = (live + pending.Somes())
-                .Map(row => (Row: row, Key: Encoding.UTF8.GetBytes(keyOf(row))))
+            let staged = pending.Somes().Map(row => (Row: row, Key: Encoding.UTF8.GetBytes(keyOf(row))))
                 .Filter(row => encoded.ForAll(bytes => row.Key.AsSpan().StartsWith(bytes)) && bound.ForAll(bytes => row.Key.AsSpan().SequenceCompareTo(bytes) > 0))
                 .OrderBy(static row => row.Key, Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right)))
-                .Select(static row => row.Row)
+            let rows = commands is CommandScope.Transaction ? Merged(live, staged, keyOf) : live.AsEnumerable()
             select toSeq(page.Limit.Fold(rows, static (found, count) => found.Take(count))).Strict();
         IO<Seq<TRow>> result = read.MapFail(ValkeyConnection.Faulted);
-        return commands is CommandScope.Batch ? IO.pure(result) : result.Map(IO.pure);
+        return commands is CommandScope.Batch ? Execution.Deferred(IO.pure(result)) : Execution.Direct(result);
 
         IO<Next<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>> NextPage(
             (RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk) state,
@@ -241,9 +245,27 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                    : Next.Loop<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found, int Chunk), Seq<TRow>>((keys[^1], Exclude.Start | stop, found, nextChunk));
     }
 
+    private static IEnumerable<TRow> Merged<TRow>(Seq<TRow> live, IEnumerable<(TRow Row, byte[] Key)> staged, Func<TRow, string> keyOf) {
+        using IEnumerator<(TRow Row, byte[] Key)> overlay = staged.GetEnumerator();
+        bool pending = overlay.MoveNext();
+        foreach (TRow row in live) {
+            byte[]? key = pending ? Encoding.UTF8.GetBytes(keyOf(row)) : null;
+            while (pending && overlay.Current.Key.AsSpan().SequenceCompareTo(key) < 0) {
+                yield return overlay.Current.Row;
+                pending = overlay.MoveNext();
+            }
+
+            yield return row;
+        }
+
+        while (pending) {
+            yield return overlay.Current.Row;
+            pending = overlay.MoveNext();
+        }
+    }
+
     private IO<Unit> Pruned(Keyspace space, Seq<RedisValue> ghosts) {
-        return toSeq(ghosts.AsEnumerable().Chunk(PruneBatchLimit))
-            .IterM(chunk => IO.liftVAsync(env => DiscardAsync(chunk, env.Token)));
+        return ghosts.AsEnumerable().Chunk(PruneBatchLimit).IterM(chunk => IO.liftVAsync(env => DiscardAsync(chunk, env.Token)));
 
         async ValueTask<Unit> DiscardAsync(RedisValue[] chunk, CancellationToken token) {
             RedisKey[] keys = [space.Index, .. chunk.Select(ghost => (RedisKey)space.Stored(ghost.ToString()))];
@@ -254,29 +276,30 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     // --- [VALUES]
 
-    protected override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key) {
+    protected override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key) {
         Keyspace space = new Keyspace.Values(keyspace);
-        return commands switch {
-            CommandScope.Transaction open => Held(open, space, key, StorageReason.Contended)
-                .Bind(static held => IO.lift(Keyspace.Decoded(held[0])))
-                .Map(IO.pure),
-            CommandScope.Direct or CommandScope.Batch => IO.lift(env => Keyspace.LeasedAsync(
-                    commands.Target.Strings.GetLeaseAsync(space.Stored(key), cancellationToken: commands is CommandScope.Direct ? env.Token : default),
-                    static held => Keyspace.Decoded(held?.Memory)))
-                .MapFail(ValkeyConnection.Faulted)
-                .Map(static sent => IO.liftAsync(env => sent.WaitAsync(env.Token)).Bind(static found => IO.lift(found)).MapFail(ValkeyConnection.Faulted)),
-        };
+        return commands is CommandScope.Transaction open
+            ? Execution.Direct(Held(open, space, key, StorageReason.Contended)
+                .Bind(static held => IO.lift(Keyspace.Decoded(held[0]))))
+            : ValkeyConnection.Command(commands, token => Keyspace.LeasedAsync(
+                commands.Target.Strings.GetLeaseAsync(space.Stored(key), cancellationToken: token), static held => Keyspace.Decoded(held?.Memory)),
+                static found => IO.lift(found));
     }
 
-    protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry) {
+    protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry) {
         TimeSpan? lifetime = expiry.Map(static span => TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerMillisecond, CacheTiers.Clamped(span).Ticks))).ToNullable();
-        return Put(new Keyspace.Values(keyspace), key, lifetime, when,
-            (revision, _) => Keyspace.s_value.Encode((Value: value, Revision: revision)).Map(static encoded => (RedisValue[])[encoded.Bytes]));
+        return ValuePrecondition(keyspace, when).Map(_ => Put(new Keyspace.Values(keyspace), key, lifetime, when,
+            (revision, _) => Keyspace.s_value.Encode((Value: value, Revision: revision)).Map(static encoded => (RedisValue[])[encoded.Bytes])));
     }
 
-    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Written(new Keyspace.Values(keyspace), key, None, when);
+    protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => ValuePrecondition(keyspace, when).Map(_ => Written(new Keyspace.Values(keyspace), key, None, when));
 
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page) {
+    private Fin<Unit> ValuePrecondition(string keyspace, Option<Precondition> when)
+        => Fault.Unless(commands is not CommandScope.Batch || !when.Exists(static guard => guard is Precondition.Matching),
+            StorageReason.Unsupported, (Space: keyspace, When: when));
+
+    protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page) {
         Keyspace space = new Keyspace.Values(keyspace);
         return Paged(
                 space,
@@ -302,22 +325,16 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     // --- [DOCUMENTS]
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) {
+    protected override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key) {
         Keyspace space = new Keyspace.Documents(collection);
-        return commands switch {
-            CommandScope.Transaction open => Held(open, space, key, StorageReason.Contended)
-                .Bind(fields => IO.lift(OpenedDocument(key, fields)))
-                .Map(IO.pure),
-            CommandScope.Direct or CommandScope.Batch => IO
-                .lift(env => space.ReadAsync(commands.Target, key, Keyspace.s_document, commands is CommandScope.Direct ? env.Token : default))
-                .MapFail(ValkeyConnection.Faulted)
-                .Map(sent => IO.liftAsync(env => sent.WaitAsync(env.Token))
-                    .Bind(fields => IO.lift(OpenedDocument(key, fields)))
-                    .MapFail(ValkeyConnection.Faulted)),
-        };
+        return commands is CommandScope.Transaction open
+            ? Execution.Direct(Held(open, space, key, StorageReason.Contended)
+                .Bind(fields => IO.lift(OpenedDocument(key, fields))))
+            : ValkeyConnection.Command(commands, token => space.ReadAsync(commands.Target, key, Keyspace.s_document, token),
+                fields => IO.lift(OpenedDocument(key, fields)));
     }
 
-    protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
+    protected override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Put(
             new Keyspace.Documents(collection),
             key,
@@ -327,15 +344,15 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 revision.To(), ticks, content.Bytes.Length, version.Map(static held => (RedisValue)held).IfNone(RedisValue.EmptyString), content.Kind.Key, content.Bytes,
             ]);
 
-    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Written(new Keyspace.Documents(collection), key, None, when);
+    protected override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when) => Written(new Keyspace.Documents(collection), key, None, when);
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
+    protected override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
         => Documents(collection, page, Keyspace.s_stamp, static (key, fields) => Opened<Unit>(key, fields, static _ => unit));
 
-    protected override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
+    protected override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
         => Documents(collection, page, Keyspace.s_document, OpenedDocument);
 
-    private IO<IO<Seq<Stored<T>>>> Documents<T>(string collection, Page page, RedisValue[] names, Func<string, RedisValue[], Fin<Option<Stored<T>>>> decode) {
+    private Execution<Seq<Stored<T>>> Documents<T>(string collection, Page page, RedisValue[] names, Func<string, RedisValue[], Fin<Option<Stored<T>>>> decode) {
         Keyspace space = new Keyspace.Documents(collection);
         return Paged(space, page,
             candidates => Read(candidates).Bind(rows => IO.lift(rows.Traverse(row => decode(row.Key, row.Fields).Map(found => (row.Key, Found: found))).As()))
@@ -346,11 +363,15 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         IO<Seq<(string Key, RedisValue[] Fields)>> Read(Seq<string> candidates)
             => commands is CommandScope.Transaction open
                 ? candidates.MapM(key => Held(open, space, key, StorageReason.Contended).Map(fields => (Key: key, Fields: fields)))
-                : from batch in IO.lift(() => connection.Database.CreateBatch())
-                  let queued = candidates.Map(key => (Key: key, Reply: space.ReadAsync(batch, key, names, CancellationToken.None))).Strict()
-                  from sent in IO.lift(batch.Execute)
-                  from rows in queued.MapM(static row => IO.liftAsync(env => row.Reply.WaitAsync(env.Token)).Map(fields => (row.Key, Fields: fields)))
-                  select rows;
+                : IO.lift(connection.Database.BeginBatch).Using(
+                    batch => IO.liftVAsync(env => ReadBatchAsync(batch, candidates, env.Token)),
+                    static batch => IO.lift(batch.Dispose));
+
+        async ValueTask<Seq<(string Key, RedisValue[] Fields)>> ReadBatchAsync(RespBatch batch, Seq<string> candidates, CancellationToken token) {
+            Task<RedisValue[]>[] replies = [.. candidates.Map(key => space.ReadAsync(batch, key, names, token))];
+            await batch.ExecuteAsync(token).ConfigureAwait(false);
+            return toSeq(candidates.AsEnumerable().Zip(await Task.WhenAll(replies).ConfigureAwait(false), static (key, fields) => (Key: key, Fields: fields)));
+        }
     }
 
     private static Fin<Option<Stored<EncodedBytes>>> OpenedDocument(string key, RedisValue[] fields)
@@ -389,19 +410,18 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     // --- [NOTICES_STREAMS]
 
-    protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix) => connection.OpenWatch(Now, channel, prefix);
+    protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix) => connection.OpenWatch(Now, channel, prefix);
 
-    protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
-        => commands switch {
-            CommandScope.Transaction open => IO.lift(() => open.Pending.PubSub.PublishAsync(
-                    connection.NoticeChannel(channel, prefixed: false), NoticePayload.Encoded(message, ChangeKind.Channel), cancellationToken: CancellationToken.None).AsTask())
+    protected override Fin<Execution<Option<long>>> Publish(string channel, string message)
+        => commands is CommandScope.Transaction open
+            ? Execution.Direct(IO.lift(env => open.Pending.PubSub.PublishAsync(
+                    connection.NoticeChannel(channel, prefixed: false), NoticePayload.Encoded(message, ChangeKind.Channel), cancellationToken: env.Token).AsTask())
                 .MapFail(ValkeyConnection.Faulted)
                 .Bind(sent => open.Queued.SwapIO(tasks => tasks.Add(sent)))
-                .Map(static _ => IO.pure(Option<long>.None)),
-            CommandScope.Direct or CommandScope.Batch => connection.Publish(commands.Target, channel, message),
-        };
+                .Map(static _ => Option<long>.None))
+            : connection.Publish(commands, channel, message);
 
-    internal Fin<IO<IO<T>>> Stream<T>(string channel, Func<ValkeyConnection, IO<Instant>, IO<T>> run)
+    internal Fin<Execution<T>> Stream<T>(string channel, Func<ValkeyConnection, IO<Instant>, IO<T>> run)
         => Fault.Unless(commands is CommandScope.Direct, StorageReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Channel: channel))
-            .Map(_ => (connection.RequireStreams() >> run(connection, Now)).Map(IO.pure));
+            .Map(_ => Execution.Direct(connection.RequireStreams() >> run(connection, Now)));
 }

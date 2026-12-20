@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -13,7 +14,6 @@
 #include <ranges>
 #include <span>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -36,44 +36,47 @@ constexpr auto prism_elevations = std::array{0.0, 2.0, 6.0};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto sweep(std::span<const ON_3dPoint> section, std::span<const ON_3dVector> offsets, bool closed) -> ON_Mesh {
-    ON_Mesh mesh;
+template <std::same_as<ON_Mesh> Surface = ON_Mesh>
+auto sweep(std::span<const ON_3dPoint> section, std::span<const ON_3dVector> offsets, bool closed) -> std::unique_ptr<ON_Mesh> {
     const auto width = static_cast<int>(section.size());
+    const auto height = static_cast<int>(offsets.size());
     const int edges = closed ? width : width - 1;
-    std::ranges::for_each(std::views::indices(static_cast<int>(offsets.size()) * width),
-        [&](int index) { REQUIRE(mesh.SetVertex(index, section[static_cast<std::size_t>(index % width)] + offsets[static_cast<std::size_t>(index / width)])); });
-    std::ranges::for_each(std::views::indices((static_cast<int>(offsets.size()) - 1) * edges), [&](int face) {
-        const int row = (face / edges) * width;
-        const int first = row + face % edges;
-        const int next = row + (face % edges + 1) % width;
-        REQUIRE(mesh.SetQuad(face, first, next, next + width, first + width));
+    auto mesh = std::make_unique<ON_Mesh>((height - 1) * edges, height * width, false, false);
+    const auto ring = [section](const ON_3dVector& offset) { return section | std::views::transform([offset](const ON_3dPoint& point) { return point + offset; }); };
+    std::ranges::for_each(std::views::enumerate(offsets | std::views::transform(ring) | std::views::join), [&](const auto& vertex) {
+        const auto& [index, point] = vertex;
+        REQUIRE(mesh->SetVertex(static_cast<int>(index), point));
     });
-    REQUIRE(mesh.IsValid());
+    std::ranges::for_each(std::views::indices((height - 1) * edges), [&](int face) {
+        const int row = face / edges;
+        const int edge = face % edges;
+        const int first = row * width + edge;
+        const int next = row * width + (edge + 1) % width;
+        REQUIRE(mesh->SetQuad(face, first, next, next + width, first + width));
+    });
+    REQUIRE(mesh->IsValid());
     return mesh;
 }
 
-auto subd_of(const ON_Mesh& mesh) -> std::unique_ptr<ON_SubD> {
-    std::unique_ptr<ON_SubD> subd{ON_SubD::CreateFromMesh(&mesh, nullptr, nullptr)};
+template <std::same_as<ON_SubD> Surface>
+auto sweep(std::span<const ON_3dPoint> section, std::span<const ON_3dVector> offsets, bool closed) -> std::unique_ptr<ON_SubD> {
+    const auto mesh = sweep(section, offsets, closed);
+    std::unique_ptr<ON_SubD> subd{ON_SubD::CreateFromMesh(mesh.get(), nullptr, nullptr)};
     REQUIRE(subd != nullptr);
     REQUIRE(subd->IsValid());
     return subd;
 }
 
-auto shaped(const ON_Mesh& mesh, std::type_identity<ON_Mesh>) -> std::unique_ptr<ON_Mesh> { return std::make_unique<ON_Mesh>(mesh); }
-
-auto shaped(const ON_Mesh& mesh, std::type_identity<ON_SubD>) -> std::unique_ptr<ON_SubD> { return subd_of(mesh); }
-
 auto geometry_of(Geometry source) -> std::unique_ptr<ON_Geometry> {
-    const auto strip = [] static {
-        return sweep(std::array{ON_3dPoint::Origin, ON_3dPoint{2.0, 0.0, 0.0}, ON_3dPoint{6.0, 0.0, 0.0}}, std::array{ON_3dVector::ZeroVector, ON_3dVector{0.0, 3.0, 0.0}}, false);
-    };
+    const std::array strip{ON_3dPoint::Origin, ON_3dPoint{2.0, 0.0, 0.0}, ON_3dPoint{6.0, 0.0, 0.0}};
+    const std::array rows{ON_3dVector::ZeroVector, ON_3dVector{0.0, 3.0, 0.0}};
     switch (source) {
     case Geometry::curve:
         return std::make_unique<ON_LineCurve>(ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 3.0});
     case Geometry::strip:
-        return shaped(strip(), std::type_identity<ON_Mesh>{});
+        return sweep<ON_Mesh>(strip, rows, false);
     case Geometry::strip_subd:
-        return shaped(strip(), std::type_identity<ON_SubD>{});
+        return sweep<ON_SubD>(strip, rows, false);
     }
     std::unreachable();
 }
@@ -129,8 +132,9 @@ TEST_CASE("A rejected edge selection publishes no slider and identifies the bad 
 TEMPLATE_LIST_TEST_CASE("Sliding a released mesh or SubD measures each side against its own edge length", "[interactive][edge_slider]", decltype(std::tuple<ON_Mesh, ON_SubD>{})) {
     ON::Begin();
     const std::array ring{ON_3dPoint::Origin, ON_3dPoint{4.0, 0.0, 0.0}, ON_3dPoint{4.0, 3.0, 0.0}, ON_3dPoint{0.0, 3.0, 0.0}};
-    const auto levels = prism_elevations | std::views::transform([](double height) { return height * ON_3dVector::ZAxis; }) | std::ranges::to<std::vector>();
-    auto source = shaped(sweep(ring, levels, true), std::type_identity<TestType>{});
+    std::array<ON_3dVector, prism_elevations.size()> levels{};
+    std::ranges::transform(prism_elevations, levels.begin(), [](double height) static { return height * ON_3dVector::ZAxis; });
+    auto source = sweep<TestType>(ring, levels, true);
     const auto selected = ring_of(*source, prism_elevations[1]);
     REQUIRE(selected.size() == ring.size());
 
@@ -150,9 +154,10 @@ TEMPLATE_LIST_TEST_CASE("Sliding a released mesh or SubD measures each side agai
             const auto tracking = rhino_edge_slider_track(slider.get(), point, {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = absolute, .reserved = {}}, &tracked);
             const std::unique_ptr<ON_Geometry> slid{static_cast<ON_Geometry*>(tracked.geometry)};
             REQUIRE(tracking == rhino_status_done);
-            REQUIRE(TestType::Cast(slid.get()) != nullptr);
-            CHECK(slid->IsValid());
-            CHECK_THAT(elevations(*TestType::Cast(slid.get())), Catch::Matchers::UnorderedRangeEquals(settled, test::Tolerance{tolerance}));
+            const auto* const geometry = TestType::Cast(slid.get());
+            REQUIRE(geometry != nullptr);
+            CHECK(geometry->IsValid());
+            CHECK_THAT(elevations(*geometry), Catch::Matchers::UnorderedRangeEquals(settled, test::Tolerance{tolerance}));
             CHECK(tracked.slide.absolute == absolute);
             return tracked.slide.amount;
         };

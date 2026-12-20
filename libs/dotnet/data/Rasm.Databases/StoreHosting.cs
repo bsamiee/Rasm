@@ -2,14 +2,10 @@ using System.Diagnostics;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using NodaTime;
 using Npgsql;
-using OpenTelemetry.Instrumentation.StackExchangeRedis;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
-using Rasm.Databases.ClickHouse;
-using Rasm.Databases.Postgres;
 using Rasm.Databases.TieredCache;
 using Rasm.Databases.Valkey;
 using Rasm.Traversals;
@@ -39,20 +35,16 @@ public sealed record HostedStoreReadiness(Option<string> Key, HostedStoreStatus 
 }
 
 public interface IHostedStoreReadiness {
-    public Option<string> Key { get; }
-
-    public HostedStoreStatus Status { get; }
-
     public HostedStoreReadiness Snapshot();
 }
 
 // --- [TELEMETRY] -----------------------------------------------------------------------
 
-file readonly record struct CacheLevels(bool Memory, bool Distributed, bool Backplane) {
+internal readonly record struct CacheLevels(bool Memory, bool Distributed, bool Backplane) {
     internal CacheLevels Combined(CacheLevels other) => new(Memory || other.Memory, Distributed || other.Distributed, Backplane || other.Backplane);
 }
 
-file sealed record TelemetryPlan(Seq<string> TraceSources = default, Seq<string> Meters = default, bool Postgres = false,
+internal sealed record TelemetryPlan(Seq<string> TraceSources = default, Seq<string> Meters = default, bool Postgres = false,
     bool Redis = false, Option<CacheLevels> CacheTraces = default, Option<CacheLevels> CacheMetrics = default) {
     internal TelemetryPlan Combined(TelemetryPlan other)
         => new((TraceSources + other.TraceSources).Distinct().Strict(), (Meters + other.Meters).Distinct().Strict(),
@@ -62,7 +54,10 @@ file sealed record TelemetryPlan(Seq<string> TraceSources = default, Seq<string>
         => left.Match(Some: first => Some(right.Fold(first, static (basis, additional) => basis.Combined(additional))), None: () => right);
 }
 
-file sealed record HostedProvider(Func<IServiceProvider, Option<CacheTiers>, StoreAddress> Bind, TelemetryPlan Telemetry);
+internal interface IHostedStoreAddress {
+    public TelemetryPlan Telemetry { get; }
+    public StoreAddress Hosted(IServiceProvider provider);
+}
 
 file sealed class TelemetryRegistry {
     private TelemetryPlan _plan = new();
@@ -246,10 +241,6 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
 }
 
 file sealed class HostedStoreBinding(Option<string> key, StoreHost host) : IHostedLifecycleService, IHostedStoreReadiness {
-    public Option<string> Key => key;
-
-    public HostedStoreStatus Status => host.Status;
-
     public HostedStoreReadiness Snapshot() => new(key, host.Status);
 
     public Task StartingAsync(CancellationToken cancellationToken) => host.StartingAsync(cancellationToken);
@@ -269,7 +260,6 @@ file sealed class HostedStoreBinding(Option<string> key, StoreHost host) : IHost
 
 public static class StoreHosting {
     private static readonly ActivitySource s_source = new(typeof(Store).Namespace ?? nameof(Store), typeof(Store).Assembly.GetName().Version?.ToString());
-    private static readonly Marten.Services.OpenTelemetryOptions s_marten = new();
 
     extension(IServiceProvider provider) {
         public Seq<HostedStoreReadiness> GetHostedStoreReadiness()
@@ -301,47 +291,17 @@ public static class StoreHosting {
             object registration = new();
             object bindingKey = new();
             ExecutionPolicy execution = policy.Fold(new ExecutionPolicy(Trace: s_source), static (seed, stated) => stated with { Trace = stated.Trace || seed.Trace });
-            static Option<CacheLevels> CacheSignal(ValkeyAddress address)
-                => address.Mode is ValkeyMode.Cache ? Some(new CacheLevels(Memory: false, Distributed: true, Backplane: false)) : None;
-
-            HostedProvider descriptor = address switch {
-                PostgresAddress postgres => new HostedProvider(
-                    (provider, _) => postgres with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
-                    new TelemetryPlan([s_marten.ActivitySource.Name], [s_marten.Meter.Name], Postgres: true)),
-                IClickHouseHostedAddress clickHouse => new HostedProvider(
-                    (provider, _) => clickHouse.WithLoggers(Optional(provider.GetService<ILoggerFactory>())),
-                    new TelemetryPlan(TraceSources: [clickHouse.ActivitySourceName])),
-                ValkeyAddress valkey => new HostedProvider(
-                    (provider, _) => valkey with {
-                        Loggers = Optional(provider.GetService<ILoggerFactory>()),
-                        Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
-                    },
-                    new TelemetryPlan(
-                        Redis: true,
-                        CacheTraces: CacheSignal(valkey),
-                        CacheMetrics: CacheSignal(valkey))),
-                TieredCacheAddress tiered => new HostedProvider(
-                    (provider, shared) => tiered with {
-                        Shared = shared,
-                        Loggers = Optional(provider.GetService<ILoggerFactory>()),
-                        Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
-                    },
-                    new TelemetryPlan(
-                        Redis: tiered.Distributed.IsSome || tiered.Invalidation.IsSome,
-                        CacheTraces: new CacheLevels(Memory: false, Distributed: true, tiered.Invalidation.IsSome),
-                        CacheMetrics: new CacheLevels(Memory: true, tiered.Distributed.IsSome, tiered.Invalidation.IsSome))),
-                _ => new HostedProvider((_, _) => address, new TelemetryPlan()),
-            };
-            TelemetryRegistry.For(services).Register(services, execution.Trace.IfNone(s_source).Name, descriptor.Telemetry);
+            IHostedStoreAddress? hosted = address as IHostedStoreAddress;
+            TelemetryRegistry.For(services).Register(services, execution.Trace.IfNone(s_source).Name, hosted?.Telemetry ?? new TelemetryPlan());
 
             _ = services
                 .AddKeyedSingleton(registration, (provider, _) => {
                     IO<Instant> now = IO.lift(provider.GetRequiredService<TimeProvider>().GetCurrentInstant);
-                    IO<(Store Store, Option<CacheTiers> Tiers)> open = exposeHybrid && address is TieredCacheAddress
-                        ? CacheTiers.Open((TieredCacheAddress)descriptor.Bind(provider, None))
-                            .MapFail(ValkeyConnection.Faulted)
-                            .Transferring(tiers => descriptor.Bind(provider, Some(tiers)).Open(now, execution).Map(store => (store, Some(tiers))))
-                        : descriptor.Bind(provider, None).Open(now, execution).Map(static store => (store, Option<CacheTiers>.None));
+                    StoreAddress configured = hosted?.Hosted(provider) ?? address;
+                    IO<(Store Store, Option<CacheTiers> Tiers)> open = exposeHybrid && configured is TieredCacheAddress tiered
+                        ? CacheTiers.Open(tiered).MapFail(ValkeyConnection.Faulted)
+                            .Transferring(tiers => (tiered with { Shared = Some(tiers) }).Open(now, execution).Map(store => (store, Some(tiers))))
+                        : configured.Open(now, execution).Map(static store => (store, Option<CacheTiers>.None));
                     return new StoreHost(key, open);
                 })
                 .AddKeyedSingleton(bindingKey, (provider, _) => new HostedStoreBinding(key, provider.GetRequiredKeyedService<StoreHost>(registration)))

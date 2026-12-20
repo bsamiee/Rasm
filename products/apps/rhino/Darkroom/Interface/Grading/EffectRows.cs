@@ -1,11 +1,9 @@
 using Darkroom.Interface.Filmstrips;
 using Darkroom.Interface.Picture;
 using Darkroom.Looks;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.UI;
@@ -13,7 +11,6 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
@@ -93,7 +90,7 @@ internal static class EffectRows {
             },
         });
 
-    internal static readonly Property<Effect, float> Mix = Property.Of(static (Effect held) => held.Mix);
+    internal static Property<Effect, float> Mix { get; } = Property.Of(static (Effect held) => held.Mix);
 
     extension(EffectKind kind) {
         internal Option<Property<Effect>> Strength => kind.Main || Some<Property<Effect>>(Mix).Filter(_ => kind.Mixes);
@@ -104,7 +101,7 @@ internal static class EffectRows {
         return endpoints.Read(effect).IsSome ? (endpoints, true) : (main, false);
     }
 
-    internal static Operation<Effect> Variation(DarkroomState room, Key setting)
+    internal static Rasm.Skia.Interfaces.Operation<Effect> Variation(DarkroomState room, Key setting)
         => Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.Two"), held => VariationTool.Open(room, held, setting)) with {
             Icon = DarkroomPanes.IconFor("Two"),
         };
@@ -135,9 +132,9 @@ internal static class EffectRows {
                         Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != held.Id),
                     });
                 Option<Property<Effect>> strength = effect.Kind.Strength;
-                Option<Operation<Effect>> test = strength.Filter(_ => missing.IsEmpty && room.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(DarkroomWords.Write(culture, "Picture.Test"),
+                Option<Rasm.Skia.Interfaces.Operation<Effect>> test = strength.Filter(_ => missing.IsEmpty && room.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(DarkroomWords.Write(culture, "Picture.Test"),
                     held => Test(room, held, main.Key)) with { Icon = DarkroomPanes.IconFor("Steps") });
-                Option<Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Offers(effect, main.Key)).Map(main => Variation(room, main.Key));
+                Option<Rasm.Skia.Interfaces.Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Offers(effect, main.Key)).Map(main => Variation(room, main.Key));
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
@@ -192,7 +189,7 @@ internal static class EffectRows {
                         .. Some(effect).Filter(static held => held.Kind is not EffectKind<ImageFormation>).Map<Command<Effect>>(_ =>
                             Row.Run<Effect>(DarkroomWords.Write(culture, "Views.Duplicate"), held => room.Apply(new EffectEdit.Insert(
                                 held with { Id = Guid.CreateVersion7() }, Some(room.Stack.Effects.TakeWhile(film => film.Id != held.Id).Count + 1))))).ToSeq(),
-                        Row.Change<Effect>(DarkroomWords.Write(culture, "Picture.Reset"), static held => held.Kind.First with { Id = held.Id, On = held.On }),
+                        Row.Change<Effect>(DarkroomWords.Write(culture, "Picture.Reset"), held => LookLibrary.Basis(room.BaseLook, held) with { Id = held.Id, On = held.On }),
                         Row.Run<Effect>(DarkroomWords.Write(culture, "Picture.SaveEffect"), held =>
                             DarkroomPanel.Asked(room.Document, new Question<Looks.Look.Single>(DarkroomWords.Write(culture, "Picture.SaveEffect"),
                                 new Looks.Look.Single(Guid.CreateVersion7(), held.Kind.Name, LookPlace.Document, held),
@@ -214,7 +211,7 @@ internal static class EffectRows {
             Preview = None,
         });
 
-    internal static Operation<Effect> Remove(DarkroomState room)
+    internal static Rasm.Skia.Interfaces.Operation<Effect> Remove(DarkroomState room)
         => Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.Remove"), held => room.Apply(new EffectEdit.Remove(held.Id))
             >> DarkroomState.Write(room.Document, view => view with {
                 Open = view.Open.Filter(id => id != held.Id),

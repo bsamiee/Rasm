@@ -18,105 +18,126 @@ internal abstract class CacheRegion : IAsyncDisposable {
 internal sealed class CacheRegion<TKey, TValue> : CacheRegion where TKey : notnull {
     private readonly Lock _gate = new();
     private readonly string _name;
-    private readonly ICache<TKey, Entry> _entries;
+    private readonly ICache<TKey, Value> _entries;
+    private readonly Dictionary<TKey, Fill> _pending = [];
     private readonly Dictionary<string, Dictionary<TKey, Entry>> _tags = [with(StringComparer.Ordinal)];
     private readonly System.Collections.Generic.HashSet<Fill> _active = [];
-    private bool _closed;
+    private Task? _closing;
 
     internal CacheRegion(string name, ICapacityPartition capacity) {
         _name = name;
-        _entries = new ConcurrentLruBuilder<TKey, Entry>().WithCapacity(capacity).WithExpireAfter(new Expiry()).WithMetrics().Build();
-        ICacheEvents<TKey, Entry> events = _entries.Events.Value ?? throw new InvalidOperationException(nameof(_entries.Events));
+        _entries = new ConcurrentLruBuilder<TKey, Value>().WithCapacity(capacity).WithExpireAfter(new Expiry()).WithMetrics().Build();
+        ICacheEvents<TKey, Value> events = _entries.Events.Value ?? throw new InvalidOperationException(nameof(_entries.Events));
         events.ItemRemoved += (_, item) => Untrack(item.Key, item.Value);
         events.ItemUpdated += (_, item) => Untrack(item.Key, item.OldValue);
     }
 
     internal IO<CacheLookup<TValue>> Lookup(TKey key, IO<Instant> now)
-        => now.Map<CacheLookup<TValue>>(at => Found(key, at) is Value held ? new CacheLookup<TValue>.Fresh(held.Item) : new CacheLookup<TValue>.Miss());
+        => now.Map<CacheLookup<TValue>>(at => {
+            lock (_gate) {
+                ObjectDisposedException.ThrowIf(_closing is not null, this);
+                return Found(key, at) is { } held ? new CacheLookup<TValue>.Fresh(held.Item) : new CacheLookup<TValue>.Miss();
+            }
+        });
 
     internal IO<Unit> Set(TKey key, TValue value, IO<Instant> now, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
         => now.Map(at => {
+            Value entry = new(value, at, policy, defaultExpiry);
             lock (_gate) {
-                ObjectDisposedException.ThrowIf(_closed, this);
-                Store(key, new Value(value, at, Lifetime(policy, defaultExpiry), Tags(policy)));
+                ObjectDisposedException.ThrowIf(_closing is not null, this);
+                _ = Detach(key);
+                Publish(key, entry);
                 return unit;
             }
         });
 
-    internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, IO<Instant> now, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
+    internal IO<TValue> GetOrAdd(TKey key, Func<IO<(TValue Value, Option<CacheEntryPolicy> Policy)>> factory, IO<Instant> now,
+        Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
         => IO.liftVAsync(async env => {
             Instant at = await now.RunAsync(env).ConfigureAwait(false);
             env.Token.ThrowIfCancellationRequested();
-            (Entry Entry, bool Started) claim;
+            (Entry Entry, bool Start) claim;
             lock (_gate) {
-                claim = Found(key, at) is { } found ? (found, false) : (Added(), true);
-                _ = claim.Entry is Fill joined ? ++joined.Waiters : 0;
+                ObjectDisposedException.ThrowIf(_closing is not null, this);
+                claim = Found(key, at) is { } found ? (found, false)
+                    : _pending.TryGetValue(key, out Fill? waiting) ? (waiting, false)
+                    : (Claim(key, policy), true);
+                _ = claim.Entry is Fill fill ? ++fill.Waiters : 0;
             }
 
             return claim.Entry switch {
                 Value held => held.Item,
-                Fill joined => await AwaitAsync(key, joined, claim.Started, factory, now, env).ConfigureAwait(false),
+                Fill fill => await WaitAsync(fill, claim.Start).ConfigureAwait(false),
             };
 
-            Fill Added() {
-                Fill fill = new(Lifetime(policy, defaultExpiry), Tags(policy));
-                _ = _active.Add(fill);
-                Store(key, fill);
-                return fill;
+            async Task<TValue> WaitAsync(Fill fill, bool start) {
+                SynchronizationContext? context = env.SyncContext;
+                _ = start ? Task.Run(() => ProduceAsync(key, fill, factory, now, policy, defaultExpiry, context), CancellationToken.None) : Task.CompletedTask;
+                try {
+                    return (await fill.Result.Task.WaitAsync(env.Token).ConfigureAwait(false)).ThrowIfFail();
+                } finally {
+                    Depart(key, fill);
+                }
             }
         });
 
-    private async ValueTask<TValue> AwaitAsync(TKey key, Fill fill, bool start, Func<IO<TValue>> factory, IO<Instant> now, EnvIO env) {
-        _ = start ? ProduceAsync(key, fill, factory, now, env.SyncContext) : Task.CompletedTask;
+    private Fill Claim(TKey key, Option<CacheEntryPolicy> policy) {
+        Fill fill = new(PolicyTags(policy));
+        _pending.Add(key, fill);
+        _ = _active.Add(fill);
+        Track(key, fill);
+        return fill;
+    }
+
+    private async Task ProduceAsync(TKey key, Fill fill, Func<IO<(TValue Value, Option<CacheEntryPolicy> Policy)>> factory, IO<Instant> now,
+        Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry, SynchronizationContext? context) {
+        CancellationToken token = fill.Producer.Token;
         try {
-            return await fill.Result.Task.WaitAsync(env.Token).ConfigureAwait(false);
+            Fin<Value> outcome = await IO.liftVAsync(async () => {
+                using EnvIO producer = EnvIO.New(token: token, source: fill.Producer, syncContext: context);
+                return await (from result in IO.lift(factory).Flatten().Bracket()
+                              from at in now
+                              select new Value(result.Value, at, result.Policy || policy, defaultExpiry)).RunAsync(producer).ConfigureAwait(false);
+            }).RunSafeAsync().ConfigureAwait(false);
+
+            Fin<Unit> publication = await IO.lift(() => {
+                lock (_gate) {
+                    fill.Settled = true;
+                    if (Owns(key, fill)) {
+                        _ = Detach(key);
+                        if (!token.IsCancellationRequested && outcome is Fin<Value>.Succ(var entry)) {
+                            fill.Published = entry;
+                            Publish(key, entry);
+                        }
+                    }
+
+                    return unit;
+                }
+            }).RunSafeAsync().ConfigureAwait(false);
+
+            Task cancellation = fill.Cancellation;
+            await cancellation.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Fin<Unit> callbacks = cancellation.Exception is { } failed ? Error.New(failed) : unit;
+            Fin<TValue> result = (outcome, publication, callbacks).Apply(static (entry, _, _) => entry.Item).As();
+            _ = token.IsCancellationRequested && result.Match(Succ: static _ => true, Fail: StorageReason.IsCancelled)
+                ? fill.Result.TrySetCanceled(token)
+                : fill.Result.TrySetResult(result);
         } finally {
-            await LeaveAsync(key, fill).ConfigureAwait(false);
+            lock (_gate) {
+                _ = _active.Remove(fill);
+                fill.Dispose();
+                fill.Finished.SetResult();
+            }
         }
     }
 
-    private async Task ProduceAsync(TKey key, Fill fill, Func<IO<TValue>> factory, IO<Instant> now, SynchronizationContext? context) {
-        CancellationToken token = fill.Token;
-        Fin<(TValue Item, Instant At)> outcome = await IO.liftVAsync(async () => {
-            using EnvIO producer = EnvIO.New(token: token, syncContext: context);
-            return await (from value in IO.lift(factory).Flatten()
-                          from written in now
-                          select (Item: value, At: written)).Bracket().RunAsync(producer).ConfigureAwait(false);
-        }).Try().runFin.As().RunAsync(CancellationToken.None).ConfigureAwait(false);
-
+    private void Depart(TKey key, Fill fill) {
         lock (_gate) {
-            _ = _active.Remove(fill);
-            _ = !_closed && _entries.TryGet(key, out Entry? current) && ReferenceEquals(current, fill)
-                ? outcome.Match(
-                    Succ: value => token.IsCancellationRequested ? Drop(key, fill) : StoreValue(value),
-                    Fail: _ => Drop(key, fill))
-                : unit;
+            if (--fill.Waiters is 0 && !fill.Settled) {
+                _ = Owns(key, fill) && Detach(key);
+                _ = fill.CancelAsync();
+            }
         }
-
-        try {
-            _ = outcome.Match(
-                Succ: value => token.IsCancellationRequested ? fill.Result.TrySetCanceled(token) : fill.Result.TrySetResult(value.Item),
-                Fail: error => token.IsCancellationRequested && StorageReason.IsCancelled(error)
-                    ? fill.Result.TrySetCanceled(token)
-                    : fill.Result.TrySetException(error.ToException()));
-        } finally {
-            fill.Dispose();
-        }
-
-        Unit StoreValue((TValue Item, Instant At) value) {
-            Store(key, new Value(value.Item, value.At, fill.Lifetime, fill.Tags));
-            return unit;
-        }
-    }
-
-    private Task LeaveAsync(TKey key, Fill fill) {
-        lock (_gate)
-            return --fill.Waiters is 0 && _active.Contains(fill) ? CancelAsync(key, fill) : Task.CompletedTask;
-    }
-
-    private Task CancelAsync(TKey key, Fill fill) {
-        _ = Drop(key, fill);
-        return fill.CancelAsync();
     }
 
     internal override IO<Unit> Remove<TOther>(TOther key, bool cancelRunning)
@@ -125,122 +146,134 @@ internal sealed class CacheRegion<TKey, TValue> : CacheRegion where TKey : notnu
             : IO.fail<Unit>(Fault.Of(StorageReason.Invalid, (Region: _name, Key: typeof(TOther), Held: typeof(TKey))));
 
     private Task RemoveAsync(TKey key, bool cancelRunning) {
-        lock (_gate)
-            return _entries.TryRemove(key, out Entry? removed) && removed is Fill fill && cancelRunning ? fill.CancelAsync() : Task.CompletedTask;
+        lock (_gate) {
+            Task cancellation = cancelRunning && _pending.TryGetValue(key, out Fill? fill) ? fill.CancelAsync() : Task.CompletedTask;
+            _ = Detach(key);
+            _ = _entries.TryRemove(key);
+            return cancellation;
+        }
     }
 
-    internal override Fin<Unit> Retain<TOther>(Func<TOther, bool> keep, Instant at) {
-        Seq<KeyValuePair<TKey, Entry>> snapshot;
-        lock (_gate)
-            snapshot = toSeq(_entries).Strict();
-
-        return keep is Func<TKey, bool> typed
-            ? Remove(snapshot.Filter(pair => (pair.Value is Value value && value.Expired(at)) || !typed(pair.Key)).Strict())
+    internal override Fin<Unit> Retain<TOther>(Func<TOther, bool> keep, Instant at)
+        => keep is Func<TKey, bool> typed
+            ? Remove(Snapshot().Filter(pair => (pair.Value is Value held && held.Expired(at)) || !typed(pair.Key)).Strict())
             : Fault.Of(StorageReason.Invalid, (Region: _name, Key: typeof(TOther), Held: typeof(TKey)));
+
+    private Seq<KeyValuePair<TKey, Entry>> Snapshot() {
+        lock (_gate)
+            return toSeq(_entries.Select(static pair => KeyValuePair.Create(pair.Key, (Entry)pair.Value))
+                .Concat(_pending.Select(static pair => KeyValuePair.Create(pair.Key, (Entry)pair.Value)))).Strict();
     }
 
     private Unit Remove(Seq<KeyValuePair<TKey, Entry>> entries) {
         lock (_gate)
-            return entries.Iter(pair => ignore(_entries.TryRemove(pair)));
+            return entries.Iter(pair => ignore(pair.Value switch {
+                Fill { Published: { } published } => _entries.TryRemove(KeyValuePair.Create(pair.Key, published)),
+                Fill fill => Owns(pair.Key, fill) && Detach(pair.Key),
+                Value value => _entries.TryRemove(KeyValuePair.Create(pair.Key, value)),
+            }));
     }
 
     internal override Fin<Unit> EvictTags(Seq<string> tags) {
         lock (_gate)
-            return toSeq(tags.AsEnumerable().SelectMany(tag => _tags.TryGetValue(tag, out Dictionary<TKey, Entry>? members) ? members : []))
-                .Strict().Iter(pair => ignore(_entries.TryRemove(pair)));
+            return Remove(toSeq(tags.AsEnumerable()
+                .SelectMany(tag => _tags.TryGetValue(tag, out Dictionary<TKey, Entry>? members) ? members : [])
+                .Distinct()).Strict());
     }
 
     public override ValueTask DisposeAsync() {
-        lock (_gate) {
-            _closed = true;
-            _entries.Clear();
-            return new(Task.WhenAll(_active.Select(static fill => fill.CancelAsync())));
-        }
+        lock (_gate)
+            return new(_closing ??= CloseAsync());
     }
 
-    private Entry? Found(TKey key, Instant at) {
-        lock (_gate) {
-            ObjectDisposedException.ThrowIf(_closed, this);
-            return _entries.TryGet(key, out Entry? found) && found is Value value && value.Expired(at)
-                ? Drop(key, found).Return(static () => (Entry?)null)
-                : found;
-        }
+    private Task CloseAsync() {
+        Seq<Fill> pending = toSeq(_active).Strict();
+        _pending.Clear();
+        _entries.Clear();
+        _tags.Clear();
+        return Task.WhenAll(pending.SelectMany(static fill => new[] { fill.CancelAsync(), fill.Finished.Task }));
     }
 
-    private Unit Drop(TKey key, Entry entry) => ignore(_entries.TryRemove(KeyValuePair.Create(key, entry)));
+    private bool Owns(TKey key, Fill fill) => _pending.TryGetValue(key, out Fill? held) && ReferenceEquals(held, fill);
 
-    private void Store(TKey key, Entry entry) {
+    private bool Detach(TKey key) {
+        if (!_pending.TryGetValue(key, out Fill? held))
+            return false;
+
+        Untrack(key, held);
+        return _pending.Remove(key);
+    }
+
+    private Value? Found(TKey key, Instant at)
+        => _entries.TryGet(key, out Value? found) && found.Expired(at)
+            ? ignore(_entries.TryRemove(KeyValuePair.Create(key, found))).Return(static () => (Value?)null)
+            : found;
+
+    private void Publish(TKey key, Value entry) {
+        Track(key, entry);
         _entries.AddOrUpdate(key, entry);
+    }
+
+    private void Track(TKey key, Entry entry) {
         foreach (string tag in entry.Tags) {
-            Dictionary<TKey, Entry> keyed = _tags.TryGetValue(tag, out Dictionary<TKey, Entry>? found)
-                ? found
-                : _tags[tag] = [];
+            Dictionary<TKey, Entry> keyed = _tags.TryGetValue(tag, out Dictionary<TKey, Entry>? found) ? found : _tags[tag] = [];
             keyed[key] = entry;
         }
     }
 
     private void Untrack(TKey key, Entry? entry) {
-        foreach (string tag in entry?.Tags ?? []) {
-            _ = _tags.TryGetValue(tag, out Dictionary<TKey, Entry>? members)
-                && members.TryGetValue(key, out Entry? indexed) && ReferenceEquals(indexed, entry)
-                && members.Remove(key) && members.Count is 0
-                && _tags.Remove(tag);
-        }
+        foreach (string tag in entry?.Tags ?? [])
+            _ = _tags.TryGetValue(tag, out Dictionary<TKey, Entry>? members) && members.TryGetValue(key, out Entry? indexed)
+                && ReferenceEquals(indexed, entry) && members.Remove(key) && members.Count is 0 && _tags.Remove(tag);
     }
 
-    private static Option<NodaTime.Duration> Lifetime(Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> fallback)
-        => policy.Bind(static configured => configured.Expiry) || fallback;
-
-    private static ImmutableArray<string> Tags(Option<CacheEntryPolicy> policy)
+    private static ImmutableArray<string> PolicyTags(Option<CacheEntryPolicy> policy)
         => [.. policy.ToSeq().Bind(static configured => configured.Tags).Distinct(StringComparer.Ordinal)];
 
-    private closed class Entry(Option<NodaTime.Duration> lifetime, ImmutableArray<string> tags) {
-        internal Option<NodaTime.Duration> Lifetime { get; } = lifetime;
-
+    private closed class Entry(ImmutableArray<string> tags) {
         internal ImmutableArray<string> Tags { get; } = tags;
     }
 
-    private sealed class Value(TValue item, Instant written, Option<NodaTime.Duration> expiry, ImmutableArray<string> tags) : Entry(expiry, tags) {
+    private sealed class Value(TValue item, Instant written, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> fallback) : Entry(PolicyTags(policy)) {
         internal TValue Item { get; } = item;
+
+        internal Option<NodaTime.Duration> Lifetime { get; } = policy.Bind(static configured => configured.Expiry) || fallback;
 
         internal bool Expired(Instant at) => Lifetime.Exists(span => at - written >= span);
     }
 
-    private sealed class Fill(Option<NodaTime.Duration> expiry, ImmutableArray<string> tags) : Entry(expiry, tags), IDisposable {
-        private readonly CancellationTokenSource _producer = new();
-        private Task? _cancelled;
-        private int _owners = 1;
+    private sealed class Fill(ImmutableArray<string> tags) : Entry(tags), IDisposable {
+        internal CancellationTokenSource Producer { get; } = new();
 
-        internal CancellationToken Token => _producer.Token;
+        internal TaskCompletionSource<Fin<TValue>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        internal TaskCompletionSource<TValue> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Value? Published { get; set; }
+
+        internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task Cancellation { get; private set; } = Task.CompletedTask;
 
         internal int Waiters { get; set; }
 
-        internal Task CancelAsync() => _cancelled ??= CancelOwnedAsync();
+        internal bool Settled { get; set; }
 
-        private async Task CancelOwnedAsync() {
-            _ = Interlocked.Increment(ref _owners);
-            using (this)
-                await _producer.CancelAsync().ConfigureAwait(false);
-        }
+        public void Dispose() => Producer.Dispose();
 
-        public void Dispose() => (Interlocked.Decrement(ref _owners) is 0 ? _producer : null)?.Dispose();
+        internal Task CancelAsync() => Settled || Producer.IsCancellationRequested ? Cancellation : Cancellation = Producer.CancelAsync();
     }
 
-    private sealed class Expiry : IExpiryCalculator<TKey, Entry> {
+    private sealed class Expiry : IExpiryCalculator<TKey, Value> {
         private static readonly TimeSpan s_horizon = Horizon(BitFaster.Caching.Duration.SinceEpoch(), TimeSpan.MaxValue / 2);
-
         private static readonly NodaTime.Duration s_maximum = NodaTime.Duration.FromTimeSpan(s_horizon);
 
         private static TimeSpan Horizon(BitFaster.Caching.Duration epoch, TimeSpan span)
             => epoch + BitFaster.Caching.Duration.FromTimeSpan(span) > epoch ? span : Horizon(epoch, span / 2);
 
-        public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, Entry value)
-            => BitFaster.Caching.Duration.FromTimeSpan(value is Value ? value.Lifetime.Map(static span => NodaTime.Duration.Min(span, s_maximum).ToTimeSpan()).IfNone(s_horizon) : s_horizon);
+        public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, Value value)
+            => BitFaster.Caching.Duration.FromTimeSpan(value.Lifetime.Map(static span => NodaTime.Duration.Min(span, s_maximum).ToTimeSpan()).IfNone(s_horizon));
 
-        public BitFaster.Caching.Duration GetExpireAfterRead(TKey key, Entry value, BitFaster.Caching.Duration current) => current;
+        public BitFaster.Caching.Duration GetExpireAfterRead(TKey key, Value value, BitFaster.Caching.Duration current) => current;
 
-        public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, Entry value, BitFaster.Caching.Duration current) => GetExpireAfterCreate(key, value);
+        public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, Value value, BitFaster.Caching.Duration current) => GetExpireAfterCreate(key, value);
     }
 }

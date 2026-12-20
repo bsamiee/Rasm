@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Editing;
@@ -89,8 +90,8 @@ public sealed class LiveModel<TState> where TState : notnull {
                 None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, typeof(ReadModel<TState>))))));
 
         IO<(EnvIO Scope, AsyncSemaphore Gate)> Observe(EnvIO scope) {
-            HostEvent<Unit> invalidated = marks.Choose(_ => Some(_reading.Swap(static held => held with { Patches = None, Change = None })).Map(unit))
-                + updates.Choose(patch => Some(_reading.Swap(held => held with { Patches = held.Patches.Map(rows => rows.Add(patch)), Change = None })).Map(unit));
+            HostEvent<Unit> invalidated = marks.Choose(_ => Some(ignore(_reading.Swap(static held => held with { Patches = None, Change = None }))))
+                + updates.Choose(patch => Some(ignore(_reading.Swap(held => held with { Patches = held.Patches.Map(rows => rows.Add(patch)), Change = None }))));
             return (from gate in Scopes.Acquired(IO.lift(static () => new AsyncSemaphore(1)))
                     from subscribed in invalidated.PerTurn().Within(_ => IO.lift(() => gate.CurrentCount > 0)
                         .Bind(available => available ? EnsureFresh(read, gate) : unitIO).OnMainThread)
@@ -100,19 +101,16 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     private IO<Unit> EnsureFresh(IO<TState> read, AsyncSemaphore gate)
         => Scopes.Acquired(IO.liftAsync(environment => gate.EnterAsync(environment.Token))).Bind(_ =>
-            Monad.recur(MaxRefreshAttempts, remaining => (_reading.Value.Stale, _watch.Value.Readers, remaining) switch {
-                (false, _, _) or (_, 0, _) => IO.pure(Next.Done<int, Unit>(unit)),
+            Monad.recur(MaxRefreshAttempts, remaining => (_reading.Value, _watch.Value.Readers, remaining) switch {
+                ( { Stale: false }, _, _) or (_, 0, _) => IO.pure(Next.Done<int, Unit>(unit)),
                 (_, _, 0) => IO.fail<Next<int, Unit>>(Fault.Of(RhinoReason.Busy, typeof(ReadModel<TState>))),
-                _ => RefreshCore(read).Map(_ => Next.Loop<int, Unit>(remaining - 1)),
+                (var held, _, _) => held.Read(read).Bind(next => _reading.SwapMaybeIO(current =>
+                    ReferenceEquals(current, held)
+                        ? Some(current with {
+                            Current = Some(next),
+                            Change = current.Current.Filter(prior => !EqualityComparer<TState>.Default.Equals(prior, next)).Map(prior => new Transition<TState>(prior, next)),
+                            Patches = Some(Seq<Func<TState, IO<TState>>>()),
+                        })
+                        : None)).Map(_ => Next.Loop<int, Unit>(remaining - 1)),
             }).As()).Bracket().OnMainThread;
-
-    private IO<Unit> RefreshCore(IO<TState> read)
-        => _reading.ValueIO.Bind(held => when(held.Stale, held.Read(read).Bind(next => _reading.SwapMaybeIO(current =>
-            ReferenceEquals(current, held)
-                ? Some(current with {
-                    Current = Some(next),
-                    Change = current.Current.Filter(prior => !EqualityComparer<TState>.Default.Equals(prior, next)).Map(prior => new Transition<TState>(prior, next)),
-                    Patches = Some(Seq<Func<TState, IO<TState>>>()),
-                })
-                : None).Map(unit))).As());
 }

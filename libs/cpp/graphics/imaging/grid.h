@@ -10,7 +10,7 @@ uint2 dispatch_thread [[thread_position_in_grid]];
 constant metal_grid_origin* constant dispatch_origin [[buffer(1)]];
 #endif
 
-static inline auto grid_position(const uint2 local, const metal_grid_origin origin) -> uint2 { return local + uint2(origin.x, origin.y); }
+static inline auto grid_position(const uint2 local, const metal_grid_origin origin) -> uint2 { return metal::addsat(local, uint2(origin.x, origin.y)); }
 
 static inline auto grid_position(const uint2 local) -> uint2 {
 #ifdef IMAGING_REGIONS
@@ -23,6 +23,8 @@ static inline auto grid_position(const uint2 local) -> uint2 {
 static inline auto grid_position(const metal_grid_origin origin) -> uint2 { return grid_position(dispatch_thread, origin); }
 
 static inline auto grid_position() -> uint2 { return grid_position(dispatch_thread); }
+
+static inline auto grid_position(const uint3 local) -> uint3 { return uint3(grid_position(local.xy), local.z); }
 
 template <typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_grid(const uint2 extent, const State initial, const Step step) -> State {

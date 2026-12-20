@@ -49,18 +49,18 @@ public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossing
 
     private IO<MeshCrossingShapes> Crossed(Conditions conditions, MeshCrossingSubject meshes, TextLog log)
         => (from token in cancelToken
-             from answer in Shapes.Captured(() => Intersected(conditions, meshes, log, token), static result => [result.Merged])
-             from active in token.Active
-             let message = Conversions.Present(log.ToString())
-             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, meshes, inner: message.Map(static text => Error.New(text))))
-             from merged in Calls.Maybe(() => answer.Merged)
-             from curves in Scopes.Acquired(Calls.Many(() => Conversions.Rows(answer.Curves).Map(static line => new PolylineCurve(line)), minimum: 0))
-             from overlaps in Scopes.Acquired(Calls.Many(() => Conversions.Rows(answer.Overlaps).Map(static line => new PolylineCurve(line)), minimum: 0))
-             select new MeshCrossingShapes(curves) {
-                 Overlaps = overlaps,
-                 OverlapMesh = merged,
-                 Findings = message.Map(static Finding (text) => new Finding.Log(text)).ToSeq(),
-             }).BracketFail();
+            from answer in Scopes.Captured(() => Intersected(conditions, meshes, log, token), static result => [result.Merged])
+            from active in token.Active
+            let message = Conversions.Present(log.ToString())
+            from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, meshes, inner: message.Map(static text => Error.New(text))))
+            from merged in Calls.Maybe(() => answer.Merged)
+            from curves in Scopes.Acquired(Calls.Many(() => Conversions.Rows(answer.Curves).Map(static line => new PolylineCurve(line)), minimum: 0))
+            from overlaps in Scopes.Acquired(Calls.Many(() => Conversions.Rows(answer.Overlaps).Map(static line => new PolylineCurve(line)), minimum: 0))
+            select new MeshCrossingShapes(curves) {
+                Overlaps = overlaps,
+                OverlapMesh = merged,
+                Findings = message.Map(static Finding (text) => new Finding.Log(text)).ToSeq(),
+            }).BracketFail();
 
     private (bool Accepted, Polyline[] Curves, Polyline[] Overlaps, Mesh? Merged) Intersected(Conditions conditions, MeshCrossingSubject meshes, TextLog log, CancellationToken token) {
         double tolerance = conditions.Tolerances.MeshIntersection;

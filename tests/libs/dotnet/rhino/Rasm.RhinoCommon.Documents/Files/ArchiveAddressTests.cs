@@ -26,11 +26,11 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         original.Strings.SetString("Views", "Old", JsonSerializer.Serialize(new { at = 0, content = 1 }));
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         Instant revised = Instant.FromUtc(2025, 2, 3, 4, 5) + NodaTime.Duration.FromTicks(17);
-        StoreCodec<int[]> codec = DictionaryCodec.Info<int[]>();
+        DocumentSet<int[]> views = new("Views", DictionaryCodec.Info<int[]>(), WriteVersion: 4);
         int[] cuts = [5, 2, 7];
 
         bool deleted = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(revised), store =>
-            store.Run(Document.Put("Views", "North", cuts, codec, schemaVersion: 4)).Bind(written => store.Run(Document.Delete("Views", "Old")))));
+            store.Run(views.Put("North", cuts)).Bind(written => store.Run(Document.Delete(views.Name, "Old")))));
 
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
         Assert.True(deleted);
@@ -72,11 +72,10 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         original.Strings.SetString("Looks", "Plan", JsonSerializer.Serialize(new { at = 0, schema = 6, content = new { @new = Seq(2, 3) } }));
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
-        StoreCodec<int> old = DictionaryCodec.Info<int>();
-        Envelope<Stored<int>, Stored<EncodedBytes>> found = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
-            store => store.Run(Document.Get("Looks", "Plan", old, maxSchemaVersion: 5))));
+        DocumentSet<int> looks = new("Looks", DictionaryCodec.Info<int>(), new SchemaRange(Maximum: 5));
+        DocumentEntry<int> found = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue), store => store.Run(looks.Read("Plan"))));
 
-        Stored<EncodedBytes> future = Assert.IsType<Envelope<Stored<int>, Stored<EncodedBytes>>.Newer>(found).Raw;
+        Stored<EncodedBytes> future = Assert.IsType<DocumentEntry<int>.Newer>(found).Raw;
         Assert.Equal(Some(6), future.SchemaVersion);
         EncodedBytes bytes = future.Value;
         using JsonDocument payload = JsonDocument.Parse(bytes.Bytes);

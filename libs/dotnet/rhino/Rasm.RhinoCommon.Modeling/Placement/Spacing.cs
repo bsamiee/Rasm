@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
 using Rhino.Geometry.Intersect;
 
@@ -50,13 +51,10 @@ public closed record Spacing {
 
     // --- [STATIONS]
 
-    public Fin<Seq<double>> On(Tolerances tolerances, Curve curve) {
-        Interval domain = curve.Domain;
-        Interval span = Within.IfNone(domain);
-        return from valid in Fault.Unless(span.IsIncreasing && domain.IncludesInterval(span), RhinoReason.OutOfRange, (span, domain))
-               from found in Divided(tolerances, curve, span)
-               select toSeq(found.Distinct().Order()).Strict();
-    }
+    public Fin<Seq<double>> On(Tolerances tolerances, Curve curve)
+        => from span in curve.Subdomain(Within)
+           from found in Divided(tolerances, curve, span)
+           select toSeq(found.Distinct().Order()).Strict();
 
     private Fin<Seq<double>> Divided(Tolerances tolerances, Curve curve, Interval span) {
         bool trim = span != curve.Domain && this is not (Parameters or Lengths or Discontinuities or Kinks);
@@ -116,7 +114,10 @@ public closed record Spacing {
     }
 
     public Fin<Seq<(double Parameter, double Normalized)>> Normalized(Tolerances tolerances, Curve curve)
-        => On(tolerances, curve).Bind(found => Normalized(curve, Within.IfNone(curve.Domain), found));
+        => Coordinates(tolerances, curve, CurveMeasure.NormalizedLength);
+
+    public Fin<Seq<(double Parameter, double Coordinate)>> Coordinates(Tolerances tolerances, Curve curve, CurveMeasure measure)
+        => On(tolerances, curve).Bind(found => measure.Read(curve, Within.IfNone(curve.Domain), found));
 
     internal static Fin<Seq<(double Parameter, double Normalized)>> Normalized(Curve curve, Interval span, Seq<double> parameters)
         => from reached in Reached(curve, parameters.Add(span.T1), span.T0)
@@ -173,7 +174,7 @@ public closed record Spacing {
             Conversions.Present(curve.GetNextDiscontinuity(read, t0, t1, cosAngle, curvature, out double t), t));
 
     private static Seq<double> Kinked(Tolerances tolerances, Curve curve, Interval span, Kinks kinks) {
-        using CurveKinkDefinition definition = new(RhinoMath.ToDegrees(kinks.Angle.IfNone(tolerances.Angle)), kinks.RadiusRatio.IfNone(0d), true, kinks.RadiusRatio.IsSome);
+        using CurveKinkDefinition definition = new(RhinoMath.ToDegrees(kinks.Angle.IfNone(tolerances.Angle)), kinks.RadiusRatio.IfNone(0d), kinkAtTangentChange: true, kinks.RadiusRatio.IsSome);
         return Scanned(tolerances, curve, kinks.RadiusRatio.IsSome ? Continuity.C2_continuous : Continuity.C1_continuous, span)
             .Filter(t => (Seam: curve.IsClosed && t >= curve.Domain.T1, Curvature: kinks.RadiusRatio.IsSome) switch {
                 (Seam: true, Curvature: var curvature) => definition.IsTangentKink(curve.TangentAt(t), curve.TangentAt(curve.Domain.T0))

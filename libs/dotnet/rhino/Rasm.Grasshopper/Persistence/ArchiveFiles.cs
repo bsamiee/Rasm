@@ -65,10 +65,10 @@ public static class ArchiveFiles {
     public static IO<Archive> Read(FilePath path, Option<Func<string, bool>> filter = default)
         => Inspect(path, file => Archive.Read(file, filter.IfNone(static _ => true)));
 
-    public static IO<int> Write(Archive archive, FilePath path, Option<Compression> compression = default)
+    public static IO<int> Write(Archive archive, FilePath path, Option<GrasshopperIO.DataBase.Compression> compression = default)
         => Staged(path.Folder, s_archiveExtension, staged => Publish(archive, staged, path, compression));
 
-    private static IO<int> Publish(Archive archive, FilePath staged, FilePath path, Option<Compression> compression)
+    private static IO<int> Publish(Archive archive, FilePath staged, FilePath path, Option<GrasshopperIO.DataBase.Compression> compression)
         => IO.lift(() => Try.lift(() => {
             archive.Compression = compression.IfNone(archive.Compression);
             archive.Write(staged.To(), out int byteCount);
@@ -81,7 +81,7 @@ public static class ArchiveFiles {
         FilePath path,
         FileContents contents,
         Action<Archive> populate,
-        Option<Compression> compression = default,
+        Option<GrasshopperIO.DataBase.Compression> compression = default,
         BackupMethod backup = BackupMethod.Default,
         Option<string> stamp = default)
         => Staged(path.Folder, s_archiveExtension, staged =>
@@ -124,7 +124,7 @@ public static class ArchiveFiles {
 
     public static Seq<string> Paths(Archive archive) => toSeq(archive.Paths).Strict();
 
-    public static Archive WithCompression(Archive archive, Compression compression) {
+    public static Archive WithCompression(Archive archive, GrasshopperIO.DataBase.Compression compression) {
         archive.Compression = compression;
         return archive;
     }
@@ -211,7 +211,7 @@ public static class ArchiveFiles {
             file => ReadEmbeddedBytes(file, staging.FullName),
             (file, digest, bytes) => {
                 string leaf = AssetLeaf(file.Filename, digest);
-                string Entry(string name) => root.Length == 0 ? name : $"{root}{Archive.PathSeparator}{name}";
+                string Entry(string name) => root.Length is 0 ? name : $"{root}{Archive.PathSeparator}{name}";
                 Fin<string> Add(string path) => Try.lift(() => archive.AddDataUnsafe(path, bytes)).Run().Map(_ => path);
                 return Add(Entry(leaf)).BindFail(error => error.HasException<ArgumentException>()
                     ? Add(Entry($"{digest.Hex}.dat")) : error).MapFail(error => Fault.Of(RhinoReason.Unwritable, file.Filename, inner: error));

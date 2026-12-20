@@ -47,8 +47,8 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             select placed).Bracket().OnMainThread;
 
     private IO<Seq<GeometryPair>> Outputs(T inputs)
-        => Scopes.Acquired(Build(inputs).Map(static pairs => pairs.Strict()), static pairs => IO.lift(() => Calls.Disposed(
-            pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()))));
+        => Scopes.Captured(Build(inputs).Map(static pairs => pairs.Strict()), static pairs =>
+            pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()));
 
     // --- [REPLAY]
 

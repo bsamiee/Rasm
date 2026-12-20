@@ -14,6 +14,7 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 - PolySharp supplies `IsClosedTypeAttribute`, `UnionAttribute`, and `IUnion` on `net10.0`
 - `_` and `var` arms hide later cases from exhaustiveness checks
 - `default` of a `union` (array cells, unset fields) holds no case and throws `SwitchExpressionException`, so its `switch` takes a `null` arm
+- Enum values from a host or wire can be unnamed, so keep any fallback that defines their behavior
 - Products multiply states where sums add them (`bool` beside `T?` holds 4), so each state holds only what it proves (`Placed` holds its `Draft`)
 - `Option<bool>` standing for leave, enable, or disable is a choice an enum or union names, and one `None` never stands for 2 reasons
 
@@ -46,6 +47,8 @@ Parameters run from configuration to policy to data, so one body serves partial 
 - `K<F, A>` operators: `f * fa * fb` applies a lambda by its natural type, `ma >> f` binds, `ma >> mb` sequences, and `+ma` narrows to `F<A>`
 - `ma >> mb` with a `K<F, Unit>` right side returns the value of `ma`, running `mb` after it
 - Same-typed parameters take distinct refined types so swapped calls fail to compile, each decoded where read (`Table.Validated(raw).Bind(Uploaded)`)
+- Keep a method declaration when its delegate supplies target identity or generic metadata through `Delegate.Method`
+- Derive delegate invocation types and arity from `Invoke`; read target-method metadata where caller-facing names or descriptions need it
 
 ```csharp
 public readonly union Due(DateTimeOffset, TimeSpan) {
@@ -148,6 +151,7 @@ Expected failures are cases of one error union rooted in `Expected`, and each co
 - Tuple `Apply`, `*`, and `Traverse` join every error into `ManyErrors`, `>>` and `MapM` stop at the first, `Validation<F, A>` takes any monoid
 - `a | b` returns its first success or last failure, `a + b` its first success or every failure, and `@catch(predicate, f)` recovers one class
 - `IsType<E>` and `Filter<E>` find typed leaves inside `ManyErrors`, where a type pattern on the `Error` misses every accumulated failure
+- Match an individual leaf directly when a `FoldM` callback or its materialized projection preserves that leaf
 - `ChronicleT<Ch, M, A>` keeps a value beside non-fatal records: `dictate` adds a record, `confess` ends the run, and `condemn` fails on any record
 - Generic cases of a `closed` base must use their type parameter in the base (CS9383), so an error union with generic cases stays `abstract`
 - `Try.lift` and `IO.lift` capture exceptions through `Error.New`, and the host distinguishes expected failures from defects with `IsExpected`
@@ -172,9 +176,13 @@ Pure functions decide, `IO` and `Eff` describe, dependencies arrive as values, a
 - One record of `Func` and `IO` fields (`Now` in place of `TimeProvider`) holds what its member workflow reads, `Has<Eff<RT>, T>` serves many readers
 - `Traverse`, tuple `Apply`, and `*` start every `IO.liftAsync` effect before awaiting any, while `from`, `>>`, and `MapM` run in order
 - `Retry` and `Repeat` rerun each lifted lambda, so `IO.liftAsync` starts its `Task` inside it, as a captured `Task` repeats its first outcome
-- `Atom.Swap`, `AtomHashMap.SwapKey` and `FindOrAdd`, and `atomic` over `Ref` rerun their update on a conflict, so it reads only its argument
+- `Atom.Swap` can rerun its update on a conflict, so derive the replacement from the callback's current value
+- `atomic` can repeat a `Ref` transaction, so read the values the write depends on inside the same attempt
+- An observed version can authorize a swap when a mismatch preserves the current value or returns `None` from `SwapMaybe`
+- Acquire once before retryable work and release the displaced value after publication
 - Updates calling the host run once under `lock`, as a rerun would repeat the call
 - `use` under `Bracket()` scopes a resource whose release finishes synchronously, as scope end blocks on it
+- A scope that retains a resource across turns owns its eventual release. Carry asynchronous release through that owner's retirement path
 - `use` tracks each resource by `Equals` and `GetHashCode`, so a resource equal to a tracked one is never released
 - `Finally` and `Bracket(Use:, Fin:)` skip cleanup after `IO.fail` or cancellation, so cleanup takes the local `Ensuring`, `Using`, or `Transferring`
 - `memo` holds results weakly and a collection empties it, so it removes repeats inside one computation, and a result kept longer has an owner

@@ -50,7 +50,7 @@ public closed record HostView {
     public Option<HelpTopic> Help { get; init; }
     public Option<Condition<RowScope>> Enabled { get; init; }
     public Option<Condition<RowScope>> Visible { get; init; }
-    public Seq<Child> Children { get; init; }
+    public Seq<Func<RowScope, IO<Mounted>>> Children { get; init; }
 
     internal LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
 
@@ -72,7 +72,7 @@ public closed record HostView {
         public Option<Size> MinimumSize { get; init; }
         public Func<RhinoDoc, PanelClose, IO<Unit>> Closing { get; init; } = static (_, _) => unitIO;
 
-        public HostPanel Host => new(Identity.GUID) { Kind = Kind };
+        public HostPanel Host => new(Identity.GUID) { Kind = Kind, Placement = Placement };
 
         public CommandDefinition Command
             => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
@@ -92,9 +92,9 @@ public closed record HostView {
                 .Ask(doc)
                 .Bind(mode => mode.Traverse(chosen => Show(doc, chosen)).As().Map(static _ => unit));
 
-        public IO<Unit> Show(Panels.FloatPanelMode mode) => Host.Present(Placement, mode);
+        public IO<Unit> Show(Panels.FloatPanelMode mode) => Host.Present(mode);
 
-        public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode) => Host.Present(Placement, mode, Some(doc));
+        public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode) => Host.Present(mode, Some(doc));
     }
 
     public sealed record Window : HostView {
@@ -150,8 +150,6 @@ public closed record HostView {
         public Seq<CommandItem<IO<Unit>>.Run> Actions { get; init; }
     }
 }
-
-public delegate IO<Mounted> Child(RowScope scope);
 
 public sealed record Mounted(Control Content) {
     public bool Fills { get; init; }

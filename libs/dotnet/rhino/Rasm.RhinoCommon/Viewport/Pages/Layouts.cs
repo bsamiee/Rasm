@@ -144,14 +144,14 @@ public static class Layouts {
 
     public static IO<PageViewGroup> Ensure(RhinoDoc doc, LayoutGroup layout)
         => (from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()).ToLookup(static page => page.PageName, StringComparer.OrdinalIgnoreCase))
-           from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
-                   layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
-               .Apply(static (_, found) => found).As())
-           from row in PageViewGroups.Table.Put(doc, Some<ComponentRef<PageViewGroup>>(new ComponentRef<PageViewGroup>.ByName(layout.Name)),
-               layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description,
-                   static (held, value) => held.Description = value, text)).ToSeq())
-           from assigned in PageViewGroups.Assign(doc, new ComponentRef<PageViewGroup>.ById(row.Id), members)
-           select row).OnMainThread;
+            from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
+                    layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
+                .Apply(static (_, found) => found).As())
+            from row in PageViewGroups.Table.Put(doc, Some<ComponentRef<PageViewGroup>>(new ComponentRef<PageViewGroup>.ByName(layout.Name)),
+                layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description,
+                    static (held, value) => held.Description = value, text)).ToSeq())
+            from assigned in PageViewGroups.Assign(doc, new ComponentRef<PageViewGroup>.ById(row.Id), members)
+            select row).OnMainThread;
 
     // --- [FRAMES]
 

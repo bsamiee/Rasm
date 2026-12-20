@@ -218,6 +218,26 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
     internal float Mixed => Kind.Mixes ? Mix : 1f;
     internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f), ImagingReason.Unsupported, Kind.Id).Map(_ => this);
 
+    private static readonly Seq<Property<Effect>> s_settings = [
+        Property.Of(static (Effect state) => state.On),
+        Property.Of(static (Effect state) => state.Mix),
+        Property.Of(static (Effect state) => state.Exposure),
+        Property.Of(static (Effect state) => state.Blend),
+        Property.Of(static (Effect state) => state.Where),
+        Property.Of(static (Effect state) => state.Modulation),
+        Property.Of(static (Effect state) => state.Motions),
+    ];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Seq<Property<Effect>> Settings => s_settings + Read(new StateSettings());
+
+    private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
+        public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
+            => Property.Derived<T>().Map(static property => property.Under<Effect>(
+                static held => held is Effect<T> typed ? Some(typed.State) : None,
+                static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict();
+    }
+
     public abstract EffectKind Kind { get; }
 
     public abstract EffectNeeds Needs { get; }

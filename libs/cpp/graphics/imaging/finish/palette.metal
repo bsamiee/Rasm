@@ -81,8 +81,12 @@ INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_threshold<blue_
     threadgroup float4 weights[64];
     threadgroup float4 palette[256];
     const uint lanes = size.x * size.y;
-    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes);
+    const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes, parameters.strength != 0.0F);
     const auto entry = cached_table(palette, entries, lane, lanes);
-    const auto quantized = [=](const float3 value) { return nearest_color(entry, table_size(entries), value); };
+    const uint colors = table_size(entries);
+    const auto quantized = [&](const float3 value) {
+        const float3 chosen = nearest_color(entry, colors, value);
+        return metal::float2x3(chosen, value - chosen);
+    };
     diffused(output, input, parameters.dither, weight, parameters.strength, quantized, carry, group, lane, lanes);
 }

@@ -1,10 +1,10 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Numerics;
-using Arches.Masonry;
+using Arches.Modeling.Masonry;
 using Rasm.Geometry.Statics;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Editing.Quantities;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Inspection;
 
 internal static class ThrustReadout {
     internal static string Status(Standing standing, Arch arch)
@@ -40,10 +40,14 @@ internal static class ThrustReadout {
         JointThrust joint = bed.Governing;
         string name = bed.Name(format.Culture);
         string address = row ? string.Create(format.Culture, $"Bay {bay + 1} · {name}") : name;
-        Readout magnitude = Readout.Of(Complex.Abs(joint.Force) / standing.Weight, Scale.Percent.Notation);
+        Readout magnitude = Readout.Of(Complex.Abs(bed.Result.Force) / standing.Weight, Scale.Percent.Notation);
         Readout contact = Contact(joint.Normal, joint.EdgeClearance * arch.Length, joint.Eccentricity);
-        string friction = double.IsFinite(bed.Result.RequiredFriction) ? $" · μ required {bed.Result.RequiredFriction.ToString("0.00", format.Culture)}" : "";
-        return Readout.Of($"{address}  {magnitude} of weight\n{contact}{friction}");
+        string demand = bed.Result.Faces.IsEmpty ? "μ required" : "Max μ across faces";
+        string friction = double.IsFinite(bed.Result.RequiredFriction) ? $"{demand} {bed.Result.RequiredFriction.ToString("0.00", format.Culture)}" : "No finite μ";
+        Readout Offset(JointThrust at) => double.IsFinite(at.EccentricOffset) ? Readout.Length(at.EccentricOffset * arch.Length) : "—";
+        Readout basis = bed.Result.Faces.IsEmpty ? Readout.Of($"{contact} · {friction}")
+            : Readout.Of($"Offset · Center {Offset(bed.Result)} · Governing face {Offset(joint)}\nFace {contact} · {friction}");
+        return Readout.Of($"{address}  {magnitude} of weight\n{basis}");
     }
 
     internal static Readout Summary(Standing standing, QuantityFormat format, Arch bay, bool row, Option<Standing> previous = default) {
@@ -67,6 +71,6 @@ internal static class ThrustReadout {
         string basis = (standing.Fill.IsSome ? "ring and fill weight" : "ring weight") + (row ? " per bay" : "");
         return standing.Stands
             ? $"{status} · Geometric factor {factor}\n{chosen}\nFull-bed range {range} of {basis}\n{scope} · {loading}\nRequired μ {friction} · {limitations}"
-            : $"No compression line fits the ring\nGeometric factor {factor} · {status}\n{scope} · {loading}";
+            : $"No compression line fits the ring\nGeometric factor {factor} · {status}\n{scope} · {loading}\n{limitations}";
     }
 }

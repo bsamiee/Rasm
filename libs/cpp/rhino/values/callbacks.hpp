@@ -24,10 +24,10 @@ struct Unfair_lock {
     auto operator=(Unfair_lock&&) -> Unfair_lock& = delete("os_unfair_lock identifies waiters by the address of the lock");
 
     template <typename Work>
-        requires std::invocable<Work&>
-    auto run(Work work) const noexcept(std::is_nothrow_invocable_r_v<std::decay_t<std::invoke_result_t<Work&>>, Work&>) {
+        requires std::invocable<Work>
+    auto run(Work&& work) const noexcept(std::is_nothrow_invocable_r_v<std::decay_t<std::invoke_result_t<Work>>, Work>) {
         const std::scoped_lock guard{*this};
-        return std::invoke(work);
+        return std::invoke(std::forward<Work>(work));
     }
 
     auto lock() const noexcept -> void { os_unfair_lock_lock(&gate_); }

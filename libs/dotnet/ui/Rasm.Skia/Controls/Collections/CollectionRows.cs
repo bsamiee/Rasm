@@ -20,49 +20,42 @@ namespace Rasm.Skia.Controls.Collections;
 
 public sealed partial record CollectionView<T> where T : notnull {
     private View Listed(Projection projection, Context context, Arrangement.List list) {
+        bool hierarchical = Hierarchical;
         Part.Choose choose = Chooser(projection) with {
             Reveal = list.ScrollChosenIntoView,
-            Toggles = list.ExpandSelection,
+            Toggles = list.ExpandSelection || ToggleOnPress,
             Highlighted = toHashSet(Hover.ToSeq()),
         };
         float extent = (list.RowHeight.Definite(context.Theme) || list.Thumbnail.Bind(thumb => thumb.Height.Definite(context.Theme))).IfNone(context.Theme.Control);
-        float Estimate(Key key) => projection.ByKey.Find(key).Filter(entry => Opened(entry.Row.Key))
-            .Map(entry => extent + entry.Row.Item.Face.Body.Count * context.Theme.Control * 2f).IfNone(extent);
-        View Row(OutlineRow<(T Item, Item<T> Face)> row, bool separated = false) => Element(context, row, Held([row.Item.Item]), list, separated);
-        View At(Key key, Option<Key> last, Func<View, Key, View> decorate)
-            => projection.ByKey.Find(key).Map(entry => decorate(Row(entry.Row, list.Separators && Some(key) != last), key)).IfNone(static () => new Layers());
-        AccessRole role = Children.IsSome ? AccessRole.Tree : AccessRole.List;
-        List Window(List rows) => rows with {
-            Estimate = Some(Estimate),
-            Anchor = Selection.Of(Chosen).Lead,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+        Option<View> addition = Addition(context.Format.Culture);
+        View content = choose.Drawn(list.RowHeight.Stretches ? Shared : Window) with {
+            Behavior = Transfers(choose, ownsChoice: true),
+            Spoken = CollectionSpeech(choose, hierarchical ? AccessRole.Tree : AccessRole.List, PhysicalAxis.Vertical),
         };
-        Scroll Viewport(View content) => new(PhysicalAxis.Vertical, content) {
+        View scroll = new Scroll(PhysicalAxis.Vertical, content) {
             KeepsEnd = Follows,
             BoxSizing = new BoxSizing(Sizing.Fill, list.Height),
             Style = new(StyleRole.Flex) { States = list.Compact ? [StyleState.Compact] : [] },
         };
-        bool fixedRows = list.RowHeight.Stretches;
-        View scroll = !fixedRows && Added.IsNone && projection.Flat
-            ? Viewport(Window(choose.Listed(PhysicalAxis.Vertical, key => At(key, projection.Keys.Last, static (view, _) => view)) with {
-                Behavior = Transfers(choose) with { Part = Disabled ? None : Some<Part>(choose) },
-                Spoken = Accessible.Derived with { Role = role },
-            }))
-            : choose.Drawn(member => Viewport(new Flex(PhysicalAxis.Vertical, projection.Sectioned(section => fixedRows
-                ? new Flex(PhysicalAxis.Vertical, section.Map(row => Seq(member(Row(row), row.Key)))
-                    .Intersperse(list.Separators ? Seq(Divider(PhysicalAxis.Vertical)) : []).Flatten()) {
-                    Gap = Gap.Row,
-                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Grow(Factor.Clamped(section.Count))),
-                }
-                : Window(new List(PhysicalAxis.Vertical, section.Map(static row => row.Key).Strict(), key =>
-                    At(key, section.Last.Map(static row => row.Key), member)))) + Addition.ToSeq()) {
+        return list.Height is Sizing.Fixed ? scroll : Resized(scroll, projection.Rows.Count * extent);
+
+        View Row(OutlineRow<CollectionItem> row, bool separated = false) => Element(projection, context, row, Held(row), list, hierarchical, separated);
+
+        View Shared(Func<View, Key, View> member)
+            => new Flex(PhysicalAxis.Vertical, projection.Sectioned(section => new Flex(PhysicalAxis.Vertical,
+                section.Map(row => Seq(member(Row(row), row.Key))).Intersperse(list.Separators ? Seq(Divider(PhysicalAxis.Vertical)) : []).Flatten()) {
                 Gap = Gap.Row,
-                BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight.Stretches ? Sizing.Fill : Sizing.Content),
-            }) with {
-                Behavior = Transfers(choose),
-                Spoken = Accessible.Derived with { Role = role },
-            });
-        return list.Height is Sizing.Fixed ? scroll : Resized(scroll, projection.Rows.Count * context.Theme.Control);
+                BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Grow(Factor.Clamped(section.Count))),
+            }) + addition.ToSeq()) {
+                Gap = Gap.Row,
+                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
+            };
+
+        View Window(Func<View, Key, View> member)
+            => projection.Window(addition, (row, index, count) => member(Row(row, list.Separators && index + 1 < count), row.Key),
+                (row, _, _) => Unfolded(projection, list, row.Key) ? extent + row.Item.Face.Body.Count * context.Theme.Control * 2f : extent, extent) with {
+                Anchor = list.ScrollChosenIntoView ? Selection.Of(Chosen).Lead : None,
+            };
     }
 
     private View Resized(View list, float full)
@@ -77,26 +70,32 @@ public sealed partial record CollectionView<T> where T : notnull {
                 (Form.Resizer(Form.Sized(key, layout, Relaid), key, Items.Name, length.IfNone(full), Some(full), plane) with {
                     Face = static (_, _) => new Layers { Style = new(StyleRole.Grip) }.Stretched(PhysicalAxis.Horizontal),
                 }).Drawn(plane) with {
-                    BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Icons(1f))),
                 }) {
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);
 
-    private Flex Element(Context context, OutlineRow<(T Item, Item<T> Face)> row, Snapshot<T> held, Arrangement.List list, bool separated) {
-        (T item, Item<T> face) = row.Item;
-        bool open = Opened(row.Key);
+    private bool Unfolded(Projection projection, Arrangement.List list, Key key) => list.ExpandSelection ? projection.Selected.Contains(key) : Opened(key);
+
+    private Flex Element(Projection projection, Context context, OutlineRow<CollectionItem> row, Snapshot<T> held, Arrangement.List list, bool hierarchical, bool separated) {
+        Item<T> face = row.Item.Face;
+        bool open = Unfolded(projection, list, row.Key);
         Option<BoxSizing> thumbnail = list.Thumbnail.Filter(_ => face.Picture.IsSome);
-        Seq<View> leading = (Children.IsSome, face.Body.IsEmpty) switch {
-            (true, _) => row.Indented(Toggling),
-            (false, false) => [DisclosureState.Of(open).Drawn(Toggling(row.Key), row.Key)],
-            (false, true) => [],
-        };
+        Option<IO<Unit>> Toggle(Key key)
+            => hierarchical && !Find.Terms.IsEmpty && row.Disclosure == DisclosureState.Open ? None
+                : list.ExpandSelection
+                ? Selectable.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
+                    selection => selection.Pressed(projection.Keys, key, KeyModifiers.Primary, clicked: true))))
+                : Open.Map(open => !Disabled && open.Settable ? Some(open.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([key])))) : None)
+                    .IfNone(() => Layout.Filter(_ => !Disabled).Map(_ => Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([Unfolding(key)]) })));
+        bool bodyDisclosure = !face.Body.IsEmpty && (!hierarchical || row.Disclosure == DisclosureState.Leaf);
+        DisclosureState disclosure = bodyDisclosure ? DisclosureState.Of(open) : row.Disclosure;
+        Seq<View> leading = hierarchical || bodyDisclosure ? (row with { Disclosure = disclosure }).Indented(Toggle, face.Name) : [];
         View line = new Flex(PhysicalAxis.Horizontal, leading.Add(Faced(context, row.Key, face, held, thumbnail))
-            + (Children.IsSome ? face.Section.Map<View>(static section => new Text(section) { Role = TypeRole.Note }).ToSeq() : [])
-            + Children.Map(children => children(item).Count).Filter(static count => count > 0)
-                .Map<View>(count => new Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge), VerticalAlignment = Fraction.Half }).ToSeq()
+            + (hierarchical ? row.Item.Section.Map<View>(static section => new Text(section) { Role = TypeRole.Note }).ToSeq() : [])
+            + row.Count(context.Format.Culture).ToSeq()
             + (face.Presentation.IsSome || thumbnail.IsSome ? [] : Trailing(row.Key, face, held))
-            + Removal(row).ToSeq()) {
+            + Removal(row, context.Format.Culture).ToSeq()) {
             Align = UnitPoint.Leading,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
@@ -104,12 +103,12 @@ public sealed partial record CollectionView<T> where T : notnull {
             (open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) : []) + (separated ? Seq(Divider(PhysicalAxis.Vertical)) : []))) {
             BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight) { Sticks = row.Disclosure.Expanded.Map(static _ => PhysicalAxis.Vertical) },
             Style = Look.None with { States = Marks(face) },
-            Behavior = Behavior.None with { Menu = Acting(face.Actions, item) },
+            Behavior = Behavior.None with { Menu = Acting(projection, face.Actions, row) },
             Spoken = Accessible.Derived with {
-                Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem,
+                Role = hierarchical ? AccessRole.TreeItem : AccessRole.ListItem,
                 Label = face.Name,
-                Expanded = Children.IsSome || face.Body.IsEmpty ? row.Disclosure.Expanded : open,
-                Collection = new AccessSet { Level = Children.IsSome ? row.Depth + 1 : None },
+                Expanded = disclosure.Expanded,
+                Collection = row.Access(hierarchical, projection.Selected.Contains(row.Key)),
             },
         };
     }

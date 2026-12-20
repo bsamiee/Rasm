@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Mapperly;
 
@@ -46,18 +47,20 @@ internal sealed class MapperlySymbols(CompilationStart host) {
 
     internal INamedTypeSymbol? MapperConstructor { get; } = host.Type("T:Riok.Mapperly.Abstractions.MapperConstructorAttribute");
 
-    internal ISymbol? CaseInsensitive { get; } = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
-
-    internal ISymbol? SnakeCase { get; } = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
-
-    internal ISymbol? UpperSnakeCase { get; } = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
+    private readonly ISymbol? _caseInsensitive = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.CaseInsensitive").FirstOrDefault();
+    private readonly ISymbol? _snakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.SnakeCase").FirstOrDefault();
+    private readonly ISymbol? _upperSnakeCase = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
 
     // --- [SETTINGS]
 
-    internal IFieldSymbol? NamingStrategy(AttributeData mapper)
-        => _strategies.FirstOrDefault(item => Setting(mapper, _namingStrategy).Value is { } value
-            ? value.Equals(item.ConstantValue)
-            : string.Equals(item.Name, BuildProperty(_namingStrategy), StringComparison.OrdinalIgnoreCase));
+    internal (StringComparer Comparer, bool? LowerSnakeCase) Naming(AttributeData mapper) {
+        IFieldSymbol? strategy = Setting(mapper, _namingStrategy).Value is { } configured
+            ? _strategies.FirstOrDefault(item => Equals(item.ConstantValue, configured))
+            : BuildProperty(_namingStrategy) is { } option
+                ? _strategies.FirstOrDefault(item => string.Equals(item.Name, option, StringComparison.OrdinalIgnoreCase)) : null;
+        return (IsSame(strategy, _caseInsensitive) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal,
+            IsSame(strategy, _snakeCase) ? true : IsSame(strategy, _upperSnakeCase) ? false : null);
+    }
 
     internal bool HasIncludedMembers(AttributeData mapper) => Setting(mapper, _includedMembers).Value is not null || BuildProperty(_includedMembers) is not null;
 
@@ -77,16 +80,21 @@ internal sealed class MapperlySymbols(CompilationStart host) {
     internal bool IsMapping(IMethodSymbol method, AttributeData mapper)
         => method.MethodKind is MethodKind.Ordinary && FindAttribute(method, _objectFactory) is null
         && ((method.IsPartialDefinition && !method.IsAsync) || (FindAttribute(method, _userMapping) is var user && user.Option(_ignore).Value is not true
-            && (user is not null || Uses(method).Any()
-                || (IsEnabled(mapper, _autoUserMappings, isDefault: true)
-                    && method.Parameters.All(static parameter => parameter.RefKind is RefKind.None)
-                    && OverriddenMembersAndSelf(method).All(static member => member.ContainingType.SpecialType is not SpecialType.System_Object)
-                    && method.Parameters.Count(parameter => FindAttribute(parameter, _referenceHandler) is null
-                        && FindAttribute(parameter, _mappingTarget) is null && FindAttribute(parameter, _mappingTargetOriginalValue) is null) is 1
-                    && (method.ReturnsVoid
-                        ? method.Parameters.Count(parameter => FindAttribute(parameter, _mappingTarget) is not null) is 1
-                            && !method.Parameters.Any(parameter => FindAttribute(parameter, _mappingTargetOriginalValue) is not null)
-                        : !method.Parameters.Any(parameter => FindAttribute(parameter, _mappingTarget) is not null))))));
+            && (user is not null || Uses(method).Any() || (IsEnabled(mapper, _autoUserMappings, isDefault: true) && HasMappingParameters(method)))));
+
+    private bool HasMappingParameters(IMethodSymbol method) {
+        if (method.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None)
+            || OverriddenMembersAndSelf(method).Any(static member => member.ContainingType.SpecialType is SpecialType.System_Object)) return false;
+
+        ImmutableArray<INamedTypeSymbol?> roles = [.. method.Parameters.Select(parameter => parameter.GetAttributes()
+            .Select(static attribute => attribute.AttributeClass)
+            .FirstOrDefault(role => IsSame(role, _referenceHandler) || IsSame(role, _mappingTarget) || IsSame(role, _mappingTargetOriginalValue)))];
+        int sources = roles.Count(static role => role is null);
+        int targets = roles.Count(role => IsSame(role, _mappingTarget));
+        return !roles.Where(role => IsSame(role, _referenceHandler)).Skip(1).Any() && (method.ReturnsVoid
+            ? sources == (targets is 1 ? 1 : 2) && targets <= 1 && !roles.Any(role => IsSame(role, _mappingTargetOriginalValue))
+            : sources is 1 && targets is 0 && !roles.Where(role => IsSame(role, _mappingTargetOriginalValue)).Skip(1).Any());
+    }
 
     internal ImmutableArray<(IMethodSymbol Mapping, AttributeData Attribute)> Projections(IMethodSymbol method, AttributeData mapper)
         => !method.IsPartialDefinition && method is { ContainingType: var owner, ReturnType: var output, Parameters: [{ Type: var input }] }

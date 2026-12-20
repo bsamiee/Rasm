@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -29,19 +30,19 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
 
     public static (Vector2d Size, SKRect Body, Seq<Vector2d> Labels) Layout(SolvedTheme theme, Vector2d body, Vector2d padding, int after, double plotGap,
         params Seq<(Seq<Readout> Variants, WidgetStyle Style, double Gap)> rows) {
-        Seq<(double Width, double Height, double Gap)> text = rows.Map(row => {
-            Seq<SKSize> shapes = row.Variants.Map(caption => caption.Measured(theme, row.Style)).Strict();
-            return (Width: (double)shapes.Map(static size => size.Width).Max(0f), Height: (double)shapes.Map(static size => size.Height).Max(0f), Gap: row.Gap);
+        Seq<(double Width, double Height, double Gap, double Overhang, double Rise)> text = rows.Map(row => {
+            SKRect bounds = row.Variants.Fold(SKRect.Empty, (box, caption) => SKRect.Union(box, Readout.ContentBounds(caption.Measure(theme, row.Style))));
+            return (Width: (double)bounds.Width, Height: (double)bounds.Height, row.Gap, Overhang: -(double)bounds.Left, Rise: -(double)bounds.Top);
         }).Strict();
         int slot = int.Clamp(after, 0, rows.Count);
-        Seq<(double Width, double Height, double Gap)> tracks = text.Take(slot).Add((Width: body.X, Height: body.Y, Gap: plotGap)) + text.Skip(slot);
+        Seq<(double Width, double Height, double Gap, double Overhang, double Rise)> tracks = text.Take(slot).Add((Width: body.X, Height: body.Y, Gap: plotGap, Overhang: 0d, Rise: 0d)) + text.Skip(slot);
         Seq<double> advances = tracks.Scan(0d, static (total, row) => total + row.Gap + row.Height).Strict();
         double width = tracks.Map(static row => row.Width).Max(0d) + 2d * padding.X;
         double height = advances[^1] + 2d * padding.Y;
         double top = height / 2d - padding.Y;
         double plotTop = top - advances[slot] - plotGap;
         SKRect plot = new((float)(-body.X / 2d), (float)-plotTop, (float)(body.X / 2d), (float)(body.Y - plotTop));
-        Seq<Vector2d> labels = tracks.Map((row, index) => (Origin: new Vector2d(padding.X - width / 2d, top - advances[index] - row.Gap), Index: index))
+        Seq<Vector2d> labels = tracks.Map((row, index) => (Origin: new Vector2d(padding.X - width / 2d + row.Overhang, top - advances[index] - row.Gap - row.Rise), Index: index))
             .Filter(row => row.Index != slot).Map(static row => row.Origin);
         return (Size: new Vector2d(width, height), Body: plot, Labels: labels);
     }
@@ -71,15 +72,13 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
             Scalar active = pointed.Max(focused);
             return new Engagement(active, active * full);
         });
-        Seq<WidgetPart> labels = Caption.Map(caption => {
-            Scalar pointed = pointer.Fold((Scalar)0d, static (any, at) => any.Max(at));
-            Scalar focused = keyboard.Fold((Scalar)0d, static (any, at) => any.Max(at));
-            return Seq(
-                caption.Draw(Linked(links, pointer, new Readout())).While(pointed) with { Frame = Frame },
-                caption.Draw(Linked(links, keyboard, new Readout())).While((1d - pointed) * focused) with { Frame = Frame },
-                caption.Draw(caption.Idle).While((1d - pointed) * (1d - focused)) with { Frame = Frame });
-        }).IfNone([]);
-        return (states, labels);
+        Scalar pointed = Any(pointer);
+        Scalar focused = Any(keyboard);
+        return (states, Captions(idle => [
+            (Linked(links, pointer, new Readout()), pointed),
+            (Linked(links, keyboard, new Readout()), (1d - pointed) * focused),
+            (idle, (1d - pointed) * (1d - focused)),
+        ]));
     }
 
     private (Seq<Engagement> States, Seq<WidgetPart> Labels) InRange(Seq<(WidgetPart Target, Readout Caption)> links, PlotPicking.Nearby picking) {
@@ -100,12 +99,14 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
             Scalar keyboard = (nearest >= radius) * focus[index] * (1d - focused[index]);
             return new Engagement(pointer + keyboard, pointer * Emphasis((distance / radius).Min(1d)) + keyboard * Emphasis(0d));
         }).Strict();
-        Seq<WidgetPart> labels = Caption.Map(caption => {
-            Readout idle = caption.Idle.Shown((nearest >= radius) * (1d - focused[^1]));
-            return caption.Draw(Linked(links, states.Map(static state => state.Active), idle)) with { Frame = Frame };
-        }).ToSeq();
-        return (states, Seq(origin) + labels);
+        return (states, Seq(origin) + Captions(idle => [(Linked(links, states.Map(static state => state.Active),
+            idle.Shown((nearest >= radius) * (1d - focused[^1]))), 1d)]));
     }
+
+    private Seq<WidgetPart> Captions(Func<Readout, Seq<(Readout Text, Scalar Active)>> contents)
+        => Caption.Map(caption => contents(caption.Idle).Map(row => caption.Draw(row.Text).While(row.Active) with { Frame = Frame })).IfNone([]);
+
+    private static Scalar Any(Seq<Scalar> states) => states.Fold((Scalar)0d, static (active, state) => active.Max(state));
 
     private static Readout Linked(Seq<(WidgetPart Target, Readout Caption)> links, Seq<Scalar> active, Readout idle)
         => links.Zip(active, static (link, shown) => link.Caption.Shown(shown)).Fold(idle, static (line, context) => line + context);

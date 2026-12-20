@@ -167,34 +167,30 @@ internal static class ClickHouseTypes {
                 : type);
     }
 
-    internal static Fin<string> FilterSql<T>(EntityDescriptor entity, MappingSchema mapping, Filter<T> filter) where T : class
-        => filter.Predicate(mapping).Bind(_ => filter.Fold(
+    internal static Fin<string> FilterSql<T>(MappingSchema mapping, Filter<T> filter) where T : class
+        => filter.Bind(
+            mapping,
             static bodies => bodies.Traverse(identity).As().Map(static held => held.IsEmpty ? "1 = 1" : $"({string.Join(" AND ", held)})"),
             static bodies => bodies.Traverse(identity).As().Map(static held => held.IsEmpty ? "1 = 0" : $"({string.Join(" OR ", held)})"),
             static body => body.Map(static rendered => $"(NOT ({rendered}))"),
-            comparison => from descriptor in entity.Described(comparison.Column.MemberName)
-                          from validName in ValidateIdentifier(descriptor.ColumnName)
-                          from value in FilterLiteral(descriptor, comparison.Value)
-                          let column = Quoted(validName)
-                          select comparison.Op switch {
-                              CompareOp.Eq => $"({column} = {value})",
-                              CompareOp.Lt => $"({column} < {value})",
-                              CompareOp.Le => $"({column} <= {value})",
-                              CompareOp.Gt => $"({column} > {value})",
-                              CompareOp.Ge => $"({column} >= {value})",
-                              CompareOp.Contains => $"(positionUTF8({column}, {value}) > 0)",
-                              CompareOp.StartsWith => $"(startsWithUTF8({column}, {value}))",
-                              CompareOp.EndsWith => $"(endsWithUTF8({column}, {value}))",
-                          },
-            members => members.Values.IsEmpty
-                ? "1 = 0"
-                : from descriptor in entity.Described(members.Column.MemberName)
-                  from validName in ValidateIdentifier(descriptor.ColumnName)
-                  from values in members.Values.Traverse(value => FilterLiteral(descriptor, value)).As()
-                  select $"({Quoted(validName)} IN ({string.Join(", ", values)}))",
-            absent => from descriptor in entity.Described(absent.Column.MemberName)
-                      from validName in ValidateIdentifier(descriptor.ColumnName)
-                      select $"({Quoted(validName)} IS NULL)"));
+            static (reference, column, op, value) =>
+                from name in ValidateIdentifier(column.ColumnName).Map(Quoted)
+                from literal in reference.Validated(value).Bind(held => FilterLiteral(column, held))
+                select op switch {
+                    CompareOp.Eq => $"({name} = {literal})",
+                    CompareOp.Lt => $"({name} < {literal})",
+                    CompareOp.Le => $"({name} <= {literal})",
+                    CompareOp.Gt => $"({name} > {literal})",
+                    CompareOp.Ge => $"({name} >= {literal})",
+                    CompareOp.Contains => $"(positionUTF8({name}, {literal}) > 0)",
+                    CompareOp.StartsWith => $"(startsWithUTF8({name}, {literal}))",
+                    CompareOp.EndsWith => $"(endsWithUTF8({name}, {literal}))",
+                },
+            static (reference, column, members) => members.IsEmpty ? "1 = 0" :
+                from name in ValidateIdentifier(column.ColumnName).Map(Quoted)
+                from terms in members.Traverse(value => reference.Validated(value).Bind(held => FilterLiteral(column, held))).As()
+                select $"({name} IN ({string.Join(", ", terms)}))",
+            static (_, column) => ValidateIdentifier(column.ColumnName).Map(name => $"({Quoted(name)} IS NULL)"));
 
     private static Fin<string> FilterLiteral(ColumnDescriptor column, FilterValue value)
         => value switch {

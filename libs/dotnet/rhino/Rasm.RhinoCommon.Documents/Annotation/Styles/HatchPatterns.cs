@@ -86,12 +86,12 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     public static IO<T> Displayed<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body)
         => (from valid in IO.lift(() => Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale))
-            from display in Scopes.Acquired(
-                IO.lift(() => {
+            from display in Scopes.Captured(
+                () => {
                     hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
                     return (Bounds: bounds, Lines: lines, Solid: solid);
-                }),
-                static made => IO.lift(() => Calls.Disposed(Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq())))
+                },
+                static made => Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq())
             from bounds in Calls.Many(() => display.Bounds ?? [], minimum: 0)
             from solid in Calls.Maybe(() => display.Solid)
             from value in body((bounds, toSeq(display.Lines ?? []), solid))

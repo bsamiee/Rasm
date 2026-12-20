@@ -60,6 +60,7 @@ struct Request_shape {
     metal_denoise_kind kind{metal_denoise_kind_beauty};
     metal_denoise_quality quality{metal_denoise_quality_balanced};
     metal_denoise_flags flags{metal_denoise_flags_none};
+    std::int32_t memory_budget_mib{-1};
     std::uint32_t reserved{};
     bool albedo{};
     bool normal{};
@@ -106,7 +107,7 @@ constexpr auto in_place = std::to_array<Request_shape>(
         {.kind = metal_denoise_kind_lightmap, .flags = metal_denoise_flags_directional},
         {.kind = metal_denoise_kind_albedo},
         {.kind = metal_denoise_kind_normal},
-        {.quality = metal_denoise_quality_fast},
+        {.quality = metal_denoise_quality_fast, .memory_budget_mib = 0},
         {.quality = metal_denoise_quality_high}});
 
 constexpr auto out_of_place = std::to_array<Request_shape>(
@@ -165,7 +166,9 @@ struct Denoiser {
     }
 
     auto request(const Request_shape& shape, id<MTLBuffer> image, id<MTLBuffer> output = nil) const -> metal_denoise_request {
-        const auto plane = [](id<MTLBuffer> _Nullable held, metal_pixel_format format) static { return metal_denoise_plane{.buffer = (__bridge void*)held, .format = format}; };
+        const auto plane = [](id<MTLBuffer> _Nullable held, metal_pixel_format format) static {
+            return metal_denoise_plane{.buffer = (__bridge void*)held, .byte_offset = 0U, .row_bytes = 0U, .format = format};
+        };
         return {
             .image = plane(image, shape.format),
             .output = plane(output, shape.format),
@@ -177,7 +180,7 @@ struct Denoiser {
             .kind = shape.kind,
             .quality = shape.quality,
             .flags = shape.flags,
-            .memory_budget_mib = 0U,
+            .memory_budget_mib = static_cast<std::uint32_t>(shape.memory_budget_mib),
             .reserved = shape.reserved
         };
     }
@@ -233,30 +236,26 @@ auto reference_device(const Denoiser& fixture) -> oidn::DeviceRef {
     return device;
 }
 
-template <typename Channel>
-auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const Request_shape& shape, const std::vector<std::array<Channel, 4>>& content) -> std::vector<std::array<Channel, 4>> {
-    struct Image {
-        const char* name;
-        id<MTLBuffer> buffer;
-        oidn::Format format = oidn::Format::Float3;
-        std::size_t pixel_bytes = sizeof(albedo_pixel);
-    };
-
-    constexpr auto format = std::same_as<Channel, float> ? oidn::Format::Float3 : oidn::Format::Half3;
-    const auto source = fixture.buffer(content);
+template <typename Pixel>
+auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const metal_denoise_request& request, const std::vector<Pixel>& content) -> std::vector<Pixel> {
     const auto output = fixture.buffer(content);
-    auto filter = device.newFilter(shape.kind == metal_denoise_kind_lightmap ? "RTLightmap" : "RT");
+    auto filter = device.newFilter(request.kind == metal_denoise_kind_lightmap ? "RTLightmap" : "RT");
     REQUIRE(filter);
-    const auto input_name = [&] -> const char* {
-        const auto flagged = [&shape](std::uint32_t flags) { return (shape.flags & flags) != 0U; };
-        switch (shape.kind) {
+    const auto flagged = [&request](std::uint32_t flags) { return (request.flags & flags) != 0U; };
+    const std::array settings{
+        std::tuple{metal_denoise_kind_beauty, "hdr", !flagged(std::uint32_t{metal_denoise_flags_ldr_srgb} | metal_denoise_flags_ldr_linear)},
+        std::tuple{metal_denoise_kind_beauty, "srgb", flagged(metal_denoise_flags_ldr_srgb)},
+        std::tuple{metal_denoise_kind_beauty, "cleanAux", flagged(metal_denoise_flags_clean_aux)},
+        std::tuple{metal_denoise_kind_lightmap, "directional", flagged(metal_denoise_flags_directional)}
+    };
+    std::ranges::for_each(settings | std::views::filter([&](const auto& setting) { return std::get<0>(setting) == request.kind; }), [&](const auto& setting) {
+        const auto& [_, parameter, enabled] = setting;
+        filter.set(parameter, enabled);
+    });
+    const auto input = [](metal_denoise_kind kind) static -> std::string_view {
+        switch (kind) {
         case metal_denoise_kind_beauty:
-            filter.set("hdr", !flagged(std::uint32_t{metal_denoise_flags_ldr_srgb} | metal_denoise_flags_ldr_linear));
-            filter.set("srgb", flagged(metal_denoise_flags_ldr_srgb));
-            filter.set("cleanAux", flagged(metal_denoise_flags_clean_aux));
-            return "color";
         case metal_denoise_kind_lightmap:
-            filter.set("directional", flagged(metal_denoise_flags_directional));
             return "color";
         case metal_denoise_kind_albedo:
             return "albedo";
@@ -264,32 +263,44 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const R
             return "normal";
         }
         __builtin_verbose_trap("Denoiser reference", "unknown filter kind");
-    };
+    }(request.kind);
+    const auto format = request.output.buffer == nullptr ? request.image.format : request.output.format;
     const std::array images{
-        Image{.name = input_name(), .buffer = source, .format = format, .pixel_bytes = sizeof(std::array<Channel, 4>)},
-        Image{.name = "output", .buffer = output, .format = format, .pixel_bytes = sizeof(std::array<Channel, 4>)},
-        Image{.name = "albedo", .buffer = shape.albedo ? fixture.albedo : nil},
-        Image{.name = "normal", .buffer = shape.normal ? fixture.normal : nil}
+        std::pair{input, request.image},
+        std::pair{std::string_view{"albedo"}, request.albedo},
+        std::pair{std::string_view{"normal"}, request.normal},
+        std::pair{std::string_view{"output"}, metal_denoise_plane{.buffer = (__bridge void*)output, .byte_offset = 0U, .row_bytes = 0U, .format = format}}
     };
-    std::ranges::for_each(images | std::views::filter([](const Image& image) static { return image.buffer != nil; }), [&](const Image& image) {
-        const auto mapped = device.newBuffer(image.buffer);
+    std::ranges::for_each(images | std::views::filter([](const auto& entry) static { return entry.second.buffer != nullptr; }), [&](const auto& entry) {
+        const auto& [name, plane] = entry;
+        const auto mapped = device.newBuffer((__bridge id<MTLBuffer>)plane.buffer);
         REQUIRE(mapped);
-        filter.setImage(image.name, mapped, image.format, shape.width, shape.height, 0U, image.pixel_bytes);
+        const bool half = plane.format == metal_pixel_format_half4;
+        filter.setImage(name.data(),
+            mapped,
+            half ? oidn::Format::Half3 : oidn::Format::Float3,
+            request.width,
+            request.height,
+            plane.byte_offset,
+            half ? sizeof(std::array<_Float16, 4>) : sizeof(std::array<float, 4>),
+            plane.row_bytes);
     });
-    filter.set("inputScale", shape.input_scale > 0.0F ? shape.input_scale : filter.get<float>("inputScale"));
-    filter.set("quality", quality_of(shape.quality));
+    filter.set("inputScale", request.input_scale > 0.0F ? request.input_scale : filter.get<float>("inputScale"));
+    filter.set("quality", quality_of(request.quality));
+    filter.set("maxMemoryMB", request.memory_budget_mib == UINT32_MAX ? filter.get<int>("maxMemoryMB") : static_cast<int>(request.memory_budget_mib));
     filter.commit();
     filter.execute();
     const char* diagnostic = nullptr;
     const auto status = device.getError(diagnostic);
     INFO((diagnostic != nullptr ? diagnostic : ""));
     REQUIRE(status == oidn::Error::None);
-    return read_pixels<std::array<Channel, 4>>(output);
+    return read_pixels<Pixel>(output);
 }
 
 template <typename Pixel>
-auto check_output(id<MTLBuffer> buffer, const std::vector<Pixel>& initial, const std::vector<Pixel>& reference, std::size_t width = columns) -> void {
-    const auto actual = read_pixels<Pixel>(buffer);
+auto check_output(id<MTLBuffer> buffer, const std::vector<Pixel>& initial, const std::vector<Pixel>& reference, std::size_t width = columns, std::size_t offset = 0U) -> void {
+    const auto stored = read_pixels<Pixel>(buffer);
+    const auto actual = std::span{stored}.subspan(offset);
     constexpr double tolerance = std::same_as<typename Pixel::value_type, float> ? 1.0e-5 : 1.0e-3;
     CHECK(std::ranges::equal(actual, initial, {}, alpha_bits, alpha_bits));
     std::ranges::for_each(std::views::indices(reference.size()), [&](std::size_t index) {
@@ -380,8 +391,9 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         fixture.sync();
         const auto stored = buffer_span<const std::byte>(candidate);
         const bool written = delta >= 0 && destination;
-        const auto extent = written ? bytes.size() : 0UZ;
-        CHECK(std::ranges::equal(stored.subspan(extent), std::span{filled}.subspan(extent)));
+        auto untouched =
+            std::views::indices(stored.size()) | std::views::filter([&](std::size_t byte) { return !written || byte >= bytes.size() || byte % (row_stride * sizeof(sample)) < sizeof(sample); });
+        CHECK(std::ranges::all_of(untouched, [&](std::size_t byte) { return stored[byte] == filled[byte]; }));
         const auto result = read_pixels(written ? candidate : image);
         CHECK(std::ranges::equal(result, written ? content : input, {}, alpha_bits, alpha_bits));
     }
@@ -394,9 +406,10 @@ TEST_CASE("In-place denoise matches OIDN configured from the request and keeps t
         const Denoiser fixture;
         const auto input = image_of(pixels, noisy);
         const auto image = fixture.buffer(input);
+        const auto request = fixture.request(shape, image);
         auto device = reference_device(fixture);
-        const auto reference = reference_denoise(device, fixture, shape, input);
-        require_done(fixture.execute(fixture.request(shape, image)));
+        const auto reference = reference_denoise(device, fixture, request, input);
+        require_done(fixture.execute(request));
         fixture.sync();
         check_output(image, input, reference);
     }
@@ -411,9 +424,10 @@ TEST_CASE("Out-of-place denoise matches OIDN, keeps the output's alpha, and leav
         const auto initial = std::vector(pixels, std::array<_Float16, 4>{-17.0F, -19.0F, -23.0F, 0.75F});
         const auto image = fixture.buffer(input);
         const auto output = fixture.buffer(initial);
+        const auto request = fixture.request(shape, image, output);
         auto device = reference_device(fixture);
-        const auto reference = reference_denoise(device, fixture, shape, input);
-        require_done(fixture.execute(fixture.request(shape, image, output)));
+        const auto reference = reference_denoise(device, fixture, request, input);
+        require_done(fixture.execute(request));
         fixture.sync();
         CHECK(read_pixels<std::array<_Float16, 4>>(image) == input);
         check_output(output, initial, reference);
@@ -435,21 +449,37 @@ TEST_CASE("Queued requests keep their own pixels through a rebinding, a size cha
             | std::ranges::to<std::vector>();
         Denoiser shared;
         auto device = reference_device(shared);
+        const auto pixel_offset = [destroyed](const Request_shape& shape) { return destroyed && shape.normal ? 1UZ : 0UZ; };
+        const auto images = std::views::zip_transform(
+                                [&](const Request_shape& job, const auto& content) {
+                                    const auto leading = std::span{content}.first(pixel_offset(job));
+                                    return leading.empty() ? shared.buffer(content) : shared.buffer(std::views::concat(content, leading) | std::ranges::to<std::vector>());
+                                },
+                                jobs,
+                                contents)
+                            | std::ranges::to<std::vector>();
         const auto expected =
-            std::views::zip_transform([&](const Request_shape& job, const auto& input) { return reference_denoise(device, shared, job, input); }, jobs, contents) | std::ranges::to<std::vector>();
-        const auto images = contents | std::views::transform([&shared](const auto& content) { return shared.buffer(content); }) | std::ranges::to<std::vector>();
+            std::views::zip_transform(
+                [&](const Request_shape& job, const auto& input, id<MTLBuffer> image) { return reference_denoise(device, shared, shared.request(job, image), input); }, jobs, contents, images)
+            | std::ranges::to<std::vector>();
         std::ranges::for_each(std::views::zip(jobs, contents, images), [&](const auto& entry) {
             @autoreleasepool {
                 const auto& [job, content, image] = entry;
                 const id<MTLBuffer> source __attribute__((objc_precise_lifetime)) = destroyed ? image : shared.buffer(content);
-                require_done(shared.execute(shared.request(job, source, destroyed ? nil : image)));
+                const auto offset = pixel_offset(job);
+                auto request = shared.request(job, source, !destroyed || offset != 0U ? image : nil);
+                request.output.byte_offset = offset * sizeof(content.front());
+                require_done(shared.execute(request));
             }
         });
         destroyed ? shared.denoiser.reset() : shared.sync();
-        std::ranges::for_each(std::views::zip(jobs, contents, expected, images), [](const auto& queued) static {
+        std::ranges::for_each(std::views::zip(jobs, contents, expected, images), [&](const auto& queued) {
             const auto& [job, content, reference, image] = queued;
-            CAPTURE(job.width, job.height, job.kind);
-            check_output(image, content, reference, job.width);
+            const auto offset = pixel_offset(job);
+            const auto source = std::span{content};
+            CAPTURE(job.width, job.height, job.kind, offset);
+            const auto initial = std::views::concat(source.subspan(offset), source.first(offset)) | std::ranges::to<std::vector>();
+            check_output(image, initial, reference, job.width, offset);
         });
     }
 }
@@ -462,8 +492,8 @@ TEST_CASE("Concurrent submissions preserve both independent filtered images", "[
                                       return {blue, red, green, alpha};
                                   })};
         auto device = reference_device(fixture);
-        const std::array expected{reference_denoise(device, fixture, {}, contents[0]), reference_denoise(device, fixture, {}, contents[1])};
         const std::array images{fixture.buffer(contents[0]), fixture.buffer(contents[1])};
+        const std::array expected{reference_denoise(device, fixture, fixture.request({}, images[0]), contents[0]), reference_denoise(device, fixture, fixture.request({}, images[1]), contents[1])};
         std::latch start{std::ssize(images)};
         const auto run = [&](std::size_t index) {
             @autoreleasepool {

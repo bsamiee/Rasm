@@ -57,21 +57,42 @@ public closed record Filter<T> where T : class {
                 .IfNone(() => Trampoline.Pure(done));
     }
 
-    public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) {
+    public Fin<TResult> Bind<TResult>(MappingSchema mapping,
+        Func<Seq<Fin<TResult>>, Fin<TResult>> all,
+        Func<Seq<Fin<TResult>>, Fin<TResult>> any,
+        Func<Fin<TResult>, Fin<TResult>> not,
+        Func<ColumnRef<T>, ColumnDescriptor, CompareOp, FilterValue, Fin<TResult>> compare,
+        Func<ColumnRef<T>, ColumnDescriptor, Seq<FilterValue>, Fin<TResult>> membership,
+        Func<ColumnRef<T>, ColumnDescriptor, Fin<TResult>> isNull) {
         EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(T));
-        ParameterExpression row = Expression.Parameter(typeof(T), "row");
         return Fold(
-                static bodies => bodies.Traverse(identity).As()
-                    .Map(static held => held.Head.Map(first => held.Tail.Fold(first, Expression.AndAlso)).IfNone(static () => Expression.Constant(true))),
-                static bodies => bodies.Traverse(identity).As()
-                    .Map(static held => held.Head.Map(first => held.Tail.Fold(first, Expression.OrElse)).IfNone(static () => Expression.Constant(false))),
+            all,
+            any,
+            not,
+            comparison => entity.Described(comparison.Column).Bind(column => !comparison.Column.Supports(comparison.Op)
+                ? Fault.Of(StorageReason.Invalid, (Column: comparison.Column.MemberName, comparison.Op, comparison.Value))
+                : comparison.Op.IsOrdered && comparison.Column.IsTextualExact(column, mapping)
+                    ? Fault.Of(StorageReason.Unsupported, (Column: comparison.Column.MemberName, comparison.Op, comparison.Value))
+                    : compare(comparison.Column, column, comparison.Op, comparison.Value)),
+            members => entity.Described(members.Column).Bind(column => membership(members.Column, column, members.Values)),
+            absent => entity.Described(absent.Column).Bind(column => isNull(absent.Column, column)));
+    }
+
+    public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) {
+        ParameterExpression row = Expression.Parameter(typeof(T), "row");
+        return Bind(
+                mapping,
+                static bodies => Logical(bodies, Expression.AndAlso, identityValue: true),
+                static bodies => Logical(bodies, Expression.OrElse, identityValue: false),
                 static body => body.Map<Expression>(Expression.Not),
-                comparison => entity.Described(comparison.Column).Bind(column => comparison.Column.Compared(row, column, comparison.Op, comparison.Value, mapping)),
-                members => members.Values.IsEmpty
-                    ? Expression.Constant(false)
-                    : entity.Described(members.Column).Bind(_ => members.Column.Membership(row, members.Values, mapping)),
-                absent => entity.Described(absent.Column).Map(_ => StoreMapping.IsNull(absent.Column.Access(row))))
+                (reference, column, op, value) => reference.Compared(row, column, op, value, mapping),
+                (reference, _, values) => values.IsEmpty ? Expression.Constant(false) : reference.Membership(row, values, mapping),
+                (reference, _) => StoreMapping.IsNull(reference.Access(row)))
             .Map(body => Expression.Lambda<Func<T, bool>>(body, row));
+
+        static Fin<Expression> Logical(Seq<Fin<Expression>> operands, Func<Expression, Expression, Expression> combine, bool identityValue)
+            => operands.Traverse(identity).As().Map(held => held.Head.Map(first => held.Tail.Fold(first, combine))
+                .IfNone(() => Expression.Constant(identityValue)));
     }
 }
 

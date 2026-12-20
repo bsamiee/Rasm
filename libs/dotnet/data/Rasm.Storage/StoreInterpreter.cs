@@ -76,105 +76,90 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
             StorageReason.Unsupported,
             (Engine: GetType(), Scope: scope));
 
-    protected internal virtual IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
+    protected internal virtual IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<Execution<TResult>>> plan)
         => scope switch {
-            Scope.Batch => IO.lift(() => plan(this)).Flatten().Flatten(),
+            Scope.Batch => IO.lift(() => plan(this)).Bind(static held => held.Run()),
             Scope.ReadTransaction or Scope.WriteTransaction => IO.fail<TResult>(Refused()),
         };
 
-    protected internal virtual Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work) => Refused();
+    protected internal virtual Fin<Execution<TResult>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work) => Refused();
 
-    protected internal virtual Fin<IO<IO<TResult>>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work) => Refused();
+    protected internal virtual Fin<Execution<TResult>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work) => Refused();
 
     // --- [DOCUMENTS]
 
-    protected internal virtual Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) => Refused();
+    protected internal virtual Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key) => Refused();
 
-    protected internal virtual Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page) => Refused();
+    protected internal virtual Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
-        => ListDocuments(collection, page).Then(listed => listed.FoldM(Seq<Stored<EncodedBytes>>(), (found, item) =>
-            IO.lift(() => GetDocument(collection, item.Key)).Flatten().Flatten()
-                .Map(next => next.Fold(found, static (items, document) => items.Add(document)))));
+    protected internal virtual Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
+        => ListDocuments(collection, page).Map(plan => plan.Then(listed => listed.ChooseM(item =>
+            IO.lift(() => GetDocument(collection, item.Key)).Bind(static get => get.Run()))));
 
     // --- [VALUES]
 
-    protected internal virtual Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key) => Refused();
+    protected internal virtual Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key) => Refused();
 
-    protected internal virtual Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry) => Refused();
+    protected internal virtual Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry) => Refused();
 
-    protected internal virtual Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page) => Refused();
+    protected internal virtual Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page) => Refused();
 
     // --- [ROWS]
 
-    protected internal virtual Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
-        Option<Scope> scope) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<Seq<TRow>>> SelectRows<TRow>(RowQuery<TRow> query, Option<Scope> scope)
+        where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after, Option<int> limit,
-        Option<Scope> scope) where TRow : class
-        => after.IsNone && order.ForAll(static sort => sort.Nulls is NullOrder.Last)
-            ? SelectRows(where, order.Map(static sort => (sort.Column, sort.Order)), limit, scope)
-            : Refused();
+    protected internal virtual Fin<Execution<long>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<bool>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<bool>>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<Seq<TResult>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) => Refused();
-
-    protected internal virtual Fin<IO<IO<TResult>>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
+    protected internal virtual Fin<Execution<TResult>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
         Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume, Option<Scope> scope) => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<long>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<long>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<long>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Refused();
+    protected internal virtual Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention) => Refused();
+    protected internal virtual Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) => Refused();
 
     // --- [EVENTS]
 
-    protected internal virtual Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
+    protected internal virtual Fin<Execution<StreamReceipt>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
         Seq<(string Kind, string Value)> tags) where TEvent : class => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
+    protected internal virtual Fin<Execution<Seq<RecordedEvent<TEvent>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
         Option<int> limit) where TEvent : class => Refused();
 
     // --- [QUEUES]
 
-    protected internal virtual Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal virtual Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
-        Option<string> partition) => Refused();
+    protected internal virtual Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+        Option<string> partition, Option<int> maxActive) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
-        Option<string> partition, Option<int> maxActive) => maxActive.IsNone ? Lease(queue, worker, lease, count, partition) : Refused();
+    protected internal virtual Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action) => Refused();
 
-    protected internal virtual Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action) => Refused();
+    protected internal virtual Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action) => Refused();
 
-    protected internal virtual Fin<IO<IO<LeaseTransition>>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => action is LeaseAction.Checkpoint { Extension.IsSome: true }
-            ? Refused()
-            : UpdateLease(queue, id, token, action).Map(static stage => stage.Map(static read => read.Map(static outcome => new LeaseTransition(outcome, None))));
+    protected internal virtual Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => Refused();
 
-    protected internal virtual Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action) => Refused();
-
-    protected internal virtual Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, WorkFilter where) => Refused();
-
-    protected internal virtual Fin<IO<IO<Seq<WorkSummary>>>> InspectSummary(string queue, WorkFilter where)
-        => Inspect(queue, where).Map(static stage => stage.Map(static read => read.Map(static items => items.Map(static item => new WorkSummary(
+    protected internal virtual Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
+        => Inspect(queue, where).Map(static plan => plan.Map(static items => items.Map(static item => new WorkSummary(
             item.Id,
             item.Partition,
             item.Status,
@@ -186,101 +171,76 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
             item.Priority,
             item.VisibleAt,
             item.UpdatedAt,
-            item.Detail)).Strict())));
+            item.Detail)).Strict()));
 
     // --- [BLOBS]
 
-    protected internal virtual Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key) => Refused();
+    protected internal virtual Fin<Execution<Option<BlobMeta>>> HeadBlob(string key) => Refused();
 
-    protected internal virtual Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read) => Refused();
+    protected internal virtual Fin<Execution<Option<(BlobMeta Meta, Stream Content)>>> ReadBlob(string key, BlobRead read, Option<Revision> revision = default) => Refused();
 
-    protected internal virtual Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<Execution<WriteOutcome<FileReceipt>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when) => Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Refused();
+    protected internal virtual Fin<Execution<Seq<BlobMeta>>> ListBlobs(Page page) => Refused();
 
-    protected internal virtual Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry) => Refused();
+    protected internal virtual Fin<Execution<long>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> visit) => Refused();
+
+    protected internal virtual Fin<Execution<Uri>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry) => Refused();
 
     // --- [STAGES]
 
     protected internal virtual StageBackend? Staging => null;
 
-    protected internal virtual Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
-        => Staging?.Prepare(stageId, prefix, entries) ?? Refused();
+    protected internal virtual Fin<Execution<StageManifest>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries,
+        Option<StagePointer> pointer = default) => Staging?.Prepare(stageId, prefix, entries, pointer) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<StageManifest>>> SealStage(Guid stageId, string prefix, DigestKind digest) => Staging?.Seal(stageId, prefix, digest) ?? Refused();
+    protected internal virtual Fin<Execution<Option<StageManifest>>> LookupStage(Guid stageId, string prefix) => Staging?.Lookup(stageId, prefix) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<StageManifest>>> CommitStage(Guid stageId, string prefix, Option<Precondition> when) => Staging?.Commit(stageId, prefix, when) ?? Refused();
+    protected internal virtual Fin<Execution<StageManifest>> SealStage(Guid stageId, string prefix, DigestKind digest) => Staging?.Seal(stageId, prefix, digest) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Staging?.Discard(stageId, prefix) ?? Refused();
+    protected internal virtual Fin<Execution<StageManifest>> CommitStage(Guid stageId, string prefix, Option<Precondition> when) => Staging?.Commit(stageId, prefix, when) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
+    protected internal virtual Fin<Execution<Unit>> DiscardStage(Guid stageId, string prefix) => Staging?.Discard(stageId, prefix) ?? Refused();
+
+    protected internal virtual Fin<Execution<Seq<StageManifest>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
         => Staging?.Recover(prefix, staleAfter, when, Now, stage) ?? Refused();
 
     // --- [SEARCH]
 
-    protected internal virtual Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
+    protected internal virtual Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> RebuildIndex<TRow>() where TRow : class => Refused();
+    protected internal virtual Fin<Execution<Unit>> RebuildIndex<TRow>() where TRow : class => Refused();
 
     // --- [CACHE]
 
-    protected internal virtual Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TKey, TValue>(string region, TKey key, bool allowStale) where TKey : notnull => Refused();
-
-    protected internal virtual Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TValue>(string region, string key, StoreCodec<TValue> codec, bool allowStale) => Refused();
-
-    protected internal virtual Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec,
-        Option<CacheEntryPolicy> policy) => Refused();
-
-    protected internal virtual Fin<IO<IO<TValue>>> GetOrAdd<TKey, TValue>(string region, TKey key, Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy)
+    protected internal virtual Fin<Execution<CacheLookup<TValue>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         where TKey : notnull => Refused();
 
-    protected internal virtual Fin<IO<IO<TValue>>> GetOrAddConditional<TKey, TValue>(string region, TKey key,
-        Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy) where TKey : notnull => Refused();
-
-    protected internal virtual Fin<IO<IO<TValue>>> GetOrAddConditional<TValue>(string region, string key,
-        Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy) => Refused();
-
-    protected internal virtual Fin<IO<IO<Unit>>> SetCache<TKey, TValue>(string region, TKey key, TValue value, Option<CacheEntryPolicy> policy)
+    protected internal virtual Fin<Execution<TValue>> GetOrAddCache<TKey, TValue>(
+        CacheEntry<TKey, TValue> entry, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy)
         where TKey : notnull => Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> SetCache<TValue>(string region, string key, TValue value, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy)
-        => Refused();
+    protected internal virtual Fin<Execution<Unit>> SetCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, TValue value, Option<CacheEntryPolicy> policy)
+        where TKey : notnull => Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Refused();
+    protected internal virtual Fin<Execution<Unit>> RemoveCache<TKey>(string region, TKey key, CacheRemoval mode) where TKey : notnull => Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> Evict<TKey>(string region, TKey key) where TKey : notnull => key is string text ? EvictKey(region, text) : Refused();
+    protected internal virtual Fin<Execution<Unit>> EvictTags(string region, Seq<string> tags) => Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> RemoveCacheKey(string region, string key, CacheRemoval mode)
-        => mode is CacheRemoval.Evict ? EvictKey(region, key) : Refused();
-
-    protected internal virtual Fin<IO<IO<Unit>>> RemoveCache<TKey>(string region, TKey key, CacheRemoval mode) where TKey : notnull
-        => key is string text ? RemoveCacheKey(region, text, mode) : mode is CacheRemoval.Evict ? Evict(region, key) : Refused();
-
-    protected internal virtual Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Refused();
-
-    protected internal virtual Fin<IO<IO<Unit>>> EvictTags(string region, Seq<string> tags)
-        => tags.Count switch {
-            0 => Fault.Unless(Capabilities.HasFlag(StoreCapabilities.Cache), StorageReason.Unsupported, (Engine: GetType(), Hook: nameof(EvictTags)))
-                .Map(static _ => IO.pure(IO.pure(unit))),
-            1 => EvictTag(region, tags[0]),
-            _ => tags.Traverse(tag => EvictTag(region, tag)).As().Map(static stages =>
-                stages.MapM(static stage => stage).Map(static reads => reads.IterM(static read => read))),
-        };
-
-    protected internal virtual Fin<IO<IO<Unit>>> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Refused();
+    protected internal virtual Fin<Execution<Unit>> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Refused();
 
     // --- [NOTICES]
 
-    protected internal virtual Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => OpenWatch(channel, prefix).Map(static stage => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
-            .liftIO<IO, WatchSubscription>(useAsync(stage.Flatten()))
+    protected internal virtual Fin<Execution<Source<ChangeNotice>>> Watch(string channel, Option<string> prefix)
+        => OpenWatch(channel, prefix).Map(static plan => Execution.Direct(IO.pure(new Source<ChangeNotice>(SourceT
+            .liftIO<IO, WatchSubscription>(useAsync(plan.Run()))
             .Bind(static subscription => subscription.Notices.runSource)))));
 
-    protected internal virtual Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix) => Refused();
+    protected internal virtual Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix) => Refused();
 
-    protected internal virtual Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) => Refused();
+    protected internal virtual Fin<Execution<Source<ChangeNotice>>> Follow(string subscriber, Seq<string> channels) => Refused();
 
-    protected internal virtual Fin<IO<IO<Option<long>>>> Publish(string channel, string message) => Refused();
+    protected internal virtual Fin<Execution<Option<long>>> Publish(string channel, string message) => Refused();
 }

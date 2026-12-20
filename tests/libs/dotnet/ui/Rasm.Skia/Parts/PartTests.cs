@@ -150,7 +150,7 @@ public sealed class PartTests(RasterFixture ui) {
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Horizontal, face), new SKSize(400f, 300f));
-        AccessibilityNode grip = Assert.Single(start.Spoken[Pane].Flattened, static node => node.Role == AccessRole.Slider);
+        AccessibilityNode grip = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Slider);
 
         _ = Dispatch(start, (new InputEvent.Perform(act, new Target.Element(grip.Key)), 1, None));
 
@@ -249,8 +249,8 @@ public sealed class PartTests(RasterFixture ui) {
         Mount down = Dispatch(start, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
         InputEvent.Pointer target = Pointer(EditPhase.Preview, new SKPoint(frame.Left + offset, frame.MidY)) with { Modifiers = modifiers };
 
-        (Mount moved, Dispatch first) = down.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(10));
-        Dispatch repeated = moved.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
+        (Mount moved, Dispatch first) = down.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(10));
+        Dispatch repeated = moved.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
 
         Assert.Equal(kind.ToSeq(), first.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices)
             .OfType<AccessibilityNotice.Detent>().Select(static notice => notice.Kind));
@@ -274,7 +274,7 @@ public sealed class PartTests(RasterFixture ui) {
             Brush = Some(new Brush(new Bound<PlotPlane>(new Key.Named(nameof(brush)), nameof(brush), Some<PlotPlane>(brush), Observe(brushEdits)) { Settable = true })),
         };
         Mount mounted = ui.Open(new View.Layers(chart) { BoxSizing = new(Fixed(260f), Fixed(180f)) }, new SKSize(400f, 300f));
-        Seq<AccessibilityNode> handles = mounted.Spoken[Pane].Flattened.Filter(static node => node.Role == AccessRole.Handle);
+        Seq<AccessibilityNode> handles = mounted.Spoken[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessRole.Handle);
         SKRect lower = Assert.Single(handles, static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At: { X: 0.25f, Y: 0.5f } })).Frame;
         SKRect higher = Assert.Single(handles, static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At: { X: 0.75f, Y: 0.5f } })).Frame;
         SKPoint origin = new(lower.MidX, lower.MidY);
@@ -299,13 +299,13 @@ public sealed class PartTests(RasterFixture ui) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
         PlotPlane.Cartesian view = world with { X = new Axis.Linear(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail()) };
-        Part.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Default = world, Settable = true }) {
+        Part.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Default = world, Settable = true }) {
             Bounds = Some<PlotPlane>(world with { X = new Axis.Linear(AxisRange.Validated(0.125f, 0.875f).ThrowIfFail()) }),
             Magnification = (0f, maximum),
             Free = HashSet(PhysicalAxis.Horizontal),
         };
         Mount start = ui.Open(navigation.Overview() with { BoxSizing = new(Fixed(256f), Fixed(128f)) }, new SKSize(400f, 300f));
-        AccessibilityNode left = Assert.Single(start.Spoken[Pane].Flattened,
+        AccessibilityNode left = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened,
             static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At.X: 0.25f }));
 
         _ = Dispatch(start, (new InputEvent.Perform(Act.Home, new Target.Element(left.Key)), 1, None));
@@ -321,7 +321,7 @@ public sealed class PartTests(RasterFixture ui) {
     public void AReversedAxisPansToItsVisualEnd(Act act, float from, float to) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Track view = new(PhysicalAxis.Vertical, new Axis.Linear(AxisRange.Validated(60f, 40f).ThrowIfFail()));
-        Part.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
+        Part.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
             Bounds = Some<PlotPlane>(view with { Axis = new Axis.Linear(AxisRange.Validated(100f, 0f).ThrowIfFail()) }),
         };
         View plot = new View.Plotted(view) {
@@ -330,7 +330,7 @@ public sealed class PartTests(RasterFixture ui) {
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };
         Mount start = ui.Open(plot, new SKSize(400f, 300f));
-        Key key = Assert.Single(start.Spoken[Pane].Flattened).Key;
+        Key key = Assert.Single(start.Spoken[RasterFixture.Pane].Flattened).Key;
 
         _ = Dispatch(start, (new InputEvent.Perform(act, new Target.Element(key)), 1, None));
 

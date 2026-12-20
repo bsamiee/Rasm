@@ -88,7 +88,9 @@ static inline auto bolt_vertex(const Bolt_path parameters, const int2 at, const 
         const float persistence = level == 1 ? 1.0F : parameters.roughness > 0.0F ? metal::fast::powr(parameters.roughness, float(level - 1)) : 0.0F;
         return offset + tent * parameters.displacement * length * persistence * (2.0F * bolt_draw(parameters, int3(middle, at.y, 0)) - 1.0F);
     };
-    const uint depth = uint(metal::clamp(parameters.depth, 0, Levels));
+    const int vertex_depth = Levels - metal::ctz(at.x | segments);
+    const int detail = metal::min(vertex_depth, parameters.roughness > 0.0F ? Levels : 1);
+    const uint depth = parameters.displacement != 0.0F && length != 0.0F ? uint(metal::clamp(parameters.depth, 0, detail)) : 0U;
     return start + float(at.x) * length / float(segments) * direction + fold(1U, depth + 1U, 1U, 0.0F, displaced) * float2(-direction.y, direction.x);
 }
 
@@ -112,6 +114,9 @@ static inline auto bolt_subfork(const Bolt_path parameters, const int index) -> 
     constexpr int channel = 1 << bolt_limit_levels;
     constexpr int forks = 1 << bolt_limit_forks;
     constexpr int primary_count = (1 << 3) - 1;
+    const bool primary = index <= primary_count;
+    const int twig = index - primary_count - 1;
+    const int parent = 1 + twig % primary_count;
     const uint seed = seeded(parameters.seed);
     const auto active = [&](const int id, const float chance) { return unit_draws(int4(id, 0, 0, 3), seed).x < parameters.chance * chance; };
     const auto turned = [&](const int id, const float base, const float spread) {
@@ -124,21 +129,19 @@ static inline auto bolt_subfork(const Bolt_path parameters, const int index) -> 
         const float height = float(anchor) / float(channel);
         const float2 turn = turned(id, 0.5F, 1.0F);
         const float reach = parameters.reach * 2.0F * parameters.length * (0.5F + bolt_draw(parameters, int3(id, 0, 2)));
-        return {bolt_channel(parameters, anchor), float2(turn.y, -turn.x), reach * (1.0F - 0.30F * height), 1.0F - 0.25F * height, active(id, 1.0F)};
+        return {bolt_channel(parameters, anchor), float2(turn.y, -turn.x), reach * (1.0F - 0.30F * height), 1.0F - 0.25F * height, true};
     };
     const auto twig_branch = [&]() -> Bolt_subfork {
-        const int twig = index - primary_count - 1;
-        const int parent = 1 + twig % primary_count;
-        const int slot = twig / primary_count;
         const Bolt_subfork base = trunk_branch(parent);
+        const int slot = twig / primary_count;
         const int parent_node = metal::clamp(3 + ((slot * 5 + int(4.0F * bolt_draw(parameters, int3(index, 0, 5)))) % 9), 2, forks - 4);
         const float parent_u = float(parent_node) / float(forks);
         const float2 start = bolt_vertex<bolt_limit_forks>(parameters, int2(parent_node, parent), base.start, base.direction, base.reach);
         const float2 direction = metal::normalize(rotation(turned(index, 0.55F, 0.75F)) * base.direction + float2(0.0F, -0.25F));
         const float reach = base.reach * (0.36F + 0.34F * bolt_draw(parameters, int3(index, 0, 2))) * (1.0F - 0.50F * parent_u);
-        return {start, direction, reach, 0.56F * (1.0F - parent_u), base.active && active(index, 0.82F)};
+        return {start, direction, reach, 0.56F * (1.0F - parent_u), true};
     };
-    return index <= primary_count ? trunk_branch(index) : twig_branch();
+    return active(index, primary ? 1.0F : 0.82F) && (primary || active(parent, 1.0F)) ? primary ? trunk_branch(index) : twig_branch() : Bolt_subfork{};
 }
 
 static inline auto bolt_nearer(const Field_sample first, const Field_sample second) -> Field_sample {
@@ -167,7 +170,7 @@ static inline auto bolt_sheath(const float distance, const float width, const fl
 
 static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {
     const Field_sample shape = style.inverted != 0U ? field_inverted(field) : field;
-    const float margin = style.roughness + style.band * 0.5F;
+    const float margin = metal::abs(style.roughness) + style.band * 0.5F;
     const float outer = style.outline_offset + style.outline_width;
     const bool banded = shape.distance >= metal::min(style.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
     const auto gated = [&] {

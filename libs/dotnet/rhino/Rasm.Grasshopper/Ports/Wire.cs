@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
@@ -26,15 +27,30 @@ public abstract record Wire {
     internal const string KeyName = "Port.Key";
 
     internal Seq<Guid> Pins { get; init; }
-    internal abstract Type Item { get; }
-    internal abstract bool CanInitialize { get; }
+    internal Option<Wire> Carrier { get; init; }
+    public abstract Type Item { get; }
+    internal Wire Storage => Carrier.Map(static wire => wire.Storage).IfNone(this);
+    public Type Host => Storage.Item;
+    public bool CanInitialize { get; internal init; } = true;
+    public bool CanWrite { get; internal init; } = true;
+    public abstract Fin<object> Decoded(object value, Option<Solving> context = default);
+    public abstract Fin<object> Encoded(object value, Option<Solving> context = default);
     internal abstract bool Fits(IParameter parameter);
     internal abstract Fin<AbstractParameter> Create(Port port);
     internal abstract Fin<Option<ITree>> Initial(Port port);
+    internal abstract Fin<object?> Unpacked(object? data);
+    internal abstract Fin<ITree> Packed(Access access, object? value);
     internal abstract Fin<object?> Read(Solving at, int index, Port port, Access? access = null);
     internal abstract Fin<Unit> Write(Solving at, int index, Port port, object? value);
 
     // --- [STANDARDS]
+
+    public static Option<Wire<T>> For<T>(Side side) where T : notnull
+        => TypeDefinition.Declared<T>().IsSome || IsStandard(typeof(T)) ? Some(new Wire<T>())
+            : HostValues.For(side, typeof(T)).Bind(static held => Optional(held as Wire<T>));
+
+    public static Wire<int> Choices(params Seq<(string Name, string Info)> options)
+        => new() { Indexed = true, Presets = options.Map(static (choice, index) => new Preset<int>(choice.Name, choice.Info, index)).Strict() };
 
     internal static Guid StandardIoId(Type type)
         => type switch {
@@ -59,12 +75,12 @@ public abstract record Wire {
 }
 
 public sealed record Wire<T> : Wire where T : notnull {
+    internal bool Indexed { get; init; }
     public Option<Func<Port, Parameter<T>>> Source { get; init; }
     public Seq<Preset<T>> Presets { get; init; }
     public Option<Action<AbstractParameter>> Configure { get; init; }
 
-    private Option<Wire> Carrier { get; init; }
-    private Func<Solving, object, Fin<T>> Decode { get; init; } = static (_, held) => held is T direct
+    private Func<Option<Solving>, object, Fin<T>> Decode { get; init; } = static (_, held) => held is T direct
         ? direct
         : typeof(T) switch {
             var type when type == typeof(Curve) => Brokered(CurveBroker.ToRhinoCurve(held), held),
@@ -75,24 +91,43 @@ public sealed record Wire<T> : Wire where T : notnull {
             var type when type == typeof(SubD) => SurfaceBroker.ToSubD(held, out string failure) is T subD ? subD : Refused(held, failure),
             _ => Garden.IPear(held).Converted<T>(held, Merit.Fair).Map(static pear => pear.Item),
         };
-    private Func<Solving, T, Fin<object>> Encode { get; init; } = static (_, value) => value;
-    private Option<Func<T, Fin<object>>> Initialize { get; init; } = Some<Func<T, Fin<object>>>(static value => value);
+    private Func<Option<Solving>, T, Fin<object>> Encode { get; init; } = static (_, value) => value;
 
-    internal override Type Item => typeof(T);
-    internal override bool CanInitialize => Initialize.IsSome;
+    public override Type Item => typeof(T);
+
+    public override Fin<object> Decoded(object value, Option<Solving> context = default)
+        => Try.lift(() => Decode(context, value)).Run().Map(static object (decoded) => decoded);
+
+    public override Fin<object> Encoded(object value, Option<Solving> context = default)
+        => Conversions.Cast<T>(value).Bind(item => Try.lift(() => Encode(context, item)).Run());
+
+    public Fin<Tree<T>> Decoded(ITree tree, Option<Solving> context = default, CancellationToken cancellationToken = default)
+        => cancellationToken.IsCancellationRequested ? Errors.Cancelled
+            : tree is Tree<T> typed && Carrier.IsNone ? typed
+            : tree.MapPears((_, pear) => Decoded(context, pear), cancellationToken);
+
+    public Fin<ITree> Encoded(Tree<T> tree, Option<Solving> context = default, CancellationToken cancellationToken = default)
+        => cancellationToken.IsCancellationRequested ? Errors.Cancelled
+            : !CanWrite || (context.IsNone && !CanInitialize) ? Fault.Of(RhinoReason.Unwritable, Item)
+            : Carrier.IsNone ? tree
+            : tree.MapPears((_, pear) => Encoded(context, pear), cancellationToken);
+
+    public Wire<TValue> ReadAs<TValue>(Func<T, Fin<TValue>> read) where TValue : notnull
+        => Mapped<TValue>((_, value) => read(value), static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)), false) with { CanWrite = false };
 
     public Wire<TValue> Map<TValue>(Func<T, Fin<TValue>> read, Func<TValue, Fin<T>> write) where TValue : notnull
-        => Map((_, value) => read(value), (_, value) => write(value)) with {
-            Initialize = Initialize.Map(initialize => new Func<TValue, Fin<object>>(value => write(value).Bind(initialize))),
-        };
+        => Mapped<TValue>((_, value) => read(value), (_, value) => write(value), CanInitialize);
 
     public Wire<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, Fin<T>> write) where TValue : notnull
+        => Mapped<TValue>(
+            (context, value) => context.Match(Some: at => read(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))),
+            (context, value) => context.Match(Some: at => write(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))), false);
+
+    private Wire<TValue> Mapped<TValue>(Func<Option<Solving>, T, Fin<TValue>> read, Func<Option<Solving>, TValue, Fin<T>> write, bool canInitialize) where TValue : notnull
         => new() {
-            Pins = Pins,
-            Carrier = Some<Wire>(this),
+            Pins = Pins, Carrier = Some<Wire>(this), CanInitialize = canInitialize, CanWrite = CanWrite,
             Decode = (at, held) => Decode(at, held).Bind(value => read(at, value)),
             Encode = (at, value) => write(at, value).Bind(written => Encode(at, written)),
-            Initialize = None,
         };
 
     // --- [PARAMETERS]
@@ -107,9 +142,7 @@ public sealed record Wire<T> : Wire where T : notnull {
     internal override Fin<Option<ITree>> Initial(Port port)
         => port is not Port<T> typed ? Fault.Of(RhinoReason.Mismatched, (port.Key, port.GetType(), typeof(T)))
             : (typed.Initial || typed.Default.Filter(_ => CanInitialize).Map(static item => Garden.TreeFromList([item])))
-                .Traverse(tree => Carrier.IsNone ? Fin.Succ<ITree>(tree)
-                    : Initialize.ToFin(Fault.Of(RhinoReason.Unsupported, (port.Key, nameof(Port<T>.Initial))))
-                        .Bind(initialize => tree.MapPears((_, pear) => Encoded(pear, item => Try.lift(() => initialize(item)).Run())))).As();
+                .Traverse(tree => Encoded(tree)).As();
 
     internal override Fin<AbstractParameter> Create(Port port)
         => (Source.Map(source => Try.lift<AbstractParameter>(() => source(port)).Run())
@@ -117,7 +150,8 @@ public sealed record Wire<T> : Wire where T : notnull {
             || TypeDefinition.Assistant<T>().Map(assistant => assistant.Parameter(port.Nomen, port.Access)))
             .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(StandardIoId(typeof(T)))).Run()
                 .Bind(held => Conversions.Required(held, subject: typeof(T))))
-            .Map(parameter => {
+            .Bind(parameter => Try.lift(() => {
+                _ = Conversions.Present(Carrier.IsNone || Source.IsSome, parameter).Iter(held => ParameterLayout.Describe(port, held, created: true));
                 _ = Optional(parameter as IParameter<T>)
                     .Filter(_ => Carrier.IsNone)
                     .Iter(typed => Presets.Iter(preset => typed.Presets.Add(preset)));
@@ -127,16 +161,46 @@ public sealed record Wire<T> : Wire where T : notnull {
                     .Iter(hint => ignore(parameter switch {
                         NumberParameter number => fun(() => number.Hint = hint)(),
                         IntegerParameter integer => fun(() => {
-                            int lower = (int)decimal.Clamp(decimal.Floor(hint.Lower), int.MinValue, int.MaxValue);
-                            int upper = int.Max(lower, (int)decimal.Clamp(decimal.Ceiling(hint.Upper), int.MinValue, int.MaxValue));
-                            int current = int.Clamp((int)decimal.Clamp(decimal.Round(hint.Value, MidpointRounding.ToEven), int.MinValue, int.MaxValue), lower, upper);
+                            int lower = int.CreateSaturating(decimal.Floor(hint.Lower));
+                            int upper = int.Max(lower, int.CreateSaturating(decimal.Ceiling(hint.Upper)));
+                            int current = int.Clamp(int.CreateSaturating(decimal.Round(hint.Value, MidpointRounding.ToEven)), lower, upper);
                             integer.Hint = new UiInteger(current, lower, upper);
                         })(),
                         _ => unit,
                     }));
                 _ = Configure.Iter(configure => configure(parameter));
                 return parameter;
-            });
+            }).Run());
+
+    // --- [CARRIERS]
+
+    internal static Option<Tree<T>> Carried(Access access, object value)
+        => (access, value) switch {
+            (_, Tree<T> tree) => Some(tree),
+            (Access.Item, Pear<T> pear) => Some(Garden.TreeFromPears([pear])),
+            (Access.Item, Option<T> option) => option.Map(static item => Garden.TreeFromList([item])),
+            (Access.Twig, Twig<T> twig) => Some(Garden.TreeFromTwigs<T>([twig])),
+            (Access.Twig, IEnumerable<T> items) => Some(Garden.TreeFromList(items)),
+            (Access.Twig, IEnumerable<Option<T>> items) => Some(Garden.TreeFromPears(items.Select(static item => item.Map(Pear<T>.Create).ValueUnsafe()))),
+            (Access.Tree, IEnumerable<Seq<T>> branches) => Some(Garden.TreeFromTwigs(branches.Select(static branch => Garden.TwigFromList(branch)))),
+            _ => None,
+        };
+
+    internal override Fin<object?> Unpacked(object? data)
+        => data switch {
+            null => Fin.Succ<object?>(value: null),
+            IPear pear => Decoded(None, pear).Map(static object? (item) => item),
+            ITwig twig => Decoded(None, twig).Map(static object? (items) => items),
+            ITree tree => Decoded(tree).Map(static object? (items) => items),
+            _ => Fault.Of(RhinoReason.Mismatched, (Item, data.GetType())),
+        };
+
+    internal override Fin<ITree> Packed(Access access, object? value)
+        => value switch {
+            null => Fin.Succ(Garden.ITreeEmpty()),
+            T item when access is Access.Item && value is not (Pear<T> or Option<T>) => Encoded(Garden.TreeFromList([item])),
+            _ => Carried(access, value).ToFin(Fault.Of(RhinoReason.Mismatched, (access, value.GetType(), Item))).Bind(tree => Encoded(tree)),
+        };
 
     // --- [VALUES]
 
@@ -152,19 +216,22 @@ public sealed record Wire<T> : Wire where T : notnull {
             (Access.Item, Access.Item) when port.HasDefault || port.Requirement is Requirement.MayBeNull or Requirement.MayBeMissing => Fin.Succ<object?>(value: null),
             (Access.Item, Access.Item) => Fault.Of(RhinoReason.Missing, at.Access.NameIn(index)),
             (Access.Twig, (Access.Twig or Access.Tree) and var target) when at.Access.GetITwig(index, out ITwig twig) && twig is not null =>
-                (twig is Twig<T> native && Carrier.IsNone
-                    ? native
-                    : twig.MapPears((_, pear) => Decoded(at, pear), at.Token))
+                Decoded(at, twig)
                 .Map(object? (value) => target is Access.Twig ? value : Garden.TreeFromTwigs<T>([value])),
             (Access.Item or Access.Twig, Access.Twig) => Garden.TwigEmpty<T>(),
             (Access.Tree, Access.Tree) when at.Access.GetITree(index, out ITree tree) && tree is not null =>
-                tree is Tree<T> native && Carrier.IsNone ? native : tree.MapPears((_, pear) => Decoded(at, pear), at.Token).Map(static object? (items) => items),
+                Decoded(tree, at, at.Token).Map(static object? (items) => items),
             (Access.Item or Access.Twig or Access.Tree, Access.Tree) => Garden.TreeEmpty<T>(),
             (var actual, var declared) => Fault.Of(RhinoReason.Mismatched, (at.Access.NameIn(index), actual, declared)),
         };
 
-    private Fin<Pear<T>> Decoded(Solving at, IPear pear)
-        => pear is Pear<T> typed && Carrier.IsNone ? typed : Decode(at, pear.Item).Map(item => Garden.Pear(item, pear.Meta));
+    private Fin<Pear<T>> Decoded(Option<Solving> context, IPear pear)
+        => pear is Pear<T> typed && Carrier.IsNone ? typed : Try.lift(() => Decode(context, pear.Item)).Run().Map(item => Garden.Pear(item, pear.Meta));
+
+    private Fin<Twig<T>> Decoded(Option<Solving> context, ITwig twig)
+        => twig is Twig<T> native && Carrier.IsNone
+            ? native
+            : twig.MapPears((_, pear) => Decoded(context, pear), context.Map(static at => at.Token).IfNone(default(CancellationToken)));
 
     private static Fin<T> Brokered(object? converted, object held)
         => converted is T value ? value : Garden.IPear(held).Converted<T>(held, Merit.Fair).Map(static pear => pear.Item);
@@ -174,8 +241,7 @@ public sealed record Wire<T> : Wire where T : notnull {
             inner: Conversions.Present(reason).Map(static message => Error.New(message)));
 
     internal override Fin<Unit> Write(Solving at, int index, Port port, object? value) {
-        Fin<IPear> Convert(IPear pear) => Encoded(pear, item => Encode(at, item));
-        Fin<Unit> Branch(Twig<T> twig) => (Carrier.IsNone ? Fin.Succ<ITwig>(twig) : twig.MapPears((_, pear) => Convert(pear), at.Token))
+        Fin<Unit> Branch(Twig<T> twig) => (Carrier.IsNone ? twig : twig.MapPears((_, pear) => Encoded(at, pear), at.Token))
             .Map(encoded => at.Write(() => at.Access.SetTwig(index, encoded)));
         return (port.Access, value) switch {
             (_, null) => unit,
@@ -189,13 +255,11 @@ public sealed record Wire<T> : Wire where T : notnull {
             (Access.Twig, Twig<T> twig) => Branch(twig),
             (Access.Twig, IEnumerable<Option<T>> items) => Branch(Garden.TwigFromPears(items.Select(static item => item.Map(Pear<T>.Create).ValueUnsafe()))),
             (Access.Twig, IEnumerable<T> items) => Branch(Garden.TwigFromList(items)),
-            (Access.Tree, Tree<T> tree) => Carrier.IsNone
-                ? at.Written(index, tree)
-                : tree.MapPears((_, pear) => Convert(pear), at.Token).Map(items => at.Written(index, items)),
+            (Access.Tree, Tree<T> tree) => Encoded(tree, at, at.Token).Map(items => at.Written(index, items)),
             (_, var other) => Fault.Of(RhinoReason.Mismatched, (port.Key, other.GetType(), typeof(T))),
         };
     }
 
-    private static Fin<IPear> Encoded(IPear pear, Func<T, Fin<object>> encode)
-        => encode((T)pear.Item).Map(value => Garden.IPear(value, pear.Meta));
+    private Fin<IPear> Encoded(Option<Solving> context, IPear pear)
+        => Try.lift(() => Encode(context, (T)pear.Item)).Run().Map(value => Garden.IPear(value, pear.Meta));
 }

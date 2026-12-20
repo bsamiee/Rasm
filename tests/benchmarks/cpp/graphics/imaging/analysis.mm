@@ -1,5 +1,4 @@
 #import <Metal/Metal.h>
-#include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -12,7 +11,6 @@
 #include <memory>
 #include <ranges>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "metal/compute.hpp"
@@ -28,164 +26,96 @@ namespace bench::imaging {
 
 namespace {
 
-using test::metal::Compute_harness;
-using test::metal::Dispatch;
-using test::metal::Fill;
-using test::metal::Step;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::uint32_t histogram_bins = 256U;
-constexpr std::int32_t bins_per_stop = 32;
-constexpr std::size_t histogram_planes = 4U;
-constexpr Extent tile_grid{.width = 16U, .height = 16U};
-constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
-constexpr std::uint32_t minimum_side = 8U;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Histogram_row {
-    std::string_view name;
-    Content content;
-};
-
-struct Tile_tones_row {
-    std::string_view name;
-    float low;
-    float high;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto histogram_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Content content) -> void {
-    const Extent extent = extent_of(state);
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return lift(
-            [&](id<MTLBuffer> settings, id<MTLBuffer> origin, id<MTLBuffer> bins, id<MTLTexture> counts, id<MTLTexture> first, id<MTLTexture> second) {
-                const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                    return {
-                        Fill{.buffer = bins},
-                        Dispatch{
-                            .entry = "histogram_accumulate",
-                            .grid = extent.size(),
-                            .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
-                            .textures = {{.index = 0, .texture = source}}
-                        },
-                        Dispatch{
-                            .entry = "histogram_counts",
-                            .grid = MTLSizeMake(histogram_bins, 1U, 1U),
-                            .buffers = {{.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
-                            .textures = {{.index = 0, .texture = counts}}
-                        }
-                    };
+auto histogram(const test::metal::Compute_harness& harness, const benchmark::State& state, Content content) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    const auto extent = extent_of(state);
+    constexpr Histogram_accumulate parameters{
+        .luminance = rec709_luminance, .bins_per_stop = 32, .bins = 256, .floor = 1.0F, .reference = 1.0F, .origin = 0.0F, .linear_span = 1.0F, .alpha = metal_pixel_alpha_straight
+    };
+    constexpr Extent counts_extent{.width = parameters.bins, .height = 1U};
+    return lift(
+        [&](id<MTLBuffer> settings, id<MTLBuffer> origin, id<MTLBuffer> bins, id<MTLTexture> counts) {
+            return sampled_workload(harness, extent, counts, 0U, {.alpha = parameters.alpha, .content = content}, [&](id<MTLTexture> source) {
+                return std::vector<test::metal::Step>{
+                    test::metal::Fill{.buffer = bins},
+                    test::metal::Dispatch{
+                        .entry = "histogram_accumulate",
+                        .grid = extent.size(),
+                        .buffers = {{.buffer = settings}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
+                        .textures = {{.texture = source}}
+                    },
+                    kernel({.entry = "histogram_counts", .buffers = {{.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}}}, counts_extent, counts)
                 };
-                return Gpu_workload{.frames = {frame(first), frame(second)}, .output = counts, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
-            },
-            harness.upload(std::views::single(Histogram_accumulate{
-                .luminance = rec709_luminance,
-                .bins_per_stop = bins_per_stop,
-                .bins = histogram_bins,
-                .floor = 1.0F,
-                .reference = 1.0F,
-                .origin = 0.0F,
-                .linear_span = 1.0F,
-                .alpha = metal_pixel_alpha_straight
-            })),
-            harness.upload(std::views::single(metal_grid_origin{})),
-            harness.buffer(NSUInteger{histogram_planes * histogram_bins * sizeof(std::uint32_t)}),
-            plane_of(harness, {.width = histogram_bins, .height = 1U}, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U, content),
-            image_of(harness, extent, 1U, content));
+            });
+        },
+        harness.upload(std::views::single(parameters)),
+        harness.upload(std::views::single(metal_grid_origin{})),
+        harness.buffer(counts_extent.pixels() * sizeof(std::array<std::uint32_t, 4>)),
+        plane_of(harness, counts_extent, MTLPixelFormatRGBA32Float));
+}
+
+auto texture_digest(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    const auto extent = extent_of(state);
+    return harness.buffer(sizeof(std::array<std::uint32_t, 4>)).and_then([&](id<MTLBuffer> sums) {
+        return sampled_workload(harness, extent, sums, 0U, {}, [&](id<MTLTexture> source) {
+            return std::vector<test::metal::Step>{
+                test::metal::Fill{.buffer = sums}, test::metal::Dispatch{.entry = "texture_digest", .grid = extent.size(), .buffers = {{.buffer = sums}}, .textures = {{.texture = source}}}
+            };
+        });
     });
 }
 
-[[gnu::aligned(128)]] auto texture_digest_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    const Extent extent = extent_of(state);
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return lift(
-            [&](id<MTLBuffer> sums, id<MTLTexture> first, id<MTLTexture> second) {
-                const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                    return {Fill{.buffer = sums}, Dispatch{.entry = "texture_digest", .grid = extent.size(), .buffers = {{.index = 0, .buffer = sums}}, .textures = {{.index = 0, .texture = source}}}};
-                };
-                return Gpu_workload{.frames = {frame(first), frame(second)}, .output = sums, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
-            },
-            harness.buffer(NSUInteger{4U * sizeof(std::uint32_t)}),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U));
-    });
-}
-
-[[gnu::aligned(128)]] auto palette_labels_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    const Extent extent = extent_of(state);
+auto palette_labels(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto clusters = static_cast<std::uint32_t>(state.range(2));
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return lift(
-            [&](id<MTLBuffer> origin, id<MTLTexture> means) {
-                return filter_of(harness, extent, {.entry = "palette_labels", .buffers = {{.index = 1, .buffer = origin}}, .textures = {{.index = 2, .texture = means}}});
-            },
-            harness.upload(std::views::single(metal_grid_origin{})),
-            ramp_of(harness, clusters, 0U));
-    });
+    return lift(
+        [&](id<MTLBuffer> origin, id<MTLTexture> means) {
+            return filter_of(harness, extent_of(state), {.entry = "palette_labels", .buffers = {{.index = 1, .buffer = origin}}, .textures = {{.index = 2, .texture = means}}});
+        },
+        harness.upload(std::views::single(metal_grid_origin{})),
+        ramp_of(harness, clusters, 0U));
 }
 
-[[gnu::aligned(128)]] auto minimum_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    const Extent extent = extent_of(state);
-    const auto per_level = static_cast<std::uint32_t>(std::countr_zero(minimum_side));
-    const auto depth = (static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U)) + per_level - 1U) / per_level;
-    const auto levels = std::views::iota(1U, depth + 1U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, std::size_t{per_level} * level); }) | std::ranges::to<std::vector>();
-    const std::size_t reduced_pixels = std::ranges::fold_left(levels | std::views::transform(&Extent::pixels), extent.pixels(), std::plus{});
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return lift(
-            [&](id<MTLBuffer> quads, id<MTLTexture> first, id<MTLTexture> second, const std::vector<id<MTLTexture>>& pyramid) {
-                const auto frame = [&](id<MTLTexture> source) {
-                    return std::views::indices(levels.size()) | std::views::transform([&](std::size_t at) -> Step {
-                        return Dispatch{
-                            .entry = "image_minimum",
-                            .grid = levels[at].size(),
-                            .buffers = {{.index = 0, .buffer = quads}},
-                            .textures = {{.index = 0, .texture = pyramid[at]}, {.index = 1, .texture = at == 0U ? source : pyramid[at - 1U]}}
-                        };
-                    }) | std::ranges::to<std::vector>();
-                };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = pyramid.back(),
-                    .pixels = extent.pixels(),
-                    .bytes = ((2U * reduced_pixels) - extent.pixels() - levels.back().pixels()) * sizeof(float),
-                    .complexity = extent.pixels()
-                };
-            },
-            harness.upload(std::views::single(minimum_side / 2U)),
-            r32_plane_of(harness, extent, 0U, 1.0F),
-            r32_plane_of(harness, extent, 1U, 1.25F),
-            test::metal::collected(levels | std::views::transform([&](Extent level) { return plane_of(harness, level, MTLPixelFormatR32Float); })));
-    });
+auto minimum(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    const auto extent = extent_of(state);
+    constexpr std::uint32_t quads = 4U;
+    constexpr auto shift = static_cast<std::size_t>(std::countr_zero(2U * quads));
+    const auto bits = static_cast<std::size_t>(std::bit_width(std::max({extent.width, extent.height, 1U}) - 1U));
+    const auto depth = std::max(1UZ, (bits + shift - 1U) / shift);
+    const auto levels = std::views::iota(1UZ, depth + 1U) | std::views::transform([extent](std::size_t level) { return reduced(extent, level * shift); }) | std::ranges::to<std::vector>();
+    const auto intermediates = std::ranges::fold_left(levels | std::views::transform(&Extent::pixels), 0UZ, std::plus{});
+    return lift(
+        [&](id<MTLBuffer> settings, id<MTLTexture> first, id<MTLTexture> second, const std::vector<id<MTLTexture>>& pyramid) {
+            const auto frame = [&](id<MTLTexture> source) {
+                return std::views::zip_transform(
+                           [&](Extent level, id<MTLTexture> input, id<MTLTexture> output) -> test::metal::Step {
+                               return kernel({.entry = "image_minimum", .buffers = {{.buffer = settings}}}, level, output, {input});
+                           },
+                           levels,
+                           std::views::concat(std::views::single(source), pyramid),
+                           pyramid)
+                       | std::ranges::to<std::vector>();
+            };
+            const auto bytes = (extent.pixels() + intermediates * 2U - levels.back().pixels()) * sizeof(float);
+            return workload_of(extent, pyramid.back(), bytes, 1U, std::array{first, second}, frame);
+        },
+        harness.upload(std::views::single(quads)),
+        r32_plane_of(harness, extent, 0U, 1.0F),
+        r32_plane_of(harness, extent, 1U, 1.25F),
+        test::metal::collected(levels | std::views::transform([&](Extent level) { return plane_of(harness, level, MTLPixelFormatR32Float); })));
 }
 
-[[gnu::aligned(128)]] auto tile_tones_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Tile_tones_row row) -> void {
-    const Extent extent = extent_of(state);
-    const Tile_tones_parameters parameters{.luminance = rec709_luminance, .columns = tile_grid.width, .rows = tile_grid.height, .low = row.low, .high = row.high};
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return lift(
-            [&](id<MTLBuffer> settings, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
-                const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                    return {Dispatch{
-                        .entry = "tile_tones",
-                        .buffers = {{.index = 0, .buffer = settings}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}},
-                        .threadgroup = MTLSizeMake(16U, 16U, 1U),
-                        .threadgroups = tile_grid.size()
-                    }};
-                };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = (extent.pixels() + tile_grid.pixels()) * texel_bytes, .complexity = extent.pixels()
-                };
-            },
-            harness.upload(std::views::single(parameters)),
-            plane_of(harness, tile_grid, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U));
-    });
+auto tile_tones(const test::metal::Compute_harness& harness, const benchmark::State& state, float low, float high) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+    constexpr Extent tiles{.width = 16U, .height = 16U};
+    const Tile_tones_parameters parameters{.luminance = rec709_luminance, .columns = tiles.width, .rows = tiles.height, .low = low, .high = high};
+    return lift(
+        [&](id<MTLBuffer> settings, id<MTLTexture> output) {
+            return sampled_workload(harness, extent_of(state), output, tiles.pixels() * texel_bytes, {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
+                return kernel({.entry = "tile_tones", .buffers = {{.buffer = settings}}, .threadgroup = MTLSizeMake(16U, 16U, 1U), .threadgroups = tiles.size()}, tiles, output, {source});
+            });
+        },
+        harness.upload(std::views::single(parameters)),
+        plane_of(harness, tiles, MTLPixelFormatRGBA32Float));
 }
 
 }
@@ -193,17 +123,14 @@ struct Tile_tones_row {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    constexpr std::array histogram_rows{
-        Histogram_row{.name = "imaging/analysis/histogram/natural", .content = Content::natural}, Histogram_row{.name = "imaging/analysis/histogram/flat", .content = Content::flat}
-    };
-    constexpr std::array tile_rows{
-        Tile_tones_row{.name = "imaging/analysis/tile_tones/exact", .low = 0.0F, .high = 1.0F}, Tile_tones_row{.name = "imaging/analysis/tile_tones/quantile", .low = 0.05F, .high = 0.95F}
-    };
-    std::ranges::for_each(histogram_rows, [&](const Histogram_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, histogram_case, context, row.content), resolutions); });
-    sized(*benchmark::RegisterBenchmark("imaging/analysis/texture_digest", texture_digest_case, context), resolutions);
-    sized(*benchmark::RegisterBenchmark("imaging/analysis/palette_labels", palette_labels_case, context), resolutions, Parameter{.name = "clusters", .values = cluster_counts});
-    sized(*benchmark::RegisterBenchmark("imaging/analysis/minimum", minimum_case, context), resolutions);
-    std::ranges::for_each(tile_rows, [&](const Tile_tones_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, tile_tones_case, context, row), resolutions); });
+    static constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
+    register_workload(context, "imaging/analysis/histogram/natural", std::bind_back(histogram, Content::natural));
+    register_workload(context, "imaging/analysis/histogram/flat", std::bind_back(histogram, Content::flat));
+    register_workload(context, "imaging/analysis/texture_digest", texture_digest);
+    register_workload(context, "imaging/analysis/palette_labels", palette_labels, Parameter{.name = "clusters", .values = cluster_counts});
+    register_workload(context, "imaging/analysis/minimum", minimum);
+    register_workload(context, "imaging/analysis/tile_tones/exact", std::bind_back(tile_tones, 0.0F, 1.0F));
+    register_workload(context, "imaging/analysis/tile_tones/quantile", std::bind_back(tile_tones, 0.05F, 0.95F));
 }
 
 }

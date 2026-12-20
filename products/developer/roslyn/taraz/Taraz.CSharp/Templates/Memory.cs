@@ -2,7 +2,7 @@
 namespace Taraz.Templates;
 
 internal static class MemoryTemplates {
-    [Rule("TRZ3126")]
+    [Rule("TNET0503")]
     internal static Template[] Fill<T>() => [
         new((Span<T> span, T value) => span.Fill(value),
             (Span<T> span, T value) => {

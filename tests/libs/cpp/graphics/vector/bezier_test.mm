@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -22,7 +18,6 @@
 namespace {
 
 using Catch::Matchers::WithinAbs;
-using shading::probe;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -53,7 +48,7 @@ constexpr auto winding_reference = [](const std::array<std::array<float, 2>, 4>&
 constexpr auto distance_reference = [](const std::array<std::array<float, 2>, 4>& curve) static {
     const auto target = complex_point(curve[3]);
     const auto dist_sq = [&](double param) { return std::norm(bezier_at(curve, param) - target); };
-    const auto best = std::ranges::min(std::views::indices(samples + 1), {}, [&](int step) { return dist_sq(double(step) / samples); });
+    const auto [_, best] = std::ranges::min(std::views::indices(samples + 1) | std::views::transform([&](int step) { return std::pair{dist_sq(double(step) / samples), step}; }));
     const double lo = std::max(0.0, double(best - 1) / samples);
     const double hi = std::min(1.0, double(best + 1) / samples);
     constexpr double inv_phi = 1.0 / std::numbers::phi;
@@ -67,18 +62,20 @@ constexpr auto distance_reference = [](const std::array<std::array<float, 2>, 4>
     return std::min({dist_sq(lo), dist_sq(hi), dist_sq(std::midpoint(lower, upper))});
 };
 
-constexpr auto check_curves = [](const std::vector<std::array<std::array<float, 2>, 4>>& curves, auto check) static {
-    const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
-    std::ranges::for_each(std::views::zip(curves, actual), [&check](const auto& entry) {
-        const auto [curve, got] = entry;
-        CAPTURE(curve);
-        check(curve, got);
-    });
+struct Curves : shading::Probes {
+    auto observe(const std::vector<std::array<std::array<float, 2>, 4>>& curves, auto&& compare) const -> void {
+        const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
+        std::ranges::for_each(std::views::zip(curves, actual), [&compare](const auto& entry) {
+            const auto& [curve, got] = entry;
+            CAPTURE(curve);
+            compare(curve, got);
+        });
+    }
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Quadratic winding agrees with independent polyline crossings including half-open vertices", "[gpu][shading][bezier]") {
+TEST_CASE_METHOD(Curves, "Quadratic winding agrees with independent polyline crossings including half-open vertices", "[gpu][shading][bezier]") {
     const auto signs = std::views::indices(8U) | std::views::transform([](unsigned mask) {
         return std::array{
             std::array<float, 2>{-1, (mask & 1U) ? 1.0F : -1.0F}, std::array<float, 2>{2, (mask & 2U) ? 3.0F : -3.0F}, std::array<float, 2>{3, (mask & 4U) ? 1.0F : -1.0F}, std::array<float, 2>{0, 0}
@@ -95,10 +92,10 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
             {{{-1, 0.3F}, {0, 0}, {1, 0}, {0, 0}}},
             {{{0.25F, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}, {0, 0}}},
             {{{2, 1}, {-1e6F, -1e6F}, {-2e6F, -1999999}, {0, 0}}}});
-    check_curves(std::views::concat(signs, limits) | std::ranges::to<std::vector>(), [](const auto& curve, const auto& got) static { CHECK_THAT(got[0], WithinAbs(winding_reference(curve), 0)); });
+    observe(std::views::concat(signs, limits) | std::ranges::to<std::vector>(), [](const auto& curve, const auto& got) static { CHECK_THAT(got[0], WithinAbs(winding_reference(curve), 0)); });
 }
 
-TEST_CASE("A quadratic distance finds the global minimum even on a folded or collapsed segment", "[gpu][shading][bezier]") {
+TEST_CASE_METHOD(Curves, "A quadratic distance finds the global minimum even on a folded or collapsed segment", "[gpu][shading][bezier]") {
     constexpr std::array across{-3.0F, -0.125F, 0.0F, 0.1F, 0.15F, 3.0F};
     constexpr std::array above{-1.0F, 1.0F, 2.0F};
     const auto arch = std::views::indices(across.size() * above.size()) | std::views::transform([&](std::size_t index) {
@@ -106,7 +103,7 @@ TEST_CASE("A quadratic distance finds the global minimum even on a folded or col
     });
     constexpr auto degenerate =
         std::to_array<std::array<std::array<float, 2>, 4>>({{{{-1, 0}, {0, 0}, {1, 0}, {0, 2}}}, {{{2, 3}, {2, 3}, {2, 3}, {4, 4}}}, {{{-1, 0}, {1, 0}, {-1, 0}, {0.05F, 0.01F}}}});
-    check_curves(std::views::concat(arch, degenerate) | std::ranges::to<std::vector>(), [](const auto& curve, const auto& got) static {
+    observe(std::views::concat(arch, degenerate) | std::ranges::to<std::vector>(), [](const auto& curve, const auto& got) static {
         REQUIRE(std::isfinite(got[1]));
         CHECK_THAT(double(got[1]), WithinAbs(distance_reference(curve), 1e-5));
     });

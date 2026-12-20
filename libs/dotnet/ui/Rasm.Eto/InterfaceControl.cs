@@ -178,7 +178,7 @@ public sealed class InterfaceControl : Panel {
             await predecessor.ConfigureAwait(false);
             using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(environment.Token, _stopping.Token);
             using EnvIO scope = EnvIO.New(environment.Resources, stopping.Token, stopping, environment.SyncContext);
-            IO<InterfaceSession<TState>> showing = IO.lift<Unit>(Started).Bind(_ => open.Transferring(Adopt, Abandon));
+            IO<InterfaceSession<TState>> showing = IO.lift(Started).Bind(_ => open.Transferring(Adopt, Abandon));
             return await PaneHost.OnUi(() => showing.RunSafeAsync(scope).AsTask()).ConfigureAwait(false);
         } finally {
             bool release;
@@ -193,7 +193,7 @@ public sealed class InterfaceControl : Panel {
         Fin<Unit> Started() => Fault.Unless(!_closed, SkiaReason.Refused, nameof(InterfaceControl)).Map(_ => Closed());
 
         IO<InterfaceSession<TState>> Adopt(InterfaceSession<TState> session)
-            => IO.lift<InterfaceSession<TState>>(() => PaneHost.OnUi(() => Adopted(session)));
+            => IO.lift(() => PaneHost.OnUi(() => Adopted(session)));
 
         static IO<Unit> Abandon(InterfaceSession<TState> session) => IO.lift(() => PaneHost.OnUi(session.Dispose));
 

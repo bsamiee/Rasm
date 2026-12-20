@@ -48,6 +48,29 @@ namespace {
 
 enum class Defect : std::uint8_t { efficiency_core, host_stopped_counting, thermal_change };
 
+class Hosting {
+public:
+    explicit Hosting(const Host& host) noexcept
+        : previous_{std::exchange(active(), &host)} {}
+
+    Hosting(const Hosting&) = delete;
+    auto operator=(const Hosting&) -> Hosting& = delete;
+    ~Hosting() { active() = previous_; }
+
+    static auto thermal() -> std::optional<Thermal> {
+        const auto* host = active();
+        return host != nullptr && host->thermal ? host->thermal() : std::nullopt;
+    }
+
+private:
+    static auto active() noexcept -> const Host*& {
+        static constinit const Host* host{};
+        return host;
+    }
+
+    const Host* previous_;
+};
+
 struct Call_site {
     std::vector<std::string> stack;
     double allocations;
@@ -306,7 +329,7 @@ struct Measurement::Session {
             const auto baseline = sample();
             return Reading::none().after(baseline, sample(), Reading::none());
         }()};
-        std::optional<Thermal> thermal{thermal_state()};
+        std::optional<Thermal> thermal{Hosting::thermal()};
         bool interrupted{false};
 
         auto begin() const -> Reading { return sample(); }
@@ -333,7 +356,7 @@ struct Measurement::Session {
                     .defect = Defect::efficiency_core
                 },
                 Defect_check{.triggered = interrupted, .defect = Defect::host_stopped_counting},
-                Defect_check{.triggered = thermal_state() != thermal, .defect = Defect::thermal_change}
+                Defect_check{.triggered = Hosting::thermal() != thermal, .defect = Defect::thermal_change}
             };
             return Note{.defects = defects | std::views::filter(&Defect_check::triggered) | std::views::transform(&Defect_check::defect) | std::ranges::to<std::vector>(), .sites = {}};
         }
@@ -411,7 +434,7 @@ auto describe(std::string_view owner, std::span<const Metric> metrics) -> void {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto run(std::span<char*> arguments, const std::function<void(std::string_view)>& report) noexcept -> int {
+auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) noexcept -> int {
     const auto fail = [&report](std::string_view reason) noexcept {
         return contain(
             [&] {
@@ -420,10 +443,11 @@ auto run(std::span<char*> arguments, const std::function<void(std::string_view)>
             },
             [](std::string_view) static noexcept { return EXIT_FAILURE; });
     };
-    const auto execute = [] static {
+    const auto execute = [&host] {
+        const Hosting hosting{host};
         benchmark::AddCustomContext("counting_environment", counting_environment());
         benchmark::AddCustomContext("counting", bench_ledger_hooked() ? "true" : "false");
-        prepare_host();
+        host.prepare();
         describe("measurement", std::views::concat(published | std::views::transform(&Published::metric), beside) | std::ranges::to<std::vector>());
         benchmark::AddCustomContext("compiler", __VERSION__);
         register_benchmarks();

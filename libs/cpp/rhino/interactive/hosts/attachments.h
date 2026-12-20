@@ -50,10 +50,13 @@ typedef enum rhino_selection_scope : uint32_t {
 typedef enum __attribute__((flag_enum)) rhino_conduit_flags : uint32_t {
     rhino_conduit_flags_none = 0U,
     rhino_conduit_flags_exclusive = 1U << 0U,
-    rhino_conduit_flags_extents = 1U << 1U
+    rhino_conduit_flags_extents = 1U << 1U,
+    rhino_conduit_flags_live_only = 1U << 2U
 } rhino_conduit_flags;
 
 typedef enum rhino_host_kind : uint32_t { rhino_host_kind_overlay, rhino_host_kind_widget, rhino_host_kind_phantom, rhino_host_kind_grips, rhino_host_kind_conduit } rhino_host_kind;
+
+typedef enum __attribute__((flag_enum)) rhino_host_flags : uint32_t { rhino_host_flags_none = 0U, rhino_host_flags_grips_deletable = 1U << 0U } rhino_host_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -150,7 +153,7 @@ typedef union rhino_host_data {
 typedef struct rhino_host {
     rhino_host_data data;
     rhino_host_kind kind;
-    uint32_t reserved;
+    rhino_host_flags flags;
 } rhino_host;
 
 #pragma clang assume_nonnull end

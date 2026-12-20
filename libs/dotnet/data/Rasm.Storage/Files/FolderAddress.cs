@@ -11,14 +11,12 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
     internal const string Meta = ".meta";
     internal const string Manifest = ".manifest";
     internal const string Lock = ".lock";
+    internal const string Complete = ".published";
 
     private static readonly FrozenSet<string> s_hidden = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, Meta, Manifest, Lock, FilePublication.Temporary.To());
-    private static readonly FrozenDictionary<string, CodecKind> s_formats
-        = CodecKind.Items.ToFrozenDictionary(static kind => $"{FileExtension.Mark}{kind.Key}", StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Visit blobs in ordinal key order using bounded pages and return the number visited. Returning false stops scanning.</summary>
-    public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit, int batchSize = 256)
-        => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobs(page, visit, batchSize));
+    private static readonly FrozenDictionary<string, (CodecKind Kind, int Order)> s_formats
+        = CodecKind.Items.Index().ToFrozenDictionary(static row => $"{FileExtension.Mark}{row.Item.Key}",
+            static row => (Kind: row.Item, Order: row.Index), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Stream blobs in filesystem enumeration order without global sorting and return the number visited. Returning false stops scanning.</summary>
     public static Operation<long> ScanUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> visit, Option<int> limit = default)
@@ -32,17 +30,15 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
 
     internal static bool Hidden(ReadOnlySpan<char> name) => s_hidden.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(name));
 
-    internal static Option<(string Key, CodecKind Kind)> Document(string name)
-        => s_formats.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Path.GetExtension(name.AsSpan()), out CodecKind? kind)
-            ? Some((Key: Path.ChangeExtension(name, extension: null), Kind: kind))
+    internal static Option<(string Key, CodecKind Kind, int Order)> Document(string name)
+        => s_formats.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Path.GetExtension(name.AsSpan()), out (CodecKind Kind, int Order) format)
+            ? Some((Key: Path.ChangeExtension(name, extension: null), format.Kind, format.Order))
             : None;
 
-    internal static Fin<Seq<NamePart>> Parts(string key) => toSeq(key.Split('/')).Traverse(segment => Segment(key, segment)).As();
-
-    private static Fin<NamePart> Segment(string key, string segment)
-        => from part in NamePart.Exact(segment).MapFail(error => Fault.Of(StorageReason.Invalid, (Key: key, Segment: segment), inner: error))
-           from visible in Fault.Unless(!Hidden(segment), StorageReason.Invalid, (Key: key, Segment: segment))
-           select part;
+    internal static Fin<Seq<NamePart>> Parts(string key)
+        => from parts in FolderPath.RelativeSegments(key).MapFail(error => Fault.Of(StorageReason.Invalid, key, inner: error))
+           from visible in Fault.Unless(!parts.Exists(static part => Hidden(part.To())), StorageReason.Invalid, key)
+           select parts;
 
     internal Fin<FilePath> ResolvedFile(string key) => Parts(key).Bind(Root.File);
 

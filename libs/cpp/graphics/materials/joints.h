@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/effects/lighting.h"
 #include "graphics/materials/grains.h"
 #include "graphics/materials/profiles.h"
 
@@ -10,15 +11,6 @@
 struct Rectangular_patch {
     float2 local;
     float2 span;
-
-    auto clipped(const float2 extent) const -> Rectangular_patch {
-        const float2 reach = 0.5F * span;
-        const float2 lower = metal::clamp(-extent - local, -reach, reach);
-        const float2 upper = metal::clamp(extent - local, -reach, reach);
-        return {local + 0.5F * (lower + upper), upper - lower};
-    }
-
-    auto share(const float2 extent) const -> float2 { return safe_div(clipped(extent).span, span, float2(metal::abs(local) <= extent)); }
 };
 
 struct Arris {
@@ -27,31 +19,27 @@ struct Arris {
 
     auto border(const float2 local) const -> float { return rounded_box(local, extent, radius); }
 
-    auto coverage(const Rectangular_patch patch) const -> float {
-        const float2 fill = patch.share(extent);
-        const float rectangle = fill.x * fill.y;
+    auto coverage(const Chart_footprint patch, const float rectangle) const -> float {
         const auto curved = [&] {
-            const float2 half_size(0.5F * radius);
             const auto corner = [&](const float2 side) {
-                const Rectangular_patch square{side * patch.local - extent + half_size, patch.span};
-                const auto inside = square.clipped(half_size);
-                const float2 strip = square.share(half_size);
-                const auto kept = [&] { return disc_moments(inside.local + half_size, float2(inside.span.x, 0.0F), float2(0.0F, inside.span.y), radius).area; };
-                return metal::all(strip > 0.0F) ? strip.x * strip.y * (1.0F - kept()) : 0.0F;
+                const Chart_footprint round{side * patch.center - extent + radius, side * patch.dx, side * patch.dy};
+                const Surface_location at{float3(round.center, 0.0F), float3(round.dx, 0.0F), float3(round.dy, 0.0F)};
+                const auto portion = round.clipped(at, float2(0.0F), float2(radius));
+                const auto removed = [&] { return portion.area * (1.0F - disc_moments(portion.at.point.xy, portion.at.dx.xy, portion.at.dy.xy, radius).area); };
+                return portion.area > 0.0F ? removed() : 0.0F;
             };
             const float removed = corner(float2(1.0F)) + corner(float2(-1.0F)) + corner(float2(1.0F, -1.0F)) + corner(float2(-1.0F, 1.0F));
             return metal::fdim(rectangle, removed);
         };
-        const bool corner = radius > 0.0F && metal::all(metal::abs(patch.local) + 0.5F * patch.span > extent - radius);
+        const bool corner = radius > 0.0F && metal::all(metal::abs(patch.center) + 0.5F * patch.span() > extent - radius);
         return rectangle > 0.0F && metal::all(extent > 0.0F) ? corner ? curved() : rectangle : 0.0F;
     }
 
     auto lip(const Rectangular_patch inside, const float reach) const -> float {
         const float2 width = inside.span / reach;
         const float2 outer = metal::max(extent - 0.5F * inside.span, 0.0F);
-        const float2 mean = safe_div(1.0F - metal::precise::exp(-width), width, float2(1.0F));
-        const float2 stable = metal::select(mean, 1.0F - width * (0.5F - width / 6.0F), width < 0.01F);
-        const float2 sides = stable * (metal::fast::exp(-(outer - inside.local) / reach) + metal::fast::exp(-(outer + inside.local) / reach)) - metal::fast::exp(-2.0F * extent / reach);
+        const float2 mean(mean_transmittance(0.0F, width.x), mean_transmittance(0.0F, width.y));
+        const float2 sides = mean * (metal::fast::exp(-(outer - inside.local) / reach) + metal::fast::exp(-(outer + inside.local) / reach)) - metal::fast::exp(-2.0F * extent / reach);
         const float2 flat = metal::saturate(sides);
         const float rounded = metal::fast::exp(metal::min(border(inside.local), 0.0F) / reach);
         return metal::mix(flat.x + flat.y * (1.0F - flat.x), rounded, detail_weight(safe_div(metal::max(inside.span.x, inside.span.y), radius)) * float(radius > 0.0F));

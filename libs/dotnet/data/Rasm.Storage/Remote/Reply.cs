@@ -11,7 +11,7 @@ namespace Rasm.Storage.Remote;
 
 internal sealed record Refusal(StorageReason Reason, string Subject, Option<int> Index, Option<NodaTime.Duration> RetryAfter = default) {
     internal static Seq<Refusal> Of(Error error)
-        => Unwrap(error).FoldM(static leaf => Seq(leaf switch {
+        => Causes(error).FoldM(static leaf => Seq(leaf switch {
             Fault<StorageReason> { Subject: RetryAfter { Subject: var subject, Delay: var delay } } fault
                 => new Refusal(fault.Reason.IfNone(StorageReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{subject}"), fault.Index, Some(delay)),
             Fault<StorageReason> fault
@@ -29,9 +29,17 @@ internal sealed record Refusal(StorageReason Reason, string Subject, Option<int>
                 refusal.RetryAfter.Match<object>(Some: delay => new RetryAfter(refusal.Subject, delay), None: () => refusal.Subject), refusal.Index))),
         };
 
+    private static Error Causes(Error error)
+        => Unwrap(error) switch {
+            ManyErrors many => Error.Many(many.Errors.Map(Causes)),
+            StorageFailure failure => Causes(failure.Cause),
+            var cause => cause,
+        };
+
     internal static Error Unwrap(Error error)
         => error switch {
             ManyErrors many => Error.Many(many.Errors.Map(Unwrap)),
+            _ when error.IsType<StorageFailure>() => error,
             _ => error.Exception.Bind(Unwrapped).IfNone(error),
         };
 
@@ -57,9 +65,13 @@ internal sealed record Refusal(StorageReason Reason, string Subject, Option<int>
         };
 }
 
+internal interface IValueReply<out TValue> {
+    public TValue Value { get; }
+}
+
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record Reply {
-    internal static Fin<T> At<T>(Seq<Reply> values, int index) where T : Reply
+    internal static Fin<T> At<T>(Seq<Reply> values, int index) where T : class
         => index >= 0 && index < values.Count && values[index] is T reply
             ? reply
             : Fault.Of(StorageReason.Unreadable, (Expected: typeof(T), Index: index, Received: values.Count));
@@ -72,51 +84,51 @@ internal closed record Reply {
 
     internal sealed record Void : Reply;
 
-    internal sealed record Flag(bool Value) : Reply;
+    internal sealed record Flag(bool Value) : Reply, IValueReply<bool>;
 
-    internal sealed record Count(Option<long> Value) : Reply;
+    internal sealed record Count(Option<long> Value) : Reply, IValueReply<Option<long>>;
 
-    internal sealed record Revised(Revision Value) : Reply;
+    internal sealed record Revised(Revision Value) : Reply, IValueReply<Revision>;
 
-    internal sealed record Document(Option<Stored<EncodedBytes>> Value) : Reply;
+    internal sealed record Document(Option<Stored<EncodedBytes>> Value) : Reply, IValueReply<Option<Stored<EncodedBytes>>>;
 
-    internal sealed record Documents(Seq<Stored<Unit>> Value) : Reply;
+    internal sealed record Documents(Seq<Stored<Unit>> Value) : Reply, IValueReply<Seq<Stored<Unit>>>;
 
-    internal sealed record Entry(Option<(EncodedBytes Value, Revision Revision)> Value) : Reply;
+    internal sealed record Entry(Option<(EncodedBytes Value, Revision Revision)> Value) : Reply, IValueReply<Option<(EncodedBytes Value, Revision Revision)>>;
 
-    internal sealed record Strings(Seq<string> Value) : Reply;
+    internal sealed record Strings(Seq<string> Value) : Reply, IValueReply<Seq<string>>;
 
-    internal sealed record Encoded(Seq<EncodedBytes> Value) : Reply;
+    internal sealed record Encoded(Seq<EncodedBytes> Value) : Reply, IValueReply<Seq<EncodedBytes>>;
 
-    internal sealed record SchemaSteps(Seq<SchemaStep> Value) : Reply;
+    internal sealed record SchemaSteps(Seq<SchemaStep> Value) : Reply, IValueReply<Seq<SchemaStep>>;
 
-    internal sealed record MaintenanceSteps(Seq<MaintenanceStep> Value) : Reply;
+    internal sealed record MaintenanceSteps(Seq<MaintenanceStep> Value) : Reply, IValueReply<Seq<MaintenanceStep>>;
 
-    internal sealed record Receipt(StreamReceipt Value) : Reply;
+    internal sealed record Receipt(StreamReceipt Value) : Reply, IValueReply<StreamReceipt>;
 
-    internal sealed record Events(Seq<RecordedEvent<EncodedBytes>> Value) : Reply;
+    internal sealed record Events(Seq<RecordedEvent<EncodedBytes>> Value) : Reply, IValueReply<Seq<RecordedEvent<EncodedBytes>>>;
 
-    internal sealed record Work(WriteOutcome<WorkId> Value) : Reply;
+    internal sealed record Work(WriteOutcome<WorkId> Value) : Reply, IValueReply<WriteOutcome<WorkId>>;
 
-    internal sealed record Leases(Seq<Lease<EncodedBytes, EncodedBytes>> Value) : Reply;
+    internal sealed record Leases(Seq<Lease<EncodedBytes, EncodedBytes>> Value) : Reply, IValueReply<Seq<Lease<EncodedBytes, EncodedBytes>>>;
 
-    internal sealed record LeaseStatus(LeaseOutcome Value) : Reply;
+    internal sealed record LeaseStatus(LeaseOutcome Value) : Reply, IValueReply<LeaseOutcome>;
 
-    internal sealed record WorkItems(Seq<WorkItem<EncodedBytes, EncodedBytes>> Value) : Reply;
+    internal sealed record WorkItems(Seq<WorkItem<EncodedBytes, EncodedBytes>> Value) : Reply, IValueReply<Seq<WorkItem<EncodedBytes, EncodedBytes>>>;
 
-    internal sealed record Blobs(Seq<BlobMeta> Value) : Reply;
+    internal sealed record Blobs(Seq<BlobMeta> Value) : Reply, IValueReply<Seq<BlobMeta>>;
 
-    internal sealed record File(WriteOutcome<FileReceipt> Value) : Reply;
+    internal sealed record File(WriteOutcome<FileReceipt> Value) : Reply, IValueReply<WriteOutcome<FileReceipt>>;
 
-    internal sealed record Link(Uri Value) : Reply;
+    internal sealed record Link(Uri Value) : Reply, IValueReply<Uri>;
 
-    internal sealed record Manifests(Seq<StageManifest> Value) : Reply;
+    internal sealed record Manifests(Seq<StageManifest> Value) : Reply, IValueReply<Seq<StageManifest>>;
 
-    internal sealed record Hits(Seq<Hit<EncodedBytes>> Value) : Reply;
+    internal sealed record Hits(Seq<Hit<EncodedBytes>> Value) : Reply, IValueReply<Seq<Hit<EncodedBytes>>>;
 
-    internal sealed record DocumentValues(Seq<Stored<EncodedBytes>> Value) : Reply;
+    internal sealed record DocumentValues(Seq<Stored<EncodedBytes>> Value) : Reply, IValueReply<Seq<Stored<EncodedBytes>>>;
 
-    internal sealed record LeaseResult(LeaseTransition Value) : Reply;
+    internal sealed record LeaseResult(LeaseTransition Value) : Reply, IValueReply<LeaseTransition>;
 
-    internal sealed record WorkSummaries(Seq<WorkSummary> Value) : Reply;
+    internal sealed record WorkSummaries(Seq<WorkSummary> Value) : Reply, IValueReply<Seq<WorkSummary>>;
 }

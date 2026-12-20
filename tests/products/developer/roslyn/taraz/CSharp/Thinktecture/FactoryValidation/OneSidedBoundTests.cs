@@ -17,7 +17,7 @@ public sealed class OneSidedBoundTests : CSharpRuleTest<OneSidedBoundRule> {
 
             internal float Offset { get; }
 
-            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:absolute|}, ref float {|TRZ1107:offset|}) =>
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TNET1102:absolute|}, ref float {|TNET1102:offset|}) =>
                 validationError = absolute > 0d && 1f > offset ? null : new ValidationError("outside");
         }
         """);
@@ -63,7 +63,7 @@ public sealed class OneSidedBoundTests : CSharpRuleTest<OneSidedBoundRule> {
 
         [ValueObject<double>]
         internal sealed partial class BypassesFiniteness {
-            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:value|}) {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TNET1102:value|}) {
                 if (double.IsFinite(value) || value > 0d) return;
                 validationError = new ValidationError("outside");
             }
@@ -71,7 +71,7 @@ public sealed class OneSidedBoundTests : CSharpRuleTest<OneSidedBoundRule> {
 
         [ValueObject<double>]
         internal sealed partial class DisjoinedBounds {
-            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:value|}) =>
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TNET1102:value|}) =>
                 validationError = value > 0d || value < 1d ? null : new ValidationError("outside");
         }
 
@@ -103,7 +103,7 @@ public sealed class OneSidedBoundTests : CSharpRuleTest<OneSidedBoundRule> {
                 internal double Inclusive { get; }
                 internal double Exclusive { get; }
 
-                static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:inclusive|}, ref double exclusive) =>
+                static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TNET1102:inclusive|}, ref double exclusive) =>
                     validationError = !double.IsNaN(inclusive) && inclusive > 0 && inclusive <= double.PositiveInfinity
                         && exclusive > 0 && exclusive < double.PositiveInfinity ? null : new ValidationError("outside");
             }

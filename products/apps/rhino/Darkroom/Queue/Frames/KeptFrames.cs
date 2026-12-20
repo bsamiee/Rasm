@@ -1,22 +1,16 @@
 using System.Drawing;
 using System.Globalization;
-using System.Text;
-using BitFaster.Caching.Lru;
-using BitFaster.Caching;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Quantization;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 
@@ -34,20 +28,17 @@ internal sealed partial class KeptSize {
 
 internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Generation, DateTime Written);
 
-internal sealed record KeptMetadata(Option<CameraView> Camera, Option<Rectangle> Region, Option<Seq<RenderChannel>> Channels, Fin<Option<DocumentStamp>> Stamp);
-
 // --- [STORAGE] -------------------------------------------------------------------------
 
 internal static class KeptFrames {
+    private static readonly FileExtension s_attempt = FileExtension.Create(".receipt");
     private static readonly FileExtension s_layers = FileExtension.Create(".exr");
     private static readonly Atom<HashMap<Guid, KeptGeneration>> s_latest = Atom(HashMap<Guid, KeptGeneration>());
-    private static readonly ICache<(KeptGeneration Kept, FilePath Path), KeptMetadata> s_metadata =
-        new ConcurrentLruBuilder<(KeptGeneration, FilePath), KeptMetadata>().Build();
+    private static readonly FileCache<FrameMetadata> s_metadata = new(static path => IO.lift(FilePath.From(path)).Bind(static file => FrameMetadata.Read(file)));
 
-    private static event EventHandler<KeptGeneration>? Published;
+    private static readonly Atom<Option<KeptGeneration>> s_published = Atom(Option<KeptGeneration>.None);
 
-    internal static HostEvent<KeptGeneration> Changed { get; } =
-        HostEvent.Of<KeptGeneration>(static handler => Published += handler, static handler => Published -= handler);
+    internal static HostEvent<KeptGeneration> Changed { get; } = HostEvent.Of(s_published).Choose(identity);
 
     internal static Option<long> Revision(Guid entry) => s_latest.Value.Find(entry).Map(static frame => frame.Generation);
 
@@ -57,27 +48,56 @@ internal static class KeptFrames {
     public static IO<Unit> Keep(Guid entry, int moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
         => IO.lift(SequenceNumber.From(moment)).Bind(number => Save(entry, number, frame, side, stamp)).Map(unit);
 
-    internal static IO<KeptGeneration> Capture(TakeFrame take, Guid entry, int side, EffectChain grade, Option<DocumentStamp> stamp = default)
+    internal static IO<KeptGeneration> Capture(TakeFrame take, Guid entry, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
         => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentEvents.Stamp(take.Document))
             from run in DarkroomEffect.Definition.Run(Some(take.Document), grade)
             from frame in use(GradedFrame.Open(run, take, Some(captured)))
-            from kept in Save(entry, take.Moment.Number.IfNone(SequenceNumber.MinValue), frame, side)
+            from kept in Save(entry, take.Moment.Number.IfNone(SequenceNumber.MinValue), frame, side, Some(captured), attempt)
             select kept).Bracket();
 
-    internal static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default) {
+    internal static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default) {
         IO<KeptGeneration> Staged(FolderPath folder)
             => IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
                 .Using(staging => {
                     int longSide = int.Max(frame.Extent.Width, frame.Extent.Height);
-                    return frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Print.File, s_layers], longSide, stamp)
-                        >> when(side < longSide, frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Picture.File, s_layers], side, stamp)).As()
-                        >> FilePublication.Serialized(folder, EntryName(entry), Publish(folder, staging, entry, moment).Uninterrupted);
+                    return from kept in frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Print.File, s_layers], longSide, stamp,
+                               Conversions.Present(side < longSide, (staging[KeptSize.Picture.File, s_layers], side)).ToSeq())
+                           from recorded in attempt.Traverse(id => IO.lift(NamePart.From(id.ToString("N")))
+                               .Bind(name => FilePublication.Write(staging[name, s_attempt], static _ => unitIO))).As()
+                           from scope in IO.lift(NamePart.From(entry.ToString("N")))
+                           from published in FilePublication.Serialized(folder, scope,
+                               Matched(folder, entry, moment, stamp, attempt).Bind(existing =>
+                                   existing.Match(Some: IO.pure, None: () => Publish(folder, staging, entry, moment))).Uninterrupted)
+                           select published;
                 }, static staging => IO.lift(() => DeleteFolder(staging.To())));
 
         return from valid in IO.lift(Fault.Unless(side > 0, RhinoReason.OutOfRange, side))
                from folder in Folder
                from saved in IO.liftAsync(env => Task.Run(() => Staged(folder).RunAsync(env).AsTask(), env.Token))
                select saved;
+    }
+
+    internal static IO<Option<KeptGeneration>> Recover(Guid entry, SequenceNumber moment, DocumentStamp stamp, Guid attempt)
+        => Folder.Bind(folder => Matched(folder, entry, moment, Some(stamp), Some(attempt)));
+
+    private static IO<Option<KeptGeneration>> Matched(FolderPath folder, Guid entry, SequenceNumber moment,
+        Option<DocumentStamp> stamp, Option<Guid> attempt) {
+        return (from id in attempt
+                from snapshot in stamp
+                select IO.lift(NamePart.From(id.ToString("N"))).Bind(receipt => Candidates(receipt).Bind(candidates =>
+                    candidates.FoldWhileM(Option<KeptGeneration>.None, (_, candidate) => Read(snapshot, candidate)))))
+            .IfNone(static () => IO.pure(Option<KeptGeneration>.None));
+
+        IO<Seq<(SequenceNumber Moment, long Generation, FolderPath Folder)>> Candidates(NamePart receipt)
+            => IO.lift(() => toSeq(Rows(folder, entry, Some(moment.To()))
+                .Where(row => File.Exists(row.Folder[receipt, s_attempt].To()))
+                .OrderByDescending(static row => row.Generation)).Strict());
+
+        IO<Next<Option<KeptGeneration>, Option<KeptGeneration>>> Read(DocumentStamp snapshot, (SequenceNumber Moment, long Generation, FolderPath Folder) candidate)
+            => s_metadata.Read(candidate.Folder[KeptSize.Print.File, s_layers].To()).Bind(header => IO.lift(header.Stamp).Map(held =>
+                held == Some(snapshot)
+                    ? Next.Done<Option<KeptGeneration>, Option<KeptGeneration>>(Some(Reference(entry, candidate.Moment, candidate.Generation, candidate.Folder)))
+                    : Next.Loop<Option<KeptGeneration>, Option<KeptGeneration>>(None)));
     }
 
     private static IO<KeptGeneration> Publish(FolderPath folder, FolderPath staging, Guid entry, SequenceNumber number)
@@ -90,20 +110,18 @@ internal static class KeptFrames {
            from published in FilePublication.PublishDirectory(staging, target)
            from reference in IO.lift(() => Reference(entry, number, generation, target))
            from changed in s_latest.SwapIO(frames => frames.AddOrUpdate(entry, reference))
-           from notified in IO.lift(() => Published?.Invoke(null, reference))
+           from notified in s_published.SwapIO(_ => Some(reference))
            select reference;
 
     public static IO<Unit> Drop(Seq<Guid> entries) => entries.IsEmpty ? unitIO : Folder.Bind(folder => entries.Distinct().IterM(entry =>
-        FilePublication.Serialized(folder, EntryName(entry),
-            IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_latest.SwapIO(frames => frames.Remove(entry)).Map(unit))));
+        IO.lift(NamePart.From(entry.ToString("N"))).Bind(scope => FilePublication.Serialized(folder, scope,
+            IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_latest.SwapIO(frames => frames.Remove(entry)).Map(unit)))));
 
     private static Unit DeleteFolder(string path) => Conversions.Present(Directory.Exists(path), path).Iter(static dir => Directory.Delete(dir, recursive: true));
 
     // --- [GENERATIONS]
 
-    private static NamePart EntryName(Guid entry) => NamePart.Create(entry.ToString("N"));
-
-    private static string EntryFolder(FolderPath folder, Guid entry) => Path.Join(folder.To(), EntryName(entry).To());
+    private static string EntryFolder(FolderPath folder, Guid entry) => Path.Join(folder.To(), entry.ToString("N"));
 
     private static string MomentsFolder(FolderPath folder, Guid entry) => Path.Join(EntryFolder(folder, entry), nameof(SequenceNumber));
 
@@ -173,9 +191,8 @@ internal static class KeptFrames {
             .Select(row => Reference(entry, row.Moment, row.Generation, row.Folder))).Strict());
 
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
-        => from located in Scanned(folder => Located(folder, kept, size))
-           from read in located.Traverse(path => DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run, path))).As()
-           select read;
+        => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
+            DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty).Bind(run => GradedFrame.Read(run, path))).As());
 
     public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry, int moment, KeptSize size, bool previous = false)
         => At(entry, moment, previous).Bind(found => found.Traverse(kept => Find(doc, kept, size)).As().Map(static read => read.Flatten()));
@@ -186,24 +203,8 @@ internal static class KeptFrames {
            from stamp in IO.lift(located.Flatten().Traverse(static header => header.Stamp).As())
            select stamp.Flatten();
 
-    internal static IO<Option<KeptMetadata>> Metadata(KeptGeneration kept, KeptSize size)
-        => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
-            IO.lift(() => s_metadata.TryGet((kept, path), out KeptMetadata? header) ? Some(header) : None)
-                .Bind(held => held.Match(Some: IO.pure, None: () =>
-                    (from file in ImageFile.Metadata(path.To())
-                     from header in IO.lift(Decoded(file))
-                     select s_metadata.GetOrAdd((kept, path), static (_, loaded) => loaded, header))))).As());
-
-    private static Fin<KeptMetadata> Decoded(FileMetadata file)
-        => from camera in Field<CameraView>(file, nameof(CameraView))
-           from region in Field<Rectangle>(file, nameof(RenderSession.DataWindow))
-           from guides in Field<Seq<GuideRole>>(file, nameof(GuideRole))
-           select new KeptMetadata(camera, region, guides.Map(static roles => GradedFrame.CaptureChannels.Take(1)
-               + roles.Map<RenderChannel>(static role => role.Channel)), Field<DocumentStamp>(file, nameof(DocumentStamp)));
-
-    private static Fin<Option<T>> Field<T>(FileMetadata file, string key)
-        => file.Fields.Find(key).Traverse(static text => new StoreCodec<T>.Json(DictionaryCodec.Info<T>())
-            .Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As();
+    internal static IO<Option<FrameMetadata>> Metadata(KeptGeneration kept, KeptSize size)
+        => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(static path => s_metadata.Read(path.To())).As());
 
     internal static IO<(HashMap<Guid, KeptGeneration> Kept, HashMap<Guid, KeptGeneration> RunPrints)> ReadIndex(
         Seq<Guid> entries, HashMap<Guid, HashMap<int, KeptGeneration>> committed = default)
@@ -225,9 +226,10 @@ internal static class KeptFrames {
 
     // --- [PICTURES]
 
-    public static IO<GradedFrame> Patch(Guid entry, int moment, GradedFrame prior, IRenderedFrame patch, Rectangle region, int side,
+    public static IO<KeptGeneration> Patch(KeptGeneration source, GradedFrame prior, IRenderedFrame patch, Rectangle region, int side,
         Option<DocumentStamp> stamp = default, int feather = 32)
-        => Scopes.Transfer(prior.Patched(patch, region, feather, stamp), next => Keep(entry, moment, next, side).Map(_ => next));
+        => use(prior.Patched(patch, region, feather, stamp))
+            .Bind(frame => Save(source.Entry, source.Moment, frame, side, stamp)).Bracket();
 
     public static IO<Option<(string Filename, ReadOnlyMemory<byte> Picture)>> PhonePicture(RhinoDoc doc, KeptGeneration print, EffectChain stack)
         => Find(doc, print, KeptSize.Picture).Bind(found => found.Traverse(frame =>

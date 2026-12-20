@@ -1,17 +1,17 @@
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Linq.Expressions;
 using Arches.Commands;
-using Arches.Masonry;
-using Arches.Profiles;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Profiles;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Controls;
 
 // --- [PROPERTIES] ----------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ internal static class ArchParameters {
         => value with { Key = still is 0d ? value.Key : new Key.Ordinal((uint)(2d * still)).Under(value.Key) };
 
     private static Seq<Landmark> Shared(ArchState state, string word, Func<Arch, double> at)
-        => state.Beside.Map((other, index) => new Landmark(at(other), $"{other.Shape.Type.Title} {word}") { Of = new Key.Ordinal((uint)index) })
+        => state.Beside.Map(other => new Landmark(at(other.Bay), $"{other.Bay.Shape.Type.Title} {word}") { Of = other.Id })
             .Filter(static mark => mark.At > 0d).Strict();
 
     // --- [SHAPE]

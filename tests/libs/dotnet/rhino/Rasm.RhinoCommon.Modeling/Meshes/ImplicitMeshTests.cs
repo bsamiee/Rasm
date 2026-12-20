@@ -19,7 +19,7 @@ public sealed class ImplicitMeshTests {
         const double Radius = 4d;
         const int Resolution = 32;
         ScalarField field = ScalarField.Ball.Validated(center.ToVector3D(), Radius).ThrowIfFail();
-        using Mesh mesh = await RhinoHost.RunAsync(new ImplicitMesh(Resolution) { RootSteps = 5 }.Run(ModelGrid.Model, field).Bind(static made => made.Only));
+        using Mesh mesh = await RhinoHost.RunAsync(new ImplicitMesh(Resolution) { RootSteps = 5 }.Single(ModelGrid.Model, field));
         Assert.True(mesh.IsValidWithLog(out string log), log);
         Assert.True(mesh.IsClosed);
         Assert.NotEmpty(mesh.Vertices);

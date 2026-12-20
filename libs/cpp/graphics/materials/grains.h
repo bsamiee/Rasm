@@ -49,12 +49,13 @@ static inline auto disc_moments(const float2 point, const float2 dx, const float
     const metal::float2x2 basis(x, y);
     const float2 right = 0.5F * (x + y);
     const float2 left = 0.5F * (y - x);
-    const float2 sides(metal::length(x), metal::length(y));
     const float det = metal::abs(orientation);
-    const float density = det > FLT_EPSILON * FLT_EPSILON * metal::max(sides.x, sides.y) ? 1.0F / det : 0.0F;
-    const float furthest =
-        metal::length_squared(p) + metal::max(metal::length_squared(right) + 2.0F * metal::abs(metal::dot(p, right)), metal::length_squared(left) + 2.0F * metal::abs(metal::dot(p, left)));
-    const bool apart = metal::length(p) - 0.5F * (sides.x + sides.y) >= 1.0F;
+    const float2 diagonal(metal::length_squared(right), metal::length_squared(left));
+    const float bound = metal::sqrt(metal::max(diagonal.x, diagonal.y));
+    const float density = det > (2.0F * FLT_EPSILON * FLT_EPSILON) * bound ? 1.0F / det : 0.0F;
+    const float2 corners = diagonal + 2.0F * metal::abs(p * metal::float2x2(right, left));
+    const float furthest = metal::length_squared(p) + metal::max(corners.x, corners.y);
+    const bool apart = metal::length(p) - bound >= 1.0F;
     const bool centered = metal::all(metal::abs(float2(wedge(x, p), wedge(p, y))) <= 0.5F * det);
     const auto triangle = [&](const float2 pivot, const float2 a, const float2 b) -> Disc_moments {
         const float2 origin = p + basis * pivot;

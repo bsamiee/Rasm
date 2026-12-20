@@ -9,7 +9,6 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using CommunityToolkit.HighPerformance;
 using Nerdbank.MessagePack;
 using NodaTime;
 using NodaTime.Serialization.SystemTextJson;
@@ -30,7 +29,7 @@ using UnitsNet.Serialization.SystemTextJson.Value;
 [assembly: TypeShapeExtension(typeof(Lst<>), Marshaler = typeof(Rasm.Storage.Serialization.LstMarshaler<>))]
 [assembly: TypeShapeExtension(typeof(Arr<>), Marshaler = typeof(Rasm.Storage.Serialization.ArrMarshaler<>))]
 [assembly: TypeShapeExtension(typeof(Set<>), Marshaler = typeof(Rasm.Storage.Serialization.SetMarshaler<>))]
-[assembly: TypeShapeExtension(typeof(LanguageExt.HashSet<>), Marshaler = typeof(Rasm.Storage.Serialization.HashSetMarshaler<>))]
+[assembly: TypeShapeExtension(typeof(HashSet<>), Marshaler = typeof(Rasm.Storage.Serialization.HashSetMarshaler<>))]
 [assembly: TypeShapeExtension(typeof(Map<,>), Marshaler = typeof(Rasm.Storage.Serialization.MapMarshaler<,>))]
 [assembly: TypeShapeExtension(typeof(HashMap<,>), Marshaler = typeof(Rasm.Storage.Serialization.HashMapMarshaler<,>))]
 
@@ -54,20 +53,34 @@ public sealed record EncodedBytes(CodecKind Kind, ReadOnlyMemory<byte> Bytes) {
 
 public closed record StoreCodec<T> {
     public sealed record Json(JsonTypeInfo<T> Info) : StoreCodec<T> {
-        internal LanguageExt.Unit WriteTo(T value, IBufferWriter<byte> writer) {
-            using Stream stream = writer.AsStream();
-            JsonSerializer.Serialize(stream, value, Info);
+        internal LanguageExt.Unit WriteTo(T value, IBufferWriter<byte> output) {
+            JsonSerializerOptions options = Info.Options;
+            using Utf8JsonWriter writer = new(output, new JsonWriterOptions {
+                Encoder = options.Encoder,
+                IndentCharacter = options.IndentCharacter,
+                Indented = options.WriteIndented,
+                IndentSize = options.IndentSize,
+                MaxDepth = options.MaxDepth,
+                NewLine = options.NewLine,
+            });
+            JsonSerializer.Serialize(writer, value, Info);
             return unit;
         }
 
-        internal Fin<T> Decoded(ReadOnlySequence<byte> data) => Required(data.IsSingleSegment ? JsonSerializer.Deserialize(data.FirstSpan, Info) : Streamed(data));
+        internal Fin<T> Decoded(ReadOnlySequence<byte> data) => Required(data.IsSingleSegment ? JsonSerializer.Deserialize(data.FirstSpan, Info) : Segmented(data));
 
         internal async ValueTask<Fin<T>> ReadAsync(PipeReader reader, CancellationToken token)
             => Required(await JsonSerializer.DeserializeAsync(reader, Info, token).ConfigureAwait(false));
 
-        private T? Streamed(ReadOnlySequence<byte> data) {
-            using Stream stream = data.AsStream();
-            return JsonSerializer.Deserialize(stream, Info);
+        private T? Segmented(ReadOnlySequence<byte> data) {
+            JsonSerializerOptions options = Info.Options;
+            Utf8JsonReader reader = new(data, new JsonReaderOptions {
+                AllowTrailingCommas = options.AllowTrailingCommas,
+                CommentHandling = options.ReadCommentHandling,
+                MaxDepth = options.MaxDepth,
+            });
+            T? value = JsonSerializer.Deserialize(ref reader, Info);
+            return reader.Read() ? throw new JsonException(nameof(reader.BytesConsumed)) : value;
         }
     }
 
@@ -174,9 +187,9 @@ public closed record StoreCodec<T> {
     private static IO<LanguageExt.Unit> Flushed(PipeWriter writer)
         => IO.liftVAsync(env => writer.FlushAsync(env.Token)).Bind(static result => result.IsCanceled ? IO.fail<LanguageExt.Unit>(Errors.Cancelled) : IO.pure(unit));
 
-    public Fin<T> Decode(EncodedBytes bytes) => Decoding(bytes.Kind, new ReadOnlySequence<byte>(bytes.Bytes), static data => data.First);
+    public Fin<T> Decode(EncodedBytes bytes) => Decoding(bytes.Kind, new ReadOnlySequence<byte>(bytes.Bytes));
 
-    public Fin<T> Decode(CodecKind kind, in ReadOnlySequence<byte> bytes) => Decoding(kind, bytes, static data => data.ToArray());
+    public Fin<T> Decode(CodecKind kind, in ReadOnlySequence<byte> bytes) => Decoding(kind, bytes);
 
     public IO<T> Read(Stream stream)
         => IO.lift(() => PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true)))
@@ -196,11 +209,11 @@ public closed record StoreCodec<T> {
 
     internal Fault<StorageReason> Trailing(long count) => Fault.Of(StorageReason.Unreadable, (Codec: Kind, Value: typeof(T), Trailing: count));
 
-    private Fin<T> Decoding(CodecKind kind, ReadOnlySequence<byte> data, Func<ReadOnlySequence<byte>, ReadOnlyMemory<byte>> owned)
+    private Fin<T> Decoding(CodecKind kind, ReadOnlySequence<byte> data)
         => Accepted(kind).Bind(_ => Guarded(StorageReason.Unreadable, () => this switch {
             Json json => json.Decoded(data),
             MsgPack pack => pack.Decoded(in data),
-            Cbor cbor => cbor.Decoded(owned(data)),
+            Cbor cbor => cbor.Decoded(data.IsSingleSegment ? data.First : data.ToArray()),
         }));
 
     private Fin<LanguageExt.Unit> Accepted(CodecKind kind) => Fault.Unless(kind == Kind, StorageReason.Unreadable, (Codec: Kind, Bytes: kind));

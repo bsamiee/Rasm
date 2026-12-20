@@ -106,7 +106,7 @@ public abstract class StageTests {
 
         await using Store reopened = await address.Open(Now).RunAsync(token);
         Error failed = await reopened.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero)).RequireFailureAsync();
-        Assert.Equal(Seq(Some(StorageReason.Corrupt), Some(StorageReason.Corrupt)), failed.Failures<Fault<StorageReason>>().Map(static fault => fault.Reason));
+        Assert.Equal(Seq(Some(StorageReason.Corrupt), Some(StorageReason.Corrupt)), failed.Faults<StorageReason>().Map(static fault => fault.Reason));
         _ = await Expect.FailReasonAsync(reopened.Run(pending.Seal(DigestKind.Sha256)), StorageReason.NotFound);
         Assert.Equal(None, await reopened.Run(Blob.Head("damaged")).RunAsync(token));
         Assert.Equal(None, await reopened.Run(Blob.Head("partial")).RunAsync(token));
@@ -127,7 +127,7 @@ public abstract class StageTests {
         _ = await store.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(stage.Seal(DigestKind.Xxh128)), StorageReason.PreconditionFailed);
         StageManifest committed = await store.Run(stage.Commit()).RunAsync(token);
-        FileReceipt receipt = Assert.Single(Assert.IsType<StageState.Committed>(committed.State).Receipts);
+        FileReceipt receipt = Assert.Single(Assert.IsType<StageState.Published>(committed.State).Receipts);
         BlobMeta published = Assert.Single((await store.Run(Blob.Head("first")).RunAsync(token)).ToSeq());
         Assert.Equal(("first", Some(published.Revision)), (receipt.Key, receipt.Revision));
         Assert.Equal(SHA256.HashData("one"u8), receipt.Digest.Bytes.ToArray());
@@ -187,7 +187,7 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
         Directory.Delete(last);
         await using Store reopened = await address.Open(Now).RunAsync(token);
         StageManifest recovered = Assert.Single(await reopened.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero, new Precondition.Absent())).RunAsync(token));
-        Seq<FileReceipt> receipts = Assert.IsType<StageState.Committed>(recovered.State).Receipts;
+        Seq<FileReceipt> receipts = Assert.IsType<StageState.Published>(recovered.State).Receipts;
         Assert.Equal(Seq("first", "last"), receipts.Map(static receipt => receipt.Key));
         Assert.Equal("one", await File.ReadAllTextAsync(first, token));
         Assert.Equal(sentinel, File.GetLastWriteTimeUtc(first));

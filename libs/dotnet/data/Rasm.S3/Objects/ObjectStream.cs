@@ -2,7 +2,7 @@ namespace Rasm.S3.Objects;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ObjectStream(IDisposable response, Stream content, string key, long length) : Stream {
+internal sealed class ObjectStream(IDisposable response, Stream content, string key, long length, Action? release) : Stream {
     private IDisposable? _response = response;
     private long _remaining = length;
 
@@ -45,8 +45,13 @@ internal sealed class ObjectStream(IDisposable response, Stream content, string 
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     protected override void Dispose(bool disposing) {
-        using IDisposable? owned = disposing ? Interlocked.Exchange(ref _response, value: null) : null;
-        base.Dispose(disposing);
+        IDisposable? owned = disposing ? Interlocked.Exchange(ref _response, value: null) : null;
+        try {
+            owned?.Dispose();
+        } finally {
+            (owned is null ? null : release)?.Invoke();
+            base.Dispose(disposing);
+        }
     }
 
     private int Consumed(int count) {

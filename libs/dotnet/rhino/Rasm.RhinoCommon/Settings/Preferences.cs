@@ -121,15 +121,15 @@ public static class Preference {
     // --- [SOURCES]
 
     private static class CurrentValues<T> where T : notnull {
-        internal static readonly ConditionalWeakTable<HostSession, AtomHashMap<string, Preference<T>>> s_entries = [];
+        internal static readonly ConditionalWeakTable<HostSession, AtomHashMap<string, Lazy<Preference<T>>>> s_entries = [];
     }
 
     public static Fin<Preference<T>> Current<T>(
         Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => from owner in Session.Current
            from node in SettingsNode.For(owner)
-           let entries = CurrentValues<T>.s_entries.GetValue(owner, static _ => AtomHashMap<string, Preference<T>>())
-           select entries.FindOrAdd(key.Identifier, () => Of(node, key, fallback, rule, migrations));
+           let entries = CurrentValues<T>.s_entries.GetValue(owner, static _ => AtomHashMap<string, Lazy<Preference<T>>>())
+           select entries.FindOrAdd(key.Identifier, () => new Lazy<Preference<T>>(() => Of(node, key, fallback, rule, migrations))).Value;
 
     public static Preference<T> Of<T>(
         PreferenceSource source, Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {

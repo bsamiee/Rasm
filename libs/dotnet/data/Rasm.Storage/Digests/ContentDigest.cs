@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 
 namespace Rasm.Storage.Digests;
 
@@ -70,6 +71,9 @@ public sealed partial class ContentDigest {
     public static ContentDigest Compute(DigestKind kind, ReadOnlySpan<byte> data) => Hashed(kind, kind.Hash(data));
 
     public static IO<ContentDigest> Compute(DigestKind kind, Stream stream) => IO.liftVAsync(env => kind.HashAsync(stream, env.Token)).Map(bytes => Hashed(kind, bytes));
+
+    public static IO<ContentDigest> Compute(DigestKind kind, Stream stream, long exactLength)
+        => IO.lift(() => new DigestStream(stream, kind, leaveOpen: true, expectedLength: exactLength)).Using(static hashing => hashing.Drain());
 
     public static Fault<StorageReason>? Validate(string? value, IFormatProvider? provider, out ContentDigest? item) {
         (Fault<StorageReason>? rejection, item) = Fault.Validate(value, Parsed, StorageReason.Corrupt);

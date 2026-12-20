@@ -70,41 +70,40 @@ struct Fabric {
             return gather(metal::floor(footprint.center) + offset, count, widths, measure);
         };
         const auto oblique = [&] {
-            const float2 u = footprint.dx / repeat;
-            const float2 v = footprint.dy / repeat;
-            const float narrow = metal::abs(wedge(u, v)) / metal::sqrt(metal::length_squared(u) + metal::length_squared(v));
-            const float overlap = widths.x * widths.y;
-            const float2 area = widths - overlap * float2(1.0F - record.warp_share, record.warp_share);
-            const float2 square = area * widths * widths / 12.0F;
-            const metal::float3x3 mean(float3(area.x, 0.0F, square.x), float3(area.y, 0.0F, square.y), float3(record.warp_share, 0.0F, 0.0F));
-            const auto sampled = [&] {
 #pragma METAL fp math_mode(safe)
-                const float2 reach = 0.5F * footprint.span();
-                const bool horizontal = reach.x >= reach.y;
-                const float2 center = horizontal ? footprint.center : footprint.center.yx;
-                const float2 dx = horizontal ? footprint.dx : footprint.dx.yx;
-                const float2 dy = horizontal ? footprint.dy : footprint.dy.yx;
-                const float2 axis = metal::abs(dx.x) >= metal::abs(dy.x) ? dx : dy;
-                const float run = metal::max(reach.x, reach.y);
-                const float slope = axis.y / axis.x;
-                const float padding = 0.5F * metal::abs(wedge(dx, dy) / axis.x);
-                const float start = metal::floor(center.x - run);
-                const auto strip = [&](const uint index, const metal::float3x3 held) {
-                    const float x = start + float(index);
-                    const float2 range = center.y + slope * metal::clamp(x + float2(0.0F, 1.0F) - center.x, -run, run);
-                    const float y = metal::floor(metal::min(range.x, range.y) - padding);
-                    const uint rows = uint(metal::max(1.0F, metal::ceil(metal::max(range.x, range.y) + padding) - y));
-                    const float2 first = horizontal ? float2(x, y) : float2(y, x);
-                    const auto measure = [&](const float2 cell, const float2 width) {
-                        return Chart_footprint{footprint.center - first - cell - 0.5F, footprint.dx, footprint.dy}.moments(-0.5F * width, 0.5F * width);
-                    };
-                    return held + gather(first, horizontal ? uint2(1U, rows) : uint2(rows, 1U), widths, measure);
+            const float2 reach = 0.5F * footprint.span();
+            const bool horizontal = reach.x >= reach.y;
+            const float2 center = horizontal ? footprint.center : footprint.center.yx;
+            const float2 dx = horizontal ? footprint.dx : footprint.dx.yx;
+            const float2 dy = horizontal ? footprint.dy : footprint.dy.yx;
+            const float2 axis = metal::abs(dx.x) >= metal::abs(dy.x) ? dx : dy;
+            const float run = metal::max(reach.x, reach.y);
+            const float slope = axis.y / axis.x;
+            const float padding = 0.5F * metal::abs(wedge(dx, dy) / axis.x);
+            const float start = metal::floor(center.x - run);
+            const auto strip = [&](const uint index, const metal::float3x3 held) {
+                const float x = start + float(index);
+                const float2 range = center.y + slope * metal::clamp(x + float2(0.0F, 1.0F) - center.x, -run, run);
+                const float y = metal::floor(metal::min(range.x, range.y) - padding);
+                const uint rows = uint(metal::max(1.0F, metal::ceil(metal::max(range.x, range.y) + padding) - y));
+                const float2 first = horizontal ? float2(x, y) : float2(y, x);
+                const auto measure = [&](const float2 cell, const float2 width) {
+                    return Chart_footprint{footprint.center - first - cell - 0.5F, footprint.dx, footprint.dy}.moments(-0.5F * width, 0.5F * width);
                 };
-                return fold(0U, uint(metal::max(1.0F, metal::ceil(center.x + run) - start)), 1U, metal::float3x3(0.0F), strip);
+                return held + gather(first, horizontal ? uint2(1U, rows) : uint2(rows, 1U), widths, measure);
             };
-            return crossfade(1.0F - metal::smoothstep(1.0F, 4.0F, narrow), sampled, [&] { return mean; });
+            return fold(0U, uint(metal::max(1.0F, metal::ceil(center.x + run) - start)), 1U, metal::float3x3(0.0F), strip);
         };
-        return footprint.rectangular() ? rectangular() : oblique();
+        const float2 resolved = detail_weight(0.25F * footprint.span() / repeat);
+        const auto broad = [&] {
+            const auto mean = [&] {
+                const float2 area = widths - widths.x * widths.y * float2(1.0F - record.warp_share, record.warp_share);
+                const float2 square = area * widths * widths / 12.0F;
+                return metal::float3x3(float3(area.x, 0.0F, square.x), float3(area.y, 0.0F, square.y), float3(record.warp_share, 0.0F, 0.0F));
+            };
+            return crossfade(metal::max(resolved.x, resolved.y), rectangular, mean);
+        };
+        return footprint.rectangular() ? rectangular() : crossfade(metal::min(resolved.x, resolved.y), oblique, broad);
     }
 
     auto evaluate(const Material_field field, const Surface_location at) const -> Yarns {
@@ -116,7 +115,8 @@ struct Fabric {
         const float2 phase = metal::fmod(p, float2(record.columns, record.rows));
         const metal::float3x3 sample = distribution({phase, footprint.dx, footprint.dy}, widths);
         const float2 areas = metal::saturate(float2(sample[0].x, sample[1].x));
-        const float2 weights = safe_div(areas, float2(areas.x + areas.y));
+        const float2 visible = areas * float2(record.warp.a, record.weft.a);
+        const float2 weights = safe_div(visible, float2(visible.x + visible.y));
         const float2 mean = metal::clamp(2.0F * safe_div(float2(sample[0].y, sample[1].y), areas * widths), -1.0F, 1.0F);
         const float2 square = metal::clamp(4.0F * safe_div(float2(sample[0].z, sample[1].z), areas * widths * widths), mean * mean, 1.0F);
         const float share = metal::saturate(sample[2].x);
@@ -175,14 +175,15 @@ struct Fabric {
         const float4 warp_color = premultiply(record.warp * float4(float3(dye.x), 1.0F), areas.x);
         const float4 weft_color = premultiply(record.weft * float4(float3(dye.y), 1.0F), areas.y);
         const float height = metal::dot(areas, amplitude * section);
+        const float spread = weights.x * weights.y * metal::length_squared(slope[0] - slope[1]);
         const auto surface = field.built(unpremultiply(warp_color + weft_color),
             height,
-            variance_roughness(metal::dot(weights, fitted)),
+            variance_roughness(metal::dot(weights, fitted) + spread),
             float4(share, areas, metal::dot(weights, grain)),
             directions * weights,
-            float(areas.x + areas.y > 0.0F),
+            float(visible.x + visible.y > 0.0F),
             0.0F,
-            float3(slope * weights, 0.0F));
+            float3(slope * areas, 0.0F));
         return {surface, areas, dye, variance_roughness(fitted), directions, slope};
     }
 

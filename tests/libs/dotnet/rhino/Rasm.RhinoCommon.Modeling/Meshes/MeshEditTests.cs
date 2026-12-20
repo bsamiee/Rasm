@@ -53,7 +53,7 @@ public sealed class MeshEditTests {
     public async Task ThreeVertexPatchClosesTheOneMissingTetrahedralFace() {
         using Mesh open = WithFaces([new(0, 0, 0), new(4, 0, 0), new(0, 3, 0), new(0, 0, 2)], [new(0, 2, 1), new(0, 1, 3), new(2, 0, 3)]);
         FacePatch patch = (new ComponentIndex(ComponentIndexType.MeshVertex, 1), new ComponentIndex(ComponentIndexType.MeshVertex, 2), new ComponentIndex(ComponentIndexType.MeshVertex, 3));
-        using Mesh closed = await RhinoHost.RunAsync(new MeshEdit.Patch(patch).Run(ModelGrid.Model, open).Bind(static made => made.Only));
+        using Mesh closed = await RhinoHost.RunAsync(new MeshEdit.Patch(patch).Single(ModelGrid.Model, open));
         Assert.True(closed.IsValidWithLog(out string log), log);
         Assert.True(closed.IsClosed);
         Assert.Equal(4, closed.Faces.Count);
@@ -70,7 +70,7 @@ public sealed class MeshEditTests {
             using Mesh input = WithFaces(corners, [new MeshFace(0, 1, 2)]);
             using Mesh refined = await RhinoHost.RunAsync(new MeshEdit.Refine(LoopFormula.Loop, level) {
                 NakedEdges = CreaseEdges.NakedFixed,
-            }.Run(ModelGrid.Model, input).Bind(static made => made.Only));
+            }.Single(ModelGrid.Model, input));
             Polyline boundary = Assert.Single(Assert.IsType<Polyline[]>(refined.GetNakedEdges()));
             Assert.Equal(width + height + double.Hypot(width, height), boundary.Length, ModelGrid.Model.Absolute);
             Assert.All(corners, point => Assert.Contains(point, boundary));
@@ -88,9 +88,11 @@ public sealed class MeshEditTests {
         Assert.All(corners, (corner, index) => Assert.True(input.Vertices.SetVertex(index, corner)));
         Assert.Equal(corners, input.Vertices.ToPoint3dArray());
         Refinement scheme = loop ? LoopFormula.Loop : new Refinement.CatmullClark();
-        using Mesh refined = await RhinoHost.RunAsync(new MeshEdit.Refine(scheme, 1) {
+        (Mesh made, Seq<int> vertices) = await RhinoHost.RunAsync(new MeshEdit.Refine(scheme, 1) {
             NakedEdges = CreaseEdges.NakedFixed,
-        }.Run(ModelGrid.Model, input).Bind(static made => made.Only));
+        }.Tracked(input));
+        using Mesh refined = made;
+        Assert.Equal(corners, vertices.Map(refined.Vertices.Point3dAt).AsEnumerable());
         Point3d[] boundary = [.. corners, new(X + 2, 0, 0), new(X + 2, 1.5, 0), new(X, 1.5, 0)];
         bool[] naked = refined.GetNakedEdgePointStatus();
         Assert.Equal(boundary.Order(), refined.Vertices.ToPoint3dArray().Where((_, index) => naked[index]).Order());

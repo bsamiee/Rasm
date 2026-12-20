@@ -21,7 +21,11 @@ public enum IsolatedWires { None = 0, Pins = 1, Inputs = 1 << 1, Outputs = 1 << 
 public closed record ObjectChange {
     private const IsolatedWires AllIsolated = IsolatedWires.Pins | IsolatedWires.Inputs | IsolatedWires.Outputs;
 
-    public sealed record Removed : ObjectChange;
+    public DocumentEdit.Change At(IDocumentObject owner) => new(new ObjectQuery.Ids(owner.InstanceId), this);
+
+    public sealed record Removed : ObjectChange {
+        public Seq<WireEnds> Wires { get; init; }
+    }
 
     public sealed record Cleared : ObjectChange;
 
@@ -54,6 +58,11 @@ public closed record ObjectChange {
     public sealed record Stored(string Key, Action<KeyedValues> Write) : ObjectChange {
         public Effects Response { get; init; } = Effects.ExpireSolution;
         public Guid Gesture { get; init; } = Guid.NewGuid();
+
+        public IO<Unit> Commit(IDocumentObject owner, VerbNoun name)
+            => IO.lift(() => owner.Document is { } document
+                ? DocumentEdit.Apply(document, name, () => DocumentEdit.Member(document, owner).Map(_ => Seq<DocumentEdit>(At(owner)))).Map(unit)
+                : IO.lift(() => Write(owner.CustomValues))).Flatten().OnMainThread;
     }
 
     public sealed record Set : ObjectChange {
@@ -87,10 +96,17 @@ public closed record ObjectChange {
 
         DocumentMethods methods = document.Methods;
         return this switch {
-            Removed =>
+            Removed { Wires: var wires } =>
                 from primary in Fault.Unless(objects.ForAll(member => ReferenceEquals(member.FoundingObject, member)
                     && document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Invalid, objects)
-                from deleted in Fault.Unless(methods.DeleteObjects([.. objects], wires: null, actions) == objects.Count
+                let removed = toHashSet(objects.Map(static member => member.InstanceId))
+                from linked in wires.Distinct().Traverse(wire => WireGraph.Endpoints(document, wire)
+                    .Filter(static pair => WireData.TryCreate(pair.Source, pair.Target, out _))
+                    .ToFin(Fault.Of(RhinoReason.Missing, wire))
+                    .Map(pair => Conversions.Present(!removed.Contains(pair.Source.FoundingObject.InstanceId)
+                        && !removed.Contains(pair.Target.FoundingObject.InstanceId), wire))).As()
+                let cuts = linked.Somes().Strict()
+                from deleted in Fault.Unless(methods.DeleteObjects([.. objects], [.. cuts], actions) == objects.Count + cuts.Count
                     && objects.ForAll(member => !document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Declined, objects)
                 select unit,
             Cleared => ignore(methods.DeleteObjectData([.. objects], actions)),
@@ -120,7 +136,7 @@ public closed record ObjectChange {
             Iconed { Icon: var icon } => Each(member => Record(() => member.ModifyIcon(icon), new ModifyIconAction(member))),
             Moved { By: var offset } =>
                 from valid in Fault.Unless(float.IsFinite(offset.Width) && float.IsFinite(offset.Height), RhinoReason.Invalid, offset)
-                from moved in offset.Width == 0f && offset.Height == 0f ? Fin.Succ(unit) :
+                from moved in offset.Width is 0f && offset.Height is 0f ? unit :
                 Each(member => Conversions.Required(member.Attributes, subject: member.InstanceId)
                     .Bind(attributes => Record(() => attributes.Move(offset.Width, offset.Height), new PivotAction(member))))
                 select unit,

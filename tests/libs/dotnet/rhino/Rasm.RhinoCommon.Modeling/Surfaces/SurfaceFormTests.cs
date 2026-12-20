@@ -54,7 +54,7 @@ public sealed class SurfaceFormTests {
             HermiteGrid grid = HermiteGrid.Validated(u, v, stations).ThrowIfFail();
 
             using Surface surface = await RhinoHost.RunAsync(
-                new SurfaceForm.Hermite(grid).Run(ModelGrid.Model, Plane.WorldXY).Bind(static made => made.Only));
+                new SurfaceForm.Hermite(grid).Single(ModelGrid.Model, Plane.WorldXY));
 
             Point2d at = new(-1d + uStep / 6d, vStep / 6d);
             Assert.True(surface.Evaluate(at.X, at.Y, 2, out _, out Vector3d[] partials));
@@ -72,7 +72,7 @@ public sealed class SurfaceFormTests {
                 HomogeneousGrid.Validated(x, y, z, w).ThrowIfFail(), ParameterSpan.Validated(-1d, 2d).ThrowIfFail(), ParameterSpan.Validated(1d, 5d).ThrowIfFail());
             Plane frame = new(new Point3d(3d, 7d, -2d), Vector3d.YAxis, Vector3d.ZAxis);
 
-            using Surface surface = await RhinoHost.RunAsync(patch.Run(ModelGrid.Model, frame).Bind(static made => made.Only));
+            using Surface surface = await RhinoHost.RunAsync(patch.Single(ModelGrid.Model, frame));
 
             double u = 3d * alongU - 1d;
             double v = 4d * alongV + 1d;

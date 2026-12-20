@@ -16,7 +16,6 @@ using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
-using Rasm.Traversals;
 using Rhino;
 
 namespace Darkroom.Queue.Planning;
@@ -91,6 +90,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         get {
             Option<FilePath> source = OwnedSnapshot ? Origin : Model;
             return Codec.Encode(this with {
+                Entries = Entries.Map(static entry => entry.RenderIdentity()).Strict(),
                 RhinoVersion = 0,
                 Model = source,
                 Document = source.Map(static _ => 0u).IfNone(Document),
@@ -103,7 +103,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
                 Target = None,
                 Parent = None,
                 Author = source.IsNone ? Author : None,
-            }).Map(static encoded => ContentKeys.Of(nameof(QueueJob), hash => ContentKeys.Bytes(hash, encoded.Bytes.Span)).Id.ToString("N"));
+            }).Map(static encoded => ContentKeys.Of(nameof(QueueJob), encoded.Bytes.Span).Id.ToString("N"));
         }
     }
 
@@ -128,16 +128,18 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         => (checkpoint.Bind(progress => progress.Grades.Find(entry.Id)) || Grades.Find(entry.Id))
             .Match(Some: Decoded, None: () => looks.Resolve(entry.Look, stack));
 
-    internal static Fin<EncodedBytes> Encoded(EffectChain grade) => EffectCatalog.Standard.Info.Encode(grade);
+    private static readonly StoreCodec<EffectChain> s_effects = EffectCatalog.Standard.Info;
 
-    internal static Fin<EffectChain> Decoded(EncodedBytes grade) => EffectCatalog.Standard.Info.Decode(grade);
+    internal static Fin<EncodedBytes> Encoded(EffectChain grade) => s_effects.Encode(grade);
+
+    internal static Fin<EffectChain> Decoded(EncodedBytes grade) => s_effects.Decode(grade);
 
     internal int Remaining(int index)
-        => Continuation.Bind(progress => progress.Batch.Takes.At(index))
+        => Continuation.Bind(progress => progress.Take(Entries[index].Id))
             .Map(take => take.SkippedAt.IsSome ? 0 : int.Max(0, Entries[index].Frames - take.Frames.Count)).IfNone(() => Entries[index].Frames);
 
     internal bool Pending(int index)
-        => Continuation.Bind(progress => progress.Batch.Takes.At(index)).ForAll(take => take.SkippedAt.IsNone
+        => Continuation.Bind(progress => progress.Take(Entries[index].Id)).ForAll(take => take.SkippedAt.IsNone
             && (Entries[index].Frames <= 0 || take.Frames.Count < Entries[index].Frames || take.Pending.IsSome));
 
     public IO<QueueJob> Snapshot(RhinoDoc doc)
@@ -181,7 +183,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            let packed = this with { Model = Some(paths.Model), Origin = Origin || Model, Output = delivery, Author = Some(author) }
            from staged in new FolderAddress(paths.Job.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
                StagedSet.PublishFiles(store, paths.Job.Folder, Guid.CreateVersion7(), nameof(QueueJob), [
-                   (paths.Model, path => FilePublication.WritePath(path, target => Copy(doc, target).Map(unit), FileWriteMode.CreateNew)),
+                   (paths.Model, path => Copy(doc, path).Map(unit)),
                    (paths.Schema, static path => FilePublication.Write(path, DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode(),
                        StoreCodec.Json<JsonNode>(DictionaryCodec.Options))),
                    (paths.Job, path => FilePublication.Write(path, packed, Codec)),

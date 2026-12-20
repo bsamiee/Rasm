@@ -8,8 +8,10 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
@@ -24,7 +26,17 @@ public sealed partial class FrameStage {
     public static readonly FrameStage Foreground = new();
     public static readonly FrameStage Overlay = new();
 
-    internal static bool Completes(DisplayPipeline pipeline) => pipeline.IsPrinting || pipeline.IsInViewCapture;
+    internal static unsafe bool Completes(DisplayPipeline pipeline) {
+        if (Native.Available) {
+            rhino_frame frame = default;
+            rhino_status status = HostNative.rhino_frame_inspect((void*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, &frame, pass: null);
+            GC.KeepAlive(pipeline);
+            if (status is rhino_status.done)
+                return (frame.flags & (rhino_frame_flags.requires_complete_draw | rhino_frame_flags.printing | rhino_frame_flags.view_capture)) is not rhino_frame_flags.none;
+        }
+
+        return pipeline.IsPrinting || pipeline.IsInViewCapture;
+    }
 }
 
 public readonly ref struct FrameStartContext {
@@ -76,20 +88,21 @@ public closed record ConduitChannel {
     internal static IO<(Seq<DisplayConduit> Managed, Seq<rhino_handle> Lists)> Compile(ViewConduit conduit, Func<Guid, uint, ActiveSpace, bool> contains, IO<Unit> redraw) {
         bool unselected = conduit.Scope.Selection is SelectionFilter.Unselected;
 
-        bool Shows(DrawEventArgs args) => conduit.Binding is ConduitBinding.Everywhere && conduit.Space is ActiveSpace.None
-            || contains(args.Viewport.Id, args.RhinoDoc?.RuntimeSerialNumber ?? args.Viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
-                args.Viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace);
+        bool Shows(DrawEventArgs args) => (!conduit.LiveOnly || !FrameStage.Completes(args.Display))
+            && ((conduit.Binding is ConduitBinding.Everywhere && conduit.Space is ActiveSpace.None)
+                || (args.Viewport is { } viewport && contains(viewport.Id, args.RhinoDoc?.RuntimeSerialNumber ?? viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
+                    viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace)));
 
-        return from plan in conduit.Channels.FoldM(new Plan(), (prior, channel) => channel switch {
+        return from plan in conduit.Channels.FoldM(new Plan(conduit.LiveOnly), (prior, channel) => channel switch {
             Bounds bounds => IO.pure(prior.Include(bounds.Box, bounds.ZoomExtents)),
             Culling cull => IO.pure(prior with {
-                Cull = prior.Cull + (args => args.CullObject = args.CullObject || (!unselected || conduit.Scope.MatchesSelection(args.RhinoObject)) && cull.Culled(args)),
+                Cull = prior.Cull + (args => args.CullObject = args.CullObject || ((!unselected || conduit.Scope.MatchesSelection(args.RhinoObject)) && cull.Culled(args))),
             }),
             BeforeObject before => IO.pure(prior with {
-                Before = prior.Before + (args => args.DrawObject = args.DrawObject && (unselected && !conduit.Scope.MatchesSelection(args.RhinoObject) || before.Draws(args))),
+                Before = prior.Before + (args => args.DrawObject = args.DrawObject && ((unselected && !conduit.Scope.MatchesSelection(args.RhinoObject)) || before.Draws(args))),
             }),
             AfterObject after => IO.pure(prior with { After = prior.After + after.Draw }),
-            FrameStart start => IO.pure(prior with { Start = prior.Start + start.Draw }),
+            FrameStart start => IO.pure(prior with { Start = prior.Start + (frame => start.Draw(new FrameStartContext(frame))) }),
             Drawn drawn => IO.pure(prior.At(drawn.Stage, drawn.Draw, drawn.IncludeInCapture)),
             Figures figures => Figure.Drawn(figures.Shown, redraw).Map(scene =>
                 prior.Scene(figures.Stage, scene.Bounds, scene.Draw, conduit.Extents || figures.ZoomExtents, figures.IncludeInCapture)),
@@ -99,8 +112,8 @@ public closed record ConduitChannel {
             Widget widget => IO.pure(prior.Scene(FrameStage.AfterObjects,
                 () => Session.Run(widget.Shown.Bounds).IfFail(BoundingBox.Empty), pipeline => ignore(Session.Run(widget.Shown.Draw(pipeline))), conduit.Extents, capture: true)),
         })
-               from start in plan.Start is null ? unitIO : Beginning(frame => {
-                   if (contains(frame.Viewport, frame.Document, frame.Space))
+               from start in plan.Start is null ? unitIO : Beginning(conduit.LiveOnly, frame => {
+                   if (contains(frame.viewport, frame.document, frame.page_space ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace))
                        Run(plan.Start, frame, nameof(FrameStart));
                })
                from transparent in plan.Transparent is null ? unitIO
@@ -115,11 +128,11 @@ public closed record ConduitChannel {
                select (plan.Conduits(conduit.Binding is ConduitBinding.Bound { Exclusive: true }), plan.Lists);
     }
 
-    private sealed record Plan {
+    private sealed record Plan(bool LiveOnly) {
         internal Action<CalculateBoundingBoxEventArgs>? Box { get; init; }
         internal Action<CalculateBoundingBoxEventArgs>? Zoom { get; init; }
         internal Action<CullObjectEventArgs>? Cull { get; init; }
-        internal Action<FrameStartContext>? Start { get; init; }
+        internal Action<rhino_frame_start>? Start { get; init; }
         internal Action<DrawObjectEventArgs>? Before { get; init; }
         internal Action<DrawObjectEventArgs>? After { get; init; }
         internal Action<DrawEventArgs>? Pre { get; init; }
@@ -131,7 +144,8 @@ public closed record ConduitChannel {
         internal Seq<rhino_handle> Lists { get; init; }
 
         internal Plan Scene(FrameStage stage, Func<BoundingBox> bounds, Action<DisplayPipeline> draw, bool zoom, bool capture) {
-            Option<BoundingBox> BoxOf(CalculateBoundingBoxEventArgs args) => capture || !FrameStage.Completes(args.Display) ? Conversions.Present(bounds()) : None;
+            Option<BoundingBox> BoxOf(CalculateBoundingBoxEventArgs args)
+                => LiveOnly || capture || !FrameStage.Completes(args.Display) ? Conversions.Present(bounds()) : None;
             Plan visible = At(stage, args => draw(args.Display), capture).Include(BoxOf, zoom: false);
             return zoom ? visible.Include(BoxOf, zoom: true) : visible;
         }
@@ -144,51 +158,74 @@ public closed record ConduitChannel {
         internal Plan At(FrameStage stage, Action<DrawEventArgs> draw, bool capture) {
             void Screen(DrawEventArgs args) => (FrameStage.Completes(args.Display) ? null : draw)?.Invoke(args);
             void Captured(DrawEventArgs args) => (FrameStage.Completes(args.Display) ? draw : null)?.Invoke(args);
-            Action<DrawEventArgs> active = capture ? draw : Screen;
+            Action<DrawEventArgs> active = LiveOnly || capture ? draw : Screen;
             return stage.Map<Func<Plan>>(
                 beforeObjects: () => this with { Pre = Pre + active },
                 beforeTransparentObjects: () => this with { Transparent = Transparent + active },
                 afterObjects: () => this with { Post = Post + active },
                 foreground: () => this with { Foreground = Foreground + active },
-                overlay: () => this with { Foreground = capture ? Foreground + Captured : Foreground, Overlay = Overlay + Screen })();
+                overlay: () => this with {
+                    Foreground = capture && !LiveOnly ? Foreground + Captured : Foreground,
+                    Overlay = Overlay + (LiveOnly ? draw : Screen),
+                })();
         }
 
         internal Seq<DisplayConduit> Conduits(bool exclusive) {
-            static Seq<DisplayConduit> For<T>(Action<T>? handlers, Func<Action<T>, DisplayConduit> make) => handlers is null ? [] : [make(handlers)];
+            Plan routed = !LiveOnly ? this : this with {
+                Box = OnScreen(Box),
+                Zoom = OnScreen(Zoom),
+                Cull = OnScreen(Cull),
+                Before = OnScreen(Before),
+                Pre = OnScreen(Pre),
+                Post = OnScreen(Post),
+                Foreground = OnScreen(Foreground),
+                Overlay = OnScreen(Overlay),
+            };
             Action<PostProcessFrameBufferEventArgs>? pixels = Readers.IsEmpty ? null : Readback(Readers);
+            pixels = LiveOnly ? OnScreen(pixels) : pixels;
             return exclusive && (Box is not null || Zoom is not null || Pre is not null || Post is not null || Foreground is not null || Overlay is not null
                     || Cull is not null || Before is not null || pixels is not null)
-                ? [pixels is null ? new Exclusive(this) : new ExclusivePixels(this, pixels)]
+                ? [pixels is null ? new Exclusive(routed) : new ExclusivePixels(routed, pixels)]
                 : [
-                    .. For(Box, static draw => new BoundsConduit(draw)),
-                    .. For(Zoom, static draw => new ZoomConduit(draw)),
-                    .. For(Cull, static draw => new CullingConduit(draw)),
-                    .. For(Before, static draw => new ObjectConduit(draw)),
-                    .. For(Pre, static draw => new BeforeConduit(draw)),
-                    .. For(Post, static draw => new AfterConduit(draw)),
-                    .. For(Foreground, static draw => new ForegroundConduit(draw)),
-                    .. For(Overlay, static draw => new OverlayConduit(draw)),
+                    .. For(routed.Box, static draw => new BoundsConduit(draw)),
+                    .. For(routed.Zoom, static draw => new ZoomConduit(draw)),
+                    .. For(routed.Cull, static draw => new CullingConduit(draw)),
+                    .. For(routed.Before, static draw => new ObjectConduit(draw)),
+                    .. For(routed.Pre, static draw => new BeforeConduit(draw)),
+                    .. For(routed.Post, static draw => new AfterConduit(draw)),
+                    .. For(routed.Foreground, static draw => new ForegroundConduit(draw)),
+                    .. For(routed.Overlay, static draw => new OverlayConduit(draw)),
                     .. For(pixels, static draw => new PixelsConduit(draw)),
                 ];
         }
+
+        private static Seq<DisplayConduit> For<T>(Action<T>? handlers, Func<Action<T>, DisplayConduit> make)
+            => handlers is null ? [] : [make(handlers)];
+
+        private static Action<T>? OnScreen<T>(Action<T>? handlers) where T : DrawEventArgs
+            => handlers is null ? null : args => {
+                if (!FrameStage.Completes(args.Display))
+                    Run(handlers, args);
+            };
     }
 
     // --- [FRAME BUFFER]
 
-    private static unsafe IO<Unit> Beginning(Action<FrameStartContext> start)
-        => Native.Available
+    private static unsafe IO<Unit> Beginning(bool liveOnly, Action<rhino_frame_start> start)
+        => !liveOnly && Native.Available
             ? Native.Register(nameof(FrameStart), start, static (session, context, handle) =>
                 HostNative.rhino_frame_start_add(session, new() { @on = &Begin, released = &Native.Released, context = context }, handle)).Map(unit)
             : HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
                 .Subscribe(args => {
-                    RhinoViewport viewport = Native.Pipeline(ManagedPipeline(args)).Viewport;
+                    DisplayPipeline pipeline = Native.Pipeline(ManagedPipeline(args));
+                    if ((liveOnly && FrameStage.Completes(pipeline)) || pipeline.Viewport is not { } viewport) return;
                     rhino_frame_fill fill = default;
-                    start(new FrameStartContext(new rhino_frame_start {
+                    start(new rhino_frame_start {
                         viewport = viewport.Id,
                         document = viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
                         page_space = viewport.ViewportType is ViewportType.PageViewMainViewport,
                         fill = &fill,
-                    }));
+                    });
                     if (fill.set)
                         args.SetFill(Native.Argb(fill.top_left), Native.Argb(fill.bottom_left), Native.Argb(fill.top_right), Native.Argb(fill.bottom_right));
                 });
@@ -198,15 +235,16 @@ public closed record ConduitChannel {
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rhino_status Begin(void* context, rhino_frame_start* frame)
-        => Native.Dispatch<Action<FrameStartContext>>(context, start => {
-            start(new FrameStartContext(*frame));
+        => Native.Dispatch<Action<rhino_frame_start>>(context, start => {
+            start(*frame);
             return rhino_status.done;
         });
 
-    private static unsafe Action<PostProcessFrameBufferEventArgs> Readback(Seq<Pixels> readers) {
+    private static Action<PostProcessFrameBufferEventArgs> Readback(Seq<Pixels> readers) {
         ImmutableArray<(bool Alpha, bool BottomUp, ImmutableArray<Pixels> Readers)> formats =
             [.. readers.GroupAdjacent(static row => (row.Alpha, row.BottomUp), static (key, rows) => (key.Alpha, key.BottomUp, rows.ToImmutableArray()))];
         return args => {
+            if (args.Viewport is not { } viewport) return;
             Size size = args.FrameBufferSize;
             _ = PixelExtent.Validated(size.Width, size.Height).Bind(Fin<Unit> (extent) => {
                 DisplayPixelFormat format = DisplayPixelFormat.Bgra8;
@@ -222,7 +260,7 @@ public closed record ConduitChannel {
                     }
 
                     foreach (Pixels reader in group)
-                        _ = Try.lift(() => reader.Read(args.Viewport, new PixelView(extent, stride, format, buffer.Span, bottomUp)))
+                        _ = Try.lift(() => reader.Read(viewport, new PixelView(extent, stride, format, buffer.Span, bottomUp)))
                             .Run().IfFail(static error => Session.Failed(error, nameof(Pixels)));
                 }
 
@@ -233,13 +271,9 @@ public closed record ConduitChannel {
 
     // --- [CALLBACKS]
 
-    private static void Run<T>(Action<T>? handlers, T args, [CallerMemberName] string operation = "") where T : allows ref struct {
+    private static void Run<T>(Action<T>? handlers, T args, [CallerMemberName] string operation = "") {
         foreach (Action<T> handler in Delegate.EnumerateInvocationList(handlers))
-            try {
-                handler(args);
-            } catch (Exception error) {
-                _ = Session.Failed(Error.New(error), operation);
-            }
+            _ = Try.lift(() => handler(args)).Run().IfFail(error => Session.Failed(error, operation));
     }
 
     private sealed class BoundsConduit(Action<CalculateBoundingBoxEventArgs> draw) : DisplayConduit {

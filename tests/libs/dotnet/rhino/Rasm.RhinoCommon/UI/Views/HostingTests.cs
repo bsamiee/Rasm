@@ -77,7 +77,7 @@ public sealed class HostingTests {
             Assert.Equal(2, counts.Deliveries.Value);
         }))));
 
-    private static Child Defaults(StateSource<int> source)
+    private static Func<RowScope, IO<Mounted>> Defaults(StateSource<int> source)
         => scope => from content in use(static () => new Panel())
                     from draft in scope.Mode.Over(source)
                     select new Mounted(content) {

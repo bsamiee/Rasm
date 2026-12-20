@@ -216,6 +216,9 @@ public sealed record GlyphCells(
     int Seed) : IEffect<GlyphCells>, IDomains<GlyphCells> {
     public static Seq<DomainRule<GlyphCells>> Domains { get; } = [
         DomainRule.Of(static (GlyphCells state) => state.Size, static _ => Scale.Free with { Usual = Some((0.01d, 0.08d)) }),
+        DomainRule.Of(static (GlyphCells state) => state.Saturation, static _ => Scale.Percent),
+        DomainRule.Of(static (GlyphCells state) => state.Jitter, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 1d)) }),
+        DomainRule.Of(static (GlyphCells state) => state.FollowEdges, static _ => Scale.Percent),
     ];
 
     public static GlyphCells Default { get; } =

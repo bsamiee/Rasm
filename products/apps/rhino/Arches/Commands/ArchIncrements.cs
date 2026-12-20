@@ -20,8 +20,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
     internal static ArchIncrements Current => s_current.Value;
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_current).Signal();
 
-    private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => SettingsNode.Current
-        .Map(static node => Preference.Of(node, new Key.Named(nameof(ArchIncrements)), new ArchIncrements())));
+    private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => Preference.Current(new Key.Named(nameof(ArchIncrements)), new ArchIncrements()));
 
     internal static IO<Unit> Load => Store.Bind(static store => store.Read.Bind(Applied));
 

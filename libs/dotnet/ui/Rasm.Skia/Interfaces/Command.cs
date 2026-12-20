@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.Skia.Editing;
 
 namespace Rasm.Skia.Interfaces;
@@ -11,10 +12,7 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
 
     public abstract TResult Read<TResult>(CommandReader<TState, TResult> reader);
 
-    internal Command<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
-        => Lifted(this, Within(read, write) with { Emphasis = Emphasis }, read);
-
-    private protected abstract Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
+    public abstract override Command<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
 }
 
 public abstract record CommandReader<TState, TResult> where TState : notnull {
@@ -30,8 +28,8 @@ public sealed record Update<TState>(Func<TState, Fin<TState>> Apply) : Command<T
 
     public override TResult Read<TResult>(CommandReader<TState, TResult> reader) => reader.Read(this);
 
-    private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new Update<TOuter>(new Edit<TState>(EditPhase.Commit, Apply).In(read, write).Change);
+    public override Update<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope)
+        => Lifted(new Update<TOuter>(outer => scope.Changed(outer, Apply)) { Emphasis = Emphasis }, scope);
 }
 
 public sealed record Operation<TState>(Func<TState, Fin<IO<Unit>>> Effect) : Command<TState> where TState : notnull {
@@ -39,12 +37,13 @@ public sealed record Operation<TState>(Func<TState, Fin<IO<Unit>>> Effect) : Com
 
     public override TResult Read<TResult>(CommandReader<TState, TResult> reader) => reader.Read(this);
 
-    private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new Operation<TOuter>(outer => read(outer).ToFin(Fault.Of(SkiaReason.Missing, typeof(TState))).Bind(Effect));
+    public override Operation<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope)
+        => Lifted(new Operation<TOuter>(outer => scope.Require(outer).Bind(Effect)) { Emphasis = Emphasis }, scope);
 }
 
 public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState, T, Fin<TState>> Apply) : Command<TState> where TState : notnull where T : notnull {
     public Func<TState, T, Item<T>> Face { get; init; } = Item.Named;
+    public Option<Func<T, Key>> Identity { get; init; } = Item<T>.Identifier;
 
     public override Func<TState, Fin<Unit>> Ready
         => state => Offered(state).FoldWhile(
@@ -54,11 +53,21 @@ public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState,
 
     public override TResult Read<TResult>(CommandReader<TState, TResult> reader) => reader.Read(this);
 
-    private protected override Command<TOuter> Within<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => new Offer<TOuter, T>(
-            outer => read(outer).ToSeq().Bind(Offered),
-            (outer, item) => new Edit<TState>(EditPhase.Commit, state => Apply(state, item)).In(read, write).Change(outer)) {
-            Face = Faced(Face, read),
+    public override Offer<TOuter, T> Under<TOuter>(StateScope<TOuter, TState> scope)
+        => Lifted(new Offer<TOuter, T>(
+            outer => scope.Read(outer).ToSeq().Bind(Offered),
+            (outer, item) => scope.Changed(outer, state => Apply(state, item))) {
+            Face = Faced(Face, scope),
+            Identity = Identity,
+            Emphasis = Emphasis,
+        }, scope);
+
+    public Update<TState> Choice(T value, Item<T> face, Key owner, uint position)
+        => new(state => Offered(state).Exists(candidate => EqualityComparer<T>.Default.Equals(candidate, value))
+            ? Apply(state, value) : Fault.Of(SkiaReason.Missing, value)) {
+            Key = Identity.Map(identify => identify(value)).IfNone(() => new Key.Ordinal(position)).Under(owner),
+            Name = face.Name, Icon = face.Icon || Row.EmbeddedIcon(typeof(TState).Assembly, face.Name), Help = face.Note, Terms = face.Terms,
+            Emphasis = Emphasis, Shown = Shown,
         };
 }
 

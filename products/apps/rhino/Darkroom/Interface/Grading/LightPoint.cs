@@ -1,6 +1,7 @@
 using Darkroom.Interface.Lighting;
 using Darkroom.Interface.Picture;
 using Darkroom.Looks;
+using MathNet.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
@@ -104,7 +105,7 @@ internal static class LightPoint {
         }
 
         return setting.Under<DarkroomState>(Read, Apply) with {
-            Default = Some<Func<DarkroomState, Option<TValue>>>(_ => setting.Read(basis)),
+            Default = Some<Func<DarkroomState, Option<TValue>>>(room => setting.Read(LookLibrary.Basis(room.BaseLook, first(room.Stack).IfNone(basis)))),
         };
     }
 
@@ -121,7 +122,8 @@ internal static class LightPoint {
             Style = GripStyle(s_white, 4.2d) with { PickboxRadius = 11d },
         });
         Scalar pixels = new Scalar.PointAt(center.Grip);
-        Handle light = Arrow(room, Light, plane, plane.YAxis, pixels, ArrowLength, 46d, ExposureMarks(state, sample), s_ground, s_white, CoverageControls.Stops);
+        Handle light = Arrow(room, Light with { Domain = current => new Domain<float>.Measured(ToneScope.ExposureScale(Light.Domain(current))) },
+            plane, plane.YAxis, pixels, ArrowLength, 46d, ExposureMarks(state, sample), s_ground, s_white);
         Readout exposure = sample.Filter(read => room.Holds(Light) && read.SceneRgb.IsSome)
             .Map(read => (Readout)DarkroomWords.Write(format.Culture, "Light.NowReads", ("stops", Stops(format, read.Stops + ExposureGain(state)))))
             .IfNone(new Readout());
@@ -135,9 +137,13 @@ internal static class LightPoint {
                 Secondary = white,
                 Tooltip = white.Map(_ => balance),
             });
-        Option<Widget> haze = frame.Channels.Contains(GuideRole.Depth.Channel) ? Some<Widget>(Arrow(room, Haze, plane,
+        Option<Widget> haze = frame.Channels.Exists(static channel => channel == GuideRole.Depth.Channel) ? Some<Widget>(Arrow(room, Haze, plane,
             HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, ArrowLength - 10d, 190d,
-            HazeMarks(sample, state), s_clear, s_mist)) : None;
+            (from read in sample
+             from distance in read.Distance
+             from fog in (DepthFog(state.Stack) || Some(s_haze)).Bind(static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None)
+             from half in fog.HalfGone(distance).ToOption()
+             select Mark(half.Density.Value, "Light.HalfGone")).ToSeq(), s_clear, s_mist)) : None;
         Bound<Fraction> mix = room.Of(Glow);
         Handle glow = Handles.Radius(mix, plane, ShortRadius, LongRadius, dashedBelow: Some<Scalar>(0.005d));
         Widget ring = new(((Widget)glow).Parts.Map(part => part.Input is PartInput.Hold
@@ -196,12 +202,11 @@ internal static class LightPoint {
 
     private static Handle Arrow<T>(
         WidgetState<DarkroomState> room, Property<DarkroomState, T> property, Rhino.Geometry.Plane plane, Vector3d along, Scalar pixels,
-        double length, double pace, Seq<Landmark> marks, ColorBinding low, ColorBinding high, Option<Notation> notation = default) where T : notnull {
+        double length, double pace, Seq<Landmark> marks, ColorBinding low, ColorBinding high) where T : notnull {
         Scale scale = property.Domain(room.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
         Interval normal = scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(() => new Interval(scale.Low.At, scale.High.At));
         Scale linear = scale with {
             Curve = new ScaleCurve.Linear(),
-            Notation = notation.IfNone(scale.Notation),
             Landmarks = toSeq(marks.Filter(mark => normal.IncludesParameter(mark.At)).DistinctBy(static mark => mark.At)).Strict(),
         };
         Bound<T> bound = room.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
@@ -251,11 +256,10 @@ internal static class LightPoint {
         => double.IsNegativeInfinity(stops) ? DarkroomWords.Write(format.Culture, "Light.Black") : format.Write(CoverageControls.Stops, stops);
 
     private static double ExposureGain(DarkroomState room)
-        => room.Stack.Base<SceneExposure>().Match(
-            Some: static effect => effect is Effect<SceneExposure> { Runs: true } exposure
-                ? double.Log2(double.Lerp(1d, double.Exp2(exposure.State.Stops), exposure.Mix))
-                : 0d,
-            None: static () => 0d);
+        => room.Stack.Base<SceneExposure>().Map(static effect => effect is Effect<SceneExposure> { Runs: true } exposure
+            ? exposure.Mix is 1f ? exposure.State.Stops
+                : SpecialFunctions.Log1p(exposure.Mix * SpecialFunctions.Expm1(exposure.State.Stops * Constants.Ln2)) / Constants.Ln2
+            : 0d).IfNone(0d);
 
     private static Widget Reading(WidgetState<DarkroomState> widget, QuantityFormat format, Rhino.Geometry.Plane plane,
         FrameSample sample, Bound<Fraction> mix, Scalar opacity, Option<StateEdit> balance) {
@@ -286,7 +290,7 @@ internal static class LightPoint {
 
     private static Option<double> ExposureAt(DarkroomState room, double delta) {
         double mix = room.Stack.Base<SceneExposure>().Map(static effect => (double)effect.Mix).Filter(static share => share > 0d).IfNone(1d);
-        return Optional(double.Log2((double.Exp2(delta) - (1d - mix)) / mix)).Filter(stops => double.IsFinite(stops)
+        return Some(mix is 1d ? delta : SpecialFunctions.Log1p(SpecialFunctions.Expm1(delta * Constants.Ln2) / mix) / Constants.Ln2).Filter(stops => double.IsFinite(stops)
             && (Light.Domain(room) is not Domain<float>.Measured measured || (stops >= measured.Scale.Low.At && stops <= measured.Scale.High.At)));
     }
 
@@ -297,13 +301,6 @@ internal static class LightPoint {
     private static Seq<Landmark> BalanceMarks(Option<WhiteBalance> neutral)
         => [Mark(WhiteBalance.Default.White.Cct, "Light.AsRendered"), Mark(3200d, "Light.Tungsten"),
             .. neutral.Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];
-
-    private static Seq<Landmark> HazeMarks(Option<FrameSample> sample, DarkroomState room)
-        => (from read in sample
-            from distance in read.Distance
-            from fog in (DepthFog(room.Stack) || Some(s_haze)).Bind(static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None)
-            from half in fog.HalfGone(distance).ToOption()
-            select Mark(half.Density.Value, "Light.HalfGone")).ToSeq();
 
     private static Landmark Mark(double at, string key) => new(at, DarkroomWords.Write(LocalText.Culture, key));
 

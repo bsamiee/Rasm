@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
+#include "coverage.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/brdf.h"
 #include "graphics/shading/fields.h"
@@ -15,15 +16,16 @@
 struct Hinge_sample {
     float along;
     float scale;
-    bool visible;
+    float derivative;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto unfold_hinge(const float along, const float facing, const float perspective) -> Hinge_sample {
     const float divisor = facing - perspective * along;
-    const float source = divisor > 0.0F ? along / divisor : 0.0F;
-    return {source, metal::fma(perspective, source, 1.0F), divisor > 0.0F};
+    const float inverse = divisor > 0.0F ? 1.0F / divisor : 0.0F;
+    const float scale = facing * inverse;
+    return {along * inverse, scale, scale * inverse};
 }
 
 template <typename Sources>
@@ -71,15 +73,16 @@ static inline auto paired(const shader_page_curl page, const Pair_location locat
     const float turn = metal::asin(fraction);
     const float2 step = normal / location.extent;
     const float2 front_uv = location.uv - step * (radius * (turn - fraction));
-    const float2 back_uv = location.uv + step * (d - radius * (M_PI_F - turn));
-    const bool back = d > 0.0F && d < radius && metal::all(back_uv == metal::saturate(back_uv));
-    const bool front = d < radius && metal::all(front_uv == metal::saturate(front_uv));
+    const float2 back_uv = location.uv + step * (radius * (fraction + turn - M_PI_F));
+    const float cover = field_coverage(d - radius, metal::dot(metal::abs(normal), location.pixel_size));
+    const bool back = d > 0.0F && radius > 0.0F && metal::all(back_uv == metal::saturate(back_uv));
+    const bool visible = cover > 0.0F && (back || metal::all(front_uv == metal::saturate(front_uv)));
     const float cast = d > 0.0F ? page.shadow * metal::fast::exp(-metal::max(d - radius, 0.0F) / metal::max(0.42F * radius, 1.0F)) : 0.0F;
     const float under_shadow = metal::saturate(cast * (d < radius ? 0.65F + 0.35F * fraction : 1.0F));
     const float4 under = sources.to(location.uv) * float4(float3(1.0F - under_shadow), 1.0F);
-    const float4 sheet = back || front ? sources.from(back ? back_uv : front_uv) : float4(0.0F);
+    const float4 sheet = visible ? sources.from(back ? back_uv : front_uv) : float4(0.0F);
     const float4 paper = back ? float4(metal::mix(sheet.rgb, page.back.rgb * sheet.a, page.back.a), sheet.a) : sheet;
-    return blend_normal_premul(under, folded_material(page.material, paper, normal, back ? fraction : -fraction, metal::fast::cos(turn), fraction));
+    return blend_normal_premul(under, cover * folded_material(page.material, paper, normal, back ? fraction : -fraction, metal::fast::cos(turn), fraction));
 }
 
 template <typename Sources>
@@ -94,18 +97,27 @@ static inline auto paired(const shader_tile_flip flip, const Pair_location locat
     const float along = metal::dot(local, direction);
     const float facing = metal::cospi(p);
     const float tilt = metal::sinpi(p);
-    const auto hinge = unfold_hinge(along, metal::abs(facing), flip.perspective * tilt);
-    const float2 source = (local - direction * along) * hinge.scale + direction * hinge.along;
-    const bool visible = hinge.visible && metal::all(metal::abs(source) < 0.5F);
+    const float perspective = flip.perspective * tilt;
+    const auto hinge = unfold_hinge(along, metal::abs(facing), perspective);
+    const float2 transverse = local - direction * along;
+    const float2 source = transverse * hinge.scale + direction * hinge.along;
+    const auto covered = [&] {
+        const float2 slope = (direction + transverse * perspective) * hinge.derivative - direction * hinge.scale;
+        const float2 pixel = location.pixel_size * count / location.extent;
+        const float2 footprint = metal::abs(float2(hinge.scale, 0.0F) + direction.x * slope) * pixel.x + metal::abs(float2(0.0F, hinge.scale) + direction.y * slope) * pixel.y;
+        const float2 share = interval_coverage(source + 0.5F, float2(1.0F), footprint);
+        return share.x * share.y;
+    };
+    const float coverage = hinge.scale > 0.0F ? covered() : 0.0F;
     const auto panel = [&] {
-        const float2 uv = center + source / count;
+        const float2 uv = center + metal::clamp(source, -0.5F, 0.5F) / count;
         const float4 color = facing >= 0.0F ? sources.from(uv) : sources.to(uv);
         return folded_material(flip.material, color, direction, metal::copysign(tilt, facing), metal::abs(facing), 0.0F);
     };
-    const float shadow = visible ? 0.0F : flip.material.occlusion * tilt;
+    const float shadow = (1.0F - coverage) * flip.material.occlusion * tilt;
     const float4 image = pair_mix(sources, location.uv, location.uv, p) * float4(float3(1.0F - shadow), 1.0F);
     const float4 ground = blend_normal_premul(image, premultiply(flip.ground));
-    return visible ? blend_normal_premul(ground, panel()) : ground;
+    return coverage > 0.0F ? blend_normal_premul(ground, coverage * panel()) : ground;
 }
 
 template <typename Sources>
@@ -121,13 +133,16 @@ static inline auto paired(const shader_panel_fold fold, const Pair_location loca
     const float local = along * folds - (slot + 0.5F);
     const float signed_tilt = metal::fract(0.5F * slot) == 0.0F ? tilt : -tilt;
     const auto hinge = unfold_hinge(local, facing, fold.depth * signed_tilt);
+    const float footprint = hinge.derivative * folds * metal::dot(metal::abs(axis), location.pixel_size / location.extent) / reach;
+    const float coverage = hinge.scale > 0.0F ? interval_coverage(hinge.along + 0.5F, 1.0F, footprint) : 0.0F;
     const float4 target = sources.to(location.uv);
     const auto panel = [&] {
-        const float2 uv = metal::saturate(location.uv + axis * ((hinge.along - local) * reach / folds));
-        const float crease = metal::smoothstep(0.36F, 0.5F, metal::abs(hinge.along));
-        return metal::mix(folded_material(fold.material, sources.from(uv), axis, signed_tilt, facing, crease), target, progress);
+        const float aligned = metal::clamp(hinge.along, -0.5F, 0.5F);
+        const float2 uv = metal::saturate(location.uv + axis * ((aligned - local) * reach / folds));
+        const float crease = metal::smoothstep(0.36F, 0.5F, metal::abs(aligned));
+        return metal::mix(target, folded_material(fold.material, sources.from(uv), axis, signed_tilt, facing, crease), coverage * (1.0F - progress));
     };
-    return hinge.visible && metal::abs(hinge.along) < 0.5F ? panel() : target;
+    return coverage > 0.0F ? panel() : target;
 }
 
 #endif

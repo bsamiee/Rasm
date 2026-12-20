@@ -52,7 +52,9 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
             Moments = [first, second],
         };
         RenderBatch batch = new([take]) { Clock = TimeProvider.System };
-        BatchProgress interrupted = new([new TakeProgress(None, [], None) { Pending = Some(new StagedShot(take.Id, first.Number, folder, pending)) }]);
+        BatchProgress interrupted = new([new TakeProgress(take.Id) {
+            Destination = Some(new OutputAddress(folder, output.Stem.Of(None).ThrowIfFail())), Pending = Some(new StagedShot(first.Number, output.Mode, pending)),
+        }]);
 
         Fault<RhinoReason> stopped = await Expect.FailReasonAsync(RhinoHost.Headless(doc => batch.Run(doc, notice => notice switch {
             BatchEvent.Rendering rendering => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, rendering.Moment)),
@@ -73,7 +75,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, static _ => throw new InvalidOperationException()) {
             Moments = [first, new(Some(SequenceNumber.From(1).ThrowIfFail()), None)],
         };
-        RenderBatch batch = new([take, take]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 1 } };
+        RenderBatch batch = new([take, take with { Id = Guid.NewGuid() }]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 1 } };
         Atom<Seq<BatchEvent>> events = Atom(Seq<BatchEvent>());
         BatchProgress progress = await RhinoHost.RunAsync(RhinoHost.Headless(doc => batch.Run(doc, notice =>
             events.SwapIO(prior => prior.Add(notice)).Bind(_ => notice is BatchEvent.Rendering shot
@@ -95,7 +97,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         FileOutput output = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("study").ThrowIfFail());
         RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, static frame => IO.pure(Seq(new FrameSave.Frame().Staged(frame.Session.Frame))));
-        RenderBatch batch = new([take, take]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 2 } };
+        RenderBatch batch = new([take, take with { Id = Guid.NewGuid() }]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 2 } };
         Atom<Seq<BatchEvent>> notices = Atom(Seq<BatchEvent>());
         bool enabled = await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnMainThread);
 

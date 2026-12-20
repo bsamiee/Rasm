@@ -22,8 +22,13 @@ using Rhino;
 
 namespace Darkroom.Output;
 
+internal closed record FileIdentity {
+    internal sealed record Print(KeptGeneration Frame, Guid Recipe) : FileIdentity;
+    internal sealed record Companion(OutputExport Export, Option<KeptGeneration> Frame, Option<CameraView> Camera) : FileIdentity;
+}
+
 internal closed record PlannedFile(FilePath Destination, long EstimatedBytes) {
-    internal sealed record Print(KeptGeneration Source, int Index, FilePath Destination, long EstimatedBytes)
+    internal sealed record Print(KeptGeneration Source, OutputTarget Output, FilePath Destination, long EstimatedBytes)
         : PlannedFile(Destination, EstimatedBytes) {
         public Guid View => Source.Entry;
         public SequenceNumber Moment => Source.Moment;
@@ -45,19 +50,36 @@ internal closed record PlannedFile(FilePath Destination, long EstimatedBytes) {
     }
 
     public Option<Guid> Entry => this is Print print ? Some(print.View) : None;
-    public Option<int> Target => this is Print print ? Some(print.Index) : None;
+    public Option<Guid> Target => this is Print print ? Some(print.Output.Recipe) : None;
+    internal FileIdentity Identity => this switch {
+        Print print => new FileIdentity.Print(print.Source, print.Output.Recipe),
+        Auxiliary auxiliary => new FileIdentity.Companion(auxiliary.Export, auxiliary.LensFrame, auxiliary.Camera.Filter(_ => auxiliary.LensFrame.IsNone)),
+    };
     internal Option<KeptGeneration> Frame => this switch {
         Print print => Some(print.Source),
         Auxiliary auxiliary => auxiliary.LensFrame,
     };
     public string DisplayName => Path.GetFileName(Destination.To());
-    public Option<long> WrittenBytes { get; init; }
+    public Option<FileReceipt> Receipt { get; init; }
+}
+
+internal sealed record DeliverySize(int Count, int WrittenCount, long WrittenBytes, long RemainingBytes) : Monoid<DeliverySize> {
+    public static DeliverySize Empty { get; } = new(0, 0, 0L, 0L);
+
+    internal static DeliverySize Of<T>(Seq<T> files) where T : PlannedFile
+        => Monoid.combine(files.Map(static file => file.Receipt.Match(
+            Some: static receipt => new DeliverySize(1, 1, receipt.ByteCount, 0L),
+            None: () => new DeliverySize(1, 0, 0L, file.EstimatedBytes))));
+
+    public DeliverySize Combine(DeliverySize rhs)
+        => new(int.CreateSaturating((long)Count + rhs.Count), int.CreateSaturating((long)WrittenCount + rhs.WrittenCount),
+            long.CreateSaturating((Int128)WrittenBytes + rhs.WrittenBytes), long.CreateSaturating((Int128)RemainingBytes + rhs.RemainingBytes));
 }
 
 internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, FolderPath Folder) {
     private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
 
-    public long TotalBytes => long.CreateSaturating(Files.Map(static file => (Int128)file.WrittenBytes.IfNone(file.EstimatedBytes)).Sum());
+    internal DeliverySize Size => DeliverySize.Of(Files);
 
     internal required Guid Key { get; init; }
     internal Guid ConfigKey { get; init; }
@@ -73,6 +95,8 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
 
     internal Fin<EffectChain> Grade(Guid entry) => Grades.Find(entry).IfNone(() => Stack);
 
+    internal Fin<EffectChain> Grade(PlannedFile.Print print) => print.Output.UsesGrade ? Grade(print.View) : EffectChain.Empty;
+
     internal sealed record Host((string Path, string Name) Location, (double Density, UnitSystem Unit) Print) {
         internal Option<Fin<CameraView>> MapCamera { get; init; }
 
@@ -87,11 +111,13 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
 
         internal static IO<Frame> Read(KeptGeneration saved)
             => (KeptFrames.Metadata(saved, KeptSize.Print) | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled),
-                   static error => IO.lift(() => Session.Failed(error)).Map(Option<KeptMetadata>.None)))
+                   static error => IO.lift(() => Session.Failed(error)).Map(Option<FrameMetadata>.None)))
                .Map(found => found.Match(Some: info => new Frame(saved, info.Camera, info.Region, info.Channels), None: () => new Frame(saved, None, None, None)));
     }
 
-    private sealed record Quote((NamePart Stem, OutputName Name) Name, Func<FilePath, PlannedFile> File);
+    private sealed record Quote((NamePart Stem, OutputName Name) Name, Func<FilePath, PlannedFile> File) {
+        public Option<(KeptGeneration Source, OutputTarget Output)> Print { get; init; }
+    }
 
     private sealed record Recipe(OutputCapture Capture, Option<FilePath> Document, Seq<QueuedRender> Views, Option<EncodedBytes> Companion,
         Seq<Option<EncodedBytes>> Grades, Seq<(NamePart Stem, OutputName Name)> Names);
@@ -125,20 +151,29 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
     internal sealed record Selection(OutputCapture Capture, Seq<QueuedRender> Prints, LookLibrary Looks, Option<Guid> ActiveLook, EffectChain Stack,
         Option<HashMap<Guid, HashMap<int, KeptGeneration>>> Pinned, HashMap<Guid, EncodedBytes> Grades, Option<WorkId> Run) {
         internal bool UsesActiveCamera => Capture.ExportStMap && Prints.IsEmpty && Pinned.IsNone;
+        internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published { get; init; }
+        internal HashMap<Guid, OutputVersion> Versions { get; init; }
 
         internal static Selection Of(DarkroomState room) {
             bool retained = room.UsesRunPrints;
             return new(room.Queue.Output, room.Deliverable.Strict(), room.Looks, room.ActiveLook, room.Stack,
-                Conversions.Present(retained, room.Run.Committed), retained ? room.Run.Grades : [], room.Run.Work.Filter(_ => retained).Map(static work => work.Id));
+                Conversions.Present(retained, room.Run.Committed), retained ? room.Run.Grades : [], room.Run.Work.Filter(_ => retained).Map(static work => work.Id)) {
+                Published = retained ? room.Run.Published : [],
+                Versions = retained ? toHashMap(room.Deliverable.Choose(entry => room.Run.TakeOf(entry.Id)
+                    .Bind(static take => take.Version).Map(version => (entry.Id, version)))) : [],
+            };
         }
 
         internal IO<DeliveryPlan> Build(RhinoDoc doc, Option<Host> host = default, Option<LocalDate> date = default)
-            => For(doc, Capture, Looks, ActiveLook, Stack, Prints, pinned: Pinned, capturedGrades: Grades, dated: date, host: host).Map(plan => plan with { Run = Run });
+            => For(doc, Capture, Looks, ActiveLook, Stack, Prints, dated: date, pinned: Pinned, capturedGrades: Grades, host: host,
+                published: Published, versions: Versions).Map(plan => plan with { Run = Run });
     }
 
     internal static IO<DeliveryPlan> For(RhinoDoc doc, OutputCapture capture, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> prints,
         HashMap<Guid, HashSet<SequenceNumber>> included = default, Option<LocalDate> dated = default, Option<FilePath> original = default,
-        Option<HashMap<Guid, HashMap<int, KeptGeneration>>> pinned = default, HashMap<Guid, EncodedBytes> capturedGrades = default, Option<Host> host = default)
+        Option<HashMap<Guid, HashMap<int, KeptGeneration>>> pinned = default, HashMap<Guid, EncodedBytes> capturedGrades = default, Option<Host> host = default,
+        HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> published = default,
+        HashMap<Guid, OutputVersion> versions = default)
         => from date in IO.lift(() => dated.IfNone(() => DarkroomPlugIn.Today))
            let liveMap = capture.ExportStMap && prints.IsEmpty && pinned.IsNone
            from setting in host.Match(Some: IO.pure, None: () => Host.Read(doc, liveMap))
@@ -150,7 +185,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
            from parts in IO.lift(capture.Parts)
            let printSettings = setting.Print
            let grades = toHashMap(prints.Map(entry => (entry.Id, frozen.Find(entry.Id).IfNone(() => looks.Resolve(entry.Look, stack)))))
-           from kept in prints.MapM<(QueuedRender Entry, Seq<Frame> Frames)>(entry =>
+           from kept in prints.MapM(entry =>
                from moments in Kept(entry, included.Find(entry.Id), pinned.Map(index => index.Find(entry.Id).IfNone([])))
                from frames in moments.MapM(Frame.Read)
                select (Entry: entry, Frames: frames))
@@ -169,8 +204,11 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
            from key in IO.lift(Identity(new Exposure(config, camera, ready.Bind(static row => row.Frames.Map(static frame => frame.Saved)), printSettings.Density, printSettings.Unit)))
            from journal in DeliveryReceipt.Located(key)
            from received in FilePublication.Read(journal, DeliveryReceipt.Codec)
-           from paths in Paths(folder, capture.Output, names, received)
-           from saved in received.Filter(static receipt => !receipt.Written.IsEmpty || receipt.Pending.Exists(static held => !held.Receipts.IsEmpty))
+           from reusable in received.IsSome || published.IsEmpty
+               ? IO.pure(HashMap<int, (FilePath Path, FileReceipt Receipt)>())
+               : Published(folder, capture.Output, requested, published, versions)
+           from paths in Paths(folder, capture.Output, names, received, reusable.Map(static (_, row) => row.Path))
+           from saved in received.Filter(static receipt => !receipt.Written.IsEmpty || receipt.Pending.Exists(static held => held.State is StageState.Published))
                .Map(receipt => new FolderAddress(folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store => receipt.Confirmed(store)))
                .IfNone(static () => IO.pure(Seq<FileReceipt>()))
            let files = requested.Zip(paths).Map(static row => row.First.File(row.Second)).Strict()
@@ -180,7 +218,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
                FrozenGrades = toHashSet(frozen.Keys),
                Unmapped = capture.ExportStMap ? (liveMap ? 1 : ready.Sum(static row => row.Frames.Count))
                    - files.Count(static file => file is PlannedFile.Auxiliary { Export: OutputExport.StMap }) : 0,
-           }.Measured(saved);
+           }.Measured(saved + toSeq(reusable.Values).Map(static row => row.Receipt));
 
     private static Seq<Quote> QuotedFiles((QueuedRender Entry, Seq<Frame> Frames) row, PrintNames named, Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> parts,
         Option<EffectChain> grade, EffectChain stack, (double Density, UnitSystem Unit) printSettings, bool lensMap) {
@@ -191,24 +229,25 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             SequenceNumber moment = frame.Saved.Moment;
             Option<PixelExtent> extent = (frame.Size | fixedSize.Map(static size => size.Pixels))
                 .Bind(static size => PixelExtent.Validated(size.Width, size.Height).ToOption());
-            return parts.Map((part, index) => new Quote(named.At(moment, part.Parts, part.Extension), path =>
-                new PlannedFile.Print(frame.Saved, index, path, extent.Map(size => part.Target.EstimatedBytes(size, grade.IfNone(stack), frame.Channels)).IfNone(0L)) {
+            return parts.Map(part => new Quote(named.At(moment, part.Parts, part.Extension), path =>
+                new PlannedFile.Print(frame.Saved, part.Target, path, extent.Map(size => part.Target.EstimatedBytes(size, grade.IfNone(stack), frame.Channels)).IfNone(0L)) {
                     LegacyTime = row.Entry.Series.Map(series => NodaTime.Duration.FromSeconds(moment.To() / series.Rate)),
                     PrintDensity = density, PrintUnit = unit, Extent = extent, Channels = frame.Channels,
-                })) + Conversions.Present(lensMap, frame.Camera).Flatten().Filter(view => grade.Exists(look => OutputExport.HasLensMap(view, look)))
+                }) { Print = Some((frame.Saved, part.Target)) }) + Conversions.Present(lensMap, frame.Camera).Flatten().Filter(view => grade.Exists(look => OutputExport.HasLensMap(view, look)))
                     .Map(view => LensQuote(named.Lens(moment), view, frame.Region, Some(frame.Saved))).ToSeq();
         }).Strict();
     }
 
     internal DeliveryPlan Measured(Seq<FileReceipt> written) {
-        HashMap<string, long> sizes = toHashMap(written.Map(static receipt => (receipt.Key, receipt.ByteCount)));
+        HashMap<string, FileReceipt> receipts = toHashMap(written.Map(static receipt => (receipt.Key, receipt)));
         return this with {
-            Files = Files.Map(file => file with { WrittenBytes = Folder.RelativeKey(file.Destination).ToOption().Bind(sizes.Find) }).Strict(),
+            Files = Files.Map(file => file with { Receipt = Folder.RelativeKey(file.Destination).ToOption().Bind(receipts.Find) }).Strict(),
         };
     }
 
     internal IO<DeliveryPlan> Placed(Option<DeliveryReceipt> stored)
-        => Paths(Folder, Capture.Output, Names, stored)
+        => Paths(Folder, Capture.Output, Names, stored, toHashMap(Files.Map((file, index) =>
+                file.Receipt.Map(_ => (index, file.Destination))).Somes()))
             .Map(paths => this with { Files = Files.Zip(paths).Map(static row => row.First with { Destination = row.Second }).Strict() });
 
     internal static IO<Unit> Verify(RhinoDoc doc, DeliveryPlan plan, RenderQueue queue, LookLibrary looks, Option<Guid> activeLook, EffectChain stack) {
@@ -221,6 +260,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
                let document = naming.Document
                from folder in IO.lift(queue.Output.Folder.Of(document))
                from parts in IO.lift(queue.Output.Parts)
+               let recipes = toHashMap(parts.Map(static part => (part.Target.Recipe, part)))
                from accepted in IO.lift(Fault.Unless(folder == plan.Folder && entries.Count == views.Count && queue.Output == plan.Capture
                    && plan.PrintHost.ForAll(setting => setting.Print == host.Print) && camera == host.MapCamera,
                    RhinoReason.Mismatched, nameof(DeliveryPlan)))
@@ -229,7 +269,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
                from named in IO.lift(entries.Traverse(entry => PrintNames.Of(entry, naming).Map(names => (entry.Id, names))).As().Map(static rows => toHashMap(rows)))
                let names = plan.Files.Zip(plan.Names).Map(row => (from frame in row.First.Frame
                                                                   from entry in named.Find(frame.Entry)
-                                                                  select row.First.Target.Map(index => entry.At(frame.Moment, parts[index].Parts, parts[index].Extension))
+                                                                  select row.First.Target.Bind(recipes.Find).Map(part => entry.At(frame.Moment, part.Parts, part.Extension))
                                                                       .IfNone(() => entry.Lens(frame.Moment))).IfNone(row.Second)).Strict()
                from config in IO.lift(ConfigOf(queue.Output, document, entries, grades, stack, names))
                from valid in IO.lift(Fault.Unless(config == plan.ConfigKey, RhinoReason.Mismatched, nameof(DeliveryPlan)))
@@ -241,13 +281,13 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
         => from companion in Conversions.Present(capture.ExportLut || (capture.ExportStMap && entries.IsEmpty), stack).Traverse(s_chain.Encode).As()
            from looks in capture.ExportStMap || capture.Targets.Exists(static target => target.UsesGrade)
                ? entries.Traverse(entry => grades.Find(entry.Id).Bind(static grade => grade.ToOption()).Traverse(s_chain.Encode).As()).As()
-               : Fin.Succ(Seq<Option<EncodedBytes>>())
+               : Seq<Option<EncodedBytes>>()
            from key in Identity(new Recipe(capture, document, entries, companion, looks, names))
            select key;
 
     private static Fin<Guid> Identity<T>(T recipe) where T : notnull
         => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(recipe)
-            .Map(content => ContentKeys.Of(typeof(T).Name, hash => ContentKeys.Bytes(hash, content.Bytes.Span)).Id);
+            .Map(static content => ContentKeys.Of(typeof(T).Name, content.Bytes.Span).Id);
 
     private static Fin<Seq<Quote>> Auxiliary(OutputCapture capture, Option<FilePath> document, string title, Option<CameraView> camera) {
         FileOutput output = capture.Output;
@@ -270,11 +310,38 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             long.CreateSaturating((Int128)extent.Width * extent.Height * 4 * sizeof(float))) { Camera = Some(camera), Region = region, LensFrame = frame });
     }
 
-    private static IO<Seq<FilePath>> Paths(FolderPath folder, FileOutput output, Seq<(NamePart Stem, OutputName Name)> names, Option<DeliveryReceipt> stored)
+    private static IO<HashMap<int, (FilePath Path, FileReceipt Receipt)>> Published(FolderPath folder, FileOutput output, Seq<Quote> quotes,
+        HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> published, HashMap<Guid, OutputVersion> versions) {
+        Seq<(int Index, (NamePart Stem, OutputName Name) Name, FileReceipt Receipt, FilePath Path)> candidates = quotes.Map((quote, index) =>
+            from print in quote.Print
+            from written in published.Find(new FileIdentity.Print(print.Source, print.Output.Recipe))
+                .Filter(held => held.Folder == folder && held.Output == print.Output)
+            from path in FilePath.From(Path.Join(folder.To(), written.Receipt.Key)).ToOption()
+            where folder.RelativeKey(path).ToOption().Exists(key => string.Equals(key, written.Receipt.Key, StringComparison.Ordinal))
+            from version in quote.Name.Name.Version is OutputVersioning.Next
+                ? versions.Find(print.Source.Entry).Map<OutputVersioning>(static number => new OutputVersioning.Pinned(number))
+                : Some(quote.Name.Name.Version)
+            select (index, (quote.Name.Stem, quote.Name.Name with { Version = version }), written.Receipt, path)).Somes().Strict();
+        return candidates.IsEmpty ? IO.pure(HashMap<int, (FilePath, FileReceipt)>()) :
+            from named in OutputName.Plan(folder, candidates.Map(static row => row.Name), output.Convention, FileWriteMode.Overwrite)
+            let matched = candidates.Zip(named).Filter(static pair => pair.First.Path == pair.Second.Path).Map(static row => row.First)
+            from confirmed in new FolderAddress(folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
+                matched.MapM(row => store.Run(row.Receipt.Confirm()).Map(found => Conversions.Present(found, (row.Index, (row.Path, row.Receipt))))))
+            select toHashMap(confirmed.Somes());
+    }
+
+    private static IO<Seq<FilePath>> Paths(FolderPath folder, FileOutput output, Seq<(NamePart Stem, OutputName Name)> names,
+        Option<DeliveryReceipt> stored, HashMap<int, FilePath> reusable)
         => stored.Match(
             Some: receipt => IO.lift(Fault.Unless(receipt.Paths.Count == names.Count && receipt.Paths.ForAll(path => folder.RelativeKey(path).IsSucc),
                 StorageReason.Corrupt, receipt.Paths).Map(_ => receipt.Paths)),
-            None: () => OutputName.Plan(folder, names, output.Convention, output.Mode).Map(static rows => rows.Map(static row => row.Path).Strict()));
+            None: () => {
+                Seq<(int Index, (NamePart Stem, OutputName Name) Name)> missing = names.Map((name, index) => (Index: index, Name: name))
+                    .Filter(row => !reusable.ContainsKey(row.Index)).Strict();
+                return OutputName.Plan(folder, missing.Map(static row => row.Name), output.Convention, output.Mode)
+                    .Map(rows => toSeq(reusable.AsIterable().Concat(missing.Zip(rows, static (row, placed) => (Key: row.Index, Value: placed.Path)))
+                        .OrderBy(static row => row.Key).Select(static row => row.Value)).Strict());
+            });
 
     internal static IO<long> Space(FolderPath folder)
         => IO.lift(() => toSeq(LanguageExt.List.unfold(Some(new DirectoryInfo(folder.To())), static row => row.Map(directory => (directory, Optional(directory.Parent)))))

@@ -20,7 +20,7 @@ public sealed class SweepTests {
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (width, depth, run, rise) => {
             using PolylineCurve profile = new(new Rectangle3d(Plane.WorldXY, width, depth).ToPolyline());
             Sweep.Straight sweep = new(new Vector3d(run, 0, rise)) { BothSides = true, Cap = true };
-            using Brep prism = await RhinoHost.RunAsync(sweep.Run(ModelGrid.Model, [profile]).Bind(static made => made.Only));
+            using Brep prism = await RhinoHost.RunAsync(sweep.Single(ModelGrid.Model, [profile]));
             using VolumeMassProperties? mass = VolumeMassProperties.Compute(prism);
             Assert.NotNull(mass);
             Assert.True(prism.IsSolid);
@@ -216,7 +216,7 @@ public sealed class PipeTests {
                     Inner = hollow ? Some<Law>(new Law.Linear(1d, 2d)) : None,
                     Cap = PipeCapMode.Flat,
                 };
-                using Brep result = await RhinoHost.RunAsync(pipe.Run(ModelGrid.Model, rail).Bind(static made => made.Only));
+                using Brep result = await RhinoHost.RunAsync(pipe.Single(ModelGrid.Model, rail));
                 double volume = double.Pi * length / 3d * (start * start + start * end + end * end - (hollow ? 7d : 0d));
                 Assert.True(result.IsSolid);
                 Assert.Equal(volume, result.GetVolume(), result.GetArea() * ModelGrid.Model.Absolute);

@@ -107,7 +107,7 @@ internal closed record OutputExport {
                 from reported in report.Traverse(tell => Omitted(graph) is { IsEmpty: false } omitted ? tell(omitted) : unitIO).As()
                 from baked in table.Baked(graph)
                 from metadata in OutputTarget.Metadata(doc)
-                from encode in IO.lift(table.Format.Encode(baked, metadata.Software.IfNone(string.Empty), metadata))
+                from encode in IO.lift(table.Format.Encode(baked, metadata.Software.IfNone(nameof(DarkroomPlugIn)), metadata))
                 from written in encode(stream)
                 select written,
             StMap =>
@@ -156,10 +156,10 @@ internal closed record OutputExport {
            let output = native.Fitted(extent)
            let across = (double)output.Width / region.Width
            let down = (double)output.Height / region.Height
-           from grid in IO.lift(PixelExtent.Validated(int.CreateSaturating(double.Round(view.Pixels.Width * across)),
-               int.CreateSaturating(double.Round(view.Pixels.Height * down))))
-           let left = int.Min(grid.Width - output.Width, (int)double.Round(region.Left * across))
-           let top = int.Min(grid.Height - output.Height, (int)double.Round(region.Top * down))
+           from grid in IO.lift(PixelExtent.Validated(int.CreateSaturating(double.Round(view.Pixels.Width * across, MidpointRounding.ToEven)),
+               int.CreateSaturating(double.Round(view.Pixels.Height * down, MidpointRounding.ToEven))))
+           let left = int.Min(grid.Width - output.Width, (int)double.Round(region.Left * across, MidpointRounding.ToEven))
+           let top = int.Min(grid.Height - output.Height, (int)double.Round(region.Top * down, MidpointRounding.ToEven))
            let cropped = new Rectangle(left, top, output.Width, output.Height)
            let lensView = new Projection.Rectilinear(grid, projection.Window, projection.Distortion)
            let identity = new CoordinateMap.Planar(Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))

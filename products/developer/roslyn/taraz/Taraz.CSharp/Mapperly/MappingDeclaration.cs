@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.CSharp.LanguageExt;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.Mapperly;
 
@@ -61,7 +62,11 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
                             && arms.All(static arm
                                 => arm is { Guard: null, Pattern: IDiscardPatternOperation or ITypePatternOperation or IDeclarationPatternOperation or IConstantPatternOperation }))
                         => $"throws `{SkipConversions(exception).Type?.Name}`",
-                    IConversionOperation { IsImplicit: false, OperatorMethod.Parameters: [{ Type: var source }] } conversion when IsWrapper(source)
+                    IConversionOperation {
+                        IsImplicit: false, Type: var result,
+                        OperatorMethod.Parameters: [{ Type: INamedTypeSymbol { TypeArguments: [.., var element] } source }],
+                    } conversion
+                        when IsWrapper(source) && SymbolEqualityComparer.Default.Equals(result, element)
                         => $"unwraps a result through `{conversion.Syntax}`",
                     _ => null,
                 }) is { } finding
@@ -94,7 +99,7 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
         protected override IEnumerable<Diagnostic> Facts(OperationBlockAnalysisContext block)
             => block.OwningSymbol is IMethodSymbol { PartialDefinitionPart: null, Parameters: [var source] } method && _mappings.Contains(method)
                 && mappers.Projections(method, mapper) is { IsEmpty: false } uses
-                && block.OperationBlocks.Select(SourceOperations.Block).OfType<IBlockOperation>().FirstOrDefault() is { } body
+                && block.OperationBlocks.Select(DeclaredOperations.Block).OfType<IBlockOperation>().FirstOrDefault() is { } body
                 && body.Operations.Where(static step => step is not IReturnOperation { IsImplicit: true, ReturnedValue: null }).ToImmutableArray()
                     is [.. var steps, IReturnOperation { ReturnedValue: { SemanticModel: { } model } returned }]
                 && SymbolEqualityComparer.IncludeNullability.Equals(SkipConversions(returned).Type, method.ReturnType)
@@ -125,24 +130,36 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
         private ImmutableArray<Edit> MapMemberPath(
             IParameterSymbol source, ImmutableArray<(IMethodSymbol Mapping, AttributeData Attribute)> uses, ImmutableArray<ISymbol> path, CancellationToken token) {
             ISymbol projection = source.ContainingSymbol;
-            ImmutableArray<AttributeSyntax> attributes = [
-                .. uses.Select(use => use.Attribute.ApplicationSyntaxReference?.GetSyntax(token)).OfType<AttributeSyntax>()
-                    .Where(static attribute => attribute is { Name: IdentifierNameSyntax, ArgumentList.Arguments: [{ NameEquals: null }, { NameEquals: not null }] }),
+            ImmutableArray<(AttributeSyntax Syntax, AttributeArgumentSyntax Target)> attributes = [
+                .. uses.SelectMany(use => use.Attribute.ApplicationSyntaxReference?.GetSyntax(token) is AttributeSyntax attribute
+                    && host.Operation(attribute, token) is IAttributeOperation {
+                        Operation: IObjectCreationOperation { Arguments: [{ Parameter.Ordinal: 0, Syntax: AttributeArgumentSyntax target }] },
+                    }
+                        ? [(attribute, target)] : Enumerable.Empty<(AttributeSyntax, AttributeArgumentSyntax)>()),
             ];
-            if (attributes.Length != uses.Length) return [];
+            if (attributes.Length != uses.Length || mappers.MapProperty?.InstanceConstructors.FirstOrDefault(static constructor => constructor.Parameters is
+                [{ Type.SpecialType: SpecialType.System_String }, { Type.SpecialType: SpecialType.System_String }]) is not
+                { ContainingType.Name: var attributeName, Parameters: [_, var targetParameter] } constructor) return [];
 
             IEnumerable<IdentifierNameSyntax> otherNames =
                 from part in projection.ContainingType.DeclaringSyntaxReferences
                 where !uses.Any(use => use.Mapping.PartialImplementationPart?.DeclaringSyntaxReferences.Any(generated => generated.SyntaxTree == part.SyntaxTree) is true)
                 from name in part.GetSyntax(token).DescendantNodes(descendIntoTrivia: true).OfType<IdentifierNameSyntax>()
-                where string.Equals(name.Identifier.ValueText, projection.Name, StringComparison.Ordinal) && !attributes.Any(attribute => attribute.Contains(name))
+                where string.Equals(name.Identifier.ValueText, projection.Name, StringComparison.Ordinal) && !attributes.Any(attribute => attribute.Syntax.Contains(name))
                 let info = host.Model(name.SyntaxTree).GetSymbolInfo(name, token)
                 where IsSame(info.Symbol, projection) || info.CandidateSymbols.Any(symbol => IsSame(symbol, projection))
                 select name;
             return [
                 .. attributes.Select(attribute => path.Length is 1
-                    ? Edits.Replace(attribute, $"MapProperty(nameof({source.Type}.{path:.}), {attribute.ArgumentList!.Arguments[0].Expression})")
-                    : Edits.Replace(attribute, $"MapProperty(nameof(@{source.Type}.{path:.}), {attribute.ArgumentList!.Arguments[0].Expression})")),
+                    ? Edits.Replace(attribute.Syntax, $"{attribute.Syntax.Name}(nameof({source.Type}.{path:.}), {attribute.Target})")
+                    : Edits.Replace(attribute.Syntax, $"{attribute.Syntax.Name}(nameof(@{source.Type}.{path:.}), {attribute.Target})")),
+                .. attributes.Select(attribute => new Edit.Replacement((attribute.Syntax.Name switch {
+                    QualifiedNameSyntax qualified => qualified.Right,
+                    AliasQualifiedNameSyntax qualified => qualified.Name,
+                    var name => name,
+                }).GetLocation(), attributeName[..^nameof(Attribute).Length], []) { Members = [constructor] }),
+                .. attributes.Select(static attribute => attribute.Target.NameColon?.Name).OfType<IdentifierNameSyntax>()
+                    .Select(name => Edits.Replace(name, $"{targetParameter}")),
                 .. projection.DeclaredAccessibility is Accessibility.Private && !otherNames.Any()
                     ? projection.DeclaringSyntaxReferences.Select(part => Edits.Remove(part.GetSyntax(token), token)) : [],
             ];
@@ -152,9 +169,8 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
 
         private IEnumerable<Diagnostic> RedundantMembers(CancellationToken token) {
             INamedTypeSymbol? obsolete = host.Type(typeof(ObsoleteAttribute));
-            IFieldSymbol? strategy = mappers.NamingStrategy(mapper);
+            (StringComparer comparer, bool? snakeCase) = mappers.Naming(mapper);
             bool preferParameterless = mappers.PreferParameterlessConstructors(mapper);
-            StringComparer comparer = IsSame(strategy, mappers.CaseInsensitive) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
             ImmutableArray<ISymbol> MappableMembers(INamedTypeSymbol type)
                 => [
                     .. (type.TypeKind is TypeKind.Interface ? type.AllInterfaces.Prepend(type) : BaseTypesAndSelf(type))
@@ -168,8 +184,7 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
                     && FindAttribute(member, mappers.Ignore) is null && FindAttribute(member, obsolete) is null
                     ? member : null;
             bool MatchesName(ImmutableArray<ISymbol> members, string input, string output, StringComparison comparison)
-                => comparer.Equals(input, output) || ((IsSame(strategy, mappers.SnakeCase) || IsSame(strategy, mappers.UpperSnakeCase))
-                    && IsSame(strategy, mappers.SnakeCase) is var lower && (IsSnakeCase(input, output, lower) || IsSnakeCase(output, input, lower))
+                => comparer.Equals(input, output) || (snakeCase is { } lower && (IsSnakeCase(input, output, lower) || IsSnakeCase(output, input, lower))
                     && members.All(member => string.Equals(member.Name, input, StringComparison.Ordinal)
                         || (!output.StartsWith(member.Name, comparison) && !input.StartsWith(member.Name, comparison))));
             IEnumerable<Diagnostic> Redundant(
@@ -179,6 +194,8 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
                     && host.Operation(syntax, token) is IAttributeOperation { SemanticModel: { } model, Operation: IObjectCreationOperation { Arguments: var arguments } }
                     && arguments is [var first, var second] && (first.Parameter?.Ordinal is 0 ? (first.Value, second.Value) : (second.Value, first.Value))
                         is ( { ConstantValue.Value: string inputName } inputPath, { ConstantValue.Value: string outputName } outputPath)
+                    && mapping.Parameters.Skip(1).All(parameter => !inputName.StartsWith(parameter.Name, StringComparison.OrdinalIgnoreCase)
+                        && !outputName.StartsWith(parameter.Name, StringComparison.OrdinalIgnoreCase))
                     && MatchesName(sourceMembers, inputName, outputName, parameters.IsEmpty ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)
                     && !MapperlySymbols.IsIgnored(mapping, mappers.IgnoreSource, inputName, comparer) && !MapperlySymbols.IsIgnored(mapping, mappers.IgnoreTarget, outputName, comparer)
                     && OnlyMember(sourceMembers, inputName, parameters.IsEmpty ? comparer : StringComparer.OrdinalIgnoreCase) is { } input && IsNamed(inputPath, inputName, input)
@@ -194,9 +211,10 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
             return from mapping in _mappings
                    where mapping is {
                        IsPartialDefinition: true, IsGenericMethod: false,
-                       Parameters: [{ RefKind: RefKind.None, Type: INamedTypeSymbol }],
+                       Parameters: [{ RefKind: RefKind.None, Type: INamedTypeSymbol }, .. var additional],
                        ReturnType: INamedTypeSymbol { IsAbstract: false },
                    } && FindAttribute(mapping, mappers.IncludeConfiguration) is null
+                       && additional.All(static parameter => parameter is { RefKind: RefKind.None, IsOptional: false, IsParams: false } && parameter.GetAttributes().IsEmpty)
                    let source = (INamedTypeSymbol)mapping.Parameters[0].Type
                    let target = (INamedTypeSymbol)mapping.ReturnType
                    where !SymbolEqualityComparer.Default.Equals(source, target)
@@ -223,6 +241,7 @@ public sealed class MappingDeclarationRule() : CompilationStartAnalyzer(Descript
             && member.SequenceEqual(words.SelectMany(static word => word.Select(static (letter, index) => index is 0 ? char.ToUpperInvariant(letter) : char.ToLowerInvariant(letter))));
 
         private static bool IsNamed(IOperation path, string name, ISymbol member)
-            => string.Equals(member.Name, name, StringComparison.Ordinal) && (path is not INameOfOperation { Argument: var argument } || IsSame(ReferencedSymbol(argument), member));
+            => string.Equals(member.Name, name, StringComparison.Ordinal) && (path is not INameOfOperation { Argument: var argument }
+                || (!argument.Syntax.GetFirstToken().Text.StartsWith("@", StringComparison.Ordinal) && IsSame(ReferencedSymbol(argument), member)));
     }
 }

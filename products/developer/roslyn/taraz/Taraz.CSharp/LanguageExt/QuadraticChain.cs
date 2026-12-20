@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
@@ -77,7 +78,7 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
             => FirstAncestor<IOperation>(copy, static ancestor => ancestor is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation);
         static bool IsFoldState(IOperation copy, IParameterSymbol state)
             => EnclosingStep(copy) is IAnonymousFunctionOperation folder && IsSame(state.ContainingSymbol, folder.Symbol)
-            && SourceOperations.DelegateArgument(folder) is {
+            && DeclaredOperations.DelegateArgument(folder) is {
                 Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: var inputs, ReturnType: var output } },
                 Parent: IInvocationOperation { TargetMethod.OriginalDefinition: { ContainingType: var owner } fold },
             }

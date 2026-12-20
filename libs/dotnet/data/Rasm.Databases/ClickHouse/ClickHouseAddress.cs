@@ -8,6 +8,7 @@ using ClickHouse.Driver.Tcp;
 using LinqToDB;
 using LinqToDB.DataProvider.ClickHouse;
 using LinqToDB.Mapping;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NodaTime;
 using Rasm.Storage.Records;
@@ -31,12 +32,6 @@ public enum ClickHouseMutationMode {
     SubmitAsync,
     WaitLocal,
     WaitReplicas,
-}
-
-internal interface IClickHouseHostedAddress {
-    public string ActivitySourceName { get; }
-
-    public StoreAddress WithLoggers(Option<ILoggerFactory> loggers);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -64,7 +59,7 @@ public sealed class ClickHouseTables {
         };
 }
 
-public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Schema = default) : StoreAddress, IClickHouseHostedAddress {
+public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Schema = default) : StoreAddress, IHostedStoreAddress {
     public const string ExperimentalTcpDiagnosticId = "DATACHTCP01";
 
     private HashMap<Type, Func<EntityDescriptor, Fin<TableLayout>>> Layouts { get; init; }
@@ -79,35 +74,29 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
 
     public ClickHouseAddress(ClickHouseDataSource dataSource, Option<StoreSchema> schema = default) : this("", schema) => DataSource = Optional(dataSource);
 
-    string IClickHouseHostedAddress.ActivitySourceName => ClickHouseDiagnosticsOptions.ActivitySourceName;
+    TelemetryPlan IHostedStoreAddress.Telemetry => new(TraceSources: [ClickHouseDiagnosticsOptions.ActivitySourceName]);
 
-    StoreAddress IClickHouseHostedAddress.WithLoggers(Option<ILoggerFactory> loggers) => this with { Loggers = loggers };
+    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
 
     public ClickHouseAddress WithTable<T>(TableStorage<T> storage) where T : class => this with { Layouts = Layouts.AddOrUpdate(typeof(T), storage.Layout) };
 
-    public static Operation<Seq<SchemaStep>> ReconcileWithWritesPaused(Func<IO<Unit>, IO<Unit>> withWritesPaused)
+    public static Operation<Seq<SchemaStep>> ReconcileWithWritesPaused(Func<IO<Seq<SchemaStep>>, IO<Seq<SchemaStep>>> withWritesPaused)
         => Operation.For<ClickHouseInterpreter, Seq<SchemaStep>>(Replay.Once, (engine, scope) =>
             engine.Reconcile(SchemaMode.ApplyAllowRebuild, scope, Some(withWritesPaused)));
 
     public static Operation<Unit> Optimize<T>(OptimizeMode mode) where T : class
         => Operation.For<ClickHouseInterpreter, Unit>(Replay.Idempotent, (engine, scope) => engine.Optimize<T>(mode, scope));
 
-    public static Operation<TResult> Export<TResult>(string query, Func<Stream, CancellationToken, ValueTask<TResult>> consume, QueryOptions? options = null)
-        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.Export(query, None, consume, options, scope));
-
-    public static Operation<TResult> Export<TResult>(string query, string format, Func<Stream, CancellationToken, ValueTask<TResult>> consume, QueryOptions? options = null)
-        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.Export(query, Some(format), consume, options, scope));
+    public static Operation<TResult> Export<TResult>(string query, Func<Stream, CancellationToken, ValueTask<TResult>> consume, QueryOptions? options = null,
+        string? format = null)
+        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.Export(query, Optional(format), consume, options, scope));
 
     public static Operation<Unit> Import<T>(string format, IO<Stream> source, Seq<ColumnRef<T>> columns = default, QueryOptions? options = null, bool compress = true) where T : class
         => Operation.For<ClickHouseInterpreter, Unit>(Replay.Once, (engine, scope) => engine.Import(format, source, columns, options, compress, scope));
 
-    public static Operation<Seq<T>> Select<T>(ClickHouseReadMode mode, Option<Filter<T>> where = default,
-        Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default) where T : class
-        => Operation.For<ClickHouseInterpreter, Seq<T>>(Replay.Idempotent, (engine, _) => engine.SelectMode(mode, where, order, limit));
-
-    public static Operation<Seq<T>> Select<T>(ClickHouseReadMode mode, Seq<RowSort<T>> sortBy, Option<Filter<T>> where = default,
-        Option<RowCursor<T>> after = default, Option<int> limit = default) where T : class
-        => Operation.For<ClickHouseInterpreter, Seq<T>>(Replay.Idempotent, (engine, _) => engine.SelectMode(mode, where, sortBy, after, limit));
+    public static Operation<Seq<T>> Select<T>(ClickHouseReadMode mode, RowQuery<T>? query = null, Func<EntityDescriptor, Seq<ColumnDescriptor>>? uniqueKey = null)
+        where T : class
+        => Operation.For<ClickHouseInterpreter, Seq<T>>(Replay.Idempotent, (engine, _) => engine.SelectMode(mode, query ?? new RowQuery<T>(), uniqueKey));
 
     public static Operation<long> Count<T>(ClickHouseReadMode mode, Option<Filter<T>> where = default) where T : class
         => Operation.For<ClickHouseInterpreter, long>(Replay.Idempotent, (engine, _) => engine.CountMode(mode, where));

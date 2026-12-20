@@ -87,6 +87,7 @@ static inline auto scratches(const Damage_marks marks, const uint field, const f
     return fold(columns.x, columns.y, 1U, float2(0.0F), [&](const uint column, const float2 held) {
         const float phase = time + unit_draws(int4(int(column), 0, 0, -1), field).x;
         const float age = metal::fract(phase);
+        const float lifetime = metal::smoothstep(0.0F, 1.0F, metal::sinpi(age));
         const int4 key = int4(int(column), int(cycle) + int(phase), 0, 0);
         const float4 draw = unit_draws(key, field);
         const float width = marks.scratch_width * (0.5F + draw.z);
@@ -96,12 +97,12 @@ static inline auto scratches(const Damage_marks marks, const uint field, const f
             const uint4 seed = hashed(key, field);
             const float2 shape = unit_draws(key, branch(field, 1U)).xy;
             const float span = metal::mix(0.35F, 0.9F, shape.x);
-            const float midpoint = metal::mix(shape.y, age, 0.5F) * (1.0F - span) + 0.5F * span;
+            const float midpoint = metal::fma(shape.y + age - 0.5F, 1.0F - span, 0.5F * span);
             const float tip = 1.0F - metal::abs(along - midpoint) / (0.5F * span);
             const float taper = metal::smoothstep(0.0F, 0.35F, tip);
             const float bend = 0.8F * gradient_noise(marks.scratch_drift + along * 2.5F, seed.y) + 0.2F * gradient_noise(marks.scratch_drift * 3.0F + along * 11.0F, seed.z);
             const float pinch = 0.75F + 0.25F * gradient_noise(along * 7.0F, seed.w);
-            const float alpha = field_stroke(distance - marks.wander * bend, width * taper * pinch, 1.0F) * marks.opacity * metal::sinpi(age);
+            const float alpha = field_stroke(distance - marks.wander * bend, width * taper * pinch, 1.0F) * marks.opacity * lifetime;
             return stained(held, float2(alpha, draw.y < marks.scratches.white ? alpha : 0.0F));
         };
         return draw.w < marks.scratch_count - float(column) && metal::abs(distance) < reach ? stroke() : held;
@@ -157,9 +158,7 @@ static inline auto film_damage(const float4 color, const float2 offset, const fl
         const float area = extent.x * extent.y - inner.x * inner.y;
         return hair.x != 0U && (marks.gate <= 0.0F || edge < marks.gate) ? hairs(marks, hair.y, offset, edge, area) : float2(0.0F);
     };
-    const float2 speckled = paint(marks.specks, 0U, offset);
-    const float2 dirty = stained(speckled, paint(marks.dirt, 1U, offset));
-    const float2 spotted = stained(dirty, paint(marks.blotches, 2U, offset));
+    const float2 spotted = stained(stained(paint(marks.specks, 0U, offset), paint(marks.dirt, 1U, offset)), paint(marks.blotches, 2U, offset));
     const float2 with_scratches = marks.scratch_count > 0.0F && marks.scratch_width > 0.0F && marks.opacity > 0.0F ? stained(spotted, scratched()) : spotted;
     const float2 mark = marks.hair_count > 0.0F && marks.hair_length > 0.0F ? stained(with_scratches, haired()) : with_scratches;
     return metal::all(mark == 0.0F) ? color : float4(color.rgb * (1.0F - mark.x) + color.a * mark.y, color.a);
@@ -167,7 +166,7 @@ static inline auto film_damage(const float4 color, const float2 offset, const fl
 
 static inline auto flicker(const float4 color, const Flicker_gain parameters) -> float4 {
     const auto exposure = [&] {
-        const uint field = seeded({parameters.seed.seed, 0U, parameters.seed.stream});
+        const uint field = seeded(parameters.seed);
         const float phase = unit_draws(int4(0), field).x;
         return metal::fast::exp2(parameters.depth * fbm(parameters.position + phase, parameters.octaves, field));
     };

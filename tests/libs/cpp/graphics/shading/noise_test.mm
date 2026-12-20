@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -12,9 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
-#include <flat_set>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <ranges>
 #include <tuple>
@@ -31,7 +25,6 @@ extern "C" {
 namespace {
 
 using Catch::Matchers::WithinAbs;
-using shading::probe;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -77,15 +70,16 @@ auto unjittered_voronoi(const shading_noise_input& item) -> double {
                    ? std::ranges::max(gaps)
                    : std::pow(std::ranges::fold_left(gaps | std::views::transform([exponent](double gap) { return std::pow(gap, exponent); }), 0.0, std::plus{}) / double(rank), 1.0 / exponent);
     };
-    const auto nearest = std::views::indices(places[rank]) | std::views::transform(power_mean) | std::ranges::to<std::flat_multiset<double>>();
-    const double bisector = std::ranges::min(axes | std::views::transform([&point](std::size_t axis) { return 0.5 - std::abs(point[axis] - std::round(point[axis])); }));
-    switch (item.source.voronoi.feature) {
+    const auto feature = item.source.voronoi.feature;
+    switch (feature) {
     case metal_voronoi_feature_code_f1:
-        return *nearest.begin() / reach;
-    case metal_voronoi_feature_code_f2:
-        return *std::next(nearest.begin()) / (2.0 * reach);
+    case metal_voronoi_feature_code_f2: {
+        std::array<double, 2> nearest{};
+        std::ranges::partial_sort_copy(std::views::indices(places[rank]) | std::views::transform(power_mean), nearest);
+        return feature == metal_voronoi_feature_code_f1 ? nearest.front() / reach : nearest.back() / (2.0 * reach);
+    }
     case metal_voronoi_feature_code_distance_to_edge:
-        return bisector / reach;
+        return std::ranges::min(axes | std::views::transform([&point](std::size_t axis) { return 0.5 - std::abs(point[axis] - std::round(point[axis])); })) / reach;
     case metal_voronoi_feature_code_n_sphere_radius:
         return 0.5;
     }
@@ -93,7 +87,7 @@ auto unjittered_voronoi(const shading_noise_input& item) -> double {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Gradient noise of every rank stays within its declared peak and slope along a line crossing many cells", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(shading::Probes, "Gradient noise of every rank stays within its declared peak and slope along a line crossing many cells", "[gpu][shading][noise]") {
     constexpr int steps = 4096;
     constexpr float step = 0x1p-8F;
     constexpr std::array direction{1.0F, 0.75F, 0.5F, 0.25F};
@@ -106,11 +100,10 @@ TEST_CASE("Gradient noise of every rank stays within its declared peak and slope
     };
     const auto rank = GENERATE(1, 2, 3, 4);
     CAPTURE(rank);
-    const auto along = [&direction](int at) {
-        return std::apply([at](auto... toward) { return std::apply([&](auto... point) { return std::array{(point + (float(at) * step * toward))...}; }, noise_point); }, direction);
-    };
-    const auto inputs = std::views::indices(steps) | std::views::transform([rank, along](int at) {
-        return noise_input(rank, metal_noise_basis_code_perlin, single_octave, {.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0}, {}, along(at));
+    const auto inputs = std::views::indices(steps) | std::views::transform([rank, &direction](int at) {
+        std::array<float, 4> point{};
+        std::ranges::transform(noise_point, direction, point.begin(), [distance = float(at) * step](float origin, float toward) { return origin + distance * toward; });
+        return noise_input(rank, metal_noise_basis_code_perlin, single_octave, {.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0}, {}, point);
     }) | std::ranges::to<std::vector>();
     const auto levels = probe<float>("noise_probe", inputs.size(), inputs) | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; }) | std::ranges::to<std::vector>();
     const auto peak = double(peaks[std::size_t(rank) - 1U]);
@@ -122,7 +115,7 @@ TEST_CASE("Gradient noise of every rank stays within its declared peak and slope
     CHECK(highest - lowest >= peak / 8.0);
 }
 
-TEST_CASE("Octaves sampling one point fold each terrain into its closed form in that point's noise", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(shading::Probes, "Octaves sampling one point fold each terrain into its closed form in that point's noise", "[gpu][shading][noise]") {
     const auto [kind, fractal_offset, fractal_gain, terrain] = GENERATE(table<metal_fractal_code, float, float, double (*)(double, double, double)>(
         {{metal_fractal_code_fbm, 0.25F, 1.5F, [](double level, double, double) { return 0.5 + (0.5 * level); }},
             {metal_fractal_code_multifractal,
@@ -153,7 +146,7 @@ TEST_CASE("Octaves sampling one point fold each terrain into its closed form in 
                  return ridge + (std::clamp(gain * ridge, 0.0, 1.0) * ridge / 2);
              }}}));
     CAPTURE(kind, fractal_offset, fractal_gain);
-    const auto sampled = [](metal_octaves_parameters octaves, metal_perlin_parameters perlin) static {
+    const auto sampled = [this](metal_octaves_parameters octaves, metal_perlin_parameters perlin) {
         const auto inputs =
             std::views::iota(1, 5)
             | std::views::transform([=](int rank) {
@@ -177,7 +170,7 @@ TEST_CASE("Octaves sampling one point fold each terrain into its closed form in 
             levels | std::views::transform([&](double level) { return terrain(level, double(fractal_offset), double(fractal_gain)); }), test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
 }
 
-TEST_CASE("Unjittered Voronoi distances and cell radii follow the unit lattice", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[gpu][shading][noise]") {
     constexpr std::array features{metal_voronoi_feature_code_f1, metal_voronoi_feature_code_f2};
     constexpr std::array boundaries{metal_voronoi_feature_code_distance_to_edge, metal_voronoi_feature_code_n_sphere_radius};
     constexpr std::array powers{0.5F, 1.0F, 2.0F, 3.0F, inf};

@@ -1,11 +1,10 @@
+using Rasm.Drafting.Sheets;
 using System.Globalization;
 using System.Numerics;
 using Darkroom.Queue.Planning;
-using Rasm.Drafting;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
@@ -86,9 +85,8 @@ internal static class FrameControls {
                 DarkroomPanes.MenuFor(new Key.Named(nameof(UnitSystem)), print.Map(value => UnitName(value.Unit)).IfNone(() => DarkroomWords.Write(culture, "Frame.PrintUnits")),
                     Seq(UnitSystem.Inches, UnitSystem.Centimeters).Map<Row<DarkroomState>>(unit =>
                         Row.Run<DarkroomState>(UnitName(unit), held =>
-                            from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => settings.ImageDpi))
-                            from saved in Sized(held, fixedOutput with { Print = Some((print.Map(static value => value.Density).IfNone(defaults), unit)) }, culture)
-                            select saved) with {
+                            RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => settings.ImageDpi))
+                                .Bind(defaults => Sized(held, fixedOutput with { Print = Some((print.Map(static value => value.Density).IfNone(defaults), unit)) }, culture))) with {
                             Emphasis = print.Exists(value => value.Unit == unit) ? Emphasis.Primary : Emphasis.Standard,
                         }), state)) : [],
             Row.Change<DarkroomState>(safe, held => held.Tooled(Some<PictureTool>(frame with { SafeFrames = !frame.SafeFrames }))) with {

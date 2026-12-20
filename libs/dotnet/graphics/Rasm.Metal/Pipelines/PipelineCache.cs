@@ -60,7 +60,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     private Fin<IMTLLibrary> Stitched(Seq<string> functions, Seq<IMTLFunction> linked) {
         lock (s_stitchGraphGate)
-            return (from inputs in toSeq(Range(0, 4)).MapM(static index => use(() => new MTLFunctionStitchingInputNode((nuint)index)))
+            return (from inputs in Range(0, 4).MapM(static index => use(() => new MTLFunctionStitchingInputNode((nuint)index)))
                     from opened in use(() => new MTLFunctionStitchingFunctionNode(functions[0], [.. inputs], []))
                     from nodes in functions.Tail.FoldM(Seq(opened), (held, name) =>
                         from step in use(() => new MTLFunctionStitchingFunctionNode(StepFunction, [held.Count is 1 ? inputs[3] : held[^2]], []))

@@ -83,7 +83,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
         _context = Some(current);
         return Session.Run(IO.lift(() => _page.Subject switch {
             PageSubject.Objects => e.IncludesObjectsType(SupportedTypes, AllObjectsMustBeSupported),
-            PageSubject.Viewport { ViewportTypes: var types } => current.Viewport.Exists(port => types.Contains(port.ViewportType)),
+            PageSubject.Viewport { ViewportTypes: var types } => current.Viewport.Exists(port => types.Exists(type => type == port.ViewportType)),
         }).Bind(matches => matches ? Condition.Applies(_page.Visible, Scope(IO.pure(Some(current)))) : IO.pure(value: false))).IfFail(alternative: false);
     }
 

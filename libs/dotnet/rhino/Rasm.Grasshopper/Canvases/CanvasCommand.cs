@@ -5,6 +5,7 @@ using Grasshopper2.Eto.Forms;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Icon;
+using Grasshopper2.UI.Slider;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
@@ -29,7 +30,7 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
 
     // --- [EXECUTION]
 
-    internal bool Available(Canvas canvas, Option<SelectionResult> pick)
+    public bool Available(Canvas canvas, Option<SelectionResult> pick = default)
         => Requires.ForAll(allowance => allowance.Allowed(canvas.AllowedActions)) && Enabled(canvas)
             && Action switch {
                 CanvasAction.Picked => pick.IsSome,
@@ -55,6 +56,18 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
             _ => false,
         };
 
+    public IO<Unit> Apply(Canvas canvas, Option<SelectionResult> pick = default)
+        => IO.lift(() => Fault.Unless(Available(canvas, pick), RhinoReason.Declined, Nomen.Name)).Bind(_ => Effect(canvas, pick)).OnMainThread;
+
+    public Seq<CanvasCommand> Options => Action is CanvasAction.Choice choice
+        ? choice.Items.Map((item, index) => this with {
+            Nomen = item.Nomen,
+            Action = new CanvasAction.Toggle(Preference.Of(choice.Checked.Read.Map(selected => selected(index)),
+                active => when(active, item.Select).As(), HostEvent.Of(choice.Checked.Changed))),
+            Shortcut = Keys.None,
+        }).Strict()
+        : [];
+
     internal Unit Execute(Canvas canvas, Option<SelectionResult> pick, Option<IO<Unit>> refresh = default)
         => Ran(canvas, pick, () => Effect(canvas, pick), refresh, Keys.None);
 
@@ -65,10 +78,17 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
             CanvasAction.Edit edit =>
                 from document in IO.lift(() => Conversions.Required(canvas.Document, subject: Nomen.Name))
                 from edits in edit.Body(canvas)
-                from current in IO.lift(() => Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity)).OnMainThread
-                from applied in DocumentEdit.Apply(document, Undo.IfNone(() => (Nomen.Name, "Objects")), edits)
+                from applied in DocumentEdit.Apply(document, Undo.IfNone(() => (Nomen.Name, "Objects")), () =>
+                    Fault.Unless(ReferenceEquals(document, canvas.Document) && Available(canvas, pick), RhinoReason.Declined, document.Identity).Map(_ => edits))
                 select unit,
             CanvasAction.Toggle toggle => toggle.State.Read.Bind(active => toggle.State.Write(!active)),
+            CanvasAction.Number number =>
+                from document in IO.lift(() => canvas.Document)
+                from initial in number.State.Read
+                from shown in IO.lift(() => SliderControl.ShowForm(Nomen.Name, initial, number.Grip, number.GripColour.IfNone(SystemColors.ControlBackground),
+                    number.Format.ValueUnsafe(), changed: value => ignore(ReferenceEquals(document, canvas.Document)
+                        ? Ran(canvas, pick, () => number.Set(value), None, Keys.None) : unit))).OnMainThread
+                select unit,
             CanvasAction.Choice or CanvasAction.Group => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Action)),
         };
 
@@ -95,34 +115,50 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
                 from added in IO.lift(() => parent.Items.AddRange(nested.Flatten()))
                 from watched in EnabledOn(value => parent.Enabled = value, canvas, pick, menu, refresh)
                 select Seq<MenuItem>(parent),
-            CanvasAction.Choice choice => Radios(choice, canvas, pick, menu, refresh),
+            CanvasAction.Choice choice =>
+                from radios in Radios(choice, canvas, pick, (name, active, choose) => {
+                    RadioCommand radio = new() { MenuText = name.Name, ToolTip = name.Info, Checked = active };
+                    radio.Executed += (_, _) => choose(true);
+                    return radio;
+                }, static (radio, active) => radio.Checked = active, menu.IsSome)
+                from grouped in IO.lift(() => radios.Skip(1).Iter(radio => radio.Controller = radios[0]))
+                from items in radios.MapM(radio => Item(radio, canvas, pick, menu, refresh, Keys.None))
+                select items,
             CanvasAction.Toggle toggle =>
-                from active in toggle.State.Read
-                from command in IO.lift(() => new CheckCommand { MenuText = Nomen.Name, ToolTip = Nomen.Info, Checked = active })
-                let update = toggle.State.Read.Map(current => command.Checked = current).Map(unit)
-                from hooked in IO.lift(() => command.Executed += (_, _) =>
-                    Ran(canvas, pick, () => Effect(canvas, pick), Conversions.Present(menu.IsSome, update), Accelerator(menu)))
+                from command in Toggle(toggle, canvas, pick, (active, choose) => {
+                    CheckCommand check = new() { MenuText = Nomen.Name, ToolTip = Nomen.Info, Checked = active };
+                    check.Executed += (_, _) => choose(check.Checked);
+                    return check;
+                }, static (check, active) => check.Checked = active, menu.IsSome, Accelerator(menu))
                 from item in Item(command, canvas, pick, menu, refresh, Accelerator(menu))
-                from followed in when(menu.IsSome, HostEvent.Of(toggle.State.State.Changed).Within(_ => update)).As()
                 select Seq(item),
-            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit =>
+            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit or CanvasAction.Number =>
                 IO.lift(() => Cmd.Create(Nomen.Name, Nomen.Info, (_, _) => Ran(canvas, pick, () => Effect(canvas, pick), None, Accelerator(menu)), canvas))
                     .Bind(command => Item(command, canvas, pick, menu, refresh, Accelerator(menu)))
                     .Map(static item => Seq(item)),
         };
 
-    private IO<Seq<MenuItem>> Radios(CanvasAction.Choice choice, Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu, Option<HostEvent<Unit>> refresh)
-        => from selected in choice.Checked.Read
-           from radios in IO.lift(() => choice.Items.Map((item, index) => new RadioCommand {
-               MenuText = item.Nomen.Name, ToolTip = item.Nomen.Info, Checked = selected(index),
-           }).Strict())
-           let update = choice.Checked.Read.Map(current => radios.Map(static (radio, index) => (Radio: radio, Index: index)).Iter(row => row.Radio.Checked = current(row.Index)))
-           from grouped in IO.lift(() => radios.Tail.Iter(radio => radio.Controller = radios[0]))
-           from hooked in IO.lift(() => radios.Zip(choice.Items).Iter(row => row.First.Executed += (_, _) =>
-               Ran(canvas, pick, () => row.Second.Select, Conversions.Present(menu.IsSome, update), Keys.None)))
-           from items in radios.MapM(radio => Item(radio, canvas, pick, menu, refresh, Keys.None))
-           from followed in when(menu.IsSome, HostEvent.Of(choice.Checked.Changed).Within(_ => update)).As()
-           select items;
+    internal IO<T> Toggle<T>(CanvasAction.Toggle toggle, Canvas canvas, Option<SelectionResult> pick,
+        Func<bool, Action<bool>, T> create, Action<T, bool> show, bool follow = false, Keys accelerator = default) where T : notnull
+        => Bound(toggle.Reading, canvas, pick, (active, set) => create(active, value => set(toggle.State.Write(value))), show, follow, accelerator);
+
+    internal IO<Seq<T>> Radios<T>(CanvasAction.Choice choice, Canvas canvas, Option<SelectionResult> pick,
+        Func<Nomen, bool, Action<bool>, T> create, Action<T, bool> show, bool follow = false)
+        => Bound(choice.Checked, canvas, pick, (selected, set) => choice.Items.Map((item, index) =>
+                create(item.Nomen, selected(index), active => ignore(Conversions.Present(active || choice.Items.Count is 1, item.Select)
+                    .Iter(change => set(active ? change : unitIO))))).Strict(),
+            (radios, selected) => toSeq(radios.AsEnumerable().Index()).Iter(row => show(row.Item, selected(row.Index))), follow, Keys.None);
+
+    internal IO<T> Bound<T, TValue>(StateReading<TValue> state, Canvas canvas, Option<SelectionResult> pick,
+        Func<TValue, Action<IO<Unit>>, T> create, Action<T, TValue> show, bool follow = false, Keys accelerator = default) where T : notnull where TValue : notnull
+        => from initial in state.Read
+           from control in IO.lift(static () => Ref(Option<T>.None))
+           let refresh = state.Read.Bind(current => control.Exchange(static _ => None).Bind(held =>
+               IO.lift(() => held.Iter(item => show(item, current))).Ensuring(control.Exchange(_ => held).Map(unit))))
+           from item in IO.lift(() => create(initial, change => control.Value.Iter(_ => Ran(canvas, pick, () => change, Some(refresh), accelerator))))
+           from held in control.Exchange(_ => Some(item))
+           from followed in when(follow, HostEvent.Of(state.Changed).Within(_ => refresh)).As()
+           select item;
 
     private IO<MenuItem> Item(Command command, Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu, Option<HostEvent<Unit>> refresh, Keys accelerator)
         => from shown in IO.lift(() => (command.Image, command.Shortcut) = (Image, accelerator))
@@ -167,7 +203,18 @@ public closed record CanvasAction {
 
     public sealed record Edit(Func<Canvas, IO<Seq<DocumentEdit>>> Body) : CanvasAction;
 
-    public sealed record Toggle(Preference<bool> State) : CanvasAction;
+    public sealed record Toggle(Preference<bool> State) : CanvasAction {
+        internal StateReading<bool> Reading => new(State.Read, State.State.Changed);
+    }
+
+    public sealed record Number(Preference<UiNumber> State) : CanvasAction {
+        public GripShape Grip { get; init; } = GripShape.Label;
+        public Option<Color> GripColour { get; init; }
+        public Option<string> Format { get; init; }
+        public Option<string> IconState { get; init; }
+        internal StateReading<UiNumber> Reading => new(State.Read, State.State.Changed);
+        internal IO<Unit> Set(decimal value) => State.Read.Bind(current => State.Write(current.WithValue(value)));
+    }
 
     public sealed record Choice(Seq<(Nomen Nomen, IO<Unit> Select)> Items, StateReading<Func<int, bool>> Checked) : CanvasAction;
 

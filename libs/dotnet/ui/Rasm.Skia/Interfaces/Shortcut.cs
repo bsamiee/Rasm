@@ -1,3 +1,8 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using Rasm.Skia.Input;
+using SuperLinq;
+
 namespace Rasm.Skia.Interfaces;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,103 +19,89 @@ public readonly union KeyName(char, ConsoleKey) : IEquatable<KeyName> {
 
     public bool Equals(KeyName other) => Equals(Value, other.Value);
 
-    public override bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] object? obj) => obj is KeyName other && Equals(other);
+    public override bool Equals([NotNullWhen(true)] object? obj) => obj is KeyName other && Equals(other);
 
     public override int GetHashCode() => HashCode.Combine(Value);
 }
 
 public closed record Shortcut(KeyName Key) {
+    private static readonly FrozenDictionary<KeyName, ConsoleKey> s_named = Enum.GetValues<ConsoleKey>()
+        .GroupBy(static key => ((KeyName)key).Canonical).ToFrozenDictionary(static group => group.Key, static group => group.First());
 
     // --- [STATE]
 
     public KeyModifiers Modifiers { get; init; } = KeyModifiers.Primary;
 
-    internal bool Rests => (Modifiers & (KeyModifiers.Primary | KeyModifiers.Control | KeyModifiers.Option)) is KeyModifiers.None;
+    internal bool Rests
+        => (Modifiers.Canonical & (KeyModifiers.Primary | KeyModifiers.Control | KeyModifiers.Option)) is KeyModifiers.None
+            && Key.Canonical is not (ConsoleKey and >= ConsoleKey.F1 and <= ConsoleKey.F24);
 
     // --- [IDENTITY]
 
-    private KeyName Typed => Canonical(Key);
+    public virtual bool Equals([NotNullWhen(true)] Shortcut? other)
+        => other is not null && EqualityContract == other.EqualityContract && Modifiers.Canonical == other.Modifiers.Canonical && Key.Canonical == other.Key.Canonical;
 
-    public virtual bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Shortcut? other)
-        => other is not null && EqualityContract == other.EqualityContract && Modifiers == other.Modifiers && Typed == other.Typed;
+    public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers.Canonical, Key.Canonical);
 
-    public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers, Typed);
-
-    internal Seq<(KeyName Key, KeyModifiers Modifiers)> Sequence
+    public Seq<(KeyName Key, KeyModifiers Modifiers)> Sequence
         => this switch {
-            Pressed { Then: var then } => [(Typed, Modifiers), .. then.ToSeq().Bind(static next => next.Sequence)],
-            Held => [(Typed, Modifiers)],
+            Pressed pressed => pressed.Strokes.Map(static chord => (Key: chord.Key.Canonical, Modifiers: chord.Modifiers.Canonical)),
+            Held => [(Key.Canonical, Modifiers.Canonical)],
         };
 
-    public bool Struck(KeyName key, KeyModifiers modifiers) => modifiers == Modifiers && Canonical(key) == Typed;
+    public bool Struck(KeyName key, KeyModifiers modifiers, ModifierConvention? convention = null)
+        => Matches((Key, Modifiers), (key, modifiers), convention ?? ModifierConvention.Current);
 
-    internal static KeyName Canonical(KeyName key)
-        => key switch {
-            '\t' => ConsoleKey.Tab,
-            '\r' or '\n' => ConsoleKey.Enter,
-            '\u001b' => ConsoleKey.Escape,
-            '\b' or '\u007f' => ConsoleKey.Backspace,
-            char glyph when char.IsControl(glyph) => key,
-            char glyph => char.ToLowerInvariant(glyph),
-            ConsoleKey named and ((>= ConsoleKey.D0 and <= ConsoleKey.D9) or (>= ConsoleKey.A and <= ConsoleKey.Z)) => char.ToLowerInvariant((char)named),
-            ConsoleKey.Spacebar => ' ',
-            ConsoleKey.OemComma => ',',
-            ConsoleKey.OemPeriod => '.',
-            ConsoleKey.OemMinus => '-',
-            ConsoleKey.OemPlus => '=',
-            ConsoleKey.Oem1 => ';',
-            ConsoleKey.Oem2 => '/',
-            ConsoleKey.Oem3 => '`',
-            ConsoleKey.Oem4 => '[',
-            ConsoleKey.Oem5 => '\\',
-            ConsoleKey.Oem6 => ']',
-            ConsoleKey.Oem7 => '\'',
-            ConsoleKey => key,
+    public bool ConflictsWith(Shortcut other, ModifierConvention? convention = null)
+        => Sequence.Zip(other.Sequence).ForAll(pair => Matches(pair.First, pair.Second, convention ?? ModifierConvention.Current));
+
+    private static bool Matches((KeyName Key, KeyModifiers Modifiers) first, (KeyName Key, KeyModifiers Modifiers) second, ModifierConvention convention)
+        => convention.Normalize(first.Modifiers) == convention.Normalize(second.Modifiers) && first.Key.Canonical == second.Key.Canonical;
+
+    // --- [COMPOSITION]
+
+    public static (Seq<TTarget> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
+        Seq<(TTarget Target, Shortcut Keys)> bindings, Seq<(TTarget Target, Pressed Pending)> armed, KeyName key, KeyModifiers modifiers, ModifierConvention? convention = null) {
+        bool Strikes((TTarget Target, Shortcut Keys) row) => row.Keys.Struck(key, modifiers, convention);
+        Seq<(TTarget Target, Shortcut Keys)> continued = armed.Map(static row => (row.Target, Keys: (Shortcut)row.Pending)).Filter(Strikes).Strict();
+        (Seq<(TTarget Target, Shortcut Keys)> fired, Seq<(TTarget Target, Pressed Next)> next) = Advance(continued.IsEmpty ? bindings.Filter(Strikes) : continued);
+        return (fired.Map(static entry => entry.Target), next);
+    }
+
+    public static (Seq<(TTarget Target, Shortcut Keys)> Fired, Seq<(TTarget Target, Pressed Next)> Armed) Advance<TTarget>(
+        Seq<(TTarget Target, Shortcut Keys)> struck)
+        => struck.Strict().Partition(static row => row.Keys is Pressed { Then.IsSome: true }) switch {
+            (var pending, var fired) => (fired, pending.Choose(static row => row.Keys is Pressed { Then: var then } ? then.Map(rest => (row.Target, rest)) : None)),
         };
 
     // --- [SIGNS]
 
-    private static readonly Seq<(KeyModifiers Flag, string Sign)> s_modifiers = OperatingSystem.IsMacOS()
-        ? [(KeyModifiers.Control, "⌃"), (KeyModifiers.Option, "⌥"), (KeyModifiers.Shift, "⇧"), (KeyModifiers.Primary, "⌘")]
-        : [(KeyModifiers.Primary | KeyModifiers.Control, "Ctrl+"), (KeyModifiers.Option, "Alt+"), (KeyModifiers.Shift, "Shift+")];
+    internal string Spelled => Spell();
 
-    internal string Spelled
-        => this switch {
-            Pressed { Then: var then } => then.Map(next => $"{Chord} {next.Spelled}").IfNone(Chord),
-            Held => Chord,
-        };
+    public string Spell(ModifierConvention? convention = null, CultureInfo? culture = null, Messages? messages = null) {
+        ModifierConvention host = convention ?? ModifierConvention.Current;
+        Messages catalog = messages ?? Messages.Of(typeof(Shortcut).Assembly);
+        bool localize = host.KeySign == ModifierConvention.Standard.KeySign || host.KeySign == ModifierConvention.Apple.KeySign;
+        return string.Join(' ', Sequence.Map(stroke => host.Format(stroke.Modifiers) + Label(stroke.Key)));
 
-    private string Chord
-        => string.Concat(s_modifiers.Filter(sign => (Modifiers & sign.Flag) is not KeyModifiers.None).Map(static sign => sign.Sign))
-            + Typed switch {
-                ConsoleKey.Escape => Signed("⎋", "Esc"),
-                ConsoleKey.Tab => Signed("⇥", "Tab"),
-                ConsoleKey.Enter => Signed("↩", "Enter"),
-                ConsoleKey.Backspace => Signed("⌫", "Backspace"),
-                ConsoleKey.Delete => Signed("⌦", "Del"),
-                ConsoleKey.Insert => Signed("⎀", "Insert"),
-                ConsoleKey.Home => Signed("↖", "Home"),
-                ConsoleKey.End => Signed("↘", "End"),
-                ConsoleKey.PageUp => Signed("⇞", "Page up"),
-                ConsoleKey.PageDown => Signed("⇟", "Page down"),
-                ConsoleKey.LeftArrow => Signed("←", "Left arrow"),
-                ConsoleKey.RightArrow => Signed("→", "Right arrow"),
-                ConsoleKey.UpArrow => Signed("↑", "Up arrow"),
-                ConsoleKey.DownArrow => Signed("↓", "Down arrow"),
-                ' ' => Signed("Space", "Spacebar"),
-                ',' => Signed(",", "Comma"),
-                '.' => Signed(".", "Period"),
-                '-' => Signed("-", "Minus sign"),
-                char glyph => char.ToString(char.ToUpperInvariant(glyph)),
-                ConsoleKey key => key.ToString(),
-            };
-
-    private static string Signed(string symbol, string name) => OperatingSystem.IsMacOS() ? symbol : name;
+        string Label(KeyName key) {
+            string sign = host.KeySign(key);
+            return localize && sign.Any(char.IsLetter) && s_named.TryGetValue(key, out ConsoleKey named)
+                ? catalog.Localized(culture ?? CultureInfo.CurrentUICulture, $"{nameof(ConsoleKey)}.{named}", sign) : sign;
+        }
+    }
 
     // --- [CASES]
 
-    public sealed record Pressed(KeyName Key) : Shortcut(Key) {
+    public sealed record Pressed(KeyName Key) : Shortcut(Key), Semigroup<Pressed> {
         public Option<Pressed> Then { get; init; }
+
+        internal Seq<Pressed> Strokes => toSeq(SuperEnumerable.Generate(Some(this), static next => next.Bind(static chord => chord.Then))
+            .TakeWhile(static next => next.IsSome)).Somes();
+
+        public Pressed Combine(Pressed rhs) => Strokes.Rev().Fold(rhs, static (tail, stroke) => stroke with { Then = tail });
+
+        public static Pressed operator +(Pressed lhs, Pressed rhs) => lhs.Combine(rhs);
     }
 
     public sealed record Held(KeyName Key) : Shortcut(Key);

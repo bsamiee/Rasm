@@ -54,10 +54,10 @@ public sealed record EventHistoryOutcome<TState>(TState State, long LastSequence
 
 public static class Events {
     public static Fin<StreamKey> Stream(Guid id)
-        => Fault.Unless(id != Guid.Empty, StorageReason.Invalid, (Type: typeof(StreamKey), Value: id)).Map(_ => new StreamKey(id));
+        => new StreamKey(id).Validated();
 
     public static Fin<StreamKey> Stream(string name)
-        => Fault.Unless(!string.IsNullOrWhiteSpace(name), StorageReason.Invalid, (Type: typeof(StreamKey), Value: name)).Map(_ => new StreamKey(name));
+        => name is null ? Fault.Of(StorageReason.Invalid, (Type: typeof(StreamKey), Value: name)) : new StreamKey(name).Validated();
 
     public static Operation<StreamReceipt> Append<T>(StreamKey stream, Seq<T> events, Option<Precondition> when = default, Seq<(string Kind, string Value)> tags = default)
         where T : class
@@ -113,11 +113,9 @@ public static class Events {
         => tags.Reading((target, distinct) => target.ReadEvents<T>(stream, distinct, sequence, Some(size + 1)))
             .MapFin(rows => {
                 Seq<RecordedEvent<T>> slice = rows.Take(size).Strict();
-                return Fault.Unless(
-                    rows.Zip(rows.Tail).ForAll(static pair => pair.First.Sequence < pair.Second.Sequence)
+                return Fault.Unless(rows.Zip(rows.Tail).ForAll(static pair => pair.First.Sequence < pair.Second.Sequence)
                         && rows.Head.ForAll(first => first.Sequence > sequence),
-                    StorageReason.Corrupt,
-                    (Row: typeof(T), AfterSequence: sequence, rows.Count))
+                    StorageReason.Corrupt, (Row: typeof(T), AfterSequence: sequence, rows.Count))
                     .Map(_ => new EventPage<T>(slice, slice.Last.Map(static item => item.Sequence).IfNone(sequence), rows.Count > size));
             });
 

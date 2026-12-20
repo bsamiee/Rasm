@@ -78,7 +78,13 @@ internal static class Program {
                 _ => [],
             })
             .ToLookup(static link => link.From, static link => link.To);
-        Func<Option<BuildScope>, Seq<int>> owners = memoUnsafe((Option<BuildScope> said) => Owners(said, links, requested));
+        Func<Option<BuildScope>, Seq<int>> owners = memoUnsafe((Option<BuildScope> said) =>
+            toSeq(LanguageExt.List.unfold((toHashSet(said.ToSeq()), said.ToSeq()), (seen, pending) =>
+                    from scope in pending.Head
+                    let callers = toSeq(links[scope].Append(ProjectScope(scope.Project)).Where(caller => !seen.Contains(caller)).Distinct()).Strict()
+                    select (scope.Project, seen.TryAddRange(callers), pending.Tail + callers))
+                .Where(requested.Contains)
+                .Distinct()).Strict());
         ILookup<Option<int>, (bool Error, string Text)> lines = raised
             .Choose(static read => read switch {
                 BuildErrorEventArgs error => Some((error.BuildEventContext, Line: (Error: true, Text: string.Create(CultureInfo.InvariantCulture, $"{error.File}({error.LineNumber},{error.ColumnNumber}): error {error.Code}: {error.Message}")))),
@@ -107,14 +113,6 @@ internal static class Program {
             .ToImmutableDictionary(static project => project.Key, static project => project.Outcome, StringComparer.Ordinal),
             string.Join('\n', lines[None].Where(static line => line.Error).Select(static line => line.Text).Distinct(StringComparer.Ordinal)));
     }
-
-    private static Seq<int> Owners(Option<BuildScope> said, ILookup<BuildScope, BuildScope> links, FrozenSet<int> requested)
-        => toSeq(LanguageExt.List.unfold((toHashSet(said.ToSeq()), said.ToSeq()), (seen, pending) =>
-                from scope in pending.Head
-                let callers = toSeq(links[scope].Append(ProjectScope(scope.Project)).Where(caller => !seen.Contains(caller)).Distinct()).Strict()
-                select (scope.Project, seen.TryAddRange(callers), pending.Tail + callers))
-            .Where(requested.Contains)
-            .Distinct()).Strict();
 
     private static BuildScope Scope(BuildEventContext at) => new(at.ProjectContextId, at.TargetId);
 

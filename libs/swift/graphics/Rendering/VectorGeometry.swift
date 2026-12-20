@@ -9,24 +9,25 @@ internal import simd
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct Point16: Hashable, BitwiseCopyable, Sendable {
+    private static let coordinateMask = UInt32(Int16.max)
+    private static let curveMask = coordinateMask + 1
+
     public let packed: UInt32
 
-    public var x: UInt16 { UInt16(packed & 0x7FFF) }
-    public var y: UInt16 { UInt16((packed >> 16) & 0x7FFF) }
-    public var isCurve: Bool { (packed & 0x8000) != 0 }
+    public var x: UInt16 { UInt16(packed & Self.coordinateMask) }
+    public var y: UInt16 { UInt16((packed >> UInt16.bitWidth) & Self.coordinateMask) }
+    public var isCurve: Bool { (packed & Self.curveMask) != 0 }
 
     public init(x: UInt16, y: UInt16, isCurve: Bool) {
-        let clampedX = UInt32(min(x, 0x7FFF))
-        let clampedY = UInt32(min(y, 0x7FFF))
-        let curveBit: UInt32 = isCurve ? 0x8000 : 0
-        self.packed = clampedX | curveBit | (clampedY << 16)
+        let clampedX = min(UInt32(x), Self.coordinateMask)
+        let clampedY = min(UInt32(y), Self.coordinateMask)
+        self.packed = clampedX | (isCurve ? Self.curveMask : 0) | (clampedY << UInt16.bitWidth)
     }
 
     public init(point: SIMD2<Float>, origin: SIMD2<Float>, inverseExtent: SIMD2<Float>, isCurve: Bool) {
-        let normalized = simd_clamp((point - origin) * inverseExtent, SIMD2<Float>(repeating: 0), SIMD2<Float>(repeating: 1))
-        let quantizedX = UInt16((normalized.x * Float(0x7FFF)).rounded())
-        let quantizedY = UInt16((normalized.y * Float(0x7FFF)).rounded())
-        self.init(x: quantizedX, y: quantizedY, isCurve: isCurve)
+        let normalized = simd_clamp((point - origin) * inverseExtent, .zero, .one)
+        let quantized = SIMD2<UInt16>(normalized * Float(Self.coordinateMask), rounding: .toNearestOrAwayFromZero)
+        self.init(x: quantized.x, y: quantized.y, isCurve: isCurve)
     }
 }
 
@@ -80,9 +81,13 @@ public enum VectorGeometry: Sendable {
         let clips: [PreparedGeometry?]
     }
 
-    public static func buildScene(paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, configuration: Configuration = .standard) -> VectorScene {
+    public static func buildScene(
+        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, coverage: VectorCoverage = .init(), configuration: Configuration = .standard
+    ) -> VectorScene {
+        let viewport = SIMD2(max(viewportWidth, 1), max(viewportHeight, 1))
         let prepared =
-            paths.count < configuration.parallelPathThreshold ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
+            paths.count < max(configuration.parallelPathThreshold, 1) ? paths.compactMap { preparePath($0, configuration: configuration) }
+            : preparePathsConcurrently(paths, configuration: configuration)
         let built = prepared.reduce(into: (primitives: [VectorPrimitive](), points: [Point16](), spans: [VectorClipSpan](), clips: [VectorClipRecord](), offsets: [Shape: UInt32]())) { scene, item in
             func intern(_ geometry: PreparedGeometry) -> UInt32 {
                 switch scene.offsets[geometry.shape] {
@@ -95,11 +100,12 @@ public enum VectorGeometry: Sendable {
                 }
             }
             let path = item.path
+            let width = vector_length_in_pixels(path.strokeWidth, path.strokeWidthUnit, viewport)
             let offset = intern(item.geometry)
             scene.primitives.append(
                 VectorPrimitive(
                     bounds: item.geometry.bounds, fillColor: path.fillColor, strokeColor: path.strokeColor, pointOffset: offset, quadCount: item.geometry.quadCount,
-                    strokeWidth: path.strokeWidth.isFinite ? max(path.strokeWidth, 0) : 0, fillRule: path.fillRule, blendMode: UInt16(path.blendMode.rawValue), fillImage: .init(), strokeImage: .init()
+                    strokeWidth: width.isFinite ? max(width, 0) : 0, fillRule: path.fillRule, blendMode: UInt16(path.blendMode.rawValue), fillImage: .init(), strokeImage: .init()
                 ))
             scene.spans.append(VectorClipSpan(offset: UInt32(scene.clips.count), count: UInt32(item.clips.count)))
             let clips = zip(path.clips, item.clips).map { clip, geometry in
@@ -108,19 +114,15 @@ public enum VectorGeometry: Sendable {
             scene.clips.append(contentsOf: clips)
         }
         let uniforms = VectorTileUniforms(
-            backgroundColor: backgroundColor, viewportWidth: max(viewportWidth, 1), viewportHeight: max(viewportHeight, 1), tileSize: max(configuration.tileSize, 1),
-            primitiveCount: UInt32(built.primitives.count))
-        return VectorScene(uniforms: uniforms, primitives: built.primitives, points: built.points, spans: built.spans, clips: built.clips, uniqueCount: built.offsets.count)
+            backgroundColor: backgroundColor, viewportWidth: viewport.x, viewportHeight: viewport.y, tileSize: max(configuration.tileSize, 1), primitiveCount: UInt32(built.primitives.count))
+        return VectorScene(uniforms: uniforms, primitives: built.primitives, points: built.points, spans: built.spans, clips: built.clips, uniqueCount: built.offsets.count, coverage: coverage)
     }
 
     private static func preparePathsConcurrently(_ paths: [VectorPath], configuration: Configuration) -> [PreparedPath] {
-        let parallelism = ProcessInfo.processInfo.activeProcessorCount
-        let batchSize = 1 + (paths.count - 1) / parallelism
-        let batches = paths.chunks(ofCount: batchSize)
+        let batches = Array(paths.chunks(ofCount: 1 + (paths.count - 1) / ProcessInfo.processInfo.activeProcessorCount))
         let prepared = Mutex<[[PreparedPath]]>(Array(repeating: [], count: batches.count))
         DispatchQueue.concurrentPerform(iterations: batches.count) { index in
-            let start = index * batchSize
-            let batch = paths[start..<(start + min(batchSize, paths.count - start))].compactMap { preparePath($0, configuration: configuration) }
+            let batch = batches[index].compactMap { preparePath($0, configuration: configuration) }
             prepared.withLock { $0[index] = batch }
         }
         return prepared.withLock { items in items.flatMap(\.self) }
@@ -206,19 +208,16 @@ public enum VectorGeometry: Sendable {
     }
 
     private static func flattenToMonotonicQuadratics(_ segments: [VectorSegment], configuration: Configuration) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
-        segments.flatMap { segment -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] in
-            let curves: [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] =
-                switch segment {
-                case .line(let a, let b): isFinite(a) && isFinite(b) && simd_length_squared(b - a) > configuration.degenerateDistanceSquared ? [(a, a * 0.5 + b * 0.5, b)] : []
-                case .quadratic(let p0, let p1, let p2): [(p0, p1, p2)]
-                case .cubic(let p0, let p1, let p2, let p3):
-                    isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3)
-                        ? quadratics(p0, p1, p2, p3, tolerance: configuration.cubicTolerance, depth: configuration.maxCubicSubdivisionDepth) : []
-                }
+        func outline(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+            splitQuadraticMonotonic(p0, p1, p2).flatMap { subdivideOutliner($0.p0, $0.p1, $0.p2, configuration: configuration) }
+        }
+        return segments.flatMap { segment -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] in
             switch segment {
-            case .line: return curves
-            case .quadratic, .cubic:
-                return curves.lazy.flatMap { quad in splitQuadraticMonotonic(quad.p0, quad.p1, quad.p2) }.flatMap { quad in subdivideOutliner(quad.p0, quad.p1, quad.p2, configuration: configuration) }
+            case .line(let a, let b): isFinite(a) && isFinite(b) && simd_distance_squared(a, b) > configuration.degenerateDistanceSquared ? [(a, a * 0.5 + b * 0.5, b)] : []
+            case .quadratic(let p0, let p1, let p2): outline(p0, p1, p2)
+            case .cubic(let p0, let p1, let p2, let p3) where isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3):
+                quadratics(p0, p1, p2, p3, tolerance: configuration.cubicTolerance, depth: configuration.maxCubicSubdivisionDepth).flatMap { outline($0.p0, $0.p1, $0.p2) }
+            case .cubic: []
             }
         }
     }

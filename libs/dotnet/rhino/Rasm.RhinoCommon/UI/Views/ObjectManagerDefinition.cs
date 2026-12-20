@@ -17,8 +17,6 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public delegate IO<Unit> NodeAction(Seq<NodeKey> selection);
-
 public sealed record NodeKey(Guid Type, string Id) {
     internal static NodeKey Of(ObjectManagerNode node) => new(node.TypeId, node.Id);
 }
@@ -43,18 +41,18 @@ public sealed class NodeParameter {
 public sealed record NodeDefinition(NodeKey Key, CommandPresentation Presentation) {
     public Option<Func<Size, IO<Bitmap>>> Preview { get; init; }
     public Seq<NodeParameter> Parameters { get; init; }
-    public Option<CommandItem<NodeAction>.Run> Default { get; init; }
-    public Seq<Seq<CommandItem<NodeAction>>> Commands { get; init; }
+    public Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>.Run> Default { get; init; }
+    public Seq<Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>> Commands { get; init; }
     public IO<bool> Selected { get; init; } = IO.pure(value: false);
     public Option<Func<NodeDrop, Option<IO<Unit>>>> Drop { get; init; }
     public Seq<HostView.Section> Sections { get; init; }
     public Option<Func<DisplayPipeline, uint, DisplayPen, IO<Unit>>> Highlight { get; init; }
     public bool SupportsMultipleSelection { get; init; } = true;
 
-    internal Seq<MenuEntry<NodeAction>> Entries
+    internal Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> Entries
         => MenuEntry.Projected(
             Uuid.NewNameBased(Key.Type, Key.Id),
-            Default.ToSeq().Map(static run => Seq<CommandItem<NodeAction>>(run)) + Commands,
+            Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands,
             "command");
 }
 
@@ -87,7 +85,7 @@ file sealed class Registrations<TKey, T> where TKey : notnull where T : class, I
     }
 
     internal IO<Unit> Close => IO.lift(() => {
-        lock (_gate) return Interlocked.Exchange(ref _items, null);
+        lock (_gate) return Interlocked.Exchange(ref _items, value: null);
     }).Bind(static items => items is null ? unitIO : Calls.Each(toSeq(items.Values).Map(static item => IO.lift(item.Dispose))).Map(unit));
 }
 
@@ -127,7 +125,7 @@ file sealed class HostedExtension(ObjectManagerDefinition definition, Guid plugI
         => _nodes.Open(node.Key, () => new HostedNode(this, node, owner), live => live.Update(node, owner, restoring));
 
     protected override void Dispose(bool disposing)
-        => when(disposing, _nodes.Close).As().Ensuring(IO.lift(() => base.Dispose(disposing))).RunSafe().IfFail(static error => Session.Failed(error));
+        => ignore(when(disposing, _nodes.Close).As().Ensuring(IO.lift(() => base.Dispose(disposing))).RunSafe().IfFail(static error => Session.Failed(error)));
 }
 
 file sealed class HostedNode(HostedExtension extension, NodeDefinition definition, Option<HostedNode> owner) : ObjectManagerNode {
@@ -197,7 +195,7 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
     public override ObjectManagerNodeCommand[] CommandsForNodes(ObjectManagerNode[] nodes)
         => Commanded(Definition.Entries, toSeq(nodes).Map(NodeKey.Of).Strict());
 
-    internal ObjectManagerNodeCommand[] Commanded(Seq<MenuEntry<NodeAction>> entries, Seq<NodeKey> keys)
+    internal ObjectManagerNodeCommand[] Commanded(Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> entries, Seq<NodeKey> keys)
         => [.. entries.Map((entry, order) => _commands.Open((entry.Id, keys),
             () => new HostedCommand(this, entry, keys, order), held => held.Update(entry, order))).Somes()];
 
@@ -225,20 +223,20 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
         => ignore(Definition.Highlight.Filter(_ => !_commands.Closed).Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
 
     protected override void Dispose(bool disposing)
-        => when(disposing, _commands.Close.Ensuring(_parameters.Close)).As().Ensuring(IO.lift(() => base.Dispose(disposing))).RunSafe().IfFail(static error => Session.Failed(error));
+        => ignore(when(disposing, _commands.Close.Ensuring(_parameters.Close)).As().Ensuring(IO.lift(() => base.Dispose(disposing))).RunSafe().IfFail(static error => Session.Failed(error)));
 }
 
-file sealed class HostedCommand(HostedNode node, MenuEntry<NodeAction> entry, Seq<NodeKey> keys, int order) : ObjectManagerNodeCommand {
-    private readonly Atom<(MenuEntry<NodeAction> Entry, int Order)> _held = Atom((entry, order));
+file sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> entry, Seq<NodeKey> keys, int order) : ObjectManagerNodeCommand {
+    private readonly Atom<(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry, int Order)> _held = Atom((entry, order));
 
-    private MenuEntry<NodeAction> Entry => _held.Value.Entry;
+    private MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry => _held.Value.Entry;
 
-    internal void Update(MenuEntry<NodeAction> next, int position) => ignore(_held.Swap(_ => (next, position)));
+    internal void Update(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, int position) => ignore(_held.Swap(_ => (next, position)));
 
-    private Option<CommandItem<NodeAction>> Command => Entry switch {
-        MenuEntry<NodeAction>.Item item => Some<CommandItem<NodeAction>>(item.Run),
-        MenuEntry<NodeAction>.Submenu menu => Some<CommandItem<NodeAction>>(menu.Menu),
-        MenuEntry<NodeAction>.Separator => None,
+    private Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>> Command => Entry switch {
+        MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item item => Some<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(item.Run),
+        MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu menu => Some<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(menu.Menu),
+        MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => None,
     };
 
     private Option<CommandPresentation> Presentation => Command.Map(static item => item.Presentation);
@@ -260,24 +258,24 @@ file sealed class HostedCommand(HostedNode node, MenuEntry<NodeAction> entry, Se
 
     // --- [KINDS]
 
-    public override bool IsSeparator => Entry is MenuEntry<NodeAction>.Separator;
+    public override bool IsSeparator => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator;
 
-    public override bool IsDefault => Entry is MenuEntry<NodeAction>.Item { Run: var run } && node.Definition.Default.Exists(held => held == run);
+    public override bool IsDefault => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run: var run } && node.Definition.Default.Exists(held => held == run);
 
-    public override bool IsCheckbox => Entry is MenuEntry<NodeAction>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Check;
+    public override bool IsCheckbox => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Check;
 
-    public override bool IsRadioButton => Entry is MenuEntry<NodeAction>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Radio;
+    public override bool IsRadioButton => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Radio;
 
     public override bool SupportsMultipleSelection => !IsSeparator && node.Definition.SupportsMultipleSelection;
 
-    public override ObjectManagerNodeCommand[] SubCommands => Entry is MenuEntry<NodeAction>.Submenu menu ? node.Commanded(menu.Children, keys) : [];
+    public override ObjectManagerNodeCommand[] SubCommands => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu menu ? node.Commanded(menu.Children, keys) : [];
 
-    public override bool State => Entry is MenuEntry<NodeAction>.Item { Run.Marked: var marked } && marked.IsSome && Holds(marked);
+    public override bool State => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked: var marked } && marked.IsSome && Holds(marked);
 
     public override bool IsEnabled => Command.Exists(static item => Holds(item.Enabled));
 
     public override bool Execute()
-        => Entry is MenuEntry<NodeAction>.Item { Run: var run } && (keys.Count <= 1 || node.Definition.SupportsMultipleSelection)
+        => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run: var run } && (keys.Count <= 1 || node.Definition.SupportsMultipleSelection)
             && Holds(run.Enabled) && Session.Run(run.Action(keys)).IsSucc;
 }
 

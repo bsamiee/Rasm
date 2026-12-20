@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Absence;
@@ -11,17 +11,17 @@ public sealed class DefaultComparisonTests : CSharpRuleTest<DefaultComparisonRul
             using System.Collections.Generic;
 
             internal static class Defaults {
-                internal static bool Boxed<T>(T value) => {|TRZ3016:object.Equals(value, default(T))|};
+                internal static bool Boxed<T>(T value) => {|TNET0501:object.Equals(value, default(T))|};
 
-                internal static bool Reversed<T>(T input) => {|TRZ3016:EqualityComparer<T>.Default.Equals(default, input)|};
+                internal static bool Reversed<T>(T input) => {|TNET0501:EqualityComparer<T>.Default.Equals(default, input)|};
 
-                internal static bool Supplied<T>(IEqualityComparer<T> comparer, T value) => {|TRZ3016:comparer.Equals(value, default)|};
+                internal static bool Supplied<T>(IEqualityComparer<T> comparer, T value) => {|TNET0501:comparer.Equals(value, default)|};
 
-                internal static int Ordered<T>(IComparer<T> comparer, T value) => {|TRZ3016:comparer.Compare(default, value)|};
+                internal static int Ordered<T>(IComparer<T> comparer, T value) => {|TNET0501:comparer.Compare(default, value)|};
 
                 internal static bool Reaching<T>(T value) {
                     T absent = default!;
-                    return {|TRZ3016:EqualityComparer<T>.Default.Equals(value, absent)|};
+                    return {|TNET0501:EqualityComparer<T>.Default.Equals(value, absent)|};
                 }
             }
             """);

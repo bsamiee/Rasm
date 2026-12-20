@@ -24,29 +24,27 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
     internal abstract IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token);
 
     private static void Register(CompilationStartAnalysisContext start, CompilationStart host, ImmutableArray<AnalyzerAction> actions) {
-        AnalyzerAction.Operation references = host.Table(static context => new MemberDispatch(context.Compilation)).Bind(actions.OfType<AnalyzerAction.MemberReference>());
-        foreach (AnalyzerAction.Operation action in actions.OfType<AnalyzerAction.Operation>().Append(references).Where(static action => !action.Kinds.IsEmpty))
+        ImmutableArray<AnalyzerAction.MemberReference> references = [.. actions.OfType<AnalyzerAction.MemberReference>()];
+        IEnumerable<AnalyzerAction.Operation> operations = actions.OfType<AnalyzerAction.Operation>();
+        foreach (AnalyzerAction.Operation operation in (references.IsEmpty ? operations
+            : operations.Append(host.Table(static context => new MemberDispatch(context.Compilation)).Bind(references))).Where(static action => !action.Kinds.IsEmpty))
             start.RegisterOperationAction(analysis => {
-                foreach (Diagnostic diagnostic in action.Find(analysis.Operation, analysis)) analysis.ReportDiagnostic(diagnostic);
-            }, [.. action.Kinds.Distinct()]);
-
-        foreach (AnalyzerAction.Syntax action in actions.OfType<AnalyzerAction.Syntax>().Where(static action => !action.Kinds.IsEmpty))
+                foreach (Diagnostic diagnostic in operation.Find(analysis.Operation, analysis)) analysis.ReportDiagnostic(diagnostic);
+            }, [.. operation.Kinds.Distinct()]);
+        foreach (AnalyzerAction.Syntax syntax in actions.OfType<AnalyzerAction.Syntax>().Where(static action => !action.Kinds.IsEmpty))
             start.RegisterSyntaxNodeAction(analysis => {
-                foreach (Diagnostic diagnostic in action.Find(analysis.Node, analysis)) analysis.ReportDiagnostic(diagnostic);
-            }, action.Kinds.Distinct().ToImmutableArray());
-
-        foreach (AnalyzerAction.Symbol action in actions.OfType<AnalyzerAction.Symbol>().Where(static action => !action.Kinds.IsEmpty))
+                foreach (Diagnostic diagnostic in syntax.Find(analysis.Node, analysis)) analysis.ReportDiagnostic(diagnostic);
+            }, [.. syntax.Kinds.Distinct()]);
+        foreach (AnalyzerAction.Symbol symbol in actions.OfType<AnalyzerAction.Symbol>().Where(static action => !action.Kinds.IsEmpty))
             start.RegisterSymbolAction(analysis => {
-                foreach (Diagnostic diagnostic in action.Find(analysis.Symbol, analysis)) analysis.ReportDiagnostic(diagnostic);
-            }, [.. action.Kinds.Distinct()]);
-
-        foreach (AnalyzerAction.OperationBlock action in actions.OfType<AnalyzerAction.OperationBlock>())
-            start.RegisterOperationBlockAction(block => {
-                foreach (Diagnostic diagnostic in action.Find(block)) block.ReportDiagnostic(diagnostic);
+                foreach (Diagnostic diagnostic in symbol.Find(analysis.Symbol, analysis)) analysis.ReportDiagnostic(diagnostic);
+            }, [.. symbol.Kinds.Distinct()]);
+        foreach (AnalyzerAction.OperationBlock block in actions.OfType<AnalyzerAction.OperationBlock>())
+            start.RegisterOperationBlockAction(analysis => {
+                foreach (Diagnostic diagnostic in block.Find(analysis)) analysis.ReportDiagnostic(diagnostic);
             });
-
-        foreach (AnalyzerAction.NamedType action in actions.OfType<AnalyzerAction.NamedType>()) Register(start, action);
-        foreach (AnalyzerAction.CompilationEnd action in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, action.Open());
+        foreach (AnalyzerAction.NamedType type in actions.OfType<AnalyzerAction.NamedType>()) Register(start, type);
+        foreach (AnalyzerAction.CompilationEnd end in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, end.Open());
     }
 
     private static void Register(CompilationStartAnalysisContext start, AnalyzerAction.NamedType action) {
@@ -56,6 +54,7 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
 
     private static void Register(CompilationStartAnalysisContext start, ScopeAnalyzer<CompilationAnalysisContext> scope) {
         if (!scope.Kinds.IsEmpty) start.RegisterOperationAction(scope.Collect, scope.Kinds);
+        if (!scope.SymbolKinds.IsEmpty) start.RegisterSymbolAction(scope.Collect, scope.SymbolKinds);
         if (scope.ReadsBlocks) start.RegisterOperationBlockAction(scope.Collect);
         start.RegisterCompilationEndAction(end => {
             foreach (Diagnostic diagnostic in scope.Find(end)) end.ReportDiagnostic(diagnostic);

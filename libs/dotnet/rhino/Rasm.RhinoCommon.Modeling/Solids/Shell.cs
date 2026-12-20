@@ -52,7 +52,7 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
             Hollow { Thickness: not (> 0d and < double.PositiveInfinity) } or Inset { Distance: not (> 0d and < double.PositiveInfinity) } =>
                 IO.fail<ShellShapes>(Fault.Of(RhinoReason.OutOfRange, this)),
             Offset { Distance: var distance, Solid: var solid, Extend: var extend, Shrink: var shrink } =>
-                (from answered in Shapes.Captured(() => (
+                (from answered in Scopes.Captured(() => (
                     Offsets: Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, conditions.Tolerances.Absolute, out Brep[] blends, out Brep[] walls),
                     Blends: blends,
                     Walls: walls), static made => [.. made.Offsets ?? [], .. made.Blends ?? [], .. made.Walls ?? []])

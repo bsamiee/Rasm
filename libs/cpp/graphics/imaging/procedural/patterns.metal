@@ -5,6 +5,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
 
@@ -70,6 +71,12 @@ struct Ramp_integral {
         };
         return width <= 1.0F ? narrow() : periodic ? repeated() : extended();
     }
+
+    auto average(const float phase, const float2 span, const metal_wrap_mode_code wrap) const -> float4 {
+        const float across = metal::max(span.x, span.y);
+        const float along = metal::min(span.x, span.y) * (0.5F * metal::rsqrt(3.0F));
+        return along > 0.0F ? 0.5F * (average(phase - along, across, wrap) + average(phase + along, across, wrap)) : average(phase, across, wrap);
+    }
 };
 
 // --- [GRADIENTS]
@@ -99,8 +106,24 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
     }
 }
 
-inline auto projected_width(const metal::float3x2 frame, const float2 gradient) -> float {
-    return metal::all(metal::isfinite(gradient)) ? metal::abs(metal::dot(gradient, frame[0])) + metal::abs(metal::dot(gradient, frame[1])) : INFINITY;
+inline auto projected_width(const metal::float3x2 frame, const float2 gradient) -> float2 {
+    return present(gradient) ? metal::abs(float2(metal::dot(gradient, frame[0]), metal::dot(gradient, frame[1]))) : float2(INFINITY, 0.0F);
+}
+
+inline auto ramp_average(const Ramp_integral ramp, constant Ramp_gradient& parameters, const metal::float3x2 frame, const float2 point) -> float4 {
+    const float3 gradient = gradient_parameter(parameters.kind, point, float2(parameters.extent));
+    const auto wrap = parameters.kind == gradient_kind_code_angular ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp;
+    return ramp.average(gradient.x, projected_width(frame, gradient.yz), wrap);
+}
+
+inline auto ramp_average(const Ramp_integral ramp, constant Stripe_layer& parameters, const metal::float3x2 frame, const float2 point) -> float4 {
+    const float2 bend = float2(parameters.bend);
+    const float2 direction = float2(metal::select(-bend.y, bend.y, point.x >= 0.0F), bend.x);
+    const float radius = metal::fast::length(point);
+    const float travel = metal::mix(metal::dot(point, direction), radius, parameters.radial);
+    const float2 gradient = metal::mix(direction, radius > 0.0F ? point / radius : direction, parameters.radial);
+    const float at = coordinate_remainder(travel, parameters.wavelength) / parameters.wavelength + metal::fract(parameters.start);
+    return ramp.average(at, projected_width(frame, gradient) / parameters.wavelength, metal_wrap_mode_code_periodic);
 }
 
 }
@@ -114,7 +137,7 @@ inline auto projected_width(const metal::float3x2 frame, const float2 gradient) 
     const float count = float(output.get_width() * output.get_height());
     const auto color = [&](const float level) { return premultiply(ramp_sample(colors, 0U, colors.get_width(), parameters.offset, level)); };
     const auto square = [&] {
-        const float high = metal::saturate(metal::fma(parameters.duty - 1.0F, count, index + 1.0F));
+        const float high = metal::saturate(metal::fma(parameters.duty, count, (index - count) + 1.0F));
         return metal::mix(color(0.0F), color(1.0F), high);
     };
     output.write(parameters.profile == metal_wave_profile_code_square ? square() : color(wave_level(parameters.profile, (index + 0.5F) / count)), position);
@@ -128,38 +151,20 @@ inline auto projected_width(const metal::float3x2 frame, const float2 gradient) 
     output.write(within.read(last) + bins.read(last), position);
 }
 
-[[kernel]] void ramp_gradient(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+template <typename Parameters>
+[[kernel]] void ramp_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> bins [[texture(1)]],
     metal::texture2d<float, metal::access::read> within [[texture(2)]],
     metal::texture2d<float, metal::access::read> totals [[texture(3)]],
     metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-    constant Ramp_gradient& parameters [[buffer(0)]]) {
+    constant Parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto frame = transform(parameters.frame);
-    const float3 gradient = gradient_parameter(parameters.kind, frame * float3(float2(position), 1.0F), float2(parameters.extent));
-    const auto wrap = parameters.kind == gradient_kind_code_angular ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp;
-    const Ramp_integral ramp{bins, within, totals, groups};
-    output.write(ramp.average(gradient.x, projected_width(frame, gradient.yz), wrap), position);
+    output.write(ramp_average(Ramp_integral{bins, within, totals, groups}, parameters, frame, frame * float3(float2(position), 1.0F)), position);
 }
 
-[[kernel]] void stripe_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> bins [[texture(1)]],
-    metal::texture2d<float, metal::access::read> within [[texture(2)]],
-    metal::texture2d<float, metal::access::read> totals [[texture(3)]],
-    metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-    constant Stripe_layer& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const auto frame = transform(parameters.frame);
-    const float2 point = frame * float3(float2(position), 1.0F);
-    const float2 bend = float2(parameters.bend);
-    const float2 direction = float2(metal::select(-bend.y, bend.y, point.x >= 0.0F), bend.x);
-    const float radius = metal::fast::length(point);
-    const float travel = metal::mix(metal::dot(point, direction), radius, parameters.radial);
-    const float2 gradient = metal::mix(direction, radius > 0.0F ? point / radius : direction, parameters.radial);
-    const float at = coordinate_remainder(travel, parameters.wavelength) / parameters.wavelength + metal::fract(parameters.start);
-    const Ramp_integral ramp{bins, within, totals, groups};
-    output.write(ramp.average(at, projected_width(frame, gradient) / parameters.wavelength, metal_wrap_mode_code_periodic), position);
-}
+INSTANTIATE_KERNEL("ramp_gradient", ramp_layer, Ramp_gradient);
+INSTANTIATE_KERNEL("stripe_layer", ramp_layer, Stripe_layer);
 
 [[kernel]] void corner_colors(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], constant float& ease [[buffer(0)]]) {

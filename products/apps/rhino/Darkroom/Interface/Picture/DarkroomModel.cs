@@ -66,7 +66,7 @@ internal static class DarkroomModel {
                             .Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
                         return session.Hidden || room.Value.View.CornerHeld
                             ? active
-                            : active + (lighting ? SceneLightHandles.Of(room.Value) : SunPath(room))
+                            : active + (lighting ? SceneLightHandles.Of(room) : SunPath(room))
                                 + (session.Tool == DarkroomInterface.Views ? Assets(room.Value) + CameraPath(room) : Widget.Empty);
                     })).IfNone(Widget.Empty);
 
@@ -80,7 +80,8 @@ internal static class DarkroomModel {
             Some: active => active switch {
                 PictureTool.Part mask => state.Stack.Find(mask.Effect).Map(effect => MaskTool.Drawn(room, frame, mask, effect)).IfNone((Widget.Empty, None)),
                 PictureTool.Vary vary => (state.Stack.Find(vary.Effect).Map(effect => VariationTool.Drawn(room, frame, vary.Setting, effect)).IfNone(Widget.Empty), None),
-                _ => (Widget.Empty, None),
+                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Stops or PictureTool.Frame
+                    or PictureTool.HuePick or PictureTool.Changes or PictureTool.Layers => (Widget.Empty, None),
             },
             None: static () => (Widget.Empty, None));
         PictureKind kind = view.Proof.Filter(_ => editing).Map<PictureKind>(held => held is PicturePreview.Layer { Id: var effect, Mode: LayerProof.Difference }
@@ -88,7 +89,7 @@ internal static class DarkroomModel {
             ? new PictureKind.Film(state.EffectiveStack, effect, DarkroomWords.FilmGain(hovered: true), room.Theme.Exists(static theme => !theme.Dark))
             : new PictureKind.Graded(state.EffectiveStack)).IfNone(() => preview.IfNone(() => state.Shown(session)));
         PictureCache cache = PictureCache.Of(room.Document);
-        Option<PictureProjection> screen = session.Stage.Regions.Head.Filter(_ => view.CornerHeld).Bind(static region =>
+        Option<PictureProjection> screen = session.Stage.Active.Filter(_ => view.CornerHeld).Bind(static region =>
             region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None);
         CameraPicture active = new(frame.Camera, typeof(DarkroomModel), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
@@ -109,6 +110,7 @@ internal static class DarkroomModel {
             object reference = keyed.Against switch {
                 CompareSide.Model => (keyed.Against, state.Picture.SceneStamp),
                 CompareSide.Prior => (keyed.Against, state.Picture.RegisteredPrevious),
+                CompareSide.Look look => (keyed.Against, RenderPicture.ComparisonGrade(state, look.Id)),
                 CompareSide.Plain or CompareSide.Channel => (keyed.Against, state.Picture.Revision),
             };
             CameraPicture backdrop = new(frame.Camera, typeof(CompareSide), reference, RenderPicture.Compared(cache, state, frame, keyed.Against)) {
@@ -134,7 +136,7 @@ internal static class DarkroomModel {
                 PictureTool.HuePick pick => Hue(room, frame, pick),
                 PictureTool.Compare compare => kind is PictureKind.Keyed ? Compare(room, frame.Camera.Sheet, compare) : Widget.Empty,
                 PictureTool.Frame framing => Frame(room, frame.Camera, framing),
-                PictureTool.Stops => Levels(room, frame.Camera.Sheet) + WaveformGuide(state.View, frame.Camera.Sheet),
+                PictureTool.Stops => Levels(room, frame.Camera.Sheet) + WaveformGuide(state, frame.Camera.Sheet) + WaveformProbe(room, frame),
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
@@ -165,11 +167,35 @@ internal static class DarkroomModel {
             }));
     }
 
-    private static Widget WaveformGuide(DarkroomView view, Rectangle3d sheet)
-        => view.ScopeColumn.Filter(_ => view.Scope == ScopeKind.Waveform).Map<Widget>(column =>
-            new WidgetPart(new Primitive.Path(sheet.PointAt((float)column, 0d), sheet.PointAt((float)column, 1d))) {
-                Role = WidgetRole.Guide,
-                Style = new WidgetStyle { Stroke = Some(s_white), Reveal = WidgetReveal.Always, OccludedOpacity = 1d },
+    private static Widget WaveformProbe(WidgetState<DarkroomState> room, GradedFrame frame)
+        => room.Value.View.Scope == ScopeKind.Waveform
+            ? PickSurface(room, frame, new Key.Named(nameof(DarkroomView.ScopeColumn)), DarkroomWords.Write(LocalText.Culture, "Levels.Waveform"),
+                static (state, at) => state.View.Scope != ScopeKind.Waveform ? state : state with {
+                    View = state.View with {
+                        Spot = at,
+                        ScopeColumn = state.Picture.Levels.Filter(_ => !state.Picture.LevelsPending)
+                            .Bind(levels => ToneScope.WaveformAt(levels, state.View.Waveform, at)),
+                    },
+                })
+            : Widget.Empty;
+
+    private static Widget WaveformGuide(DarkroomState state, Rectangle3d sheet)
+        => (from levels in state.Picture.Levels.Filter(_ => !state.Picture.LevelsPending && state.View.Scope == ScopeKind.Waveform)
+            from held in state.View.ScopeColumn.Filter(cell => state.View.Waveform == cell.Signal)
+            from cell in held.FromPicture
+                ? ToneScope.WaveformAt(levels, held.Signal, state.View.Spot)
+                : ToneScope.WaveformAt(levels, held.Signal, held.Index)
+            select cell).Map(cell => {
+                WidgetStyle style = new() { Stroke = Some(s_white), Reveal = WidgetReveal.Always, OccludedOpacity = 1d };
+                Seq<WidgetPart> boundaries = Seq(cell.Left, cell.Right).Distinct().Map(edge => new WidgetPart(
+                    new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) {
+                    Role = WidgetRole.Guide,
+                    Style = style,
+                });
+                return new Widget(boundaries + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
+                    Role = WidgetRole.Guide,
+                    Style = style with { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 1d, 0.14d)) },
+                }));
             }).IfNone(Widget.Empty);
 
     private static Widget Prints(DarkroomState state, PictureCache cache)
@@ -233,6 +259,8 @@ internal static class DarkroomModel {
             string side = tool.Against switch {
                 CompareSide.Plain => DarkroomWords.Write(culture, "Pill.Render"),
                 CompareSide.Prior => DarkroomWords.Write(culture, "Pill.Last"),
+                CompareSide.Look look => room.Value.Looks.FindStack(look.Id).Map(held => held.DisplayName(culture))
+                    .IfNone(() => DarkroomWords.Write(culture, "Pill.Render")),
                 CompareSide.Model => DarkroomWords.Write(culture, "Pill.Model"),
                 CompareSide.Channel channel => CompareControls.ChannelName(channel.Source, culture).IfNone(() => DarkroomWords.Write(culture, "Pill.Model")),
             };
@@ -248,7 +276,8 @@ internal static class DarkroomModel {
                 return new UnitLine(Moved(ends.From, at - slope), Moved(ends.To, at + slope));
             }).Within(limit, 1d - limit);
             Scalar PointX(Scalar u) => sheet.X.T0 + u * sheet.Width;
-            ScalarPoint Place(Scalar along, Scalar across) => sheet.PointAt(vertical ? along : across, vertical ? across : along);
+            ScalarPoint Place(Scalar along, Scalar across) => ScalarPoint.On(sheet.Plane, PointX(vertical ? along : across),
+                sheet.Y.T0 + (vertical ? across : along) * sheet.Height);
             ScalarPoint center = Place(middle.Number(), 0.5d);
             double control = room.Theme.Map(static theme => theme.Control).IfNone(28f);
             double radius = control / 2d;
@@ -377,9 +406,15 @@ internal static class DarkroomModel {
         => room.Hovered.Bind(key => {
             Option<Effect> film = room.Value.Stack.Effects.Find(effect => key.Within(DarkroomInterface.KeyOf(effect.Id)));
             bool track = LightPoint.IsJudgingKey(key) || key.Within(Effect.Setting(static (ContrastGrade grade) => grade.Amount).Key);
-            return (film.Map(effect => (Spot: EffectRows.Spot(room.Value, effect), effect.Kind.Scale))
+            Option<UnitRect> strip = from effect in film
+                                     where key.Within(new Key.Named(nameof(StripContent.Strengths)))
+                                     from layout in room.Session.Bind(StripLayout.Of)
+                                     from crop in Filmstrip.StrengthCrop(room.Value, layout, effect)
+                                     select crop;
+            Option<UnitRect> detail = (film.Map(effect => (Spot: EffectRows.Spot(room.Value, effect), effect.Kind.Scale))
                 || Conversions.Present(track, (room.Value.View.Spot, Scale: EffectScale.Broad)))
-                .Map(held => frame.Camera.Sheet.Cropped(RenderPicture.PatchArea(frame.Extent, held.Scale, held.Spot, EffectRows.PatchSize)).Brackets(9d, s_brackets));
+                .Map(held => RenderPicture.PatchArea(frame.Extent, held.Scale, held.Spot, EffectRows.PatchSize));
+            return (strip || detail).Map(crop => frame.Camera.Sheet.Cropped(crop).Brackets(9d, s_brackets));
         }).IfNone(Widget.Empty);
 
     // --- [DOCUMENT]

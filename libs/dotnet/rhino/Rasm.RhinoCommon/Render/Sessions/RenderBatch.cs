@@ -17,7 +17,6 @@ namespace Rasm.RhinoCommon.Render.Sessions;
 
 public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime.Duration> Time) {
     public Seq<Step<RenderSettings>> Settings { get; init; }
-
     public Option<CameraView> Camera { get; init; }
 
     internal SequenceNumber Position => Number.IfNone(SequenceNumber.MinValue);
@@ -50,7 +49,40 @@ public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime
            select new RenderMoment(Some(number), Some(NodaTime.Duration.FromSeconds(seconds)));
 }
 
-public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Func<FilePath, IO<Unit>> Write);
+public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Func<FilePath, IO<Unit>> Write) {
+    internal static NamePart Publication { get; } = NamePart.Create(nameof(RenderBatch));
+
+    public static IO<(Seq<(OutputName Name, FilePath Path)> Files, Option<StagedShot> Receipt)> Publish(
+        FileOutput output, OutputAddress place, Seq<StagedFile> files, Option<SequenceNumber> number = default, bool scopeParts = false,
+        Option<(TimeProvider Clock, Func<StagedShot, Option<OutputVersion>, IO<Unit>> Save)> journal = default) {
+        Seq<OutputName> names = files.Map(file => scopeParts
+            ? new OutputName(output.Scope + file.Parts, output.Version, [], number, file.Extension)
+            : new OutputName(output.Scope, output.Version, file.Parts, number, file.Extension));
+        return files.IsEmpty ? IO.pure((Seq<(OutputName, FilePath)>(), Option<StagedShot>.None)) :
+            output.Reserve(place, Publication, names, planned =>
+                journal.Match(
+                    Some: held => Recorded(planned, held.Clock, held.Save).Map(Some),
+                    None: () => FilePublication.Together(planned.Zip(files).Map<(FilePath Target, BlobSource Source)>(static row =>
+                        (row.First.Path, new BlobSource.PathWriter(row.Second.Write, Some(row.Second.Extension)))), output.Mode)
+                        .Map(Option<StagedShot>.None))
+                .Map(receipt => (planned, receipt)));
+
+        IO<StagedShot> Recorded(Seq<(OutputName Name, FilePath Path)> planned, TimeProvider clock, Func<StagedShot, Option<OutputVersion>, IO<Unit>> save) {
+            Option<OutputVersion> version = planned.Map(static row => row.Name.Version).Distinct() is [OutputVersioning.Pinned pinned] ? Some(pinned.Version) : None;
+            return new FolderAddress(place.Folder).Use(IO.lift(clock.GetCurrentInstant), store =>
+                StagedSet.PublishFiles(store, place.Folder, Guid.CreateVersion7(), Publication.To(),
+                    planned.Zip(files).Map(static pair => (pair.First.Path, pair.Second.Write)),
+                    manifest => save(new StagedShot(number, output.Mode, manifest), version), Condition(output.Mode)))
+                .Map(committed => new StagedShot(number, output.Mode, committed));
+        }
+    }
+
+    internal static Option<Precondition> Condition(FileWriteMode mode)
+        => mode switch {
+            FileWriteMode.CreateNew => Some<Precondition>(new Precondition.Absent()),
+            FileWriteMode.Overwrite => None,
+        };
+}
 
 public sealed record TakeFrame(RhinoDoc Document, RenderMoment Moment, RenderSession Session, CameraView Camera) {
     public Option<CameraView> PreviousCamera { get; init; }
@@ -66,53 +98,65 @@ public sealed record TakeFrame(RhinoDoc Document, RenderMoment Moment, RenderSes
 public sealed record RenderTake(Guid Id, RenderJob Job, Option<FileOutput> Output, Func<TakeFrame, IO<Seq<StagedFile>>> Files) {
     public Seq<RenderMoment> Moments { get; init; }
 
+    public Func<RenderMoment, IO<Option<Seq<StagedFile>>>>? RecoverFiles { get; init; }
+
     internal Seq<RenderMoment> Shots => Moments.IsEmpty ? [new RenderMoment(None, None)] : Moments;
 }
 
 public sealed record FrameTiming(NodaTime.Duration Setup, NodaTime.Duration Render, NodaTime.Duration Save);
 
-public sealed record StagedShot(Guid Take, Option<SequenceNumber> Number, FolderPath Folder, StageManifest Manifest);
+public sealed record StagedShot(Option<SequenceNumber> Number, FileWriteMode Mode, StageManifest Manifest) {
+    public IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock)
+        => FilePublication.Serialized(folder, StagedFile.Publication, new FolderAddress(folder).Use(IO.lift(clock.GetCurrentInstant), store =>
+            store.Run(Manifest.Recover(StagedFile.Condition(Mode))).Bind(recovered =>
+                recovered.Filter(static row => row.State is StageState.Published).Match(
+                    Some: static row => IO.pure(Some(row.Receipts)),
+                    None: () => {
+                        Seq<FileReceipt> files = recovered.Map(static row => row.Receipts).IfNone(Manifest.Receipts);
+                        return files.MapM(receipt => store.Run(receipt.Confirm())).Map(rows =>
+                            Conversions.Present(!rows.IsEmpty && rows.ForAll(identity), files));
+                    }))));
+}
 
-public sealed record TakeProgress(Option<SequenceNumber> Last, Seq<Option<FrameTiming>> Frames, Option<OutputVersion> Version) {
+public sealed record ShotReceipt(Option<SequenceNumber> Number, Option<FrameTiming> Timing, Seq<FileReceipt> Files = default);
+
+public sealed record TakeProgress(Guid Take, Seq<ShotReceipt> Receipts = default) {
+    public Option<OutputAddress> Destination { get; init; }
     public Option<StagedShot> Pending { get; init; }
-
-    public Seq<SequenceNumber> Positions { get; init; }
-
-    [JsonIgnore]
-    public Seq<SequenceNumber> CompletedPositions => Positions.IsEmpty && !Frames.IsEmpty
-        ? toSeq(Enumerable.Range(int.Max(SequenceNumber.MinValue.To(), Last.Map(static number => number.To()).IfNone(Frames.Count - 1) - Frames.Count + 1), Frames.Count))
-            .Map(static index => SequenceNumber.From(index).ThrowIfFail())
-        : Positions;
-
+    public Option<OutputVersion> Version { get; init; }
     public int Attempts { get; init; }
     public Option<string> PriorFailure { get; init; }
     public Option<NodaTime.Instant> FinishedAt { get; init; }
     public Option<NodaTime.Instant> SkippedAt { get; init; }
 
-    public Option<string> Skipped => SkippedAt.Bind(_ => PriorFailure);
+    [JsonIgnore] public Option<string> Skipped => SkippedAt.Bind(_ => PriorFailure);
+    [JsonIgnore] public Seq<Option<FrameTiming>> Frames => Receipts.Map(static row => row.Timing);
+    [JsonIgnore] public Seq<SequenceNumber> CompletedPositions => Receipts.Map(static row => row.Number.IfNone(SequenceNumber.MinValue));
+    [JsonIgnore] public Option<SequenceNumber> Last => CompletedPositions.Last;
 
-    internal bool Holds(RenderMoment moment) => SkippedAt.IsSome || Last.Exists(last => moment.Position <= last);
+    internal bool Finished(Seq<RenderMoment> shots) => SkippedAt.IsSome || Receipts.Count == shots.Count;
+
+    internal HashSet<Option<SequenceNumber>> Completed => toHashSet(Receipts.Map(static row => row.Number));
 }
 
 public sealed record BatchProgress(Seq<TakeProgress> Takes) {
-    public long Completed => Takes.Sum(static take => (long)take.Frames.Count);
+    [JsonIgnore] public HashMap<Guid, TakeProgress> ByTake => toHashMap(Takes.Map(static take => (take.Take, take)));
+
+    public long Completed => Takes.Sum(static take => (long)take.Receipts.Count);
 }
 
 public closed record BatchEvent {
     public sealed record Rendering(int Take, RenderMoment Moment) : BatchEvent;
-
-    public sealed record Saved(int Take, RenderMoment Moment, FrameTiming Timing, Seq<FilePath> Files) : BatchEvent;
-
+    public sealed record Saved(int Take, RenderMoment Moment, FrameTiming Timing, Seq<FilePath> Files) : BatchEvent {
+        public Option<StagedShot> Receipt { get; init; }
+    }
     public sealed record Deferred(int Take, RenderMoment Moment, Error Reason) : BatchEvent;
-
     public sealed record Skipped(int Take, RenderMoment Moment, Error Reason) : BatchEvent;
-
     public sealed record Progressed(BatchProgress Progress) : BatchEvent;
 }
 
 public closed record TakeFailure {
     public sealed record Stop : TakeFailure;
-
     public sealed record Skip : TakeFailure;
 
     [Range(0, int.MaxValue)] public int Retries { get; init; }
@@ -123,7 +167,6 @@ public closed record TakeFailure {
 }
 
 public sealed record RenderBatch(Seq<RenderTake> Takes) {
-    private static readonly NamePart s_publication = NamePart.Create(nameof(RenderBatch));
     public required TimeProvider Clock { get; init; }
     public TakeFailure Failure { get; init; } = new TakeFailure.Stop();
     public long Frames => Takes.Sum(static take => (long)take.Shots.Count);
@@ -131,69 +174,107 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
     // --- [RUNS]
 
     public IO<BatchProgress> Run(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, Option<BatchProgress> resumed = default)
-        => from progress in IO.pure(new BatchProgress(Takes.Map((_, index) => resumed.Bind(held => held.Takes.At(index)).IfNone(static () => new TakeProgress(None, [], None))).Strict()))
-           from valid in IO.lift(Calls.Each(Takes, (take, index) => {
-            Seq<RenderMoment> shots = take.Shots;
-            TakeProgress held = progress.Takes[index];
-            return from ordered in Fault.Unless(shots.Count is 1 || (shots.ForAll(static shot => shot.Number.IsSome)
-                       && shots.Zip(shots.Tail).ForAll(static pair => pair.First.Position < pair.Second.Position)), RhinoReason.Invalid, take.Moments.Map(static moment => moment.Number), index)
-                   from matched in Fault.Unless(held.Pending.ForAll(pending => take.Output.IsSome && take.Id == pending.Take
-                       && shots.Find(shot => !held.Holds(shot)).Exists(shot => shot.Number == pending.Number)), RhinoReason.Mismatched, held.Pending, index)
-                   select unit;
-        }))
-           from done in Commits.Drawn(doc, new Redraw.Suppressed(Deferred: false, RepaintLayers: false),
-               Pass(doc, report, progress, Takes.Map(static (_, index) => index)))
-           select done;
+        => IO.lift(Resume(resumed.Map(static state => state.Takes).IfNone([]))).Bind(progress =>
+            Commits.Drawn(doc, new Redraw.Suppressed(Deferred: false, RepaintLayers: false),
+                Monad.recur<IO, Pass, BatchProgress>(new(progress, toSeq(Range(0, Takes.Count))), pass => pass.Order.IsEmpty
+                    ? IO.pure(Next.Done<Pass, BatchProgress>(pass.Progress))
+                    : Taken(doc, report, pass).Map(Next.Loop<Pass, BatchProgress>)).As()));
 
-    private IO<BatchProgress> Pass(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, BatchProgress progress, Seq<int> order)
-        => order.FoldM((Progress: progress, Deferred: Seq<int>()), (pass, index) =>
-                Taken(doc, report, pass.Progress, index).Map(next => (
-                    Progress: Placed(pass.Progress, index, next),
-                    Deferred: next.Holds(Takes[index].Shots[^1]) ? pass.Deferred : pass.Deferred.Add(index))))
-            .Bind(pass => pass.Deferred.IsEmpty ? IO.pure(pass.Progress) : Pass(doc, report, pass.Progress, pass.Deferred));
-
-    private IO<TakeProgress> Taken(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, BatchProgress progress, int index) {
-        RenderTake take = Takes[index];
-        Seq<RenderMoment> shots = take.Shots;
-        TakeProgress start = progress.Takes[index];
-        return start.Holds(shots[^1]) ? IO.pure(start) : Attempt(start, 0);
-
-        IO<Unit> Record(TakeProgress state) => report(new BatchEvent.Progressed(Placed(progress, index, state)));
-
-        IO<TakeProgress> Attempt(TakeProgress prior, int retry)
-            => IO.lift(() => new TakeJournal(prior with { Attempts = checked(prior.Attempts + 1), FinishedAt = None }, Record))
-                .Bind(current => Process(current) | @catch(static error => !error.Is(Errors.Cancelled) && !StorageReason.Fenced.IsCauseOf(error),
-                    error => current.Read.Bind(held => Failed(held with { PriorFailure = Some(error.Message) }, held.Last == prior.Last ? retry : 0, error))));
-
-        IO<TakeProgress> Process(TakeJournal current)
-            => from folder in take.Output.Traverse(output => IO.lift(() => output.Folder.Of(
-                   Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())))).As()
-               from restored in current.Read.Bind(initial => (from path in folder
-                                                                from pending in initial.Pending
-                                                                select Recover(path, take, initial, pending).Bind(current.Checkpoint)).IfNone(() => IO.pure(initial)))
-               from done in shots.Zip(Option<CameraView>.None.Cons(shots.Map(static moment => moment.Camera))).FoldM(restored, (state, shot) => state.Holds(shot.First)
-                   ? IO.pure(state)
-                   : Rendered(doc, report, index, take, shot.First, shot.Second, folder, current))
-               select done;
-
-        IO<TakeProgress> Failed(TakeProgress held, int retry, Error error)
-            => shots.Find(moment => !held.Holds(moment)).Match(
-                Some: moment => Failure switch {
-                    _ when held.Pending.Exists(static pending => pending.Manifest.State is not StageState.Prepared) => IO.fail<TakeProgress>(error),
-                    TakeFailure.Last when held.Attempts <= Failure.Retries =>
-                        Recorded(new BatchEvent.Deferred(index, moment, error), held),
-                    TakeFailure.Stop or TakeFailure.Skip when retry < Failure.Retries => Attempt(held, retry + 1),
-                    TakeFailure.Stop => IO.fail<TakeProgress>(error),
-                    TakeFailure.Last or TakeFailure.Skip => Recorded(new BatchEvent.Skipped(index, moment, error),
-                        held with { SkippedAt = Some(Clock.GetCurrentInstant()), Pending = None }),
-                },
-                None: () => IO.fail<TakeProgress>(error));
-
-        IO<TakeProgress> Recorded(BatchEvent notice, TakeProgress next) => report(notice).Bind(_ => Record(next)).Map(_ => next);
+    private Fin<BatchProgress> Resume(Seq<TakeProgress> prior) {
+        HashMap<Guid, TakeProgress> saved = toHashMap(prior.Map(static row => (row.Take, row)));
+        HashSet<Guid> ids = toHashSet(Takes.Map(static take => take.Id));
+        return from unique in Fault.Unless(ids.Count == Takes.Count && saved.Count == prior.Count && prior.ForAll(row => row.Pending.IsNone || ids.Contains(row.Take)),
+                   RhinoReason.Mismatched, ids)
+               from resumed in Calls.Each(Takes, (take, index) => {
+                   Seq<RenderMoment> shots = take.Shots;
+                   TakeProgress held = saved.Find(take.Id).IfNone(() => new TakeProgress(take.Id));
+                   HashSet<Option<SequenceNumber>> completed = held.Completed;
+                   return from ordered in Fault.Unless(shots.Count is 1 || (shots.ForAll(static shot => shot.Number.IsSome)
+                              && shots.Zip(shots.Tail).ForAll(static pair => pair.First.Position < pair.Second.Position)), RhinoReason.Invalid, take.Id, index)
+                          from matched in Fault.Unless(completed.Count == held.Receipts.Count && completed.IsSubsetOf(shots.Map(static shot => shot.Number))
+                              && held.Pending.ForAll(pending => held.SkippedAt.IsNone && held.Destination.IsSome && take.Output.Exists(output => output.Mode == pending.Mode)
+                                  && !completed.Contains(pending.Number) && shots.Exists(shot => shot.Number == pending.Number)), RhinoReason.Mismatched, held, index)
+                          select held;
+               })
+               select new BatchProgress(resumed);
     }
 
+    private sealed record Pass(BatchProgress Progress, Seq<int> Order, int Retry = 0) {
+        internal int Index => Order[0];
+        internal BatchProgress Placed(TakeProgress next) => new([.. Progress.Takes.Take(Index), next, .. Progress.Takes.Skip(Index + 1)]);
+        internal Pass Finished(TakeProgress next) => new(Placed(next), Order.Tail);
+    }
+
+    private IO<Pass> Taken(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, Pass pass) {
+        int index = pass.Index;
+        RenderTake take = Takes[index];
+        Seq<RenderMoment> shots = take.Shots;
+        TakeProgress start = pass.Progress.Takes[index];
+        return start.Finished(shots) ? IO.pure(pass with { Order = pass.Order.Tail }) :
+            IO.lift(() => new TakeJournal(start with { Attempts = checked(start.Attempts + 1), FinishedAt = None }, Record))
+                .Bind(current => Process(current).Map(pass.Finished)
+                    | @catch(error => current.CanRetry && !error.Is(Errors.Cancelled) && !error.IsCancellation && !StorageReason.Fenced.IsCauseOf(error),
+                        error => current.Read.Bind(held => Recovered(current, held).Bind(next => next.Receipts.Count > held.Receipts.Count
+                            ? IO.pure(new Pass(pass.Placed(next), pass.Order))
+                            : Failed(next with { PriorFailure = Some(error.Message) }, error)))));
+
+        IO<Unit> Record(TakeProgress state) => report(new BatchEvent.Progressed(pass.Placed(state)));
+
+        IO<TakeProgress> Process(TakeJournal current)
+            => from initial in current.Read
+               from destination in take.Output.Traverse(output => initial.Destination.Match(Some: IO.pure, None: () => output.Address(doc))).As()
+               from restored in Recovered(current, initial)
+               let completed = restored.Completed
+               from done in shots.Zip(Option<CameraView>.None.Cons(shots.Map(static moment => moment.Camera))).FoldM(restored, (state, shot) => completed.Contains(shot.First.Number)
+                   ? IO.pure(state)
+                   : (take.RecoverFiles?.Invoke(shot.First) ?? IO.pure(Option<Seq<StagedFile>>.None))
+                       .Bind(recovered => recovered.Match<IO<TakeProgress>>(
+                           Some: files => Republished(take, shot.First, destination, files, current),
+                           None: () => Rendered(doc, report, index, take, shot.First, shot.Second, destination, current))))
+               select done;
+
+        IO<TakeProgress> Recovered(TakeJournal current, TakeProgress held)
+            => (from place in held.Destination
+                from pending in held.Pending
+                select pending.Recover(place.Folder, Clock).Bind(committed =>
+                    current.Checkpoint(committed.Match(
+                        Some: files => Advanced(take, held, pending.Number, None, files),
+                        None: () => held with { Pending = None })))).IfNone(() => IO.pure(held));
+
+        IO<Pass> Failed(TakeProgress held, Error error) {
+            int retry = held.Receipts.Count == start.Receipts.Count ? pass.Retry : 0;
+            HashSet<Option<SequenceNumber>> completed = held.Completed;
+            return shots.Find(moment => !completed.Contains(moment.Number)).Match(
+                Some: moment => Failure switch {
+                    TakeFailure.Last when held.Attempts <= Failure.Retries =>
+                        Recorded(new BatchEvent.Deferred(index, moment, error), held, pass.Order.Tail.Add(index)),
+                    TakeFailure.Stop or TakeFailure.Skip when retry < Failure.Retries => IO.pure(new Pass(pass.Placed(held), pass.Order, retry + 1)),
+                    TakeFailure.Stop => IO.fail<Pass>(error),
+                    TakeFailure.Last or TakeFailure.Skip => Recorded(new BatchEvent.Skipped(index, moment, error),
+                        held with { SkippedAt = Some(Clock.GetCurrentInstant()) }, pass.Order.Tail),
+                },
+                None: () => IO.fail<Pass>(error));
+        }
+
+        IO<Pass> Recorded(BatchEvent notice, TakeProgress next, Seq<int> order) {
+            BatchProgress progress = pass.Placed(next);
+            return report(notice).Bind(_ => report(new BatchEvent.Progressed(progress))).Map(new Pass(progress, order));
+        }
+    }
+
+    private IO<TakeProgress> Republished(RenderTake take, RenderMoment moment, Option<OutputAddress> destination,
+        Seq<StagedFile> files, TakeJournal current)
+        => from publication in (from output in take.Output
+                                from place in destination
+                                select Published(output, place, moment, files, current))
+                       .IfNone(static () => IO.pure((Files: Seq<FilePath>(), Receipt: Option<StagedShot>.None)))
+           from held in current.Read
+           from advanced in current.Checkpoint(Advanced(take, held, moment.Number, None,
+               publication.Receipt.Map(static shot => shot.Manifest.Receipts).IfNone([])))
+           select advanced;
+
     private IO<TakeProgress> Rendered(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, int index, RenderTake take, RenderMoment moment, Option<CameraView> previous,
-        Option<FolderPath> folder, TakeJournal current)
+        Option<OutputAddress> destination, TakeJournal current)
         => from opened in IO.lift(Clock.GetTimestamp)
            from announced in report(new BatchEvent.Rendering(index, moment))
            from started in IO.lift(Clock.GetTimestamp)
@@ -202,78 +283,47 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
                from rendered in IO.lift(Clock.GetTimestamp)
                from frame in TakeFrame.Read(doc, job, moment, session)
                from files in take.Files(frame)
-               from paths in (from output in take.Output
-                              from path in folder
-                              select Published(doc, take.Id, output, path, moment, files, current)).IfNone(static () => IO.pure(Seq<FilePath>()))
+               from publication in (from output in take.Output
+                                    from place in destination
+                                    select Published(output, place, moment, files, current))
+                       .IfNone(static () => IO.pure((Files: Seq<FilePath>(), Receipt: Option<StagedShot>.None)))
                from committed in IO.lift(Clock.GetTimestamp)
-               select (Rendered: rendered, Committed: committed, Files: paths))
+               select (Rendered: rendered, Committed: committed, publication.Files, publication.Receipt))
            let timing = new FrameTiming(Elapsed(opened, started), Elapsed(started, shot.Rendered), Elapsed(shot.Rendered, shot.Committed))
            from held in current.Read
-           let next = Advanced(take, held, moment.Position, Some(timing))
-           from advanced in current.Checkpoint(next)
-           from saved in report(new BatchEvent.Saved(index, moment, timing, shot.Files))
+           let next = Advanced(take, held, moment.Number, Some(timing), shot.Receipt.Map(static published => published.Manifest.Receipts).IfNone([]))
+           from advanced in current.Checkpoint(next, () => report(new BatchEvent.Saved(index, moment, timing, shot.Files) { Receipt = shot.Receipt }))
            select advanced;
 
     // --- [PUBLICATION]
 
-    private IO<Seq<FilePath>> Published(RhinoDoc doc, Guid take, FileOutput output, FolderPath folder, RenderMoment moment, Seq<StagedFile> files,
-        TakeJournal current)
-        => files.IsEmpty ? IO.pure(Seq<FilePath>()) : FilePublication.Serialized(folder, s_publication,
-            from held in current.Read
-            let version = held.Version.Map<OutputVersioning>(static pinned => new OutputVersioning.Pinned(pinned)).IfNone(output.Version)
-            from named in output.Resolve(doc, files.Map(file => new OutputName(output.Scope, version, file.Parts, moment.Number, file.Extension)))
-            let chosen = named.Head.Bind(static row => row.Name.Version is OutputVersioning.Pinned pinned ? Some(pinned.Version) : Option<OutputVersion>.None)
-            let paths = named.Map(static row => row.Path).Strict()
-            from committed in Staged(folder, store => StagedSet.PublishFiles(store, folder, Guid.CreateVersion7(), nameof(RenderBatch),
-                paths.Zip(files).Map(static row => (Path: row.First, row.Second.Write)),
-                manifest => current.Stage(new StagedShot(take, moment.Number, folder, manifest), chosen), Condition(output)))
-            select paths);
-
-    private IO<TakeProgress> Recover(FolderPath folder, RenderTake take, TakeProgress held, StagedShot pending)
-        => IO.lift(Fault.Unless(pending.Folder == folder, RhinoReason.Mismatched, (pending.Folder, folder)))
-            >> FilePublication.Serialized(folder, s_publication, Staged(folder, store =>
-                from recovered in store.Run(pending.Manifest.Recover(take.Output.Bind(Condition)))
-                from committed in recovered.Exists(static row => row.State is StageState.Committed)
-                    ? IO.pure(value: true)
-                    : pending.Manifest.Receipts.MapM(receipt => store.Run(receipt.Confirm())).Map(static rows => !rows.IsEmpty && rows.ForAll(identity))
-                select committed ? Advanced(take, held, pending.Number.IfNone(SequenceNumber.MinValue), None) : held with { Pending = None }));
-
-    private static Option<Precondition> Condition(FileOutput output)
-        => output.Mode switch {
-            FileWriteMode.CreateNew => Some<Precondition>(new Precondition.Absent()),
-            FileWriteMode.Overwrite => None,
-        };
-
-    private IO<T> Staged<T>(FolderPath folder, Func<Store, IO<T>> body) => new FolderAddress(folder).Use(IO.lift(Clock.GetCurrentInstant), body);
+    private IO<(Seq<FilePath> Files, Option<StagedShot> Receipt)> Published(FileOutput output, OutputAddress place, RenderMoment moment, Seq<StagedFile> files, TakeJournal current)
+        => from held in current.Read
+           let pinned = held.Version.Fold(output, static (target, version) => target with { Version = new OutputVersioning.Pinned(version) })
+           from published in StagedFile.Publish(pinned, place, files, moment.Number,
+               journal: Some<(TimeProvider, Func<StagedShot, Option<OutputVersion>, IO<Unit>>)>(
+                   (Clock, (shot, version) => current.Checkpoint(held with { Destination = Some(place), Pending = Some(shot), Version = version || held.Version }).Map(unit))))
+           select (Files: published.Files.Map(static row => row.Path).Strict(), published.Receipt);
 
     // --- [PROGRESS]
 
     private sealed class TakeJournal(TakeProgress opening, Func<TakeProgress, IO<Unit>> report) {
-        private readonly Atom<TakeProgress> _progress = Atom(opening);
+        private readonly Atom<(TakeProgress Held, bool Retryable)> _progress = Atom((opening, opening.Pending.IsNone));
 
-        internal IO<TakeProgress> Read => _progress.ValueIO;
+        internal IO<TakeProgress> Read => _progress.ValueIO.Map(static state => state.Held);
+        internal bool CanRetry => _progress.Value.Retryable;
 
-        internal IO<TakeProgress> Checkpoint(TakeProgress next) => report(next).Bind(_ => _progress.SwapIO(_ => next));
-
-        internal IO<Unit> Stage(StagedShot shot, Option<OutputVersion> version)
-            => Read.Bind(held => Checkpoint(held with {
-                Pending = Some(shot),
-                Version = shot.Manifest.State is StageState.Prepared ? held.Version : version || held.Version,
-            })).Map(unit);
+        internal IO<TakeProgress> Checkpoint(TakeProgress next, Func<IO<Unit>>? saved = null)
+            => _progress.SwapIO(_ => (next, false)).Bind(_ => report(next)).Bind(_ => saved?.Invoke() ?? unitIO)
+                .Bind(_ => _progress.SwapIO(_ => (next, next.Pending.ForAll(static shot => shot.Manifest.State is StageState.Prepared)))).Map(next);
     }
 
-    private TakeProgress Advanced(RenderTake take, TakeProgress held, SequenceNumber position, Option<FrameTiming> timing)
+    private TakeProgress Advanced(RenderTake take, TakeProgress held, Option<SequenceNumber> number, Option<FrameTiming> timing, Seq<FileReceipt> files)
         => held with {
-            Last = Some(position),
-            Frames = held.Frames.Add(timing),
-            Positions = held.Positions.IsEmpty && !held.Frames.IsEmpty
-                ? take.Shots.Take(held.Frames.Count + 1).Map(static shot => shot.Position)
-                : held.Positions.Add(position),
+            Receipts = held.Receipts.Add(new ShotReceipt(number, timing, files)),
             Pending = None,
-            FinishedAt = position >= take.Shots[^1].Position ? Some(Clock.GetCurrentInstant()) : None,
+            FinishedAt = held.Receipts.Count + 1 == take.Shots.Count ? Some(Clock.GetCurrentInstant()) : None,
         };
-
-    private static BatchProgress Placed(BatchProgress progress, int index, TakeProgress next) => progress with { Takes = [.. progress.Takes.Take(index), next, .. progress.Takes.Skip(index + 1)] };
 
     private NodaTime.Duration Elapsed(long start, long end) => NodaTime.Duration.FromTimeSpan(Clock.GetElapsedTime(start, end));
 }

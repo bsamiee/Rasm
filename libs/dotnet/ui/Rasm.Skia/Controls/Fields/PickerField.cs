@@ -1,4 +1,3 @@
-using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
@@ -45,40 +44,28 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
             Behavior = Behavior.None with {
                 Part = Value.Settable
                     ? Some<Part>(new Part.Press(frame => Pick(frame).Bind(picked => picked.IsSome ? Apply(picked) : unitIO)) {
-                        Reset = Value.Default.IsSome ? Some(Value.Reset) : None,
+                        Reset = Value.Restored || Value.Default.Map(_ => Value.Reset),
                         Delete = clear,
                     })
                     : None,
             },
-            Spoken = Accessible.Derived with {
+            Spoken = Reading.Described(Value, Accessible.Derived with {
                 Role = AccessRole.Button,
-                Label = PickLabel.IfNone(Value.Name),
-                Help = Value.Refused.Map(static error => error.Message) || Value.Help,
+                Label = PickLabel,
                 Value = spoken,
-                Validation = Value.Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
-            },
+            }),
         };
 
-        return new Flex(PhysicalAxis.Horizontal, [
+        return Reading.Marked(new Flex(PhysicalAxis.Horizontal, [
             trigger,
-            .. clear.Map(remove => Form.Dismiss(remove) with {
-                Key = new Key.Named("Clear").Under(Value.Key),
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Button,
-                    Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, "Cancel"),
-                },
-            }).ToSeq(),
+            .. clear.Map(remove => Reading.Dismissed(Value, Value.Formatted(context.Format), remove)).ToSeq(),
             .. Actions,
         ]) {
-            Key = Value.Key,
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = Value.Marks.Union(Value.Settable ? [] : [StyleState.Disabled]) },
+            Style = new(StyleRole.Field) { States = Value.Settable ? [] : [StyleState.Disabled] },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Behavior = Behavior.None with {
-                Help = Value.Refused.Map<View>(static error => new Text(error.Message)),
-            },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Value.Name, Help = Value.Help, Value = spoken },
-        };
+            Spoken = Accessible.Derived with { Role = AccessRole.Group, Value = spoken },
+        }, Value);
 
         IO<Unit> Apply(Option<T> next) => Value.Write(EditPhase.Commit, next).Bind(_ => Changed.Map(run => run(next)).IfNone(unitIO));
     }
@@ -87,15 +74,14 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PickerField {
-    public static PickerField<T> Of<T>(Bound<T> value, Func<SKRect, IO<Option<T>>> pick) where T : notnull
-        => new(new Bound<Option<T>>(value.Key, value.Name, Some(value.Value), edit => edit.From(Some(value.Value)).ToOption().Flatten()
-            .Map(next => value.Write(edit.Phase, next)).IfNone(unitIO)) {
-            Help = value.Help,
-            Settable = value.Settable,
-            Mixed = value.Mixed,
-            Refused = value.Refused,
-            Default = value.Default.Map(static held => Some(held)),
-            DisplayFormat = value.DisplayFormat,
-            Restored = value.Restored,
+    public static PickerField<T> Of<T>(Bound<T> value, Func<SKRect, IO<Option<T>>> pick) where T : notnull {
+        static Option<Option<T>> Read(T current) => Some(Some(current));
+        static Fin<T> Write(T current, Option<T> chosen) => chosen.IfNone(current);
+        static Edit<T> Lift(Edit<Option<T>> edit) => edit.In<T>(Read, Write) with { Value = edit.Value.Flatten(), Replaces = edit.Replaces };
+
+        return new(value.Focused(Read, Write, restored: value.Restored) with {
+            Edited = edit => value.Edited(Lift(edit)),
+            Staging = value.Staging.Map<Func<Edit<Option<T>>, StagedEdit>>(stage => edit => stage(Lift(edit))),
         }, pick) { Clearable = false };
+    }
 }

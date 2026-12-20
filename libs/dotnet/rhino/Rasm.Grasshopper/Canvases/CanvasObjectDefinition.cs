@@ -20,11 +20,11 @@ namespace Rasm.Grasshopper.Canvases;
 
 public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
     public CanvasObjectDefinition(Guid id, TState initial, Interface<TState> controls, TimeProvider clock)
-        : this(id, initial, scope => InterfaceBody.Of(clock, controls, _ => FinSucc(scope.Source))) { }
+        : this(id, initial, _ => InterfaceBody.Of(clock, controls)) { }
 
     internal override (int Inputs, int Outputs) Sides => (0, 0);
 
-    internal override Fin<Type> Host<TMarker>() => typeof(CanvasObjectHost<TMarker, TState>);
+    internal override Fin<ObjectFactory> Host<TMarker>() => Factory<CanvasObjectHost<TMarker, TState>>();
 }
 
 public sealed class CanvasObjectScope<TState> where TState : notnull {
@@ -33,7 +33,10 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
     internal CanvasObjectScope(IDocumentObject owner, TState initial) {
         Owner = owner;
         State = ObjectValue.Of(owner, s_key, initial, owner.Nomen);
-        Source = State.State with { Write = commit => Updated((commit.Name, Owner.Nomen.Name), commit.Change, None) };
+        Source = State.State with {
+            Write = commit => Updated((commit.Name, Owner.Nomen.Name), commit.Change, None),
+            Atomic = true,
+        };
     }
 
     public IDocumentObject Owner { get; }
@@ -41,19 +44,26 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
     public StateSource<TState> Source { get; }
 
     public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Option<Guid> gesture = default)
-        => Updated(name, prior => FinSucc(change(prior)), gesture);
+        => Updated(name, prior => change(prior), gesture);
 
     public IO<Unit> Edit(Canvas canvas, RectangleF frame)
         => (from current in State.Read
             from edited in CanvasView.Edit(canvas, frame, Owner, current, next =>
-                Seq<DocumentEdit>(new DocumentEdit.Change(new ObjectQuery.Ids(Owner.InstanceId), ObjectValue.Storing(s_key, next, Guid.NewGuid()))))
+                Seq<DocumentEdit>(ObjectValue.Storing(s_key, next).At(Owner)))
             select unit).OnMainThread;
 
-    private IO<Unit> Updated(VerbNoun name, Func<TState, Fin<TState>> change, Option<Guid> gesture)
-        => (from prior in State.Read
-            from next in IO.lift(() => change(prior))
-            from stored in unless(Conversions.Same(prior, next), ObjectValue.Written(Owner, s_key, next, name, gesture.IfNone(Guid.NewGuid))).As()
-            select unit).OnMainThread;
+    private IO<Unit> Updated(VerbNoun name, Func<TState, Fin<TState>> change, Option<Guid> gesture) {
+        IO<Option<ObjectChange.Stored>> plan =
+            from prior in State.Read
+            from next in LanguageExt.IO.lift(() => change(prior))
+            select Conversions.Present(!Conversions.Same(prior, next), next).Map(value => ObjectValue.Storing(s_key, value, gesture));
+        return LanguageExt.IO.lift(() => Owner.Document is { } document
+            ? DocumentEdit.Apply(document, name,
+                from attached in LanguageExt.IO.lift(() => DocumentEdit.Member(document, Owner))
+                from stored in plan
+                select stored.Map(edit => (DocumentEdit)edit.At(Owner)).ToSeq()).Map(unit)
+            : plan.Bind(stored => stored.Traverse(edit => edit.Commit(Owner, name)).As()).Map(unit)).Flatten().OnMainThread;
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -64,7 +74,7 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
     // --- [STATE]
 
     private static readonly CanvasObjectDefinition<TState> s_definition =
-        Conversions.Cast<CanvasObjectDefinition<TState>>(TMarker.Definition, typeof(TMarker)).ThrowIfFail();
+        Conversions.Cast<CanvasObjectDefinition<TState>>(ObjectDeclaration<TMarker>.Definition, typeof(TMarker)).ThrowIfFail();
     private ObjectConnectivity? _connectivity;
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
@@ -75,7 +85,7 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.Source, typeof(T));
 
-    private CanvasObjectScope<TState> Scope => field ??= new(this, s_definition.Initial);
+    public CanvasObjectScope<TState> Scope => field ??= new(this, s_definition.Initial);
 
     // --- [HOST]
 

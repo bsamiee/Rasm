@@ -2,6 +2,8 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 public closed record PaintDevice {
     public sealed record Raster : PaintDevice;
 

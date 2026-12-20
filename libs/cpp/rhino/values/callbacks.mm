@@ -8,10 +8,8 @@
 #include <atomic>
 #include <cstddef>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
-#include <type_traits>
 #include <utility>
 
 #include "rhino/values/arguments.hpp"
@@ -24,59 +22,57 @@ namespace rhino::values {
 
 struct Protected_region::Queue {
     std::atomic<std::size_t> active{};
-    std::atomic<std::size_t> waiting{};
+    std::atomic<Retire_node* _Nullable> tail{};
     std::shared_ptr<Retire_node> head{};
-    std::optional<Retire_node&> tail{};
     std::optional<CFRunLoopSourceRef> source{};
     Unfair_lock gate{};
 
     auto enqueue(std::shared_ptr<Retire_node> object) noexcept -> void {
         gate.run([&] noexcept {
-            const auto append = [&] noexcept {
-                auto& destination = tail ? tail->next_ : head;
-                destination = std::move(object);
-                tail = std::optional<Retire_node&>{*destination};
-                return 1UZ;
-            };
-            const bool queued = object->next_ || (tail && object.get() == &*tail);
-            waiting.fetch_add(queued ? 0UZ : append(), std::memory_order::relaxed);
+            auto* const next = object.get();
+            auto* const last = tail.load(std::memory_order::relaxed);
+            if (next != last && !next->next_) {
+                (last == nullptr ? head : last->next_) = std::move(object);
+                tail.store(next, std::memory_order::relaxed);
+            }
         });
     }
 
     auto pop() noexcept -> std::shared_ptr<Retire_node> {
-        const auto last = [this] noexcept {
-            tail.reset();
-            return std::exchange(head, nullptr);
-        };
-        const auto take = [&] noexcept {
-            waiting.fetch_sub(1U, std::memory_order::relaxed);
-            return head->next_ ? std::exchange(head, std::move(head->next_)) : last();
-        };
-        return gate.run([&] noexcept { return active.load(std::memory_order::seq_cst) == 1U ? take() : nullptr; });
+        return gate.run([this] noexcept -> std::shared_ptr<Retire_node> {
+            if (!head || active.load(std::memory_order::seq_cst) != 1UZ) {
+                return {};
+            }
+            auto retired = std::move(head);
+            head = std::move(retired->next_);
+            if (!head) {
+                tail.store(nullptr, std::memory_order::relaxed);
+            }
+            return retired;
+        });
     }
 
-    static auto release(std::shared_ptr<Retire_node> object) noexcept -> void {
-        contain([&object] { object.reset(); });
-    }
-
-    template <typename Step>
-        requires std::is_nothrow_invocable_v<Step&, std::shared_ptr<Retire_node>>
-    auto drain(Step step) noexcept -> void {
+    auto drain() noexcept -> void {
         const Protected_region region;
-        for (auto remaining = waiting.load(std::memory_order::relaxed); auto object = remaining == 0UZ ? nullptr : pop(); --remaining) {
-            std::invoke(step, std::move(object));
+        auto remaining = gate.run([this] noexcept { return borrowed(tail.load(std::memory_order::relaxed)); });
+        while (remaining) {
+            auto retired = pop();
+            if (!retired || retired.get() == &*remaining) {
+                remaining.reset();
+            }
+            contain([&] { retired.reset(); });
         }
     }
 };
 
 [[clang::no_destroy]] constinit Protected_region::Queue Protected_region::pending{};
 
-Protected_region::Protected_region() noexcept { pending.active.fetch_add(1U, std::memory_order::seq_cst); }
+Protected_region::Protected_region() noexcept { pending.active.fetch_add(1UZ, std::memory_order::seq_cst); }
 
 auto Protected_region::prepare() -> std::expected<void, Rhino_error> {
     const auto install = [] {
         CFRunLoopSourceContext context{};
-        context.perform = [](void* _Nullable) noexcept { pending.drain(Queue::release); };
+        context.perform = [](void* _Nullable) noexcept { pending.drain(); };
         auto* const created = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
         return require(created != nullptr, Rhino_error::out_of_memory).transform([created] {
             CFRunLoopAddSource(CFRunLoopGetMain(), created, kCFRunLoopCommonModes);
@@ -89,7 +85,7 @@ auto Protected_region::prepare() -> std::expected<void, Rhino_error> {
 }
 
 Protected_region::~Protected_region() noexcept {
-    const bool wake = pending.active.fetch_sub(1U, std::memory_order::seq_cst) == 1U && pending.waiting.load(std::memory_order::relaxed) != 0U;
+    const bool wake = pending.active.fetch_sub(1UZ, std::memory_order::seq_cst) == 1UZ && pending.tail.load(std::memory_order::relaxed) != nullptr;
     const auto installed = wake ? pending.gate.run([] { return pending.source; }) : std::nullopt;
     std::ranges::for_each(installed, [](CFRunLoopSourceRef source) static {
         CFRunLoopSourceSignal(source);
@@ -98,9 +94,10 @@ Protected_region::~Protected_region() noexcept {
 }
 
 auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void {
-    const Protected_region region;
-    const bool defer = object && (pending.active.load(std::memory_order::seq_cst) != 1U || pthread_main_np() == 0);
-    defer ? pending.enqueue(std::move(object)) : Queue::release(std::move(object));
+    if (object) {
+        const Protected_region region;
+        pending.active.load(std::memory_order::seq_cst) == 1UZ && pthread_main_np() != 0 ? contain([&] { object.reset(); }) : pending.enqueue(std::move(object));
+    }
 }
 
 }

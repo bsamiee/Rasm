@@ -10,11 +10,12 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
-using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Canvases;
+using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Skia.Layout;
 
 namespace Rasm.Grasshopper.Objects;
 
@@ -80,11 +81,8 @@ internal sealed class BodyLayout {
     }
 
     private IO<Unit> Release
-        => from unwatched in Scopes.Clear(_watch)
-           from blurred in IO.lift(LoseFocus)
-           from prior in IO.lift(Refaced)
-           from released in Calls.Each(prior.Map(static face => face.Released))
-           select unit;
+        => Calls.Each(Seq(Scopes.Clear(_watch),
+            IO.lift(Refaced).Bind(prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit)))).Map(unit);
 
     private Seq<BodyFace> Refaced() {
         Seq<BodyFace> prior = _faces.IsValueCreated ? _faces.Value : [];
@@ -154,16 +152,10 @@ internal sealed class BodyLayout {
         SizeF requested = _preview.IfNone(() => _attributes.Owner.CustomValues.Get(SizeKey,
             _body.InitialSize.IfNone(new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight))));
         SizeF size = Fit(new SizeF(Extent(requested.Width), Extent(requested.Height)), min, max);
-        Seq<(int Index, float Floor, float Ceiling, double Weight)> rows = measured.Map(static (row, index) => (
-            Index: index, Floor: row.Min.Height, Ceiling: row.Max.Height, Weight: row.Min.Height > 0f ? (double)row.Min.Height : 1d)).Strict();
-        Seq<(int Index, float Floor, float Ceiling, double Weight)> ordered = toSeq(rows.OrderBy(static row => (row.Ceiling - row.Floor) / row.Weight)).Strict();
-        Seq<(double Space, double Weight)> available = ordered.Scan((Space: (double)size.Height - min.Height, Weight: rows.Sum(static row => row.Weight)),
-            static (left, row) => (double.Max(0d, left.Space - double.Min(row.Ceiling - row.Floor, left.Space * row.Weight / left.Weight)), left.Weight - row.Weight));
-        Seq<float> heights = toSeq(ordered.Zip(available)
-            .OrderBy(static pair => pair.First.Index)
-            .Select(static pair => (float)double.Min(pair.First.Ceiling, pair.First.Floor + pair.Second.Space * pair.First.Weight / pair.Second.Weight))).Strict();
-        Seq<(BodyFace Face, RectangleF Box)> slots = measured.Zip(heights.Zip(heights.Scan(0f, static (top, height) => top + height)))
-            .Map(row => (row.First.Face, Slot(row.First.Max.Width, size.Width, row.Second.Second, row.Second.First))).Strict();
+        Seq<float> heights = Sizing.Shared(measured.Map(static row =>
+            (row.Min.Height, row.Max.Height, row.Min.Height > 0f ? row.Min.Height : 1f)), size.Height);
+        Seq<(BodyFace Face, RectangleF Box)> slots = measured.Zip(heights.Zip(heights.Scan(0f, static (top, height) => top + height)),
+            (row, extent) => (row.Face, Slot(row.Max.Width, size.Width, extent.Second, extent.First))).Strict();
         return new Layout(min, max, size, slots);
     }
 
@@ -242,7 +234,7 @@ internal sealed class BodyLayout {
         responder.MouseDownHook += args => Pressed(args, static (target, held) => target.MouseDown(held));
         responder.MouseDoubleClickHook += args => Pressed(args, static (target, held) => target.MouseDoubleClick(held));
         responder.MouseUpHook += args => _captured.Match(
-            Some: held => args.Buttons != MouseButtons.None && (args.Buttons & held.Buttons) == MouseButtons.None ? Response.Handled : Ended(held.Target, args),
+            Some: held => args.Buttons is not MouseButtons.None && (args.Buttons & held.Buttons) is MouseButtons.None ? Response.Handled : Ended(held.Target, args),
             None: () => Inside(args.ContentLocation).Map(target => target.MouseUp(args)).IfNone(Response.Ignored));
         responder.MouseSingleClickHook += Pointed(static (target, args) => target.MouseSingleClick(args));
         responder.MouseWheelHook += Pointed(static (target, args) => target.MouseWheel(args));
@@ -299,11 +291,15 @@ internal sealed class BodyLayout {
 
     private CanvasDrag Dragged(IDocumentObject owner, Document document, Layout layout, ResizingFrame frame, Option<CanvasSnap> snapping, PointF point) {
         _ = Focus(None);
-        ResizeAction undo = new(owner);
+        IO<Unit> restore = IO.lift(() => Previewed(None));
         return new CanvasDrag(
             sample => IO.lift(() => Previewed(Widened(CanvasDrag.Resized(snapping, frame, point, sample.ContentLocation, sample.Modifiers).Size, layout))),
-            IO.lift(() => Previewed(None))) {
-            Commit = IO.lift(() => _preview.Match(Some: _ => Committed(owner, document, undo, Size), None: static () => unit)),
+            restore) {
+            Commit = IO.lift(() => _preview).Bind(next => restore >> next.Traverse(size =>
+                DocumentEdit.Apply(document, (nameof(Resize), owner.Nomen.Name), () =>
+                    from attached in DocumentEdit.Member(document, owner)
+                    from current in Fault.Unless(Size == layout.Size, RhinoReason.Declined, owner.InstanceId)
+                    select Seq<DocumentEdit>(new Documents.ObjectChange.Resized(size).At(owner)))).As().Map(unit)),
         };
     }
 
@@ -319,17 +315,6 @@ internal sealed class BodyLayout {
     private Unit Shown(Option<SizeF> next) {
         _preview = next;
         return InvalidateOwner();
-    }
-
-    private Unit Committed(IDocumentObject owner, Document document, ResizeAction undo, SizeF size) {
-        _ = Previewed(None);
-        return size != undo.Size && ReferenceEquals(owner.Document, document) && Size == undo.Size ? Recorded(owner, undo, size) : unit;
-    }
-
-    private Unit Recorded(IDocumentObject owner, ResizeAction undo, SizeF size) {
-        _ = Resize(size);
-        owner.AddUndoRecord(new VerbNoun(nameof(Resize), owner.Nomen.Name), undo);
-        return unit;
     }
 }
 

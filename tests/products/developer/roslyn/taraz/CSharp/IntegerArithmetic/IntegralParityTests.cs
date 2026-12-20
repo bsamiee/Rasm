@@ -1,22 +1,22 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Numerics;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntegerArithmetic;
 
 public sealed class IntegralParityTests : CSharpRuleTest<IntegralParityRule> {
     [Fact]
-    public Task ParityMustClassifyBothSignedRemaindersTheSameWay()
+    public Task SimplifiesCompoundPatternsOnlyWhenBothOddRemaindersMatch()
         => VerifyCodeFixAsync(
             """
         internal sealed record Ledger(int Count);
 
         internal static class Grid {
-            internal static bool Odd(int row) => {|TRZ3027:row % 2 == 1|};
-            internal static bool Even(long row) => {|TRZ3027:row % 2 != 1|};
+            internal static bool Odd(int row) => {|TNET0601:row % 2 is 1 or -1|};
+            internal static bool Even(long row) => {|TNET0601:row % 2 is not (1 or -1)|};
             private const int Divisor = -2;
-            internal static bool Matched(short row) => {|TRZ3027:(row % Divisor) is > 0|};
-            internal static bool Reversed(int row) => {|TRZ3027:1 == row % 2|};
-            internal static bool Counted(Ledger ledger) => {|TRZ3027:ledger.Count % 2 == 1|};
+            internal static bool Matched(short row) => {|TNET0601:(row % Divisor) is < 0 or > 0|};
+            internal static bool Reversed(int row) => 1 == row % 2;
+            internal static bool Counted(Ledger ledger) => ledger.Count % 2 == 1;
         }
         """,
             """
@@ -27,8 +27,8 @@ public sealed class IntegralParityTests : CSharpRuleTest<IntegralParityRule> {
             internal static bool Even(long row) => row % 2 == 0;
             private const int Divisor = -2;
             internal static bool Matched(short row) => row % Divisor != 0;
-            internal static bool Reversed(int row) => row % 2 != 0;
-            internal static bool Counted(Ledger ledger) => ledger.Count % 2 != 0;
+            internal static bool Reversed(int row) => 1 == row % 2;
+            internal static bool Counted(Ledger ledger) => ledger.Count % 2 == 1;
         }
         """);
 
@@ -43,7 +43,7 @@ public sealed class IntegralParityTests : CSharpRuleTest<IntegralParityRule> {
             internal const bool Always = 7 % 2 == 1;
 
             internal static bool Pairs(int count) => count % 2 is 0;
-            internal static bool Signed(long row) => row % 2L is 1L or -1L;
+            internal static bool PositiveOdd(long row) => row % 2L is > 0L;
             internal static bool Unsigned(uint row) => row % 2u == 1u;
             internal static bool Narrow(byte row) => row % 2 == 1;
             internal static bool Counted(System.Collections.Generic.IReadOnlyCollection<int> rows) => rows.Count % 2 == 1;

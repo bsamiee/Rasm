@@ -5,6 +5,8 @@ using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 public sealed record Halo(ColorValue Color, float Width, float Blur);
 
 public sealed record TextFace : Monoid<TextFace> {
@@ -20,6 +22,7 @@ public sealed record TextFace : Monoid<TextFace> {
     public Option<bool> Italic { get; init; }
     public HashMap<Tag, float> Variations { get; init; }
     public Option<float> LetterSpacing { get; init; }
+    public Option<int> Tab { get; init; }
     public Option<float> LineHeight { get; init; }
     public Option<UnderlineStyle> Underline { get; init; }
     public Option<StrikeThroughStyle> StrikeThrough { get; init; }
@@ -42,6 +45,7 @@ public sealed record TextFace : Monoid<TextFace> {
             Italic = rhs.Italic | Italic,
             Variations = Variations.Union(rhs.Variations, static (_, _, stated) => stated),
             LetterSpacing = rhs.LetterSpacing | LetterSpacing,
+            Tab = rhs.Tab | Tab,
             LineHeight = rhs.LineHeight | LineHeight,
             Underline = rhs.Underline | Underline,
             StrikeThrough = rhs.StrikeThrough | StrikeThrough,

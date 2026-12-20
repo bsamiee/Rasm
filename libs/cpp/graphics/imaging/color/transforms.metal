@@ -114,8 +114,8 @@ INSTANTIATE_STITCHABLE("aces_inverse", color_step, aces_applied<true>);
 }
 
 static inline auto specialized(const float3 color, const Cube3d_parameters parameters) -> float3 {
-    return is_function_constant_defined(cube3d_tetrahedral) ? (cube3d_tetrahedral ? cube3d_sampled<true>(color, parameters) : cube3d_sampled<false>(color, parameters))
-                                                            : cube3d_applied(color, parameters);
+    const bool tetrahedral = is_function_constant_defined(cube3d_tetrahedral) ? cube3d_tetrahedral : parameters.interpolation == lut_interpolation_code_tetrahedral;
+    return cube3d_sampled(color, parameters, tetrahedral);
 }
 
 static inline auto specialized(const float3 color, const Aces_parameters parameters) -> float3 {

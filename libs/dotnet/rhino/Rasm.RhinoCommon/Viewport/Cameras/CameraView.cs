@@ -209,18 +209,17 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
            from framed in Reframed(window)
            select framed;
 
-    public Fin<CameraView> WithHorizontalFieldOfView(double radians)
+    public Fin<CameraView> WithHorizontalFieldOfView(double radians) => WithFieldOfView(CameraMeasureAxis.Horizontal, radians);
+
+    internal Fin<CameraView> WithFieldOfView(CameraMeasureAxis axis, double radians)
         => from available in Fault.Unless(Pose.Lens is not CameraLens.Parallel, RhinoReason.Unsupported, Pose.Lens)
            from window in Fault.Unless(Window.IsValid && Window.Near > 0d, RhinoReason.Invalid, Window)
            from valid in Fault.Unless(radians is > 0d and < double.Pi, RhinoReason.OutOfRange, radians)
-           let center = Window.CenterX / Window.Near
-           let trig = double.SinCos(radians)
-           let diagonal = double.Hypot(1d, center * trig.Sin)
-           let radius = trig.Cos >= 0d
-               ? (1d + center * center) * trig.Sin / (diagonal + trig.Cos)
-               : (diagonal - trig.Cos) / trig.Sin
-           from framed in Reframed(Window.Expanded(2d * radius * Window.Near / Window.Width))
+           from framed in Reframed(Window.Expanded(CameraMeasure.Scale(Window, axis, radians)))
            select framed;
+
+    internal Fin<CameraView> WithProjectionWidth(double width)
+        => Reframed(Window.Expanded(width / Window.Width));
 
     public Fin<CameraView> WithHorizontalWidth(double width)
         => from available in Fault.Unless(Pose.Lens is CameraLens.Parallel, RhinoReason.Unsupported, Pose.Lens)
@@ -363,8 +362,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     private FrustumWindow Subwindow(Rectangle area) {
         (Interval x, Interval y) = WindowAt(Window.Near);
-        double centerX = x.ParameterAt((area.Left + area.Width / 2d) / Pixels.Width);
-        double centerY = y.ParameterAt(1d - (area.Top + area.Height / 2d) / Pixels.Height);
+        double centerX = double.Lerp(x.T0, x.T1, (area.Left + area.Width / 2d) / Pixels.Width);
+        double centerY = double.Lerp(y.T0, y.T1, 1d - (area.Top + area.Height / 2d) / Pixels.Height);
         double width = Window.Width * ((double)area.Width / Pixels.Width) / 2d;
         double height = Window.Height * ((double)area.Height / Pixels.Height) / 2d;
         return Window with { Left = centerX - width, Right = centerX + width, Bottom = centerY - height, Top = centerY + height };

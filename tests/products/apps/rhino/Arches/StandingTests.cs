@@ -1,8 +1,10 @@
 using System.Numerics;
-using Arches.Masonry;
-using Arches.Placement;
-using Arches.Profiles;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
 using Arches.Viewport;
+using Arches.Viewport.Controls;
+using Arches.Viewport.Inspection;
 using CsCheck;
 using Rasm.Geometry.Statics;
 using Rasm.Skia.Editing;
@@ -202,5 +204,5 @@ public sealed class StandingTests {
         Assert.All(solved.Line.Joints, static joint => Assert.True(joint.Normal > 0d));
     }
 
-    private static async Task<Fin<Standing>> Solved(Arch arch) => await Standing.Solve(arch).RunAsync(TestContext.Current.CancellationToken);
+    private static Task<Fin<Standing>> Solved(Arch arch) => Expect.RunSafeAsync(Standing.Solve(arch));
 }

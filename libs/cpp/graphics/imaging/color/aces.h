@@ -79,8 +79,7 @@ inline auto aces_rgb_from_aab(const Aces_rendering parameters, const metal_packe
 inline auto aces_jmh(const Aces_rendering parameters, const metal_packed_float3x3 to_cone, const float3 rgb) -> float3 {
     const float3 aab = transform(parameters.aab_from_cone) * aces_compressed(transform(to_cone) * rgb);
     const float hue = metal::any(aab.yz != 0.0F) ? metal::precise::atan2(aab.z, aab.y) * (aces_hue_turn / (2.0F * M_PI_F)) : 0.0F;
-    const float3 jmh =
-        float3(aces_reference_luminance * metal::fast::powr(metal::max(aab.x, 0.0F), parameters.gamma), metal::fast::length(aab.yz), hue < 0.0F ? hue + aces_hue_turn : hue);
+    const float3 jmh = float3(aces_reference_luminance * metal::fast::powr(metal::max(aab.x, 0.0F), parameters.gamma), metal::fast::length(aab.yz), hue < 0.0F ? hue + aces_hue_turn : hue);
     return metal::select(jmh, float3(0.0F), bool3(aab.x <= 0.0F));
 }
 
@@ -202,10 +201,11 @@ inline auto aces_remapped(const float m, const float gamut, const float reach) -
     const float proportion = metal::max(gamut / reach, aces_compression_threshold);
     const float threshold = proportion * gamut;
     const auto bent = [&] {
-        const float scale = (reach - threshold) * ((gamut - threshold) / (reach - gamut));
+        const float scale = proportion == aces_compression_threshold ? (reach - threshold) * ((gamut - threshold) / (reach - gamut)) : gamut * (1.0F - proportion) * (1.0F + proportion);
         const float offset = m - threshold;
-        const float distance = offset / scale;
-        return threshold + (Inverse && distance >= 1.0F ? scale : offset / (1.0F + (Inverse ? -distance : distance)));
+        const float lower = metal::min(offset, scale);
+        const float upper = metal::max(offset, scale);
+        return threshold + (Inverse ? offset < scale ? offset / ((scale - offset) / scale) : scale : lower / (1.0F + lower / upper));
     };
     return m <= threshold || proportion >= 1.0F ? m : bent();
 }
@@ -215,8 +215,9 @@ template <bool Inverse>
     const float3 projection = aces_projected(parameters, jm, approximated, hull.xy);
     const float boundary = aces_boundary(parameters, hull.xyz, projection);
     const auto mapped = [&] {
-        const float m = jm.y <= aces_compression_threshold * boundary ? jm.y
-            : aces_remapped<Inverse>(jm.y, boundary, aces_crossed(projection.xy, 1.0F / parameters.gamma, float3(parameters.limit_j, hull.w, parameters.limit_j)));
+        const float m = jm.y <= aces_compression_threshold * boundary
+                            ? jm.y
+                            : aces_remapped<Inverse>(jm.y, boundary, aces_crossed(projection.xy, 1.0F / parameters.gamma, float3(parameters.limit_j, hull.w, parameters.limit_j)));
         return float2(metal::fma(m, projection.y, projection.x), m);
     };
     return boundary > 0.0F ? mapped() : float2(jm.x, 0.0F);
@@ -239,17 +240,11 @@ template <bool Inverse>
     const auto chromatic = [&] {
         const float reach = aces_table_sample(tables, jmh.z, 0U).x;
         const float2 scale(reach, aces_chroma_scale(direction, parameters.chroma_scale));
-        const auto expanded = [&] {
-            const float2 toned = aces_gamut_compressed<true>(parameters, tables, jmh.z, jmh.xy, reach);
-            const float lightness = aces_toned<true>(parameters, toned.x);
-            return float2(lightness, aces_chroma_compressed<true>(parameters, float2(lightness, toned.y), toned.x, scale));
-        };
-        const auto compressed = [&] {
-            const float toned = aces_toned<false>(parameters, jmh.x);
-            const float chroma = aces_chroma_compressed<false>(parameters, jmh.xy, toned, scale);
-            return aces_gamut_compressed<false>(parameters, tables, jmh.z, float2(toned, chroma), reach);
-        };
-        return Inverse ? expanded() : compressed();
+        const auto gamut = [&](const float2 jm) { return aces_gamut_compressed<Inverse>(parameters, tables, jmh.z, jm, reach); };
+        const float2 jm = Inverse ? gamut(jmh.xy) : jmh.xy;
+        const float toned = aces_toned<Inverse>(parameters, jm.x);
+        const float chroma = aces_chroma_compressed<Inverse>(parameters, float2(Inverse ? toned : jm.x, jm.y), Inverse ? jm.x : toned, scale);
+        return Inverse ? float2(toned, chroma) : gamut(float2(toned, chroma));
     };
     const float3 aab = aces_aab(parameters, jmh.y > 0.0F ? chromatic() : float2(aces_toned<Inverse>(parameters, jmh.x), 0.0F), direction);
     return Inverse ? aces_rgb_from_aab(parameters, parameters.reach_from_cone, aab) : metal::clamp(aces_rgb_from_aab(parameters, parameters.limit_from_cone, aab), 0.0F, parameters.ceiling);
@@ -258,11 +253,17 @@ template <bool Inverse>
 template <typename Margin>
 inline auto aces_root(const Margin margin, const float2 span, const float accuracy) -> float {
     const auto bracketed = [&] {
-        const float2 root_interval = fold(0U, uint(FLT_MANT_DIG) + 1U, 1U, span, [&](const uint, const float2 bounds) {
-            const float middle = 0.5F * (bounds.x + bounds.y);
-            const float residual = margin(middle);
-            return residual > 0.0F ? float2(middle, bounds.y) : residual < 0.0F ? float2(bounds.x, middle) : float2(middle);
-        }, [&](const float2 bounds) { return bounds.y - bounds.x > metal::max(accuracy, FLT_EPSILON * bounds.y); });
+        const float2 root_interval = fold(
+            0U,
+            uint(FLT_MANT_DIG) + 1U,
+            1U,
+            span,
+            [&](const uint, const float2 bounds) {
+                const float middle = 0.5F * (bounds.x + bounds.y);
+                const float residual = margin(middle);
+                return residual > 0.0F ? float2(middle, bounds.y) : residual < 0.0F ? float2(bounds.x, middle) : float2(middle);
+            },
+            [&](const float2 bounds) { return bounds.y - bounds.x > metal::max(accuracy, FLT_EPSILON * bounds.y); });
         return 0.5F * (root_interval.x + root_interval.y);
     };
     return margin(span.y) >= 0.0F ? span.y : margin(span.x) <= 0.0F ? span.x : bracketed();
@@ -283,19 +284,16 @@ inline auto aces_hull_gamma_inverse(const Aces_rendering parameters, const float
         const float j = metal::mix(cusp.x, parameters.limit_j, test);
         return aces_projected(parameters, float2(j, cusp.y), j, cusp);
     };
-    const float3 p0 = projected(0.01F);
-    const float3 p1 = projected(0.1F);
-    const float3 p2 = projected(0.5F);
-    const float3 p3 = projected(0.8F);
-    const float3 p4 = projected(0.99F);
-    const auto peak = [&](const float3 projection, const float inverse) __attribute__((always_inline)) {
-        const float m = aces_boundary(parameters, float3(cusp, inverse), projection);
-        const float3 rgb = aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, float2(projection.x + projection.y * m, m), direction));
-        return metal::max3(rgb.r, rgb.g, rgb.b);
-    };
+    const metal::array<float3, 5> projections{{projected(0.01F), projected(0.1F), projected(0.5F), projected(0.8F), projected(0.99F)}};
     const auto shortfall = [&](const float candidate) {
         const float inverse = 1.0F / candidate;
-        const float lowest = metal::min3(metal::min3(peak(p0, inverse), peak(p1, inverse), peak(p2, inverse)), peak(p3, inverse), peak(p4, inverse));
+        const auto peak = [&](const uint index, const float held) {
+            const float3 projection = projections[index];
+            const float m = aces_boundary(parameters, float3(cusp, inverse), projection);
+            const float3 rgb = aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, float2(metal::fma(projection.y, m, projection.x), m), direction));
+            return metal::min(held, metal::max3(rgb.r, rgb.g, rgb.b));
+        };
+        const float lowest = fold(0U, uint(projections.size()), 1U, INFINITY, peak, [&](const float held) { return held >= parameters.ceiling; });
         return 1.0F - lowest / parameters.ceiling;
     };
     const float2 range = float2(aces_hull_gamma_accuracy, aces_hull_gamma_step * metal::ceil(5.0F / aces_hull_gamma_step));

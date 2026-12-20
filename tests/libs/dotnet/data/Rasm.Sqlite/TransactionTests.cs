@@ -14,6 +14,7 @@ namespace Rasm.Sqlite.Tests;
 
 public sealed class TransactionTests(Fixtures fixtures) {
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();
+    private static readonly DocumentSet<int> s_orders = new("orders", s_number);
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
 
     [Fact(Timeout = 15000)]
@@ -44,13 +45,13 @@ public sealed class TransactionTests(Fixtures fixtures) {
         StreamKey stream = new(Guid.NewGuid());
         Operation<StreamReceipt> append = Events.Append<Movement>(stream, [new(5)], new Precondition.Absent());
         Atom<int> writes = Atom(0);
-        Operation<int> contested = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => writes.SwapIO(static count => count + 1)
-            .Map(count => count is 1 ? IO.fail<int>(Fault.Of(StorageReason.Contended, stream)) : IO.pure(count)));
+        Operation<int> contested = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct(writes.SwapIO(static count => count + 1)
+            .Bind(count => count is 1 ? IO.fail<int>(Fault.Of(StorageReason.Contended, stream)) : IO.pure(count))));
         Operation<StreamReceipt> transaction = Operation.Transaction(tx =>
             from attempt in attempts.SwapIO(static previous => previous + 1)
             from receipt in tx.Run(append)
             from accepted in tx.Run(contested)
-            select receipt);
+            select receipt, replayOnRollback: true);
 
         StreamReceipt committed = await store.Run(transaction).RunAsync(token);
         Assert.Equal((2, 2), (attempts.Value, writes.Value));
@@ -134,13 +135,13 @@ public sealed class TransactionTests(Fixtures fixtures) {
         SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("orders.db")).ThrowIfFail());
         await using (Store store = await address.Open(s_now).RunAsync(token)) {
             Operation<Unit> transaction = Operation.Transaction(tx =>
-                tx.Run(Document.Put("orders", "draft", 1, s_number)).Bind(_ => IO.liftVAsync(async env => {
+                tx.Run(s_orders.Put("draft", 1)).Bind(_ => IO.liftVAsync(async env => {
                     await stop.CancelAsync().ConfigureAwait(false);
                     env.Token.ThrowIfCancellationRequested();
                     return unit;
                 })));
             _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.Run(transaction).RunAsync(stop.Token).AsTask());
-            _ = await store.Run(Document.Put("orders", "next", 2, s_number, new Precondition.Absent())).RunAsync(token);
+            _ = await store.Run(s_orders.Put("next", 2, new Precondition.Absent())).RunAsync(token);
         }
 
         await using Store reopened = await address.Open(s_now).RunAsync(token);
@@ -156,15 +157,15 @@ public sealed class TransactionTests(Fixtures fixtures) {
         IO<Instant> now = IO.lift(clock.GetCurrentInstant);
         Revision first;
         await using (Store store = await address.Open(now).RunAsync(token)) {
-            first = await store.Run(Document.Put("orders", "invoice", 7, s_number)).RunAsync(token);
+            first = await store.Run(s_orders.Put("invoice", 7)).RunAsync(token);
             clock.Advance(TimeSpan.FromDays(1));
-            _ = await store.Run(Document.Put("orders", "invoice", 8, s_number)).RunAsync(token);
+            _ = await store.Run(s_orders.Put("invoice", 8)).RunAsync(token);
             Assert.True(await store.Run(Document.Delete("orders", "invoice")).RunAsync(token));
         }
 
         clock.AdjustTime(start);
         await using Store reopened = await address.Open(now).RunAsync(token);
-        Revision next = await reopened.Run(Document.Put("orders", "invoice", 7, s_number)).RunAsync(token);
+        Revision next = await reopened.Run(s_orders.Put("invoice", 7)).RunAsync(token);
         _ = await Expect.FailReasonAsync(reopened.Run(Document.Delete("orders", "invoice", new Precondition.Matching(first))), StorageReason.Conflict);
         Assert.Equal(next, Assert.Single(await reopened.Run(Document.List("orders")).RunAsync(token)).Revision);
     }
@@ -187,7 +188,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
         FilePath path = FilePath.From(await fixtures.PathAsync("copy.db")).ThrowIfFail();
         await using Store store = await new SqliteAddress().Open(s_now).RunAsync(token);
         Operation<Unit> backup = Operation.Transaction(tx =>
-            tx.Run(Document.Put("orders", "pending", 1, s_number)).Bind(_ => tx.Run(SqliteAddress.Backup(path))));
+            tx.Run(s_orders.Put("pending", 1)).Bind(_ => tx.Run(SqliteAddress.Backup(path, TimeProvider.System))));
         _ = await Expect.FailReasonAsync(store.Run(backup), StorageReason.Unsupported);
         Assert.Empty(Directory.EnumerateFileSystemEntries(path.Folder.To()));
         Assert.Empty(await store.Run(Document.List("orders")).RunAsync(token));
@@ -197,7 +198,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
     public async Task AReadTransactionCannotPersistADocumentWrite() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new SqliteAddress().Open(s_now).RunAsync(token);
-        Operation<Revision> write = Document.Put("orders", "invoice", 7, s_number);
+        Operation<Revision> write = s_orders.Put("invoice", 7);
         _ = await Expect.FailReasonAsync(store.Run(write.In(new Scope.ReadTransaction())), StorageReason.Unsupported);
         Assert.Empty(await store.Run(Document.List("orders")).RunAsync(token));
     }
@@ -206,7 +207,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
     public async Task NestedTransactionsCannotCommitIndependently() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new SqliteAddress().Open(s_now).RunAsync(token);
-        Operation<Revision> write = Document.Put("orders", "invoice", 7, s_number);
+        Operation<Revision> write = s_orders.Put("invoice", 7);
         _ = Expect.FailedReason(store.Check(write.In(new Scope.WriteTransaction()).In(new Scope.WriteTransaction())), StorageReason.Invalid);
         _ = await Expect.FailReasonAsync(store.Run(Operation.Transaction(tx => tx.Run(Operation.Transaction(inner => inner.Run(write))))), StorageReason.Invalid);
         Assert.Empty(await store.Run(Document.List("orders")).RunAsync(token));

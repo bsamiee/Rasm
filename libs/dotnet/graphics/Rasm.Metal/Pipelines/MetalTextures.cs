@@ -18,6 +18,8 @@ public static class MetalTextures {
             && texture.StorageMode is MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private
             && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(required));
 
+        internal MTLSize DispatchSize => new((nint)texture.Width, (nint)texture.Height, (nint)nuint.Max(texture.Depth, texture.ArrayLength));
+
         private IMTLTexture Allocation => texture.ParentTexture?.Allocation ?? texture;
 
         internal bool SharesStorage(IMTLTexture other) {

@@ -20,7 +20,7 @@ public sealed class ClosestTests {
                 ClosestPoint closest = Assert.Single(Closest.Foot(line, query, None).ThrowIfFail().ToSeq());
                 RhinoHost.PointsClose(origin + nearest * width * Vector3d.XAxis, closest.Point, ModelGrid.Model.Absolute);
                 Assert.Equal(8d * nearest - 5d, Assert.Single(closest.Parameters), ModelGrid.Model.Absolute);
-                Assert.Equal(1, Vector3d.XAxis.IsParallelTo(Assert.Single(closest.Normal.ToSeq()), ModelGrid.Model.Angle));
+                Assert.Equal(1, Vector3d.XAxis.IsParallelTo(Assert.Single(closest.Tangent.ToSeq()), ModelGrid.Model.Angle));
             });
 
     [Fact]

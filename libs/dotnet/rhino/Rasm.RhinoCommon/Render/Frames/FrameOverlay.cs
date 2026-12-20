@@ -55,6 +55,7 @@ public closed record OverlayFormat {
 public static class FrameOverlay {
     public static IO<Memory2D<byte>> Draw(RhinoDoc doc, OverlaySource source, Guid displayMode, OverlayFeatures features, OverlayFormat format)
         => (source switch {
+            null => IO.fail<Memory2D<byte>>(Fault.Of(RhinoReason.Missing, nameof(OverlaySource))),
             CameraView camera => IO.lift(() => Draw(doc, camera.In(doc.ModelUnits), None, displayMode, features, format)),
             CaptureRegistration registration => Viewports.With(doc, new ViewportTarget.Id(registration.Viewport), row =>
                 from model in IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model, RhinoReason.Unsupported, registration.Viewport))

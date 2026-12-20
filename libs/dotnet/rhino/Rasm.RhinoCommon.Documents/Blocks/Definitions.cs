@@ -97,8 +97,8 @@ public sealed record DefinitionGraph {
         ILookup<bool, ComponentRelation> instances = relations[RelationKind.InstanceOf].ToLookup(instance => containers.Contains(instance.Source.Id));
         HashSet<Guid> filled = toHashSet(relations[RelationKind.MemberOf].Select(static edge => edge.Target.Id));
         Seq<RelationKind> arrowKinds = [RelationKind.FirstArrow, RelationKind.SecondArrow, RelationKind.LeaderArrow];
-        Seq<(Guid Block, Guid Style)> arrows = arrowKinds.Bind(kind => toSeq(relations[kind]).Map(static edge => (edge.Target.Id, edge.Source.Id)))
-            + archive.Dangling.Choose(link => arrowKinds.Contains(link.Kind) ? link.Reference.ToOption().Map(target => (target, link.Source)) : None);
+        Seq<(Guid Block, Guid Style)> arrows = arrowKinds.Bind(kind => toSeq(relations[kind]).Map(static edge => (Block: edge.Target.Id, Style: edge.Source.Id)))
+            + archive.Dangling.Choose(link => arrowKinds.Exists(kind => kind == link.Kind) ? link.Reference.ToOption().Map(target => (Block: target, Style: link.Source)) : None);
         return Of(
             toSeq(archive.Components.Vertices).Filter(static vertex => vertex.Type is ModelComponentType.InstanceDefinition).Map(static vertex => vertex.Id).Strict(),
             toSeq(from instance in instances[true]

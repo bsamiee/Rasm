@@ -97,20 +97,18 @@ public sealed record AppearanceOptions(
         DomainRule.Of<AppearanceOptions, RhinoTheme>(static options => options.Theme, static options => options.Themes),
     ];
 
-    private static readonly Preference<(Option<RhinoTheme> Current, Seq<RhinoTheme> Available)> s_theme = Preference.Of(
-        from listed in RhinoTheme.Listed
-        let available = toSeq(listed.DistinctBy(static theme => theme.Name, StringComparer.Ordinal)).Strict()
-        from name in available.IsEmpty ? IO.pure(Option<string>.None) : RhinoTheme.Current.Read
-        select (Current: name.Bind(named => available.Find(theme => string.Equals(theme.Name, named, StringComparison.Ordinal))), Available: available),
-        static choice =>
-            from listed in RhinoTheme.Listed
-            from admitted in IO.lift(() => Fault.Unless(choice.Current.ForAll(theme => listed.Exists(registered => registered == theme)), RhinoReason.Missing, choice.Current))
-            from saved in RhinoTheme.Current.Write(choice.Current.Map(static theme => theme.Name))
-            select unit,
-        Some(RhinoAppearance.Changed));
-
     public static StateSource<AppearanceOptions> Source { get; } = StateSource.Join(
-        s_theme.State,
+        Preference.Of(
+            from listed in RhinoTheme.Listed
+            let available = toSeq(listed.DistinctBy(static theme => theme.Name, StringComparer.Ordinal)).Strict()
+            from name in available.IsEmpty ? IO.pure(Option<string>.None) : RhinoTheme.Current.Read
+            select (Current: name.Bind(named => available.Find(theme => string.Equals(theme.Name, named, StringComparison.Ordinal))), Available: available),
+            static choice =>
+                from listed in RhinoTheme.Listed
+                from admitted in IO.lift(() => Fault.Unless(choice.Current.ForAll(theme => listed.Exists(registered => registered == theme)), RhinoReason.Missing, choice.Current))
+                from saved in RhinoTheme.Current.Write(choice.Current.Map(static theme => theme.Name))
+                select unit,
+            Some(RhinoAppearance.Changed)).State,
         Appearance.Choices,
         OpenToolbars.Sidebar.State,
         Appearance.Chrome.State,

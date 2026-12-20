@@ -50,7 +50,7 @@ public sealed record ConvexHull : IOperation<Seq<Point3d>, HullMesh> {
     public bool Quick { get; init; }
 
     public IO<HullMesh> Run(Conditions conditions, Seq<Point3d> points)
-        => (from made in Shapes.Captured<(Mesh Mesh, IEnumerable<int[]> Facets)>(() => Quick
+        => (from made in Scopes.Captured<(Mesh Mesh, IEnumerable<int[]> Facets)>(() => Quick
                 ? (Mesh.CreateQuickHull3D(points, out List<int[]> quick), quick)
                 : (Mesh.CreateConvexHull3D(points, out int[][] facets, conditions.Tolerances.Absolute, conditions.Tolerances.Angle), facets),
                 static row => [row.Mesh])
@@ -67,19 +67,21 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
     public Fin<Seq<Point3d>> Poles(Tolerances tolerances, Point3d centre) {
         Point3d inside = Middle(Points);
         return from valid in Fault.Unless(centre.IsValid && inside.IsValid, RhinoReason.Invalid, (centre, inside))
-               from feet in Calls.Each(Facets, (facet, index) =>
-                   from bounded in Bounded(facet, Points.Count, index)
-                   let corners = facet.Map(at => Points[at]).Strict()
-                   let spokes = corners.Tail.Map(corner => corner - corners[0]).Strict()
-                   let area = spokes.Zip(spokes.Tail).Fold(Vector3d.Zero, static (sum, pair) => sum + Vector3d.CrossProduct(pair.First, pair.Second))
-                   let middle = Middle(corners)
-                   let sense = area * (middle - inside)
-                   from regular in Fault.Unless(double.IsFinite(sense) && area.Length > RhinoMath.SqrtEpsilon * spokes.Max(static spoke => spoke.SquareLength), RhinoReason.Invalid, facet, index)
-                   let outward = area * (double.Sign(sense) / area.Length)
-                   let distance = outward * (middle - centre)
-                   from clear in Fault.Unless(distance > tolerances.Absolute && double.IsFinite(distance), RhinoReason.OutOfRange, distance, index)
-                   select Point3d.Origin + outward * distance)
+               from feet in Calls.Each(Facets, Foot)
                select Conversions.Rows(Point3d.CullDuplicates(feet, tolerances.Absolute)).Map(foot => centre + new Vector3d(foot) / Point3d.Origin.DistanceToSquared(foot)).Strict();
+
+        Fin<Point3d> Foot(Seq<int> facet, int index)
+            => from bounded in Bounded(facet, Points.Count, index)
+               let corners = facet.Map(at => Points[at]).Strict()
+               let spokes = corners.Tail.Map(corner => corner - corners[0]).Strict()
+               let area = spokes.Zip(spokes.Tail).Fold(Vector3d.Zero, static (sum, pair) => sum + Vector3d.CrossProduct(pair.First, pair.Second))
+               let middle = Middle(corners)
+               let sense = area * (middle - inside)
+               from regular in Fault.Unless(double.IsFinite(sense) && area.Length > RhinoMath.SqrtEpsilon * spokes.Max(static spoke => spoke.SquareLength), RhinoReason.Invalid, facet, index)
+               let outward = area * (double.Sign(sense) / area.Length)
+               let distance = outward * (middle - centre)
+               from clear in Fault.Unless(distance > tolerances.Absolute && double.IsFinite(distance), RhinoReason.OutOfRange, distance, index)
+               select Point3d.Origin + outward * distance;
     }
 
     public IO<HullMesh> Polar(Conditions conditions, ConvexHull hull, Point3d centre) => IO.lift(() => Poles(conditions.Tolerances, centre)).Bind(poles => hull.Run(conditions, poles));

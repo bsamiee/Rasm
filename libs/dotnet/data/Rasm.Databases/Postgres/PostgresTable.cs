@@ -256,7 +256,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     private Fin<Seq<SqlCheck>> Lowered(SchemaSpec<T> spec)
         => spec switch {
             SchemaSpec<T>.Index { Name: var name, Kind: var kind, Columns: var columns, Where: var where, Descending: var descending, Include: var included } => (
-                    Indexable(columns), Indexable(descending), Indexable(included), where.Traverse(filter => sources.Dialect.ToSql(entity, filter)).As())
+                    Indexable(columns), Indexable(descending), Indexable(included), where.Traverse(filter => sources.Dialect.ToSql(sources.Mapping, sources.Options, filter)).As())
                 .Apply((held, reversed, covered, predicate) => Seq(Indexed(
                         name,
                         $"{kind switch {
@@ -316,7 +316,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                     .Apply((held, operators, method) => Seq(Indexed(name, $"{method} ({PostgresSchema.Masked(vector, Quoted(held[0]))} {operators})",
                         lists: kind is VectorIndexKind.IvfFlat ? Some(PostgresSchema.Lists(_oid)) : None)))
                     .As(),
-            SchemaSpec<T>.Check { Name: var name, Condition: var condition } => sources.Dialect.ToSql(entity, condition)
+            SchemaSpec<T>.Check { Name: var name, Condition: var condition } => sources.Dialect.ToSql(sources.Mapping, sources.Options, condition)
                 .Map(expression => Seq(Validated(CheckPhase.Define, name, $"CHECK ({expression})"))),
             SchemaSpec<T>.ForeignKey { Name: var name, Target: var target, Columns: var columns, OnDelete: var action, Period: var period } =>
                 from held in Indexable(columns.Map(static pair => pair.From))

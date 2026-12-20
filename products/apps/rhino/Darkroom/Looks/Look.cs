@@ -35,6 +35,8 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
             && JsonElement.DeepEquals(Encoded(left).Value, Encoded(right).Value));
 
     internal sealed record Stack(Guid Id, string Name, LookPlace Place, EffectChain Effects) : Look(Id, Name, Place) {
+        public Option<LookBasis> Basis { get; init; }
+
         internal bool Matches(EffectChain stack)
             => Effects == stack || (Effects.Effects.Count == stack.Effects.Count
                 && Effects.Effects.Select(static effect => effect.Id).SequenceEqual(stack.Effects.Select(static effect => effect.Id))
@@ -73,19 +75,18 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
                 ? EffectChain.Validated(saved.Effects.Effects.Map(effect => Prepared(effect, device)), saved.Effects.Unread)
                 : saved.Effects),
             Single { Effect: var effect } =>
-                from held in target.Match(
+                target.Match<Fin<Option<Effect>>>(
                     Some: id => from found in stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id))
                                 from matches in Fault.Unless(found.Kind == effect.Kind, ImagingReason.Mismatch, found.Kind.Name)
                                 select Some(found),
-                    None: () => Fin.Succ(stack.Effects.Find(candidate => candidate.Kind == effect.Kind)))
-                from updated in stack.Applied(held.Match<EffectEdit>(
+                    None: () => stack.Effects.Find(candidate => candidate.Kind == effect.Kind))
+                .Bind(held => stack.Applied(held.Match<EffectEdit>(
                     Some: original => new EffectEdit.Replace(Prepared(effect.Replacing(original), (target.IsSome, original) switch {
                         (true, Effect<ImageFormation> formation) => Some(formation.State.Device),
                         (true, _) => None,
                         (false, _) => device,
                     })),
-                    None: () => new EffectEdit.Insert(Prepared(effect, device))))
-                select updated,
+                    None: () => new EffectEdit.Insert(Prepared(effect, device))))),
         };
     }
 

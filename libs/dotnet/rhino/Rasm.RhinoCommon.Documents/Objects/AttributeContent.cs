@@ -1,5 +1,4 @@
 using System.IO.Hashing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
 using Rhino.DocObjects;
 using Rhino.Render;

@@ -44,7 +44,7 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
         case shader_transition_map_kind_noise:
             return 0.5F + 0.5F * gradient_noise(uv * map.frequency, map.seed);
         case shader_transition_map_kind_coverage:
-            return metal::mix(along(), sources.coverage(map.coverage, uv), map.influence);
+            return map.influence <= 0.0F ? along() : map.influence >= 1.0F ? sources.coverage(map.coverage, uv) : metal::mix(along(), sources.coverage(map.coverage, uv), map.influence);
         case shader_transition_map_kind_sampled:
             return sources.field(uv).x;
         }
@@ -74,9 +74,10 @@ static inline auto paired(const shader_map_wipe wipe, const Pair_location locati
 template <typename Sources>
 static inline auto paired(const shader_liquid_wipe wipe, const Pair_location at, const float p, const Sources sources) -> float4 {
     const float2 uv = metal::select(at.uv, 1.0F - at.uv, wipe.flow < 0.0F);
+    const float2 weights = metal::abs(wipe.flow);
     const float wave = wipe.amplitude * metal::clamp(gradient_noise(uv * wipe.frequency, wipe.seed), -1.0F, 1.0F);
-    const float margin = wipe.amplitude + wipe.feather;
-    const float distance = metal::dot(uv, metal::abs(wipe.flow)) + wave - metal::mix(-margin, 1.0F + margin, p);
+    const float margin = metal::abs(wipe.amplitude) + wipe.feather;
+    const float distance = metal::dot(uv, weights) + wave - metal::mix(-margin, weights.x + weights.y + margin, p);
     const float normalized = distance / metal::max(wipe.band, FLT_EPSILON);
     const float2 shift = wipe.flow * wipe.reach * metal::fast::exp(-normalized * normalized) * metal::sinpi(p) / at.extent;
     return pair_mix(sources, at.uv + shift, at.uv - shift, feathered(-distance, wipe.feather));
@@ -105,7 +106,7 @@ static inline auto paired(const shader_wind_dissolve wind, const Pair_location a
     const float along = 0.5F + wind.direction * (at.uv.x - 0.5F);
     const float order = metal::mix(along, unit_draws(int4(int2(at.uv * at.extent / wind.grain), 0, 0), wind.seed).x, wind.noise);
     const float2 drift(wind.reach * wind.direction / at.extent.x, 0.0F);
-    return pair_mix(sources, at.uv + drift * p, at.uv - drift * (1.0F - p), revealed(p, wind.feather, order));
+    return displaced_pair(sources, at.uv, drift, p, revealed(p, wind.feather, order));
 }
 
 template <typename Sources>
@@ -124,7 +125,7 @@ static inline auto paired(const shader_fluid_dust dust, const Pair_location at, 
     const float2 stream(gradient_noise(point, dust.seed), gradient_noise(point, branch(dust.seed, 1U)));
     const float2 shift = metal::clamp(stream, -1.0F, 1.0F) * dust.drift / at.extent;
     const float order = metal::mix(1.0F - at.uv.y, unit_draws(int4(int2(at.uv * at.extent), 0, 0), branch(dust.seed, 2U)).x, dust.noise);
-    return pair_mix(sources, at.uv + shift * p, at.uv - shift * (1.0F - p), revealed(p, dust.feather, order));
+    return displaced_pair(sources, at.uv, shift, p, revealed(p, dust.feather, order));
 }
 
 #endif

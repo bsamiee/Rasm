@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Skia.Editing.Values;
@@ -70,20 +71,17 @@ public sealed record PlotFrame {
     public bool IsIsotropicLinear
         => (Plane, Matrix) switch {
             (PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y }, { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f })
-                when x.Exponent == Factor.Unit && y.Exponent == Factor.Unit => Isotropic(float.Abs(Matrix.ScaleX / x.Domain.Span), float.Abs(Matrix.ScaleY / y.Domain.Span)),
+                when x.Exponent == Factor.Unit && y.Exponent == Factor.Unit
+                    && (float.Abs(Matrix.ScaleX / x.Domain.Span), float.Abs(Matrix.ScaleY / y.Domain.Span)) is (var across, var up)
+                    && float.Max(across, up) is > 0f and < float.PositiveInfinity and var upper => float.Abs(across - up) <= 1e-4f * upper,
             (PlotPlane.Cartesian or PlotPlane.Mapped or PlotPlane.Polar or PlotPlane.Track, _) => false,
         };
-
-    private static bool Isotropic(float across, float up) {
-        float upper = float.Max(across, up);
-        return upper is > 0f and < float.PositiveInfinity && float.Abs(across - up) <= 1e-4f * upper;
-    }
 
     internal SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
 
     internal bool Resolves => Plane.Dimensions.ForAll(held => held.Axis.Resolves(Pixels(held.Along)));
 
-    internal int Sign(PhysicalAxis along) => MathF.Sign(along.Of(Scale));
+    internal int Sign(PhysicalAxis along) => along.Map(horizontal: MathF.Sign(Matrix.ScaleX), vertical: MathF.Sign(Matrix.ScaleY));
 
     internal int Sign(Bearing toward) => toward.Sign * Sign(toward.Along);
 
@@ -105,6 +103,11 @@ public sealed record PlotFrame {
             .MinItemsBy(static detent => detent.Distance)).Head.Map(static detent => detent.Index);
     }
 
+    internal (PlotFrame Frame, SKPoint Local) Anchored(SKPoint local) {
+        SKPoint origin = new(Matrix.TransX, Matrix.TransY);
+        return (Translated(SKPoint.Empty - origin), local - origin);
+    }
+
     internal PlotFrame Translated(SKPoint by) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateTranslation(by.X, by.Y)) };
 
     internal SKPoint[] Placed(Seq<Vector2> values) {
@@ -112,7 +115,7 @@ public sealed record PlotFrame {
         Span<Vector2> points = MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan());
         values.AsSpan().CopyTo(points);
         Plane.Wrapped(points);
-        Mapped(points, Matrix);
+        Mapped(points);
         return placed;
     }
 
@@ -121,43 +124,63 @@ public sealed record PlotFrame {
     private SKPoint Map(Vector2 value, bool wrap) {
         Span<Vector2> point = [value];
         if (wrap) Plane.Wrapped(point);
-        Mapped(point, Matrix);
+        Mapped(point);
         return point[0];
     }
 
     internal SKPoint[] Projected(Vector2[] fractions) {
         SKPoint[] placed = MemoryMarshal.Cast<Vector2, SKPoint>(fractions.AsSpan()).ToArray();
-        Mapped(MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan()), Matrix);
+        Mapped(MemoryMarshal.Cast<SKPoint, Vector2>(placed.AsSpan()));
         return placed;
     }
 
-    private void Mapped(Span<Vector2> fractions, SKMatrix matrix) {
+    private void Mapped(Span<Vector2> fractions) {
         Plane.Projected(fractions);
         Span<SKPoint> points = MemoryMarshal.Cast<Vector2, SKPoint>(fractions);
-        matrix.MapPoints(points, points);
+        Matrix.MapPoints(points, points);
     }
 
     internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) {
-        int density = int.Max(2, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(Matrix.ScaleX, Matrix.ScaleY)) * pen.Density)));
-        return Projected(Plane.Separable || fractions.Length is 0 ? fractions : [
-            .. from pair in fractions.Zip(closed ? fractions.Skip(1).Append(fractions[0]) : fractions.Skip(1))
-               let steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(pair.Second.X - pair.First.X, pair.Second.Y - pair.First.Y)) * density)))
-               from step in Enumerable.Range(0, steps)
-               select Vector2.Lerp(pair.First, pair.Second, step / (float)steps),
-            .. closed ? [] : fractions[^1..],
-        ]);
-    }
+        if (Plane.Separable || fractions.Length < 2) return Projected(fractions);
+        float pixels = float.Max(Pixels(PhysicalAxis.Horizontal, pen.Device), Pixels(PhysicalAxis.Vertical, pen.Device));
+        int depth = int.Clamp(int.CreateSaturating(MathF.Ceiling(MathF.Log2(pixels))), 2, -float.ILogB(float.BitIncrement(1f) - 1f));
+        SKPoint[] knots = Projected(fractions);
+        List<SKPoint> walked = [with(knots.Length), knots[0]];
+        for (int from = 0; from < fractions.Length - (closed ? 0 : 1); from++) {
+            int to = (from + 1) % fractions.Length;
+            Subdivide(fractions[from], fractions[to], knots[from], knots[to], Projected(Vector2.Lerp(fractions[from], fractions[to], 0.5f)), depth);
+        }
 
-    internal PlotFrame Near(SKPoint local, float reach)
-        => (from inverse in _inverse.Filter(_ => Plane.Separable)
-            from across in Plane.Dimension(PhysicalAxis.Horizontal)
-            let at = inverse.MapPoint(local).X
-            let margin = (reach + 1f) / MathF.Abs(Matrix.ScaleX)
-            let low = float.Clamp(at - margin, 0f, 1f)
-            let high = float.Clamp(at + margin, 0f, 1f)
-            from shown in AxisRange.Validated(across.Value(low), across.Value(high)).ToOption()
-            from plane in Plane.WithDomain(PhysicalAxis.Horizontal, shown)
-            select new PlotFrame(plane, Matrix.PreConcat(SKMatrix.CreateScaleTranslation(high - low, 1f, low, 0f)))).IfNone(this);
+        if (closed) walked.RemoveAt(walked.Count - 1);
+        return [.. walked];
+
+        void Subdivide(Vector2 start, Vector2 end, SKPoint from, SKPoint to, SKPoint middle, int remaining) {
+            Vector2 half = Vector2.Lerp(start, end, 0.5f);
+            Span<Vector2> quarters = [Vector2.Lerp(start, half, 0.5f), Vector2.Lerp(half, end, 0.5f)];
+            Mapped(quarters);
+            (SKPoint first, SKPoint last) = (quarters[0], quarters[1]);
+            (Vector2 a, Vector2 b) = (pen.Device.MapPoint(from), pen.Device.MapPoint(to));
+            bool flat = Close(first) && Close(middle) && Close(last);
+            if (!flat && remaining > 0 && half != start && half != end
+                && (Figure.Placeable(from) || Figure.Placeable(to) || Figure.Placeable(first) || Figure.Placeable(middle) || Figure.Placeable(last))) {
+                Subdivide(start, half, from, middle, first, remaining - 1);
+                Subdivide(half, end, middle, to, last, remaining - 1);
+            } else {
+                if (!flat && (!Figure.Placeable(first) || !Figure.Placeable(middle) || !Figure.Placeable(last) || remaining is 0)) walked.AddRange([first, middle, last]);
+                walked.Add(to);
+            }
+
+            bool Close(SKPoint sample) {
+                Vector2 at = pen.Device.MapPoint(sample);
+                (double x, double y) = ((double)b.X - a.X, (double)b.Y - a.Y);
+                (double dx, double dy) = ((double)at.X - a.X, (double)at.Y - a.Y);
+                double length = x * x + y * y;
+                double along = length > 0d ? double.Clamp((dx * x + dy * y) / length, 0d, 1d) : 0d;
+                (double crossX, double crossY) = (dx - along * x, dy - along * y);
+                return crossX * crossX + crossY * crossY <= 0.25d;
+            }
+        }
+    }
 
     internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(inverse => Plane.Value(inverse.MapPoint(local)));
 
@@ -172,8 +195,6 @@ public sealed record PlotFrame {
 
     internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
         => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));
-
-    private Vector2 Scale => new(Matrix.ScaleX, Matrix.ScaleY);
 
     private Option<(PhysicalAxis Along, Axis Axis)> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
 
@@ -214,6 +235,9 @@ internal sealed record Pen(float Stroke, float Spacing) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SkiaMatrices {
+    internal static SKMatrix ScaleTranslation(float scaleX, float scaleY, float transX, float transY)
+        => new(scaleX, 0f, transX, 0f, scaleY, transY, 0f, 0f, 1f);
+
     extension(SKMatrix matrix) {
         internal Option<SKMatrix> Inverse => matrix.TryInvert(out SKMatrix inverted) ? Some(inverted) : None;
 

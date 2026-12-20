@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
@@ -13,11 +13,11 @@ public sealed class TypeParameterTestTests : CSharpRuleTest<TypeParameterTestRul
         internal sealed record Dither(int Levels) : Stage;
 
         internal static class Tests {
-            internal static bool Is<TState>(TState state) where TState : Stage => {|TRZ3007:state is Dither|};
+            internal static bool Is<TState>(TState state) where TState : Stage => {|TNET0203:state is Dither|};
 
-            internal static int Matched<TState>(TState state) where TState : Stage => state switch { {|TRZ3007:Dither dither|} => dither.Levels, _ => 0 };
+            internal static int Matched<TState>(TState state) where TState : Stage => state switch { {|TNET0203:Dither dither|} => dither.Levels, _ => 0 };
 
-            internal static Dither? Cast<TState>(TState state) where TState : Stage => {|TRZ3007:state as Dither|};
+            internal static Dither? Cast<TState>(TState state) where TState : Stage => {|TNET0203:state as Dither|};
 
             internal static bool Declared(Stage stage) => stage is Dither;
 
@@ -38,11 +38,11 @@ public sealed class TypeParameterTestTests : CSharpRuleTest<TypeParameterTestRul
         internal sealed record Dither(int Levels) : Stage;
 
         internal static class Kinds {
-            internal static bool Direct<TState>() where TState : Stage => {|TRZ3007:typeof(Dither) != typeof(TState)|};
+            internal static bool Direct<TState>() where TState : Stage => {|TNET0203:typeof(Dither) != typeof(TState)|};
 
             internal static bool Aliased<TState>() where TState : Stage {
                 Type kind = typeof(TState);
-                return {|TRZ3007:kind == typeof(Dither)|};
+                return {|TNET0203:kind == typeof(Dither)|};
             }
 
             internal static bool Reassigned<TState>() where TState : Stage {
@@ -53,7 +53,7 @@ public sealed class TypeParameterTestTests : CSharpRuleTest<TypeParameterTestRul
 
             internal static bool Runtime(Type state) => state == typeof(Dither);
 
-            internal static bool Dispatched<TState>(TState state) where TState : Stage => {|TRZ3007:state.GetType() == typeof(Dither)|};
+            internal static bool Dispatched<TState>(TState state) where TState : Stage => {|TNET0203:state.GetType() == typeof(Dither)|};
         }
         """);
 
@@ -84,7 +84,7 @@ public sealed class TypeParameterTestTests : CSharpRuleTest<TypeParameterTestRul
         }
 
         internal sealed class Owned<TState> : Accepting<TState> where TState : Stage {
-            internal override bool Accepts() => {|TRZ3007:typeof(TState) == typeof(Dither)|};
+            internal override bool Accepts() => {|TNET0203:typeof(TState) == typeof(Dither)|};
         }
         """);
 }

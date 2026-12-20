@@ -107,14 +107,14 @@ public sealed class MotionHandle {
 
     public IO<Unit> Resume()
         => IO.env.Bind(parent => (from scope in IO.lift(() => EnvIO.New(token: parent.Token))
-            from moved in Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
-            from started in moved.Prior.Phase switch {
-                Phase.Running => IO.lift(scope.Dispose),
-                Phase.Paused => Framed(moved.Next.Viewports, scope).Scoped(scope).Ensuring(outcome => outcome.Match(
-                    Succ: static _ => unitIO, Fail: error => Failed(scope, error))),
-                Phase.Stopped => IO.lift(scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled),
-            }
-            select unit).OnMainThread.Uninterrupted);
+                                  from moved in Transition(state => state.Phase is Phase.Paused ? state with { Phase = new Phase.Running(scope), Last = None } : state)
+                                  from started in moved.Prior.Phase switch {
+                                      Phase.Running => IO.lift(scope.Dispose),
+                                      Phase.Paused => Framed(moved.Next.Viewports, scope).Scoped(scope).Ensuring(outcome => outcome.Match(
+                                          Succ: static _ => unitIO, Fail: error => Failed(scope, error))),
+                                      Phase.Stopped => IO.lift(scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled),
+                                  }
+                                  select unit).OnMainThread.Uninterrupted);
 
     public IO<Unit> Retarget(CameraGoal goal)
         => Transition(state => state.Phase switch {

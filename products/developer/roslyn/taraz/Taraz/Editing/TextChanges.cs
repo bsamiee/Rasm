@@ -22,12 +22,12 @@ internal closed record Edit(Location Target) {
 
         internal ImmutableArray<ITypeSymbol> Types { get; init; } = [];
 
-        internal ImmutableArray<ISymbol> Rebound { get; init; } = [];
+        internal IMethodSymbol? Conversion { get; init; }
 
         public bool Equals([NotNullWhen(true)] Replacement? other)
             => other is not null && base.Equals(other) && string.Equals(Text, other.Text, StringComparison.Ordinal) && Operands.SequenceEqual(other.Operands)
             && Members.SequenceEqual(other.Members, SymbolEqualityComparer.Default) && Types.SequenceEqual<ITypeSymbol>(other.Types, SymbolEqualityComparer.Default)
-            && Rebound.SequenceEqual(other.Rebound, SymbolEqualityComparer.Default);
+            && SymbolEqualityComparer.Default.Equals(Conversion, other.Conversion);
 
         public override int GetHashCode() => (base.GetHashCode(), StringComparer.Ordinal.GetHashCode(Text), Operands.Length).GetHashCode();
     }
@@ -39,21 +39,9 @@ internal static class TextChanges {
 
     // --- [DIAGNOSTICS]
 
-    internal static ImmutableDictionary<string, string?> ToProperties(ImmutableArray<Edit> edits)
-        => edits.Select(static (edit, index) => new KeyValuePair<string, string?>(
-            Key(index),
-            edit switch {
-                Edit.Removal => null,
-                Edit.Replacement replacement => replacement.Text,
-            })).ToImmutableDictionary(StringComparer.Ordinal);
-
-    internal static ImmutableArray<Location> ToLocations(ImmutableArray<Edit> edits)
-        => [
-            .. edits.SelectMany(static edit => edit switch {
-                Edit.Removal removal => [removal.Target],
-                Edit.Replacement replacement => replacement.Operands.Prepend(replacement.Target),
-            }),
-        ];
+    internal static (ImmutableArray<Location> Locations, ImmutableDictionary<string, string?> Properties) Encode(ImmutableArray<Edit> edits)
+        => ([.. edits.SelectMany(static edit => (edit as Edit.Replacement)?.Operands.Prepend(edit.Target) ?? [edit.Target])],
+            edits.Select(static (edit, index) => new KeyValuePair<string, string?>(Key(index), (edit as Edit.Replacement)?.Text)).ToImmutableDictionary(StringComparer.Ordinal));
 
     private static string Key(int index) => nameof(Edit) + index.ToString(CultureInfo.InvariantCulture);
 
@@ -63,7 +51,7 @@ internal static class TextChanges {
             .. Enumerable.Range(0, diagnostic.Properties.Count)
                 .Select(index => diagnostic.Properties.TryGetValue(Key(index), out string? text) ? (Found: true, Text: text) : default)
                 .TakeWhile(static row => row.Found)
-                .Select(static row => (row.Text, row.Text is null ? 1 : 1 + row.Text.Count(static mark => mark is Edit.Operand))),
+                .Select(static row => (row.Text, Width: row.Text is null ? 1 : 1 + Slots(row.Text, Edit.Operand).Count())),
         ];
         return locations.Count != entries.Sum(static entry => entry.Width) || !locations.All(static location => location.IsInSource)
             ? []
@@ -82,19 +70,51 @@ internal static class TextChanges {
         => items.Aggregate((Shift: 0, Positions: ImmutableQueue<(T, TextSpan)>.Empty), static (state, item) => (
             state.Shift + item.Length - item.Span.Length, state.Positions.Enqueue((item.Item, new TextSpan(item.Span.Start + state.Shift, item.Length))))).Positions;
 
+    private const char Escape = '\uFFFD';
+
+    private static readonly char[] s_reserved = [Escape, Edit.Operand, Edit.Type];
+
+    internal static string Literal(string text)
+        => text.IndexOfAny(s_reserved) < 0 ? text : Recipe(SourceText.From(text), []);
+
+    internal static string Recipe(SourceText text, ImmutableArray<TextChange> slots)
+        => text.WithChanges(slots.Concat(
+            from gap in Gaps(new TextSpan(0, text.Length), slots.Select(static slot => slot.Span).ToImmutableArray().Sort())
+            from index in Enumerable.Range(gap.Start, gap.Length)
+            where text[index] is Edit.Operand or Edit.Type or Escape
+            select new TextChange(new TextSpan(index, 0), Escape.ToString()))).ToString();
+
+    private static IEnumerable<TextSpan> Gaps(TextSpan bounds, ImmutableArray<TextSpan> spans)
+        => Enumerable.Range(0, spans.Length + 1).Select(index => {
+            int start = index is 0 ? bounds.Start : spans[index - 1].End;
+            int end = index < spans.Length ? spans[index].Start : bounds.End;
+            return TextSpan.FromBounds(start, Math.Max(start, end));
+        });
+
+    private static IEnumerable<int> Slots(string text, char marker) {
+        for (int index = 0; index < text.Length; index += text[index] == Escape ? 2 : 1)
+            if (text[index] == marker) yield return index;
+    }
+
     internal static string Expand(string text, char marker, IEnumerable<string> values)
-        => string.Concat(text.Split(marker).Zip(values.Append(""), static (literal, value) => literal + value));
+        => text.IndexOf(marker) < 0 ? text
+            : SourceText.From(text).WithChanges(Slots(text, marker).Zip(values, static (index, value) => new TextChange(new TextSpan(index, 1), value))).ToString();
+
+    private static IEnumerable<(Location Source, TextSpan Span)> Holes(Edit.Replacement replacement)
+        => Slots(replacement.Text, Edit.Operand).Zip(replacement.Operands, static (index, operand) => (operand, new TextSpan(index, 1)))
+            .Concat(Slots(replacement.Text, Escape).Select(static index => (Location.None, new TextSpan(index, 1))));
+
+    internal static IEnumerable<(Location Source, TextSpan Span)> Copies(Edit.Replacement replacement, int start)
+        => Place(Holes(replacement).OrderBy(static part => part.Span).Select(part => (part.Source, new TextSpan(start + part.Span.Start, 1), part.Source.SourceSpan.Length)))
+            .Where(static part => part.Item.IsInSource);
 
     internal static TextChange Render(Edit edit, CancellationToken token)
         => new(edit.Target.SourceSpan, edit switch {
             Edit.Removal => "",
-            Edit.Replacement { Operands.IsEmpty: true } replacement => replacement.Text,
-            Edit.Replacement replacement => Expand(replacement.Text, Edit.Operand,
-                replacement.Operands.Select(operand => operand.SourceTree!.GetText(token).ToString(operand.SourceSpan))),
+            Edit.Replacement replacement => replacement.Operands.IsEmpty && replacement.Text.IndexOf(Escape) < 0 ? replacement.Text
+                : SourceText.From(replacement.Text).WithChanges(Holes(replacement).Select(part => new TextChange(part.Span,
+                    part.Source.SourceTree?.GetText(token).ToString(part.Source.SourceSpan) ?? ""))).ToString(),
         });
-
-    internal static ImmutableArray<Edit> Substitute(ImmutableArray<Edit> edits, Func<Edit.Replacement, Location, Edit.Replacement> bind, CancellationToken token)
-        => Compose(edits, edits.Where(edit => !IsCopied(edit, edits)), bind, token);
 
     internal static ImmutableArray<Edit> Merge(ImmutableArray<ImmutableArray<Edit>> groups, CancellationToken token) {
         token.ThrowIfCancellationRequested();
@@ -105,20 +125,19 @@ internal static class TextChanges {
             => token.IsCancellationRequested ? throw new OperationCanceledException(token)
                 : prior.Any(other => Conflict(group, other, token)) ? prior : prior.Add(group));
         ImmutableArray<Edit> edits = CombineRemovals([.. accepted.SelectMany(static group => group)], token);
-        return Compose(edits, Outermost(edits), static (replacement, _) => replacement, token);
+        return Compose(edits, token);
     }
 
-    private static ImmutableArray<Edit> Compose(
-        ImmutableArray<Edit> edits, IEnumerable<Edit> roots, Func<Edit.Replacement, Location, Edit.Replacement> bind, CancellationToken token) {
-        if (edits.Length < 2) return edits is [Edit.Replacement only] ? [bind(only, only.Target)] : edits;
-
+    internal static ImmutableArray<Edit> Compose(ImmutableArray<Edit> edits, CancellationToken token, Func<Edit.Replacement, Location, Edit.Replacement>? bind = null) {
+        if (edits.Length < 2) return bind is not null && edits is [Edit.Replacement only] ? [bind(only, only.Target)] : edits;
         ILookup<SyntaxTree, Edit> byTree = edits.ToLookup(static edit => edit.Target.SourceTree!);
+        IEnumerable<Edit> roots = bind is null ? Outermost(edits) : edits.Where(edit => !IsCopied(edit, edits));
 
         Edit Resolve(Edit edit, Location destination, ImmutableHashSet<Location> active) {
             token.ThrowIfCancellationRequested();
             if (edit is not Edit.Replacement source) return edit;
 
-            Edit.Replacement replacement = bind(source, destination);
+            Edit.Replacement replacement = bind?.Invoke(source, destination) ?? source;
             if (replacement.Operands.IsEmpty) return replacement;
 
             Edit.Replacement Splice(Location operand) {
@@ -130,11 +149,9 @@ internal static class TextChanges {
                         .Select(inner => Resolve(inner, destination, active.Add(inner.Target))),
                 ];
                 ImmutableArray<(Location? Gap, Edit.Replacement? Part)> pieces = [
-                    .. from index in Enumerable.Range(0, nested.Length + 1)
-                       let start = index is 0 ? operand.SourceSpan.Start : nested[index - 1].Target.SourceSpan.End
-                       let next = index < nested.Length ? nested[index] : null
-                       let end = next?.Target.SourceSpan.Start ?? operand.SourceSpan.End
-                       select (start < end ? Location.Create(operand.SourceTree!, TextSpan.FromBounds(start, end)) : null, next as Edit.Replacement),
+                    .. Gaps(operand.SourceSpan, [.. nested.Select(static part => part.Target.SourceSpan)]).Select((gap, index) => (
+                        gap.IsEmpty ? null : Location.Create(operand.SourceTree!, gap),
+                        index < nested.Length ? nested[index] as Edit.Replacement : null)),
                 ];
                 return Assemble(operand, string.Concat(pieces.Select(static piece => (piece.Gap is null ? "" : Edit.Operand.ToString()) + piece.Part?.Text)),
                     pieces.SelectMany(static piece => piece.Gap is null ? piece.Part?.Operands ?? [] : (piece.Part?.Operands ?? []).Insert(0, piece.Gap)),
@@ -144,7 +161,7 @@ internal static class TextChanges {
             ImmutableArray<Edit.Replacement> copies = [.. replacement.Operands.Select(Splice)];
             string text = Expand(replacement.Text, Edit.Operand, copies.Select(static copy => copy.Text));
             return text.Length is 0 ? new Edit.Removal(edit.Target)
-                : Assemble(edit.Target, text, copies.SelectMany(static copy => copy.Operands), copies.Insert(0, replacement));
+                : Assemble(edit.Target, text, copies.SelectMany(static copy => copy.Operands), copies.Insert(0, replacement)) with { Conversion = replacement.Conversion };
         }
 
         return [.. roots.Select(edit => Resolve(edit, edit.Target, [edit.Target]))];
@@ -153,7 +170,7 @@ internal static class TextChanges {
     private static Edit.Replacement Assemble(Location target, string text, IEnumerable<Location> operands, ImmutableArray<Edit.Replacement> sources)
         => new(target, text, [.. operands]) {
             Members = [.. sources.SelectMany(static source => source.Members)],
-            Rebound = [.. sources.SelectMany(static source => source.Rebound)],
+            Types = [.. sources.SelectMany(static source => source.Types)],
         };
 
     private static IEnumerable<Edit> Outermost(ImmutableArray<Edit> edits)

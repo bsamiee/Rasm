@@ -43,6 +43,8 @@ public sealed class HostSession {
 
     internal JoinableTaskCollection Pending { get; }
 
+    internal Ref<Option<Seq<IO<Unit>>>> Finalizers { get; } = Ref(Some(Seq<IO<Unit>>()));
+
     internal JoinableTaskFactory Starting { get; }
 
     internal IDisposable HangNotifications { get; }
@@ -209,6 +211,10 @@ public static class Session {
 
     public static IO<Unit> Release(Assembly assembly) => CloseRegistered(slot => ReferenceEquals(slot.Assembly, assembly));
 
+    public static IO<Unit> AfterWork(IO<Unit> release)
+        => IO.lift(static () => Current).Bind(bound => bound.Finalizers.SwapIO(pending => pending.Map(items => release.Cons(items)))
+            .Bind(static pending => IO.lift(pending.ToFin(Errors.Closed)).Map(unit)));
+
     private static IO<Unit> CloseRegistered(Func<SessionRegistration, bool> matches) {
         return IO.lift(Closing).Bind(tasks => Calls.Each(tasks.Map(Complete)).Map(unit)).Uninterrupted;
 
@@ -237,6 +243,7 @@ public static class Session {
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
                 IO.liftAsync(() => slot.WaitForEnqueuingAsync().ToUnit()),
                 IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
+                bound.Finalizers.Exchange(static _ => None).Bind(static releases => Calls.Each(releases.IfNone([])).Map(unit)),
                 IO.lift(bound.Scope.DisposeResources),
                 bound.Native.Traverse(static native => IO.lift(native.Dispose).OnMainThread).As().Map(unit),
                 IO.lift(bound.Scope.DisposeNonResources),
@@ -249,7 +256,7 @@ public static class Session {
     // --- [EXECUTION]
 
     public static Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => RunCore(work, operation, link, null);
+        => RunCore(work, operation, link, requested: null);
 
     internal static Fin<T> RunIn<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link)
         => RunCore(work, operation, link, session);
@@ -274,12 +281,12 @@ public static class Session {
     }
 
     public static Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => StartCore(work, operation, link, null);
+        => StartCoreAsync(work, operation, link, requested: null);
 
     internal static Task<Fin<T>> StartInAsync<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link)
-        => StartCore(work, operation, link, session);
+        => StartCoreAsync(work, operation, link, session);
 
-    private static Task<Fin<T>> StartCore<T>(IO<T> work, string operation, Option<TraceLink> link, HostSession? requested)
+    private static Task<Fin<T>> StartCoreAsync<T>(IO<T> work, string operation, Option<TraceLink> link, HostSession? requested)
         => Reserve(operation, requested).Match(
             Succ: held => held.Match(
                 Some: bound => StartedAsync(bound, work, operation, link).Task,
@@ -291,12 +298,12 @@ public static class Session {
 
     private static JoinableTask<Fin<T>> EnqueueAsync<T>(HostSession owner, Func<Task<Fin<T>>> run, bool defer = true) {
         try {
-            return owner.Starting.RunAsync(defer ? Deferred : run);
+            return owner.Starting.RunAsync(defer ? DeferredAsync : run);
         } finally {
             lock (s_gate) owner.Registration.EndStart();
         }
 
-        async Task<Fin<T>> Deferred() {
+        async Task<Fin<T>> DeferredAsync() {
             await Task.Yield().ConfigureAwait(false);
             return await run().ConfigureAwait(false);
         }
@@ -383,10 +390,10 @@ public static class Session {
         return IO.lift(() => Reserve(nameof(StartFork)).Map(held => held.Match(
             Some: owner => Forked(EnqueueAsync(owner, () => RanAsync(Tracking(owner, body), scope)).JoinAsync),
             None: () => s_threading.IsValueCreated
-                ? Forked(s_threading.Value.Factory.RunAsync(Deferred).JoinAsync)
+                ? Forked(s_threading.Value.Factory.RunAsync(DeferredAsync).JoinAsync)
                 : Forked(Task.Run(() => RanAsync(body, scope)).WaitAsync))));
 
-        async Task<Fin<T>> Deferred() {
+        async Task<Fin<T>> DeferredAsync() {
             await Task.Yield().ConfigureAwait(false);
             return await RanAsync(body, scope).ConfigureAwait(false);
         }

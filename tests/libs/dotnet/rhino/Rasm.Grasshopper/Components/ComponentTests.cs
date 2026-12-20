@@ -6,6 +6,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.Grasshopper.Parameters;
@@ -64,8 +65,8 @@ public sealed class ComponentTests {
             from solved in Solutions.Solve(document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Tree<double> published = Assert.IsType<Tree<double>>(output.State.Data.Tree(), exactMatch: false);
-                Assert.True(GrasshopperHost.Output<double>(output, new CancellationToken(canceled: true)).RequireFailure().Is(Errors.Cancelled));
-                Tree<double> read = GrasshopperHost.Output<double>(output, TestContext.Current.CancellationToken).ThrowIfFail();
+                Assert.True(output.Solved<double>(new CancellationToken(canceled: true)).RequireFailure().Is(Errors.Cancelled));
+                Tree<double> read = output.Solved<double>(TestContext.Current.CancellationToken).ThrowIfFail();
                 Assert.Same(published, read);
                 Assert.Equal(17d, Assert.Single(read.NonNullItems));
             })
@@ -90,14 +91,14 @@ public sealed class ComponentTests {
             from solved in Solutions.Solve(document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 CancellationToken token = TestContext.Current.CancellationToken;
-                Tree<double> read = GrasshopperHost.Output<double>(output, token).ThrowIfFail();
+                Tree<double> read = output.Solved<double>(token).ThrowIfFail();
                 Assert.Equal(paths.Forwards, read.Paths.Forwards);
                 Assert.Equal([3, 0], read.AllTwigs.Select(static twig => twig.LeafCount));
                 Assert.True(read.Twigs[0].NullAt(1));
                 Assert.Equal([19d, 7d], read.NonNullItems);
                 Assert.Equal(marker, read.Twigs[0].MetaAt(0));
 
-                Seq<Fault<RhinoReason>> refusals = GrasshopperHost.Output<int>(output, token).RequireFailure().Failures<Fault<RhinoReason>>();
+                Seq<Fault<RhinoReason>> refusals = output.Solved<int>(token).RequireFailure().Failures<Fault<RhinoReason>>();
                 Assert.All(refusals, static refusal => Assert.Equal(Some(RhinoReason.Mismatched), refusal.Reason));
                 Assert.Equal([
                     (output.InstanceId, new Site(paths[0], 0), typeof(double), typeof(int)),

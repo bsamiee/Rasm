@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "blur/blur.h"
 #include "effect.h"
 #include "graphics/effects/blur.h"
 #include "graphics/imaging/optics/convolution.h"

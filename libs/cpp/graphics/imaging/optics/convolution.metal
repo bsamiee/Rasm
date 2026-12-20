@@ -118,21 +118,25 @@ template <int Stride>
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 step = 1.0F / float2(texture_extent(output));
     const auto coordinate = [&](const uint2 at) { return (float2(at) + 0.5F) * step; };
-    const auto residual = [&](const uint2 at, const float3 rgb) { return rgb - reference.sample(linear, coordinate(at)).rgb; };
+    const auto aligned = [](const float4 coarse, const float coverage) { return Stride != 0 && coarse.a > 0.0F ? coarse.rgb * (coverage / coarse.a) : coarse.rgb; };
+    const auto residual = [&](const uint2 at, const float4 sample) { return sample.rgb - aligned(reference.sample(linear, coordinate(at)), sample.a); };
     const auto filtered = [&](const float3 detail) {
         const int2 last = int2(texture_extent(source)) - 1;
         const auto tap = [&](const int2 offset) {
             const uint2 at = uint2(metal::clamp(int2(position) + offset * Stride, int2(0), last));
-            return residual(at, source.read(at).rgb);
+            const float4 neighbor = source.read(at);
+            const float weight = metal::max(0.0F, metal::min(pixel.a, neighbor.a));
+            return weight > 0.0F ? float4(residual(at, neighbor) * (weight / neighbor.a), weight) : float4(0.0F);
         };
-        const float3 mean = 0.25F * (tap(int2(-1, 0)) + tap(int2(1, 0)) + tap(int2(0, -1)) + tap(int2(0, 1)));
+        const float4 neighbors = tap(int2(-1, 0)) + tap(int2(1, 0)) + tap(int2(0, -1)) + tap(int2(0, 1));
+        const float3 mean = neighbors.a > 0.0F ? neighbors.rgb * (pixel.a / neighbors.a) : detail;
         const float noise = metal::length_squared(detail - mean);
         const float signal = metal::max(0.0F, metal::dot(detail, mean));
         return metal::mix(mean, detail, safe_div(signal, signal + noise));
     };
     const auto restored = [&] {
-        const float3 detail = residual(position, pixel.rgb);
-        return float4(estimate.sample(linear, coordinate(position)).rgb + (Stride == 0 ? detail : filtered(detail)), pixel.a);
+        const float3 detail = residual(position, pixel);
+        return float4(aligned(estimate.sample(linear, coordinate(position)), pixel.a) + (Stride == 0 ? detail : filtered(detail)), pixel.a);
     };
     output.write(pixel.a > 0.0F ? restored() : pixel, position);
 }

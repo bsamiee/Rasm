@@ -4,7 +4,7 @@ is_global = true
 
 dotnet_analyzer_diagnostic.severity = error
 dotnet_diagnostic.CS1591.severity = none # Code files hold no comments, so public members carry no XML documentation
-dotnet_diagnostic.CS8524.severity = none # `TRZ3002` owns enum switches naming every member, and the discard arm the warning asks for hides a later member from `CS8509`
+dotnet_diagnostic.CS8524.severity = none # `TNET0201` removes a fallback only for proven declared inputs so `CS8509` can catch new members
 dotnet_diagnostic.CS9236.severity = error
 
 # --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
@@ -60,7 +60,7 @@ dotnet_diagnostic.IDE0002.severity = error # Owns qualified member access
 dotnet_diagnostic.IDE0043.severity = none # `CA2241` owns format string arguments
 dotnet_diagnostic.IDE0055.severity = error
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
-dotnet_diagnostic.IDE0072.severity = none # `TRZ3002` and `TRZ3004` own discard arms of enum switches, and the rule asks for every member such an arm covers
+dotnet_diagnostic.IDE0072.severity = none # `TNET0201` and `TNET0202` own discard arms of enum switches, and the rule asks for every member such an arm covers
 dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals, a superset of the rule
 dotnet_diagnostic.IDE0120.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule
 dotnet_diagnostic.IDE0121.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule

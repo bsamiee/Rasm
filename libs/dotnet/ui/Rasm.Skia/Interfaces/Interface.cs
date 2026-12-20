@@ -1,10 +1,4 @@
-using System.Collections.Generic;
 using System.Globalization;
-using System.Reflection;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
-using System.Text.RegularExpressions;
-using Jeffijoe.MessageFormat;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing;
@@ -13,7 +7,6 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -30,8 +23,9 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
     public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
-    public Option<Func<SessionView, Tool<TState>, Option<View>, TextField, Form<TState>, View>> Panel { get; init; }
+    public Option<Func<SessionView, Tool<TState>, Option<View>, Option<TextField>, Form<TState>, View>> Panel { get; init; }
     public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
+    public SessionLayout InitialLayout => new(Start.IfNone(Key.Slot.Tools));
     public Place ToolsAt { get; init; } = new Place.Panel();
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Arrangement Switcher { get; init; } = new Arrangement.Icons();
@@ -46,66 +40,33 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
 
     public IO<InterfaceSession<TState>> Open(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, TimeProvider clock)
-        => IO.lift(Checked).Bind(declared => InterfaceSession<TState>.Opened(host, store, layout, declared, clock));
+        => InterfaceSession<TState>.Opened(host, store, layout, this, clock);
 
-    // --- [CHECKS]
-
-    public Fin<Interface<TState>> Checked() {
-        Seq<(Seq<(KeyName Key, KeyModifiers Modifiers)> Chord, Option<string> Name)> global = [
-            .. Hide.Map(static keys => (keys.Sequence, Some(nameof(Hide)))).ToSeq(),
-            .. Search.Map(static keys => (keys.Sequence, Some(nameof(Search)))).ToSeq(),
-        ];
-        Seq<Seq<Row<TState>>> scopes = Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
-            + Panes.Map(static Seq<Row<TState>> (pane) => [.. pane.Groups, .. pane.Open.ToSeq()]);
-        int commands = scopes.Count;
-        Seq<Fin<Unit>> pages = scopes.Add(Commands).Map((rows, index) => {
-            Seq<Row<TState>> all = Within(rows).Strict();
-            Seq<Seq<Row<TState>>> sets = toSeq(all.OfType<Group<TState>>()).Map(Members).Add(rows);
-            return Repeated(all.Choose(static row => row.Keys.Map(keys => (Chord: keys.Sequence, row.Name))) + (index == commands ? global : []))
-                + sets.Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
-                + toSeq(all.OfType<Field<TState>>()).Choose(static member => member.Form.Map(form =>
-                    Fault.Unless(form.Takes(member.Property.Shape), SkiaReason.Unfit, member.Name.IfNone(member.Property.Name))));
-        }).Flatten();
-        LanguageExt.HashSet<Key> tools = toHashSet(Tools.Map(static tool => tool.Key));
-        return (pages + Panes.Bind(static pane => pane.Tools)
-            .Filter(key => !tools.Contains(key))
-            .Map(static Fin<Unit> (key) => Fault.Of(SkiaReason.Missing, key)))
-            .Traverse(static check => check).As().Map(_ => this);
+    public Interface<TState> In(CultureInfo culture) {
+        StateScope<TState, TState> scope = StateScope.Localized<TState>(Messages, culture);
+        return this with { Tools = Tools.Map(tool => tool.Under(scope)), Panes = Panes.Map(pane => pane.Under(scope)), Commands = Commands.Map(row => row.Under(scope)) };
     }
 
     // --- [PAGES]
 
     internal Seq<Row<TState>> Rows(SessionView view)
-        => Tools.Map(static Row<TState> (tool) => new Group<TState>([.. Grouped(tool.Groups),
-            .. tool.Actions]) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help, Shown = tool.Shown })
-            + Panes.Map(Row<TState> (pane) => new Group<TState>([.. pane.Open.ToSeq(), .. Grouped(pane.Groups)]) { Name = pane.Name, Shown = state => pane.Shown(state, view) })
-            + Commands;
-
-    internal static Seq<Group<TState>> Grouped(Seq<Group<TState>> groups) => groups.IsEmpty ? Group.Derived<TState>() : groups;
+        => Tools.Map(static Row<TState> (tool) => tool.Entry([.. tool.Groups, .. tool.Actions], tool.Shown))
+            + Panes.Map(Row<TState> (pane) => pane.Entry([.. pane.Open.ToSeq(), .. pane.Groups], state => pane.Shown(state, view)) with {
+                Keys = pane.Keys || pane.Open.Bind(static open => open.Keys),
+                Arrangement = pane.Arrangement,
+            }) + Commands;
 
     internal Seq<Tool<TState>> Shown(Snapshot<TState> snapshot) => Tools.Filter(tool => snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
 
-    internal Option<Tool<TState>> Page(Snapshot<TState> snapshot, Option<Key> chosen) {
+    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen) {
         Seq<Tool<TState>> shown = Shown(snapshot);
-        return chosen.Bind(key => shown.Find(tool => tool.Key == key)) || shown.Head;
+        return pane.Tools.IsEmpty || (shown.Find(tool => tool.Key == chosen) || shown.Head).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
     }
 
-    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen) => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
-
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
-        => rows.Bind(static row => row switch {
-            Group<TState> group => Seq<Row<TState>>(group) + Within(Members(group)),
-            Field<TState> field => Seq<Row<TState>>(field) + Within(field.Supplemental),
-            Command<TState> or Display<TState> => Seq(row),
-        });
+        => rows.Bind(static row => toSeq(SuperEnumerable.TraverseDepthFirst(row, static child => child.Children)));
 
-    internal static Seq<Row<TState>> Members(Group<TState> group) => [.. group.Rows, .. group.On.ToSeq(), .. group.Actions];
-
-    private static Seq<Fin<Unit>> Repeated<TKey>(Seq<(TKey Key, Option<string> Name)> held) where TKey : notnull
-        => toSeq(held.GroupBy(static pair => pair.Key))
-            .Filter(static same => same.Skip(1).Any())
-            .Map(static Fin<Unit> (same) => Fault.Of(SkiaReason.Repeated, (same.Key, toSeq(same).Choose(static pair => pair.Name).Strict())));
-
+    internal static Seq<Row<TState>> Members(Group<TState> group) => group.Children;
 }
 
 public sealed record LivePicturePolicy {
@@ -114,43 +75,93 @@ public sealed record LivePicturePolicy {
     public int CacheCapacity { get; init; } = 256;
     public NodaTime.Duration InteractiveFrameInterval { get; init; } = NodaTime.Duration.FromSeconds(1d / 30d);
     public Metric PrefetchMargin { get; init; } = new Metric.Points(200f);
-    public FootprintPolicy Footprint { get; init; } = new FootprintPolicy.Exact();
+    public FootprintPolicy Footprint { get; init; } = FootprintPolicy.Default;
     public Option<SKSizeI> ResolutionBudget { get; init; }
 
-    internal FootprintPolicy Resolved(FootprintPolicy local) {
-        FootprintPolicy chosen = local is FootprintPolicy.Exact { Budget.IsNone: true, IntrinsicLimit.IsNone: true, Overshoot: 1f }
-            ? Footprint : local;
-        return chosen.Budget.IsSome || ResolutionBudget.IsNone ? chosen : chosen with { Budget = ResolutionBudget };
-    }
+    public FootprintPolicy Resolved(FootprintPolicy local)
+        => ResolutionBudget.Fold(local.Inherit(Footprint), static (policy, budget) => policy.ConstrainedBy(budget));
 }
 
-public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {
-    public Option<Icon> Icon { get; init; }
+public closed record Page<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {
+    private readonly Option<Seq<Group<TState>>> _groups = Groups.IsEmpty ? None : Some(Groups);
+    private readonly Option<Option<Icon>> _icon;
+    public Seq<Group<TState>> Groups { get => _groups.IfNone(Group.Derived<TState>); init => _groups = Some(value); }
+
+    public Key Key { get => field ?? new Key.Named(Name); init; }
+    public Option<Icon> Icon { get => _icon.IfNone(() => Row.EmbeddedIcon(typeof(TState).Assembly, Name)); init => _icon = Some(value); }
     public Option<string> Help { get; init; }
+    public Option<Shortcut> Keys { get; init; }
+    public Option<Key> Focus { get; init; }
+
+    internal Group<TState> Entry(Seq<Row<TState>> rows, Func<TState, bool> shown) => new(rows) { Key = Key, Name = Name, Icon = Icon, Help = Help, Keys = Keys, Shown = shown };
+
+    private protected TPage Lifted<TOuter, TPage>(TPage page, StateScope<TOuter, TState> scope) where TOuter : notnull where TPage : Page<TOuter>
+        => page with {
+            Name = scope.Worded(Name),
+            Groups = Groups.Map(group => group.Under(scope)),
+            Key = scope.Qualify(Key),
+            Icon = Icon,
+            Help = Help.Map(scope.Worded),
+            Keys = Keys,
+            Focus = Focus.Map(scope.Qualify),
+        };
+}
+
+public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) : Page<TState>(Name, Groups) where TState : notnull {
     public Seq<Command<TState>> Actions { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
 
-    public Key Key { get => field ?? new Key.Named(Name); init; }
+    public Tool<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull
+        => Lifted(new Tool<TOuter>(Name) {
+            Actions = Actions.Map(action => action.Under(scope)),
+            Shown = outer => scope.Read(outer).Exists(Shown),
+        }, scope);
 }
 
-public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TState>> Groups) where TState : notnull {
+public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TState>> Groups) : Page<TState>(Name, Groups) where TState : notnull {
     public Option<Field<TState, bool>> Open { get; init; }
-    public Key Key { get => field ?? new Key.Named(Name); init; }
     public Seq<Key> Tools { get; init; }
     public Func<TState, SessionView, bool> Shown { get; init; } = static (_, _) => true;
     public bool WhileHidden { get; init; }
     public Look Style { get; init; } = Look.None;
+    public Sizing Width { get; init; } = Sizing.Content;
     public Sizing Height { get; init; } = Sizing.Content;
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
     public Option<Tier> Tier { get; init; }
     public Option<Entrance> Entrance { get; init; }
-    public Sizing Width { get; init; } = Sizing.Content;
     public bool Captured { get; init; }
+
+    public PaneContent Content(View view, Option<Spot> anchor = default)
+        => new(Key, Place.Anchored(anchor), Tier.IfNone(Styling.Tier.Card), view) {
+            Width = Width, Height = Height, Entrance = Entrance, Captured = Captured,
+        };
+
+    public Pane<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull
+        => Lifted(new Pane<TOuter>(Name, Place) {
+            Open = Open.Map(open => open.Under(scope)),
+            Tools = Tools.Map(scope.Qualify),
+            Shown = (outer, session) => scope.Read(outer).Exists(state => Shown(state, session)),
+            WhileHidden = WhileHidden,
+            Style = Style,
+            Width = Width,
+            Height = Height,
+            Arrangement = Arrangement,
+            Tier = Tier,
+            Entrance = Entrance,
+            Captured = Captured,
+        }, scope);
 }
 
 public sealed record Question<TAnswer>(string Title, TAnswer Initial, params Seq<Group<TAnswer>> Groups) where TAnswer : notnull {
     public Option<string> Accept { get; init; }
+    public Option<string> Cancel { get; init; }
+    public Option<Key> Focus { get; init; }
     public Emphasis Emphasis { get; init; } = Emphasis.Primary;
+
+    public Question<TAnswer> In(Messages messages, CultureInfo culture) {
+        StateScope<TAnswer, TAnswer> scope = StateScope.Localized<TAnswer>(messages, culture);
+        return this with { Title = scope.Worded(Title), Accept = Accept.Map(scope.Worded), Cancel = Cancel.Map(scope.Worded), Groups = Groups.Map(group => group.Under(scope)) };
+    }
 }
 
 public sealed record Toast(string Text) {
@@ -158,10 +169,18 @@ public sealed record Toast(string Text) {
     public Option<Progress> Progress { get; init; }
     public Option<(string Name, IO<Unit> Run)> Action { get; init; }
 
-    internal NodaTime.Duration Lifetime(Waits waits) => NodaTime.Duration.Max(waits.Reading.Least, waits.Reading.Each * Text.Length);
+    public Toast In(Messages messages, CultureInfo culture)
+        => this with {
+            Text = messages.Localized(culture, Text),
+            Action = Action.Map(action => (messages.Localized(culture, action.Name), action.Run)),
+        };
+
+    internal NodaTime.Duration Lifetime(Waits waits) => NodaTime.Duration.Max(waits.Reading.Least, waits.Reading.Each * new StringInfo(Text).LengthInTextElements);
 }
 
 public closed record Place {
+    public Place Anchored(Option<Spot> spot) => this is Pointer pointer ? pointer with { Anchor = spot || pointer.Anchor } : this;
+
     public sealed record Panel : Place;
 
     public sealed record Beside(Option<Key> Source = default) : Place;
@@ -187,48 +206,9 @@ public sealed partial class Region {
     public static readonly Region Each = new();
 }
 
-public readonly union MessageValue(double, int, string);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed partial record Messages(Func<CultureInfo, string, Option<string>> Pattern) {
-
-    // --- [READING]
-
-    private static readonly CultureInfo s_keys = CultureInfo.GetCultureInfo("en");
-    private static readonly MessageFormatter s_formatter = new();
-    private static readonly ConditionalWeakTable<Assembly, Messages> s_read = [];
-    private static readonly Messages s_library = Read(typeof(Messages).Assembly);
-
-    public static Messages Of(Assembly assembly) => s_read.GetValue(assembly, static held => held == typeof(Messages).Assembly ? s_library : Read(held) | s_library);
-
-    public static Messages operator |(Messages first, Messages then) => new((culture, text) => first.Pattern(culture, text) || then.Pattern(culture, text));
-
-    [GeneratedRegex(@"(?:^|[./])messages[./](?<culture>[\w-]+)\.json$", RegexOptions.CultureInvariant)]
-    private static partial Regex Resource { get; }
-
-    private static Messages Read(Assembly assembly) {
-        FrozenDictionary<string, FrozenDictionary<string, string>> tables = toSeq(assembly.GetManifestResourceNames())
-            .Choose(static name => Resource.Match(name) switch {
-                { Success: true } found => Some((Name: name, Culture: found.Groups["culture"].Value)),
-                _ => None,
-            })
-            .ToFrozenDictionary(
-                static held => held.Culture,
-                held => Optional(assembly.GetManifestResourceStream(held.Name))
-                    .Bind(static stream => stream.Using(static owned => Optional(JsonSerializer.Deserialize<Dictionary<string, string>>(owned))))
-                    .Map(static words => words.ToFrozenDictionary(StringComparer.Ordinal))
-                    .IfNone(FrozenDictionary<string, string>.Empty),
-                StringComparer.OrdinalIgnoreCase);
-        return new((culture, text) => Optional(tables.GetValueOrDefault(culture.Name)).Bind(table => Optional(table.GetValueOrDefault(text))));
-    }
-
-    // --- [WRITING]
-
-    public string Write(CultureInfo culture, string text, params Seq<(string Name, MessageValue Value)> arguments)
-        => s_formatter.FormatMessage(
-            toSeq(SuperEnumerable.Generate(culture, static held => held.Parent).TakeWhile(static held => !held.Equals(CultureInfo.InvariantCulture)).Append(s_keys).Distinct())
-                .Choose(held => Pattern(held, text))
-                .Head
-                .IfNone(text),
-            arguments.ToDictionary(static argument => argument.Name, static object? (argument) => argument.Value.Value, StringComparer.Ordinal),
-            culture);
+public static class Pane {
+    public static Pane<TState> Overlay<TState>(string name, Place place, Func<TState, Snapshot<TState>, SessionView, SolvedTheme, Option<View>> draw) where TState : notnull
+        => new(name, place, Group.Showing(name, draw));
 }

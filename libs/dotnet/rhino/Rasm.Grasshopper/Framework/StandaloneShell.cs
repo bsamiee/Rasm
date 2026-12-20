@@ -17,7 +17,7 @@ public static class StandaloneShell {
     public static PluginMembers Standalone<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<GrasshopperDefinition> {
         Assembly body = typeof(TDefinition).Assembly;
         Seq<Hosted.Plugin> plugins = Seq(new Hosted.Plugin(typeof(TDefinition), static () => TDefinition.Definition))
-            + toSeq(hosted.OfType<Hosted.Plugin>()).Filter(static plugin => plugin.Marker != typeof(TDefinition));
+            + hosted.Choose(static item => Optional(item as Hosted.Plugin).Filter(static plugin => plugin.Marker != typeof(TDefinition)));
         return PluginShell.Members(host, body, hosted, plugins, () => Session.For(body).Map(unit).BindFail(_ => Started(host, body)));
     }
 

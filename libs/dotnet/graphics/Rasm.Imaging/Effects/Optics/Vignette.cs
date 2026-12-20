@@ -13,7 +13,11 @@ using Wacton.Unicolour;
 namespace Rasm.Imaging.Effects.Optics;
 
 public closed record Vignette : IEffect<Vignette> {
-    public sealed record Natural : Vignette {
+    public sealed record Natural : Vignette, IDomains<Natural> {
+        public static Seq<DomainRule<Natural>> Domains { get; } = [
+            DomainRule.Of(static (Natural state) => state.Reach, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 2d)) }),
+        ];
+
         [Description("Scale on the squared slope of a ray, with 1 for the calibrated lens")]
         [Range(0d, double.PositiveInfinity)] public float Reach { get; init; } = 1f;
     }
@@ -25,6 +29,9 @@ public closed record Vignette : IEffect<Vignette> {
         public static Seq<DomainRule<Outline>> Domains { get; } = [
             DomainRule.Of(static (Outline state) => state.Width, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0.2d, 1.4d)) }),
             DomainRule.Of(static (Outline state) => state.Height, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0.2d, 1.4d)) }),
+            DomainRule.Of(static (Outline state) => state.Feather, static _ => Scale.Percent with { High = double.PositiveInfinity, Usual = Some((0d, 0.5d)) }),
+            DomainRule.Of(static (Outline state) => state.Roundness,
+                static state => state.Elliptical ? Scale.Percent.Within(state.Roundness, state.Roundness) : Scale.Percent),
         ];
 
         public bool Elliptical { get; init; }

@@ -3,7 +3,6 @@
 #include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/edges.h"
 #include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
 
@@ -20,7 +19,8 @@
 
 [[stitchable]] auto edge_source_saturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
     const float value = metal::max3(color.r, color.g, color.b);
-    return float4(float3(safe_div(sat(color.rgb), metal::abs(value))), color.a);
+    const float range = sat(color.rgb);
+    return float4(float3(safe_div(range, metal::max(metal::abs(value), range))), color.a);
 }
 
 [[stitchable]] auto edge_source_value(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(metal::max3(color.r, color.g, color.b)), color.a); }
@@ -70,8 +70,8 @@
             return metal::mix(1.0F, metal::saturate(metal::max3(response.r, response.g, response.b)), parameters.width_by_strength);
         };
         const float width = varied(parameters.width, uv) * (parameters.width_by_strength > 0.0F ? narrowed() : 1.0F);
-        const float distance = metal::fast::distance(float2(position), seed);
-        return field_stroke(distance, width, 1.0F);
+        const float2 offset = float2(position) - seed;
+        return stroke_coverage(offset, metal::length(offset), width);
     };
     const float coverage = seed.x >= 0.0F ? painted() : 0.0F;
     const float4 ink = line.read(uint2(0U)) * coverage;

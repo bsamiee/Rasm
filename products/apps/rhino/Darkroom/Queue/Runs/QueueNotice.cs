@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Render.Sessions;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Mime;
@@ -27,9 +28,9 @@ internal closed record QueueNotice {
 
     internal sealed record Stopped(long Done, long Total, Option<string> NextView) : QueueNotice {
         internal static Stopped Of(QueueJob job, QueueProgress progress) {
-            var entries = job.Entries.Map((entry, index) => (Entry: entry, Take: progress.Batch.Takes.At(index)));
-            var pending = entries.Filter(static row => !row.Take.Exists(take => take.SkippedAt.IsSome || take.Frames.Count >= row.Entry.Frames));
-            var next = pending.Find(row => progress.Rendering == Some(row.Entry.Id)) || pending.Head;
+            Seq<(QueuedRender Entry, Option<TakeProgress> Take)> entries = job.Entries.Map(entry => (Entry: entry, Take: progress.Take(entry.Id)));
+            Seq<(QueuedRender Entry, Option<TakeProgress> Take)> pending = entries.Filter(static row => !row.Take.Exists(take => take.SkippedAt.IsSome || take.Frames.Count >= row.Entry.Frames));
+            Option<(QueuedRender Entry, Option<TakeProgress> Take)> next = pending.Find(row => progress.Rendering == Some(row.Entry.Id)) || pending.Head;
             return new(entries.Filter(static row => row.Take.Exists(take => take.Frames.Count >= row.Entry.Frames)).Count, entries.Count,
                 next.Map(static row => row.Entry.Frames is 1 ? row.Entry.Label : DarkroomWords.Write(LocalText.Culture, "Run.Next",
                     ("frame", row.Take.Map(static take => take.Frames.Count + 1).IfNone(1)), ("view", row.Entry.Label))));
@@ -96,8 +97,8 @@ internal sealed partial class NoticeSender(HttpClient client) {
                     let description = notice.Description(DarkroomPlugIn.Zone, culture)
                     from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
                     from shown in when(settings.Here, Reported(Posted(notice, title, description, action, document))).As()
-                    from sent in settings.Topic.Filter(_ => settings.Phone && notice is (QueueNotice.Complete or QueueNotice.Stopped
-                            or QueueNotice.Failed or QueueNotice.RetriesExhausted))
+                    from sent in settings.Topic.Filter(_ => settings.Phone && notice is QueueNotice.Complete or QueueNotice.Stopped
+                            or QueueNotice.Failed or QueueNotice.RetriesExhausted)
                         .Traverse(topic => Sent(settings, topic, notice, title, description)).As()
                     select unit);
 

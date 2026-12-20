@@ -20,7 +20,7 @@ public sealed class LoftTests {
             using LineCurve first = new(Point3d.Origin, new Point3d(bottom, 0, 0));
             using LineCurve second = new(new Point3d(0, run, rise), new Point3d(top, run, rise));
             using Brep loft = await RhinoHost.RunAsync(new Loft.Sections { Type = LoftType.Straight }
-                .Run(ModelGrid.Model, [first, second]).Bind(static made => made.Only));
+                .Single(ModelGrid.Model, [first, second]));
             double slant = double.Hypot(run, rise);
             double perimeter = bottom + top + slant + double.Hypot(slant, top - bottom);
             Assert.Equal((bottom + top) * slant / 2d, loft.GetArea(), perimeter * ModelGrid.Model.Absolute);

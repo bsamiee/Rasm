@@ -269,6 +269,7 @@ public static partial class ShaderTypes {
 
     internal static partial Deband Parameters(this Finishing.Debanding source);
 
+    [MapProperty(nameof(Finishing.Antialiasing.Search), nameof(Antialias.search), Use = nameof(UnsignedCount))]
     internal static partial Antialias Parameters(this Finishing.Antialiasing source, uint encoded);
 
     internal static partial metal_light_leak_parameters Parameters(this LightLeak source, float angle, float time, float exposure);
@@ -281,8 +282,12 @@ public static partial class ShaderTypes {
 
     internal static partial Mark_parameters Parameters(this FilmMark source);
 
+    [MapProperty(nameof(PointScatter.Levels), nameof(metal_scatter_parameters.levels), Use = nameof(UnsignedCount))]
     internal static partial metal_scatter_parameters Parameters(this PointScatter source,
         metal_varying_parameters density, metal_varying_parameters size, metal_varying_parameters gain, uint flying);
+
+    [UserMapping(Default = false)]
+    private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
 
     [MapProperty(nameof(PositionalOperation.DamageMarks.CurlOctaves), nameof(Damage_marks.strand_octaves))]
     [MapProperty(nameof(PositionalOperation.DamageMarks.Run), nameof(Damage_marks.scratch_run))]

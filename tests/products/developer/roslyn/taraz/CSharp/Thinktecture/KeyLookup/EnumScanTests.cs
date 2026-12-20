@@ -45,15 +45,15 @@ public sealed class EnumScanTests : CSharpRuleTest<EnumScanRule> {
         internal static class Reads {
             internal static bool Moving(Cursor cursor) => Number.Items.Any(item => item.Key == cursor.Current);
             internal static bool Indexed(Cursor cursor) => Number.Items.Any(item => item.Key == cursor[0]);
-            internal static Number? Numbered(int key) => {|TRZ1108:Number.Items.FirstOrDefault(item => item.Key == key)|};
+            internal static Number? Numbered(int key) => {|TNET1103:Number.Items.FirstOrDefault(item => item.Key == key)|};
             internal static Word? Folded(string key) =>
-                {|TRZ1108:Word.Items.FirstOrDefault(item => string.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, a: item.Key, b: key))|};
-            internal static bool Known(string key) => {|TRZ1108:Word.Items.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Key, key))|};
-            internal static ExactWord? Exact(string key) => {|TRZ1108:ExactWord.Items.FirstOrDefault(item => item.Key == key)|};
-            internal static Number? Equated(int key) => {|TRZ1108:Number.Items.FirstOrDefault(item => item.Key.Equals(key))|};
-            internal static Number? Filtered(int key) => {|TRZ1108:Number.Items.Where(item => item.Key == key).FirstOrDefault()|};
-            internal static bool FilteredMembership(int key) => {|TRZ1108:Number.Items.Where(item => ((IConvertible<int>)item).ToValue() == key).Any()|};
-            internal static Option<Number> Sequence(int key) => {|TRZ1108:toSeq(Number.Items).Find(item => item.Key == key)|};
+                {|TNET1103:Word.Items.FirstOrDefault(item => string.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, a: item.Key, b: key))|};
+            internal static bool Known(string key) => {|TNET1103:Word.Items.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Key, key))|};
+            internal static ExactWord? Exact(string key) => {|TNET1103:ExactWord.Items.FirstOrDefault(item => item.Key == key)|};
+            internal static Number? Equated(int key) => {|TNET1103:Number.Items.FirstOrDefault(item => item.Key.Equals(key))|};
+            internal static Number? Filtered(int key) => {|TNET1103:Number.Items.Where(item => item.Key == key).FirstOrDefault()|};
+            internal static bool FilteredMembership(int key) => {|TNET1103:Number.Items.Where(item => ((IConvertible<int>)item).ToValue() == key).Any()|};
+            internal static Option<Number> Sequence(int key) => {|TNET1103:toSeq(Number.Items).Find(item => item.Key == key)|};
 
             internal static Word? CaseSensitive(string key) => Word.Items.FirstOrDefault(item => item.Key == key);
             internal static ExactWord? CaseInsensitive(string key) =>
@@ -84,8 +84,8 @@ public sealed class EnumScanTests : CSharpRuleTest<EnumScanRule> {
             }
 
             internal static class Reads {
-                internal static Number Required(int key) => {|TRZ1108:Number.Items.First(item => item.Key == key)|};
-                internal static bool Known(int key) => {|TRZ1108:Number.Items.Any(item => item.Key == key)|};
+                internal static Number Required(int key) => Number.Items.First(item => item.Key == key);
+                internal static bool Known(int key) => {|TNET1103:Number.Items.Any(item => item.Key == key)|};
             }
             """,
             """
@@ -99,7 +99,7 @@ public sealed class EnumScanTests : CSharpRuleTest<EnumScanRule> {
             }
 
             internal static class Reads {
-                internal static Number Required(int key) => Number.Get(key);
+                internal static Number Required(int key) => Number.Items.First(item => item.Key == key);
                 internal static bool Known(int key) => Number.TryGet(key, out _);
             }
             """);

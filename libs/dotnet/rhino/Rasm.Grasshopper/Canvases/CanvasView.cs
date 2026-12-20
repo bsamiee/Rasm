@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Grasshopper2.Data;
@@ -14,6 +13,7 @@ using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
@@ -37,18 +37,18 @@ public closed record CanvasView {
 
     public sealed record Current : CanvasView;
 
-    private static readonly ConditionalWeakTable<Canvas, Ref<long>> s_navigation = [];
+    private static readonly ConditionalWeakTable<Canvas, Atom<long>> s_navigation = [];
 
     // --- [VIEWING]
 
-    public IO<Unit> Show(Canvas canvas, float margin = 20f, Option<(float Min, float Max)> zoom = default, Option<TimeSpan> duration = default,
+    public IO<Unit> Show(Canvas canvas, TimeProvider clock, float margin = 20f, Option<(float Min, float Max)> zoom = default, Option<TimeSpan> duration = default,
         Motion motion = Motion.EaseInOut)
         => (from document in IO.lift(() => canvas.Document)
             from bounds in Bounds(canvas)
             let limits = zoom.IfNone(() => (Min: canvas.MinimumZoom, Max: float.Clamp(float.Max(1f, canvas.Projection.Zoom), canvas.MinimumZoom, canvas.MaximumZoom)))
             let frame = bounds.AdjustSides(margin)
             let viewport = new RectangleF(canvas.Size)
-            let span = duration.IfNone(() => TimeSpan.FromMilliseconds((double)Duration.Normal))
+            let span = duration.IfNone(() => TimeSpan.FromMilliseconds((double)Grasshopper2.UI.Animation.Duration.Normal))
             from ready in IO.lift(Fault.Unless(margin is >= 0f and < float.PositiveInfinity && HasArea(frame) && HasArea(viewport)
                 && limits.Min is > 0f and < float.PositiveInfinity && limits.Max is > 0f and < float.PositiveInfinity
                 && limits.Min <= limits.Max && span >= TimeSpan.Zero,
@@ -56,18 +56,18 @@ public closed record CanvasView {
             from present in IO.lift(Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document?.Identity))
             let start = canvas.Projection
             let destination = start.SetFrame(viewport, frame, limits.Min, limits.Max)
-            let counter = s_navigation.GetValue(canvas, static _ => Ref(0L))
+            let counter = s_navigation.GetValue(canvas, static _ => Atom(0L))
             from revision in counter.SwapIO(static value => value + 1)
-            let flight = new Flight(canvas, document, canvas.Size, start, destination, span, motion, counter, revision)
+            let flight = new Flight(clock, canvas, document, canvas.Size, start, destination, span, motion, counter, revision)
             from shown in span == TimeSpan.Zero || !Grasshopper2.Settings.Animations.Value
                 ? IO.lift(() => Projected(canvas, destination)).Map(unit)
                 : flight.Navigate
             select unit).OnMainThread;
 
-    private sealed record Flight(Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion,
-        Ref<long> Counter, long Revision) {
+    private sealed record Flight(TimeProvider Clock, Canvas Canvas, Document? Document, Size Size, Projection Start, Projection Destination, TimeSpan Span, Motion Motion,
+        Atom<long> Counter, long Revision) {
         internal IO<Unit> Navigate
-            => from began in IO.lift(Stopwatch.GetTimestamp)
+            => from began in IO.lift(Clock.GetTimestamp)
                from moved in Monad.recur(Start, written => MainLoop.Turn >> IO.lift(() => Stepped(written, began)).OnMainThread).As()
                select moved;
 
@@ -75,7 +75,7 @@ public closed record CanvasView {
             => Counter.Value == Revision && ReferenceEquals(Canvas.Document, Document) && Canvas.Size == Size && ReferenceEquals(Canvas.Projection, written);
 
         private Fin<Next<Projection, Unit>> Stepped(Projection written, long began)
-            => (Current(written), Stopwatch.GetElapsedTime(began) / Span) switch {
+            => (Current(written), Clock.GetElapsedTime(began) / Span) switch {
                 (false, _) => Errors.Cancelled,
                 (true, >= 1d) => ignore(Projected(Canvas, Destination)).Return(Next.Done<Projection, Unit>(unit)),
                 (true, var elapsed) => Next.Loop<Projection, Unit>(Projected(Canvas, Projection.Interpolate(Start, Destination, MotionEquations.Blend(Motion, elapsed)))),
@@ -92,9 +92,9 @@ public closed record CanvasView {
         => (from document in IO.lift(() => Conversions.Required(canvas.Document, subject: name))
             from named in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Invalid, name))
             from view in this switch {
-                Objects { Query: var query } => IO.lift(() => query.Find(document).Map(static item => item.InstanceId) switch {
-                    [] => FinFail<NamedView>(Fault.Of(RhinoReason.Missing, query)),
-                    var items => FinSucc(new NamedView(category, name, items)),
+                Objects { Query: var query } => IO.lift(Fin<NamedView> () => query.Find(document).Map(static item => item.InstanceId) switch {
+                    [] => Fin.Fail<NamedView>(Fault.Of(RhinoReason.Missing, query)),
+                    var items => new NamedView(category, name, items),
                 }),
                 Named named => IO.lift(() => Find(document, named.Name).Map(view => view.Frame is { } frame
                     ? new NamedView(category, name, frame) : new NamedView(category, name, view.Objects))),
@@ -105,15 +105,15 @@ public closed record CanvasView {
             select new Named(view.Name)).OnMainThread;
 
     public IO<RectangleF> Bounds(Canvas canvas)
-        => IO.lift(() => this switch {
-            Objects objects => Conversions.Required(canvas.Document, subject: this).Bind(document => objects.Query.Find(document) switch {
+        => IO.lift(Fin<RectangleF> () => this switch {
+            Objects objects => Conversions.Required(canvas.Document, subject: this).Bind<RectangleF>(document => objects.Query.Find(document) switch {
                 [] => Fault.Of(RhinoReason.Missing, objects.Query),
                 var rows => rows.Map(static item => item.Attributes.AggregateBounds).BoundingBox(),
             }),
-            Region region => FinSucc(region.Box),
+            Region region => Fin.Succ(region.Box),
             Named named => Conversions.Required(canvas.Document, subject: this).Bind(document => Find(document, named.Name)
                 .Bind(view => Conversions.Present(view.ResolveRectangle(document, out RectangleF frame), frame).ToFin(Fault.Of(RhinoReason.Missing, view)))),
-            Current => FinSucc(canvas.VisibleFrame),
+            Current => Fin.Succ(canvas.VisibleFrame),
         }).Bind(frame => IO.lift(Fault.Unless(Usable(frame), RhinoReason.OutOfRange, frame)).Map(_ => frame)).OnMainThread;
 
     private static Fin<NamedView> Find(Document document, string name)
@@ -129,7 +129,7 @@ public closed record CanvasView {
     // --- [EDITS]
 
     public static IO<Unit> Edit<T>(Canvas canvas, RectangleF frame, IDocumentObject owner, T current, Func<T, Seq<DocumentEdit>> edits) where T : notnull
-        => Edit(canvas, frame, owner, Garden.Pear(current), next => FinSucc(edits(next.Item)));
+        => Edit(canvas, frame, owner, Garden.Pear(current), next => Fin.Succ(edits(next.Item)));
 
     public static IO<Unit> Edit<T>(Canvas canvas, RectangleF frame, IDocumentObject owner, Pear<T> initial, Func<Pear<T>, Fin<Seq<DocumentEdit>>> edits,
         string? constructor = null) where T : notnull
@@ -142,7 +142,7 @@ public closed record CanvasView {
             from sized in IO.lift(Fault.Unless(HasArea(frame), RhinoReason.OutOfRange, frame))
             from shown in IO.lift(() => {
                 T current = initial.Item;
-                Ref<(T Value, Option<Applied> Preview)> state = Ref((current, Option<Applied>.None));
+                Atom<(T Value, Option<Applied> Preview)> state = Atom((current, Option<Applied>.None));
                 IO<Unit> Change(Pear<T> value)
                     => (from editsAtValue in assistant.Same(current, value.Item) ? IO.pure(Seq<DocumentEdit>()) : IO.lift(() => edits(value))
                         from present in active >> attached

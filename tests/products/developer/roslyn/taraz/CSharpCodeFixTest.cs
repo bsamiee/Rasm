@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
+using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests;
@@ -79,8 +80,8 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         if (GlobalConfig is { } config) TestState.AnalyzerConfigFiles.Add(("/.globalconfig", config));
 
         SolutionState[] states = [TestState, FixedState, BatchFixedState];
-        foreach (ProjectState project in states.SelectMany(static state => state.AdditionalProjects.Values).Prepend(TestState))
-            project.AdditionalReferences.AddRange(References);
+        foreach (ProjectState project in states.SelectMany(static state => state.AdditionalProjects.Values).Prepend(TestState).Distinct())
+            project.AdditionalReferences.AddRange(References.Except(project.AdditionalReferences));
 
         foreach (SolutionState state in states)
             foreach (ref DiagnosticResult result in CollectionsMarshal.AsSpan(state.ExpectedDiagnostics))

@@ -131,9 +131,9 @@ internal static class QueueCommands {
         => menu.Draft with { View = view, SourceId = menu.Queue.Sources.Find(source => source.View == view).Bind(static source => source.Id) };
 
     private static Command<Menu> EntryCommand(string name, Func<Menu, QueuedRender, Menu> edit)
-        => Row.Choose<Menu, QueuedRender>(name, static menu => menu.Queue.Entries, edit) with { Face = static (_, entry) => new(EntryTitle(entry)) };
+        => Row.Choose<Menu, QueuedRender>(name, static menu => menu.Queue.Entries, (menu, entry) => edit(menu, entry)) with { Face = static (_, entry) => new(EntryTitle(entry)) };
 
-    private static string EntryTitle(QueuedRender entry) => entry.Active ? entry.Label : DarkroomWords.Write("Views.Disabled", ("view", entry.Label));
+    private static string EntryTitle(QueuedRender entry) => entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label));
 
     private static IO<Unit> Shown(RenderQueue queue)
         => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Views.Listed",

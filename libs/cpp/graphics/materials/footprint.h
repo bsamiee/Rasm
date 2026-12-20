@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/surface.h"
+#include "graphics/shading/fields.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,89 +31,88 @@ struct Chart_footprint {
         });
     }
 
-    static auto interval(const float2 point, const float2 step, const float2 low, const float2 high) -> float2 {
-        const bool2 moving = step != 0.0F;
-        const float2 inverse = safe_div(float2(1.0F), step);
-        const float2 a = (low - point) * inverse;
-        const float2 b = (high - point) * inverse;
-        const bool2 inside = (point >= low) & (point <= high);
-        const float2 lo = metal::select(float2(0.0F), metal::min(a, b), moving);
-        const float2 hi = metal::select(float2(inside), metal::max(a, b), moving);
-        const float start = metal::max3(0.0F, lo.x, lo.y);
-        const float end = metal::max(start, metal::min3(1.0F, hi.x, hi.y));
-        return float2(start, end);
-    }
-
     auto rectangular() const -> bool { return (dx.x == 0.0F && dy.y == 0.0F) || (dx.y == 0.0F && dy.x == 0.0F); }
 
-    auto moments(const float2 low, const float2 high) const -> metal::float2x3 {
+    struct Coverage {
+        float2 mean;
+        float2 variation;
+        float covariance;
+        float area;
+    };
+
+    auto coverage(const float2 low, const float2 high) const -> Coverage {
 #pragma METAL fp math_mode(safe)
         const float2 reach = 0.5F * span();
-        const float2 lower = metal::max(-reach, low - center);
-        const float2 upper = metal::min(reach, high - center);
-        const bool interior = metal::all(-reach >= low - center) && metal::all(reach < high - center);
-        const bool exterior = metal::any(reach < low - center) || metal::any(-reach >= high - center);
-        const float det = wedge(dx, dy);
-        const bool horizontal = metal::length_squared(dx) >= metal::length_squared(dy);
-        const float2 along = horizontal ? dx : dy;
-        const float major = metal::length(along);
-        const auto line = [&] {
-            const float2 axis = safe_normalize(along);
-            const float narrow = metal::abs(metal::dot(axis, horizontal ? dy : dx));
-            const float edge = 0.5F * (major + narrow);
-            const float shoulder = 0.5F * (major - narrow);
-            const auto band = [&](const float a, const float b, const float wa, const float wb) {
-                const float2 clip = interval(axis * a, axis * (b - a), lower, upper);
-                const float width = clip.y - clip.x;
-                const float mid = 0.5F * (clip.x + clip.y);
-                const auto sample = [&](const float t) {
-                    const float2 x = center + axis * metal::mix(a, b, t);
-                    const float weight = metal::mix(wa, wb, t);
-                    return weight * metal::float2x3(float3(1.0F, x.x, x.x * x.x), float3(1.0F, x.y, x.y * x.y));
-                };
-                const float node = width * (0.5F * metal::rsqrt(3.0F));
-                return 0.5F * width * (b - a) * (sample(mid - node) + sample(mid + node));
+        const float2 lower = low - center;
+        const float2 upper = high - center;
+        const bool interior = metal::all((-reach >= lower) & (reach < upper));
+        const bool exterior = metal::any((reach < lower) | (-reach >= upper));
+        const auto aligned = [&] {
+            const auto strip = [&](const float2 step) {
+                const uint axis = uint(step.x == 0.0F);
+                const float2 bounds = safe_div(float2(lower[axis], upper[axis]), float2(step[axis]), float2(-0.5F, 0.5F));
+                return metal::clamp(float2(metal::min(bounds.x, bounds.y), metal::max(bounds.x, bounds.y)), -0.5F, 0.5F);
             };
-            return (band(-edge, -shoulder, 0.0F, 1.0F) + band(-shoulder, shoulder, 1.0F, 1.0F) + band(shoulder, edge, 1.0F, 0.0F)) / major;
+            const float2 x = strip(dx);
+            const float2 y = strip(dy);
+            const float2 width(x.y - x.x, y.y - y.x);
+            return Coverage{0.5F * float2(x.x + x.y, y.x + y.y), width * width / 12.0F, 0.0F, width.x * width.y};
         };
-        const auto polygon = [&] {
-            const float2 pivot = 0.5F * (lower + upper);
-            const float2 dy_ccw = metal::copysign(1.0F, det) * dy;
-            const metal::float2x2 inverse(float2(dy_ccw.y, -dx.y) / metal::abs(det), float2(-dy_ccw.x, dx.x) / metal::abs(det));
-            const auto integral = [](const float2 a, const float2 b) {
-                const float2 sum = a + b;
-                const float2 square = a * a + b * b;
-                const float2 outward(b.y - a.y, a.x - b.x);
-                return metal::float2x3(outward.x * float3(0.5F * sum.x, (square.x + a.x * b.x) / 6.0F, sum.x * square.x / 12.0F),
-                    outward.y * float3(0.5F * sum.y, (square.y + a.y * b.y) / 6.0F, sum.y * square.y / 12.0F));
+        const auto skewed = [&] {
+            struct Polygon {
+                metal::array<float2, 8> vertices;
+                uint count;
+
+                auto adding(const float2 point) const -> Polygon {
+                    auto result = *this;
+                    result.vertices[count] = point;
+                    result.count = count + 1U;
+                    return result;
+                }
             };
-            const auto edge = [&](const float2 a, const float2 b, const bool box) {
-                const float2 step = b - a;
-                const auto inside = [&] { return metal::all(metal::abs(a + b) < 2.0F * reach) ? interval(inverse * a, inverse * step, float2(-0.5F), float2(0.5F)) : float2(0.0F); };
-                const float2 clip = box ? inside() : interval(a, step, lower, upper);
-                return integral(metal::fma(float2(clip.x), step, a - pivot), metal::fma(float2(clip.y), step, a - pivot));
+            const auto clip = [&](const uint edge, const Polygon hull) {
+                const uint axis = edge / 2U;
+                const bool increasing = (edge & 1U) == 0U;
+                const float side = increasing ? 1.0F : -1.0F;
+                const float2 normal = side * float2(dx[axis], dy[axis]);
+                const float line = side * (increasing ? lower[axis] : upper[axis]);
+                return fold(0U, hull.count, 1U, Polygon{}, [&](const uint i, const Polygon held) {
+                    const float2 a = hull.vertices[i];
+                    const float2 b = hull.vertices[(i + 1U) % hull.count];
+                    const float first = metal::dot(a, normal) - line;
+                    const float last = metal::dot(b, normal) - line;
+                    const bool crossed = (first < 0.0F && last > 0.0F) || (first > 0.0F && last < 0.0F);
+                    const auto part = crossed ? held.adding(metal::mix(a, b, first / (first - last))) : held;
+                    return last >= 0.0F ? part.adding(b) : part;
+                });
             };
-            const auto boundary = [&](const float2 a, const float2 b, const float2 c, const float2 d, const bool box) { return edge(a, b, box) + edge(b, c, box) + edge(c, d, box) + edge(d, a, box); };
-            const float2 diagonal = 0.5F * (dx + dy_ccw);
-            const float2 opposite = 0.5F * (dx - dy_ccw);
-            const auto pixel = boundary(-diagonal, opposite, diagonal, -opposite, false);
-            const auto cell = boundary(lower, float2(upper.x, lower.y), upper, float2(lower.x, upper.y), true);
-            const auto local = (pixel + cell) / metal::abs(det);
-            const auto shifted = [](const float3 m, const float c) { return float3(m.x, m.y + c * m.x, m.z + c * (2.0F * m.y + c * m.x)); };
-            const float2 midpoint = center + pivot;
-            return metal::float2x3(shifted(local[0], midpoint.x), shifted(local[1], midpoint.y));
+            const Polygon square{{float2(-0.5F), float2(0.5F, -0.5F), float2(0.5F), float2(-0.5F, 0.5F)}, 4U};
+            const auto hull = fold(0U, 4U, 1U, square, clip);
+            const auto integrate = [&] {
+                const float2 pivot = hull.vertices[0];
+                const auto mass = fold(1U, hull.count - 1U, 1U, metal::float2x3(0.0F), [&](const uint i, const metal::float2x3 held) {
+                    const float2 a = hull.vertices[i] - pivot;
+                    const float2 b = hull.vertices[i + 1U] - pivot;
+                    const float2 sum = a + b;
+                    const float2 second = a * a + b * b + sum * sum;
+                    const float cross = metal::dot(float3(a.x, b.x, sum.x), float3(a.y, b.y, sum.y));
+                    return held + (0.5F * metal::fdim(a.x * b.y, a.y * b.x)) * metal::float2x3(float3(sum / 3.0F, 1.0F), float3(second, cross) / 12.0F);
+                });
+                const float area = mass[0].z;
+                const float2 mean = safe_div(mass[0].xy, float2(area));
+                const float3 second = safe_div(mass[1], float3(area));
+                return Coverage{pivot + mean, metal::fdim(second.xy, mean * mean), second.z - mean.x * mean.y, metal::saturate(area)};
+            };
+            return hull.count > 2U ? integrate() : Coverage{};
         };
-        const float2 delta = center * center + (dx * dx + dy * dy) / 12.0F;
-        const metal::float2x3 direct(float3(1.0F, center.x, delta.x), float3(1.0F, center.y, delta.y));
-        const auto box = [&] {
-            const float2 width = upper - lower;
-            const float2 middle = center + 0.5F * (lower + upper);
-            const float2 measure = safe_div(width, 2.0F * reach, float2(1.0F));
-            const float2 square = middle * middle + width * width / 12.0F;
-            return (measure.x * measure.y) * metal::float2x3(float3(1.0F, middle.x, square.x), float3(1.0F, middle.y, square.y));
-        };
-        const auto skewed = [&] { return metal::abs(det) <= metal::sqrt(FLT_EPSILON) * major * metal::min(major, 1.0F) ? line() : polygon(); };
-        return exterior ? metal::float2x3(0.0F) : interior ? direct : rectangular() ? box() : skewed();
+        return exterior ? Coverage{} : interior ? Coverage{float2(0.0F), float2(1.0F / 12.0F), 0.0F, 1.0F} : rectangular() ? aligned() : skewed();
+    }
+
+    auto moments(const float2 low, const float2 high) const -> metal::float2x3 {
+        const auto portion = coverage(low, high);
+        const float2 mean = center + metal::float2x2(dx, dy) * portion.mean;
+        const float2 second = mean * mean + dx * dx * portion.variation.x + dy * dy * portion.variation.y + (2.0F * portion.covariance) * dx * dy;
+        return portion.area * metal::float2x3(float3(1.0F, mean.x, second.x), float3(1.0F, mean.y, second.y));
     }
 
     struct Portion {
@@ -120,16 +120,13 @@ struct Chart_footprint {
         float area;
     };
 
-    auto clipped(const Surface_location at, const float2 pitch, const float2 low, const float2 high) const -> Portion {
-        const auto mass = Chart_footprint{float2(0.0F), dx, dy}.moments(low - center, high - center);
-        const float area = metal::saturate(0.5F * (mass[0].x + mass[1].x));
-        const float2 offset = safe_div(float2(mass[0].y, mass[1].y), float2(area));
-        const float2 square = safe_div(float2(mass[0].z, mass[1].z), float2(area));
-        const float2 share = metal::sqrt(metal::saturate(safe_div(12.0F * (square - offset * offset), dx * dx + dy * dy, float2(1.0F))));
-        const float3 normal = safe_normalize(metal::cross(safe_normalize(at.dx), safe_normalize(at.dy)));
-        const float2 rise = metal::abs(normal.z) > FLT_EPSILON ? -normal.xy / normal.z : float2(0.0F);
-        const auto lift = [&](const float2 shift) { return float3(shift, metal::dot(rise, shift)); };
-        return {{at.point + lift(offset * pitch), at.dx + lift((share - 1.0F) * at.dx.xy), at.dy + lift((share - 1.0F) * at.dy.xy)}, area};
+    auto clipped(const Surface_location at, const float2 low, const float2 high) const -> Portion {
+        const auto portion = coverage(low, high);
+        const float x = metal::sqrt(12.0F * portion.variation.x);
+        const float shear = safe_div(12.0F * portion.covariance, x);
+        const float y = metal::sqrt(metal::max(metal::fma(-shear, shear, 12.0F * portion.variation.y), 0.0F));
+        const float3 mean = metal::float2x3(at.dx, at.dy) * portion.mean;
+        return {{at.point + mean, x * at.dx + shear * at.dy, y * at.dy}, portion.area};
     }
 };
 

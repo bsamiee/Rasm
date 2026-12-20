@@ -18,6 +18,8 @@ public abstract record StoreAddress {
 public sealed class Store : IAsyncDisposable {
     private readonly Option<ExecutionPolicy> _policy;
     private readonly Option<Scope> _scope;
+    private readonly Lock _lifecycle = new();
+    private Task? _closing;
     private int _disposed;
 
     internal Store(StoreInterpreter interpreter, Option<ExecutionPolicy> policy, Option<Scope> scope)
@@ -25,10 +27,10 @@ public sealed class Store : IAsyncDisposable {
 
     internal StoreInterpreter Interpreter { get; }
 
-    public Fin<Unit> Check<T>(Operation<T> op)
-        => Try.lift(() => Volatile.Read(ref _disposed) is 0
-            ? op.Prepare()(Interpreter, _scope, _policy).Map(static _ => unit)
-            : Errors.Closed).Run();
+    public Fin<Unit> Check<T>(Operation<T> op) => Try.lift(() => Prepare(op).Map(static _ => unit)).Run();
+
+    private Fin<Execution<T>> Prepare<T>(Operation<T> op)
+        => Volatile.Read(ref _disposed) is 0 ? op.Prepare()(Interpreter, _scope, _policy) : Errors.Closed;
 
     internal static IO<T> Within<T>(StoreInterpreter target, Option<ExecutionPolicy> policy, Scope scope, Func<Store, IO<T>> work)
         => IO.lift(() => new Store(target, policy, Some(scope))).Using(work);
@@ -51,23 +53,14 @@ public sealed class Store : IAsyncDisposable {
                     None: static () => "none"))
                 .SetTag("store.attempts", 0) : null;
 
-            try {
-                return await Planned(op, observed).RunAsync(env).ConfigureAwait(false);
-            } catch (Exception thrown) {
-                _ = observed is null ? unit : Completed(observed, Some(Error.New(thrown)));
-                throw;
-            }
+            return await (observed is null ? Planned(op) : Planned(op, observed).Ensuring(outcome =>
+                    IO.lift(() => Completed(observed, outcome.Match(Succ: static _ => Option<Error>.None, Fail: Some)))))
+                .RunAsync(env).ConfigureAwait(false);
         }
     }
 
-    private IO<T> Planned<T>(Operation<T> op, Activity? activity = null) {
-        IO<IO<IO<T>>> planned = IO.lift(() => Volatile.Read(ref _disposed) is 0
-            ? op.Prepare()(Interpreter, _scope, _policy)
-            : Errors.Closed);
-        return (activity is null ? planned : planned.IfFail(error =>
-                IO.lift(() => Completed(activity, Some(error))) >> IO.fail<IO<IO<T>>>(error)))
-            .Bind(stage => Execute(stage.Flatten().BracketFail(), op.Replay, activity));
-    }
+    private IO<T> Planned<T>(Operation<T> op, Activity? activity = null)
+        => IO.lift(() => Prepare(op)).Bind(plan => Execute(plan.Run().BracketFail(), op.Replay, activity));
 
     private IO<T> Execute<T>(IO<T> effect, Replay replay, Activity? activity)
         => _policy.Filter(_ => _scope.IsNone && replay is Replay.Atomic or Replay.Pure or Replay.Idempotent)
@@ -92,24 +85,21 @@ public sealed class Store : IAsyncDisposable {
                     None: () => IO.fail<Next<int, T>>(error));
             }));
 
-    private static TimeSpan Delay(Error error, TimeSpan scheduled) {
-        TimeSpan server = StorageReason.RetryDelay(error).Match(Some: static delay => delay.ToTimeSpan(), None: static () => TimeSpan.Zero);
-        return server >= scheduled ? server : scheduled;
-    }
+    private static TimeSpan Delay(Error error, TimeSpan scheduled)
+        => StorageReason.RetryDelay(error).Map(static delay => delay.ToTimeSpan())
+            .Filter(server => server > scheduled).IfNone(scheduled);
 
     private static IO<T> Started<T>(IO<T> effect, Activity? activity, int attempt)
         => activity is null ? effect : IO.lift(() => activity.SetTag("store.attempts", attempt)).Bind(_ => effect);
 
-    private static Unit Recorded(Activity? activity, int attempt, Option<Error> error, Option<TimeSpan> delay) {
-        _ = activity?.AddEvent(new ActivityEvent("store.attempt", tags: [
+    private static Unit Recorded(Activity? activity, int attempt, Option<Error> error, Option<TimeSpan> delay)
+        => ignore(activity?.AddEvent(new ActivityEvent("store.attempt", tags: [
             new("attempt", attempt),
             new("outcome", Outcome(error)),
             new("retrying", delay.IsSome),
             .. error.Map(static cause => new KeyValuePair<string, object?>("error.reason", StorageReason.TelemetryReason(cause))).ToSeq(),
             .. delay.Map(static wait => new KeyValuePair<string, object?>("retry.delay_ms", wait.TotalMilliseconds)).ToSeq(),
-        ]));
-        return delay.IsNone && activity is not null ? Completed(activity, error) : unit;
-    }
+        ])));
 
     private static Unit Completed(Activity? activity, Option<Error> error) {
         (string? reason, ActivityStatusCode status) = error.Match<(string?, ActivityStatusCode)>(
@@ -121,6 +111,14 @@ public sealed class Store : IAsyncDisposable {
     private static string Outcome(Option<Error> error)
         => error.Match(Some: static cause => StorageReason.IsCancelled(cause) ? "cancelled" : "error", None: static () => "ok");
 
-    public ValueTask DisposeAsync()
-        => Interlocked.Exchange(ref _disposed, 1) is 0 && _scope.IsNone ? Interpreter.DisposeAsync() : ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() {
+        lock (_lifecycle)
+            return new(_closing ??= CloseAsync());
+    }
+
+    private async Task CloseAsync() {
+        Volatile.Write(ref _disposed, 1);
+        if (_scope.IsNone)
+            await Interpreter.DisposeAsync().ConfigureAwait(false);
+    }
 }

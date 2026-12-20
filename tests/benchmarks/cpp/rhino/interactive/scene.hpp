@@ -1,18 +1,20 @@
 #pragma once
 
 #include <benchmark/state.h>
+#include <boost/scope/scope_fail.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <memory>
-#include <numeric>
 #include <ranges>
 #include <span>
+#include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -24,7 +26,9 @@
 #include "rhino/runtime.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
+#include "rhino/values/geometry.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
 
@@ -58,7 +62,7 @@ struct Display_list {
     std::array<rhino_font, 1> fonts;
     std::array<rhino_style, 1> styles;
 
-    auto spec() const noexcept -> rhino_display_list {
+    auto spec() const& noexcept [[clang::lifetimebound]] -> rhino_display_list {
         rhino_display_list list{};
         list.scale = 1.0;
         const auto bind = [&list](rhino_display_pool pool, const auto& rows) { std::span{list.pools}[std::to_underlying(pool)] = {.data = std::ranges::data(rows), .count = std::ranges::size(rows)}; };
@@ -76,6 +80,12 @@ struct Display_list {
         bind(rhino_display_pool_characters, font_family);
         return list;
     }
+
+    auto append_program(std::ranges::input_range auto&& body) -> rhino_range {
+        const auto start = operations.size();
+        operations.append_range(std::forward<decltype(body)>(body));
+        return {.first = static_cast<std::uint32_t>(start), .count = static_cast<std::uint32_t>(operations.size() - start)};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -88,30 +98,14 @@ constexpr auto constant(double value) noexcept -> rhino_operation { return {.con
 
 constexpr auto scalar(double value) noexcept -> rhino_scalar { return {.constant = value, .program = {}}; }
 
-constexpr auto parent_of(std::uint32_t part) noexcept -> std::uint32_t { return (part - 1U) / 2U; }
-
-inline auto world_plane(double angle) noexcept -> rhino_plane {
-    return {
-        .origin = {},
-        .xaxis = {.x = std::cos(angle), .y = std::sin(angle), .z = 0.0},
-        .yaxis = {.x = -std::sin(angle), .y = std::cos(angle), .z = 0.0},
-        .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
-        .equation = {0.0, 0.0, 1.0, 0.0}
-    };
-}
+inline auto scalar_point(const ON_3dPoint& point) noexcept -> rhino_place { return {.x = scalar(point.x), .y = scalar(point.y), .z = scalar(point.z)}; }
 
 inline auto sector_of(double inner, double outer, double angle, double sweep) noexcept -> rhino_primitive {
+    const ON_Xform rotation = ON_Xform::RotationTransformationFromAngleRadians(angle, ON_3dVector::ZAxis, ON_3dPoint::Origin);
+    const ON_Plane plane{ON_3dPoint::Origin, rotation * ON_3dVector::XAxis, rotation * ON_3dVector::YAxis};
     return {
         .data =
-            {.sector =
-                    {.plane = world_plane(angle),
-                        .origin = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)},
-                        .inner = scalar(inner),
-                        .outer = scalar(outer),
-                        .from = scalar(0.0),
-                        .to = scalar(sweep),
-                        .start_arrow = 0,
-                        .end_arrow = 0}},
+            {.sector = {.plane = rhino::values::plane_record(plane), .origin = {}, .inner = scalar(inner), .outer = scalar(outer), .from = {}, .to = scalar(sweep), .start_arrow = 0, .end_arrow = 0}},
         .hatch_pitch = 0.0,
         .hatch_angle = 0.0,
         .fill = {},
@@ -120,15 +114,31 @@ inline auto sector_of(double inner, double outer, double angle, double sweep) no
     };
 }
 
-inline auto marker_of() noexcept -> rhino_primitive {
-    return {.data = {.point = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U};
+inline auto marker_of() noexcept -> rhino_primitive { return {.data = {.point = {}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U}; }
+
+template <std::unsigned_integral Count, typename Make>
+    requires std::invocable<Make&, Count>
+auto generate_rows(Count count, Make make) -> std::vector<std::invoke_result_t<Make&, Count>> {
+    std::vector<std::invoke_result_t<Make&, Count>> rows;
+    rows.reserve(static_cast<std::size_t>(count));
+    std::ranges::for_each(std::views::indices(count), [&](Count index) { rows.push_back(std::invoke(make, std::move(index))); });
+    return std::vector(std::move(rows));
 }
 
-inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of) -> Display_list {
-    const auto programs = std::views::indices(count) | std::views::transform([&](std::uint32_t part) { return origin_of(part); }) | std::ranges::to<std::vector>();
-    const auto lengths = programs | std::views::transform([](const auto& program) { return static_cast<std::uint32_t>(program.size()); }) | std::ranges::to<std::vector>();
-    std::vector<std::uint32_t> firsts(lengths.size());
-    std::exclusive_scan(lengths.begin(), lengths.end(), firsts.begin(), 0U);
+inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, std::invocable<std::uint32_t> auto primitive_of) -> Display_list {
+    const auto plane = rhino::values::plane_record(ON_Plane::World_xy);
+    std::vector<rhino_part> parts(count);
+    std::ranges::for_each(std::views::indices(count), [&](std::uint32_t row) {
+        auto& part = parts[row];
+        part.frame = plane;
+        part.origin = scalar_point(ON_3dPoint{0.0, lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 20.0});
+        part.shown = part.repeat = scalar(1.0);
+        part.input.kind = rhino_input_kind_hold;
+        part.primitives = {.first = row, .count = 1U};
+        part.group = row;
+        part.frame_kind = rhino_frame_kind_model;
+        part.id = std::uint64_t{row} + 1U;
+    });
     rhino_style style{};
     style.pickbox_radius = default_pickbox_radius;
     std::ranges::for_each(style.states, [](rhino_state_style& state) static { state.opacity = scalar(1.0); });
@@ -137,46 +147,12 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     format.kind = rhino_format_kind_number;
     format.angle = static_cast<rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
     return Display_list{
-        .parts =
-            std::views::zip_transform(
-                [&lcg](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
-                    return rhino_part{
-                        .frame = world_plane(0.0),
-                        .origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)},
-                        .repeat_offset = {},
-                        .shown = scalar(1.0),
-                        .repeat = scalar(1.0),
-                        .repeat_rotation = {},
-                        .input = {.choice = 0.0, .joins = {}, .places = {}, .drag = 0U, .component = 0U, .edit = 0U, .candidate_style = 0U, .onto = rhino_object_type{}, .kind = rhino_input_kind_hold},
-                        .primitives = {.first = index, .count = 1U},
-                        .motions = {},
-                        .readout = {},
-                        .tooltip = {},
-                        .step = {},
-                        .scroll = {},
-                        .secondary = {},
-                        .click = {},
-                        .viewport = {},
-                        .negative_y = 0U,
-                        .positive_y = 0U,
-                        .group = index,
-                        .style = 0U,
-                        .readout_style = 0U,
-                        .rank = 0U,
-                        .frame_kind = rhino_frame_kind_model,
-                        .flags = rhino_part_flags_none,
-                        .id = std::uint64_t{index} + 1U
-                    };
-                },
-                std::views::indices(count),
-                firsts,
-                lengths)
-            | std::ranges::to<std::vector>(),
-        .primitives = std::views::indices(count) | std::views::transform([&](std::uint32_t index) { return primitive_of(index); }) | std::ranges::to<std::vector>(),
-        .operations = programs | std::views::join | std::ranges::to<std::vector>(),
+        .parts = std::move(parts),
+        .primitives = generate_rows(count, std::move(primitive_of)),
+        .operations = {},
         .components = std::vector<rhino_component>(components),
         .landmarks = {},
-        .values = std::views::indices(components) | std::views::transform([&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }) | std::ranges::to<std::vector>(),
+        .values = generate_rows(components, [&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }),
         .drags = {},
         .motions = {},
         .formats = {format},
@@ -191,16 +167,17 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     };
 }
 
-inline auto with_registered_list(
-    benchmark::State& state, const Display_list& fixture, std::invocable<const std::unique_ptr<rhino_session, std::constant_wrapper<rhino_close>>&, rhino_handle> auto work) -> void {
+inline auto with_registered_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino_session&, rhino_handle> auto work) -> void {
     with_geometry_kernel(state, [&] {
         with_session(state, [&](const auto& session) {
             const auto registered = test::Display_list_registration::add(session, fixture.spec());
             verify_oracle(state, rhino_status_done, registered.error_or(rhino_status_done));
             const auto released = registered.transform([&](const test::Display_list_registration& registration) {
                 const auto handle = registration.handle();
-                std::invoke(std::move(work), session, handle);
-                return rhino_release(session.get(), handle) == rhino_status_done && registration.await_release() == 1U;
+                const auto release = [owner = session.get(), handle] noexcept { return rhino_release(owner, handle); };
+                const auto retire = boost::scope::make_scope_fail(release);
+                std::invoke(std::move(work), *session, handle);
+                return release() == rhino_status_done && registration.await_release() == 1U;
             });
             verify_oracle(state, released.value_or(true), "display-list registration was not released exactly once");
         });
@@ -213,10 +190,17 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
         constexpr unsigned first_pool = 1U;
         constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
         const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
-        const auto result = rhino::interactive::scene::add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{})
+        rhino_refused_row detail{};
+        const auto result = rhino::interactive::scene::add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{}, detail)
                                 .and_then([&scene](rhino_handle handle) { return scene->lists.find(handle); })
                                 .transform([&work](const std::shared_ptr<rhino::interactive::scene::List>& list) { std::invoke(std::move(work), *list); });
-        verify_oracle(state, result.has_value(), "Rhino refused the native display list");
+        verify_oracle(state,
+            result.has_value(),
+            result ? std::string{}
+                   : std::format("Rhino refused the native display list at pool {}, row {}, with status {}",
+                         std::to_underlying(detail.pool),
+                         detail.row,
+                         std::to_underlying(rhino::values::status_of(result.error()))));
     });
 }
 

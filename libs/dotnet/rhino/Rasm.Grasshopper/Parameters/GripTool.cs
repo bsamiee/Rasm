@@ -3,12 +3,12 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
+using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -34,8 +34,8 @@ public static class GripTool {
            let point = new PointRequest {
                Guide = new Guide { Permits = GuidePermits.None },
                Handlers = [
-                   PointHandler.MouseMove((GetPointMouseEventArgs args) => hovered.SwapIO(_ => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
-                       .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Map(unit)),
+                   PointHandler.MouseMove((GetPointMouseEventArgs args) => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
+                       .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Bind(hit => hovered.SwapIO(_ => hit)).Map(unit)),
                    PointHandler.DynamicDraw(args => IO.lift(() => hovered.Value
                        .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter
                            && held.Hit.Tag is IGripDrag { Current: true })
@@ -78,9 +78,8 @@ public static class GripTool {
 
     private static bool Visible(Document document, AbstractParameter owner)
         => ReferenceEquals(document, owner.Document)
-            && document.State is not (DocumentState.Closed or DocumentState.Closing)
-            && document.Display is { Enabled: true, DrawWires: true } display
-            && display.IsDrawn(owner.FoundingObject)
+            && document.Display is { DrawWires: true } display
+            && DocumentVisibility.IsDrawn(owner.FoundingObject, display)
             && (ReferenceEquals(owner.FoundingObject, owner)
                 || (owner is { Activity: ObjectActivity.Enabled, Display: ObjectDisplay.Visible }
                     && (owner.Kind is not Kind.Input

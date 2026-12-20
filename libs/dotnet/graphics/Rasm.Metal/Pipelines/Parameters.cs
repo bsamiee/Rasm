@@ -46,15 +46,35 @@ internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, T
 
     internal Parameters Record(params Seq<Parameters> contents) {
         Seq<Parameters> steps = contents.Strict();
-        byte[] bytes = new byte[checked(AlignedLength + steps.Sum(static step => HeaderSize + step.AlignedLength))];
-        Bytes.Span.CopyTo(bytes);
+        byte[] bytes = Extended(steps.Sum(static step => HeaderSize + step.AlignedLength));
         return new(bytes, steps.Fold((Offset: AlignedLength, Bindings), (held, step) => {
             int stride = HeaderSize + step.AlignedLength;
             int body = held.Offset + HeaderSize;
-            MemoryMarshal.Write(bytes.AsSpan(held.Offset), new metal_step_header { stride = (uint)stride });
-            step.Bytes.Span.CopyTo(bytes.AsSpan(body));
-            return (held.Offset + stride, held.Bindings + step.Bindings.Map(binding => (body + binding.Offset, binding.Source)));
+            step.Bytes.Span.CopyTo(Step(bytes.AsSpan(held.Offset), stride));
+            return (held.Offset + stride, held.Bindings + step.Bindings.Map(binding => (Offset: body + binding.Offset, binding.Source)));
         }).Bindings.Strict());
+    }
+
+    internal Parameters Record<T>(Seq<T> contents) where T : unmanaged {
+        Seq<T> steps = contents.Strict();
+        int stride = HeaderSize + Aligned(Unsafe.SizeOf<T>());
+        byte[] bytes = Extended(checked(steps.Count * stride));
+        ignore(steps.Fold(AlignedLength, (offset, step) => {
+            MemoryMarshal.Write(Step(bytes.AsSpan(offset), stride), in step);
+            return offset + stride;
+        }));
+        return new(bytes, Bindings);
+    }
+
+    private byte[] Extended(int size) {
+        byte[] bytes = new byte[checked(AlignedLength + size)];
+        Bytes.Span.CopyTo(bytes);
+        return bytes;
+    }
+
+    private static Span<byte> Step(Span<byte> buffer, int stride) {
+        MemoryMarshal.Write(buffer, new metal_step_header { stride = (uint)stride });
+        return buffer[HeaderSize..stride];
     }
 
     private static class Slots<T> where T : unmanaged {
@@ -72,8 +92,11 @@ internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, T
             _ when type == typeof(metal_table_texture) => [([], 0)], { IsPrimitive: true } or { IsEnum: true } => [],
             _ when type.GetCustomAttribute<InlineArrayAttribute>() is { Length: var length }
                 && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is [var element] =>
-                toSeq(Range(0, length)).Bind(index => Within(element.FieldType).Map(slot => (element.Cons(slot.Path),
-                    slot.Shift + index * RuntimeHelpers.SizeOf(element.FieldType.TypeHandle)))),
+                from slot in Within(element.FieldType)
+                let path = element.Cons(slot.Path)
+                let stride = RuntimeHelpers.SizeOf(element.FieldType.TypeHandle)
+                from index in toSeq(Range(0, length))
+                select (path, slot.Shift + index * stride),
             _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(static field => Within(field.FieldType)
                 .Map(slot => (field.Cons(slot.Path), slot.Shift))),
         };

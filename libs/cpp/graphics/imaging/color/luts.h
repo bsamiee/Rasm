@@ -3,6 +3,7 @@
 #include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "../../shading/color.h"
 #include "transfers.h"
 #endif
 
@@ -112,10 +113,6 @@ static inline auto channel_order(const float3 color) -> uint3 {
     return uint3(first, 3U - first - last, last);
 }
 
-static inline auto lattice_coordinates(const float3 color, const float3 minimum, const float3 maximum) -> float3 {
-    return metal::saturate(safe_div(color - minimum, maximum - minimum));
-}
-
 template <typename Read>
 [[gnu::always_inline, gnu::flatten]] inline auto tetrahedral_sampled(const float3 fraction, const Read corner) -> float3 {
     const auto [high, middle, low] = channel_order(fraction);
@@ -130,7 +127,7 @@ template <typename Parameters, typename Read>
 [[gnu::always_inline, gnu::flatten]] static inline auto lattice_sampled(const float3 color, const Parameters parameters, const bool tetrahedral, const Read read) -> float3 {
     const int size = int(parameters.size);
     const auto interpolated = [&] {
-        const float3 position = lattice_coordinates(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(size - 1);
+        const float3 position = channel_fraction(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(size - 1);
         const int3 node = metal::min(int3(position), int3(size - 2));
         const float3 fraction = position - float3(node);
         const auto corner = [&](const int3 offset) { return read(node + offset); };
@@ -138,9 +135,7 @@ template <typename Parameters, typename Read>
             const float share = fraction[axis];
             return share <= 0.0F ? sample(0) : share >= 1.0F ? sample(1) : metal::mix(sample(0), sample(1), share);
         };
-        const auto trilinear = [&] {
-            return between(2U, [&](const int z) { return between(1U, [&](const int y) { return between(0U, [&](const int x) { return corner(int3(x, y, z)); }); }); });
-        };
+        const auto trilinear = [&] { return between(2U, [&](const int z) { return between(1U, [&](const int y) { return between(0U, [&](const int x) { return corner(int3(x, y, z)); }); }); }); };
         return tetrahedral ? tetrahedral_sampled(fraction, corner) : trilinear();
     };
     return size <= 0 ? color : size == 1 ? read(int3(0)) : interpolated();
@@ -156,17 +151,19 @@ template <typename Parameters, typename Read>
     return cube_sampled(color, parameters, [&](const uint index) { return table_entry(parameters.lattice, index).rgb; });
 }
 
-template <bool Tetrahedral>
-[[gnu::always_inline, gnu::flatten]] inline auto cube3d_sampled(const float3 color, const Cube3d_parameters parameters) -> float3 {
-    return lattice_sampled(color, parameters, Tetrahedral, [&](const int3 at) { return parameters.lattice.read(uint3(at), 0U).rgb; });
+[[gnu::always_inline, gnu::flatten]] inline auto cube3d_sampled(const float3 color, const Cube3d_parameters parameters, const bool tetrahedral) -> float3 {
+    return lattice_sampled(color, parameters, tetrahedral, [&](const int3 at) { return parameters.lattice.read(uint3(at), 0U).rgb; });
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto cube3d_applied(const float3 color, const Cube3d_parameters parameters) -> float3 {
-    return parameters.interpolation == lut_interpolation_code_tetrahedral ? cube3d_sampled<true>(color, parameters) : cube3d_sampled<false>(color, parameters);
+    return cube3d_sampled(color, parameters, parameters.interpolation == lut_interpolation_code_tetrahedral);
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters) -> float3 {
-    const auto entries = [&](const uint3 index) { return [&](const auto... lane) { return float3(table_entry(parameters.table, index[lane])[lane]...); }(0U, 1U, 2U); };
+    const auto entries = [&](const uint3 index) {
+        const float3 first = table_entry(parameters.table, index.x).rgb;
+        return metal::all(index == index.x) ? first : float3(first.r, table_entry(parameters.table, index.y).g, table_entry(parameters.table, index.z).b);
+    };
     const auto coded = [&] {
         constexpr float limit = float(metal::numeric_limits<half>::max());
         constexpr half infinity = metal::numeric_limits<half>::infinity();
@@ -184,7 +181,7 @@ template <bool Tetrahedral>
         return metal::any(between) ? interpolated() : at;
     };
     const auto linear = [&] {
-        const float3 position = lattice_coordinates(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(parameters.length - 1U);
+        const float3 position = channel_fraction(color, float3(parameters.domain_minimum), float3(parameters.domain_maximum)) * float(parameters.length - 1U);
         const float3 lower = metal::floor(position);
         const float3 sample = entries(uint3(lower));
         const bool3 exact = position == lower;
@@ -197,24 +194,27 @@ template <bool Tetrahedral>
         const uint end = uint(span.end);
         const float last = entry(end);
         const float bounded = metal::isnan(color[channel]) ? first : metal::clamp(color[channel], metal::min(first, last), metal::max(first, last));
-        const uint above = metal::min(end, partition_point(start, end, [&](const uint index) { return span.rising != 0U ? entry(index) < bounded : entry(index) > bounded; }));
+        const uint above = partition_point(start, end, [&](const uint index) { return span.rising != 0U ? entry(index) < bounded : entry(index) > bounded; });
         const uint lower = above - uint(above > start);
-        const float near = entry(lower);
-        const float gap = entry(above) - near;
-        const float position = float(lower) + (above > lower && gap != 0.0F ? (bounded - near) / gap : 0.0F);
+        const float near = lower == start ? first : entry(lower);
+        const float far = above == end ? last : above == lower ? near : entry(above);
+        const float position = float(lower) + channel_fraction(bounded, near, far);
         const float low = float3(parameters.domain_minimum)[channel];
         return metal::mix(low, float3(parameters.domain_maximum)[channel], safe_div(position, float(parameters.length - 1U)));
     };
     const auto restored = [&](const float3 mapped) {
         const uint3 order = 2U - channel_order(color.bgr);
-        const float chroma = color[order.x] - color[order.z];
-        const float middle = mapped[order.z] + (chroma == 0.0F ? 0.0F : (color[order.y] - color[order.z]) / chroma) * (mapped[order.x] - mapped[order.z]);
+        const float share = channel_fraction(color[order.y], color[order.z], color[order.x]);
+        const float middle = share == 0.0F ? mapped[order.z] : share == 1.0F ? mapped[order.x] : metal::mix(mapped[order.z], mapped[order.x], share);
         return metal::select(mapped, float3(middle), uint3(0U, 1U, 2U) == order.y);
     };
-    const float3 mapped = (parameters.flags & channel_curve_flag_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
-                          : (parameters.flags & channel_curve_flag_half_domain) != 0U ? coded()
-                                                                                      : linear();
-    return parameters.hue_adjust != 0U && present(color) ? restored(mapped) : mapped;
+    const auto mapped = [&] {
+        const float3 value = (parameters.flags & channel_curve_flag_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
+                             : (parameters.flags & channel_curve_flag_half_domain) != 0U ? coded()
+                                                                                         : linear();
+        return parameters.hue_adjust != 0U && present(color) ? restored(value) : value;
+    };
+    return parameters.length == 0U ? color : mapped();
 }
 
 inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
@@ -234,13 +234,14 @@ inline auto agx_log(const float3 light) -> float3 {
         .lin_side_break = packed_float3(black),
         .linear_slope = packed_float3(logarithmic_slope / (black * M_LN2_F))
     };
-    return Inverted ? log_curve_inverse(curve, light) : log_curve_forward(curve, light);
+    return log_curve_applied(curve, light, Inverted);
 }
 
 inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };
     const auto raised = [&](const float3 value) {
-        return metal::select(metal::powr(metal::max(bounded(value), 0.0F), float3(parameters.power)), value, bool3(parameters.clamps == 0U) && value < 0.0F);
+        const float3 signal = metal::select(value, float3(0.0F), metal::isnan(value));
+        return metal::select(metal::powr(metal::max(bounded(signal), 0.0F), float3(parameters.power)), signal, bool3(parameters.clamps == 0U) && signal < 0.0F);
     };
     const auto saturated = [&](const float3 value) {
         const float luma = metal::dot(value, float3(parameters.luma));

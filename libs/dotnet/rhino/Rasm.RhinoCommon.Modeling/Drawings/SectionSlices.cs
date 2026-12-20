@@ -20,15 +20,15 @@ public sealed record SectionSliceShapes(Seq<SectionSlice> Slices) : Shapes {
     protected override IEnumerable<IDisposable> Owned => base.Owned.Concat(Slices.Bind(static slice => slice.Pieces).Choose(static row => row.Piece.Attributes));
 }
 
-public sealed record SectionSlices(FrameArray Planes, Func<Station, double> Thickness) {
+public sealed record SectionSlices(FrameArray Planes, Func<Station, double> Thickness) : IOperation<(RhinoDoc Document, ObjectTarget Target), SectionSliceShapes> {
     public Func<Station, string> Name { get; init; } = static _ => "";
 
     // --- [RUN]
 
     public IO<SectionSliceShapes> Run(RhinoDoc doc, ObjectTarget target)
-        => Tolerances.Read(doc).Bind(tolerances => Run(tolerances, doc, target));
+        => Tolerances.Read(doc).Bind(tolerances => Run(tolerances, (doc, target)));
 
-    public IO<SectionSliceShapes> Run(Conditions conditions, RhinoDoc doc, ObjectTarget target)
+    public IO<SectionSliceShapes> Run(Conditions conditions, (RhinoDoc Document, ObjectTarget Target) subject)
         => (from token in cancelToken
             from active in token.Active
             from stations in IO.lift(() => Planes.Stations(conditions.Tolerances))
@@ -37,7 +37,7 @@ public sealed record SectionSlices(FrameArray Planes, Func<Station, double> Thic
                 return Fault.Unless(thickness is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, thickness, index)
                     .Map(_ => (Station: station, Thickness: thickness, Index: index, Name: Name(station)));
             }))
-            from objects in target.In(doc)
+            from objects in subject.Target.In(subject.Document)
             from slices in sized.MapM(row => SliceAt(row.Station, row.Thickness, row.Name, objects,
                 conditions.Part(row.Index, sized.Count), token))
             from complete in sized.IsEmpty ? conditions.Report(1d, token) : token.Active
@@ -55,7 +55,7 @@ public sealed record SectionSlices(FrameArray Planes, Func<Station, double> Thic
     private static IO<Seq<(Guid ObjectId, GeometryPair Piece)>> Captured(RhinoObject source, Plane plane, string name, double thickness, double tolerance,
         CancellationToken token)
         => from active in token.Active
-           from made in Shapes.Captured(() => (Geometry: source.CreateSlices(plane, name, thickness, tolerance, out ObjectAttributes[] attributes), Attributes: attributes),
+           from made in Scopes.Captured(() => (Geometry: source.CreateSlices(plane, name, thickness, tolerance, out ObjectAttributes[] attributes), Attributes: attributes),
                static owned => [.. owned.Geometry ?? [], .. owned.Attributes ?? []])
            from complete in token.Active
            from pieces in IO.lift(Conversions.Required(made.Geometry, subject: source.Id))

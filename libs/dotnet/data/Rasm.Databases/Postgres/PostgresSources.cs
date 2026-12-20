@@ -84,7 +84,8 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
     }
 
     internal static IDataProvider Provider { get; } = PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v19);
-    internal Atom<Option<WalFence>> Written { get; } = Atom(Option<WalFence>.None);
+    internal Atom<(Option<WalFence> Fence, long Observed, bool UnknownCommit)> Written { get; } = Atom((Option<WalFence>.None, 0L, false));
+    internal Atom<long> RequiredFence { get; } = Atom(0L);
     internal bool Replicated => Standby.IsSome;
 
     internal NpgsqlDataSource this[SqlAccess access]
@@ -99,7 +100,11 @@ internal sealed class PostgresSources(PostgresAddress address, StoreSchema schem
     internal static IO<PostgresSources> Open(PostgresAddress address, IO<Instant> now)
         => IO.lift(static () => Atom(IO.pure(unit))).Using(release => {
             IO<T> Own<T>(Func<T> create) where T : IAsyncDisposable
-                => IO.lift(create).Bind(resource => release.SwapIO(rest => IO.liftVAsync(() => resource.DisposeAsync().ToUnit()).Ensuring(rest)).Map(_ => resource));
+                => IO.lift(() => {
+                    T resource = create();
+                    _ = release.Swap(rest => IO.liftVAsync(() => resource.DisposeAsync().ToUnit()).Ensuring(rest));
+                    return resource;
+                });
 
             IO<ProjectionCoordinator> Started(IDocumentStore events)
                 => from coordinator in Own(() => new ProjectionCoordinator(events, address.Loggers.Match(

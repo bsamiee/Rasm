@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Numerics;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia;
+using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -16,7 +17,7 @@ namespace Rasm.RhinoCommon.Widgets.Details;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, Func<ColorBinding, Fin<Unicolour>> Color,
-    Func<Readout, string> Written) {
+    QuantityFormat Format, ScalarScope Scope) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
             Vector2d delta = other.Center - Center;
@@ -35,6 +36,13 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     private static readonly StyleRole s_paper = new();
     private static readonly StyleRole s_traced = new();
     private static readonly StyleRole s_lettered = new();
+
+    internal static SKSize LetterSize(TextMetrics text) {
+        SKSize advance = text.Advance;
+        SKRect ink = text.InkBounds;
+        return ink.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(0f, float.Max(-ink.Left, ink.Right - advance.Width)),
+            advance.Height + 2f * float.Max(0f, float.Max(-ink.Top, ink.Bottom - advance.Height)));
+    }
 
     // --- [DRAWING]
 
@@ -71,6 +79,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                        ? Some(Traced(new Figure.Path(path.Through.Map(At)) {
                            Closed = path.Closed || fill.IsSome || hatch.IsSome || !holes.IsEmpty,
                            Holes = holes.Map(static hole => hole.Map(At)),
+                           Interpolation = path.Interpolation,
                        }, ViewStyle.Unpainted with {
                            Strokes = stroke.Map(color => new Stroke(new ColorValue.Fixed(color)) {
                                Cap = path.Cap,
@@ -96,32 +105,29 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     // --- [LETTERING]
 
     private Option<(Pinned Pin, OrientedBox Bounds)> Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Pinned Pin, OrientedBox Bounds)> occupied) {
-        string text = Written(mark.Text);
+        string text = mark.Text.Written(Format, Scope);
         SolvedType type = Theme.Typed(TypeRole.Note);
-        TextFace face = TextFace.Tabular.Combine(type.Face).Combine(Face).Combine(mark.Face);
-        float size = face.Size.IfNone((float)mark.Size);
+        TextFace authored = TextFace.Tabular.Combine(Face).Combine(mark.Face);
+        TextFace face = type.Face.Combine(authored);
+        float size = authored.Size.IfNone((float)mark.Size);
         return mark.Center.IsValid && double.IsFinite(mark.Angle) && size is > 0f and < float.PositiveInfinity && !string.IsNullOrWhiteSpace(text)
             ? Placed()
             : None;
 
         Option<(Pinned Pin, OrientedBox Bounds)> Placed() {
             float stem = Theme.Stem;
+            float halo = float.Max(0f, face.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
             TextFace measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
-            TextMetrics metrics = Theme.Host.Shaping.Measure(text, measured, size, Theme.Host.Format.Culture);
-            double width = double.Max(metrics.Advance.Width, metrics.InkBounds.Width) / 2d + stem;
-            double height = double.Max(metrics.Advance.Height, metrics.InkBounds.Height) / 2d + stem;
+            SKSize extent = LetterSize(Theme.Host.Shaping.Measure(text, measured, size, Format.Culture));
+            double width = extent.Width / 2d + halo;
+            double height = extent.Height / 2d + halo;
             double corner = double.Hypot(width, height);
             (double sine, double cosine) = double.SinCos(mark.Angle);
             Vector2d along = new(cosine, sine);
             Vector2d normal = new(-sine, cosine);
+            Seq<double> sides = [0d, 1d, -1d];
             Seq<Vector2d> offsets = mark.Offsets.IsEmpty
-                ? [
-                    Vector2d.Zero,
-                    normal * (2d * height), -normal * (2d * height),
-                    along * width, -along * width,
-                    along * width + normal * (2d * height), along * width - normal * (2d * height),
-                    -along * width + normal * (2d * height), -along * width - normal * (2d * height),
-                ]
+                ? from across in sides from up in sides select along * (across * width) + normal * (up * 2d * height)
                 : mark.Offsets;
             return Ranked.First(offsets.Filter(static offset => offset.IsValid).Choose(offset => Fitted(mark.Center + offset)),
                 held => (occupied.Sum(other => held.Bounds.Overlap(other.Bounds)), -held.Scale, (held.At - mark.Center).SquareLength))
@@ -148,30 +154,19 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                 Vector2d direction = offset.IsTiny() ? Vector2d.Zero : offset / offset.Length;
                 Point2d at = Point2d.Origin + direction * double.Min(offset.Length,
                     double.Max(0d, Radius * outline.Reach(direction) - (width * double.Abs(direction * along) + height * double.Abs(direction * normal)) - stem));
-                double clearance = double.Max(0d, Radius * outline.Signed((at - Point2d.Origin) / Radius));
-                Point2d anchor = clearance > stem ? at : Point2d.Origin;
-                return (anchor, OutlineScale(outline, anchor));
+                Vector2d normalized = (at - Point2d.Origin) / Radius;
+                return outline.Signed(normalized) > stem / Radius
+                    ? (at, Scale(normalized)) : (Point2d.Origin, Scale(Vector2d.Zero));
+
+                float Scale(Vector2d origin) => (float)outline.BoxScale(origin, along * (width / Radius), normal * (height / Radius), stem / Radius);
             }
 
-            float OutlineScale(LensOutline outline, Point2d anchor) {
-                Vector2d origin = (anchor - Point2d.Origin) / Radius;
-                Vector2d across = along * width;
-                Vector2d up = normal * height;
-                Seq<Vector2d> corners = [across + up, -across + up, -across - up, across - up];
-                double rayScale = corners.Map(delta => double.Max(0d, Radius * outline.ReachFrom(origin, delta / corner) - stem) / corner)
-                    .Min(1d);
-                Seq<Vector2d> perimeter = [corners[0], up, corners[1], -across, corners[2], -up, corners[3], across];
-                bool clear = rayScale > 0d && outline.Contains(perimeter.Map(delta => origin + delta * (rayScale / Radius)).Strict(), stem / Radius);
-                double fallback = double.Min(1d, double.Max(0d, Radius * outline.Signed(origin) - stem) / corner);
-                return (float)(clear ? rayScale : double.Min(rayScale, fallback));
-            }
-
-            Pinned Built(Point2d center, float scale) => new(At(center), new View.Text(text) {
+            Pinned Built(Point2d center, float scale) => new(At(center), new View.Text(new Span(text) { Language = Format.Culture }) {
                 Role = TypeRole.Note,
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
                     Text = new ColorValue.Fixed(ink),
-                    Face = TextFace.Tabular.Combine(Face).Combine(mark.Face) with {
+                    Face = authored with {
                         Size = size,
                         Halo = face.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
                     },

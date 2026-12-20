@@ -64,6 +64,8 @@
 
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
         <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
+        <None Include="$(RepositoryRoot).config/dotnet/MemberRoles.props" Pack="true" PackagePath="buildTransitive/$(MSBuildProjectName).props"
+            Condition="Exists('buildTransitive/MemberRoles.$(MSBuildProjectName).txt') and !Exists('buildTransitive/$(MSBuildProjectName).props')" />
     </ItemGroup>
 
     <ItemGroup Label="Apple Deployment" Condition="('$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true') and '$(EmbedMetalLibrary)' != 'true'">

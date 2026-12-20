@@ -47,7 +47,7 @@ public static class HeldKeys {
     internal static unsafe IO<HeldKey> Current
         => IO.lift(static () => Native.Available
             ? Native.Value<rhino_key_flags>(nameof(Read), static keys => HostNative.rhino_held_keys_read(keys)).Map(static keys => (HeldKey)keys)
-            : Fin.Succ(PressedAt(Keyboard.Modifiers, Mouse.Buttons)));
+            : PressedAt(Keyboard.Modifiers, Mouse.Buttons));
 
     private static HeldKey PressedAt(Keys keys, MouseButtons buttons)
         => s_modifiers.Fold(HeldKey.None, (held, row) => keys.HasFlag(row.Key) ? held | row.Held : held)

@@ -48,6 +48,7 @@
         <PackageReference Include="GraphShape" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="Singulink.Collections.Weak" />
+        <PackageReference Include="Sugiyama" />
         <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
@@ -72,6 +73,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Documents">
+        <PackageReference Include="AngleSharp" />
+        <PackageReference Include="DiffPlex" />
         <PackageReference Include="Markdig" />
     </ItemGroup>
 

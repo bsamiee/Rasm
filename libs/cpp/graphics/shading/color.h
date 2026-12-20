@@ -44,7 +44,7 @@ static inline auto premultiply(const metal::vec<T, 4> straight, const T coverage
 
 template <typename T>
 static inline auto unpremultiply(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
-    return color.a > T(0) ? metal::vec<T, 4>(color.rgb / color.a, color.a) : metal::vec<T, 4>(T(0));
+    return color.a > T(0) ? metal::vec<T, 4>(metal::vec<T, 3>(float3(color.rgb) / float(color.a)), color.a) : metal::vec<T, 4>(T(0));
 }
 
 template <typename T>
@@ -59,7 +59,7 @@ static inline auto premultiply_translucent(const metal::vec<T, 4> straight) -> m
 
 template <typename T>
 static inline auto unpremultiply_translucent(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
-    return metal::vec<T, 4>(color.rgb / translucency(color.a), color.a);
+    return metal::vec<T, 4>(metal::vec<T, 3>(float3(color.rgb) / float(translucency(color.a))), color.a);
 }
 
 template <typename T, typename Map>
@@ -69,6 +69,14 @@ static inline auto map_unpremultiplied(const metal::vec<T, 4> color, const Map m
 }
 
 // --- [LEVELS]
+
+template <typename T>
+static inline auto channel_fraction(const T value, const T first, const T last) -> T {
+    const auto wide = metal::isinf(last - first) && metal::isfinite(first) && metal::isfinite(last);
+    const auto offset = [&](const T end) { return metal::select(end - first, 0.5F * end - 0.5F * first, wide); };
+    const T span = offset(last);
+    return metal::saturate(metal::select(T(0.0F), offset(value) / metal::select(span, T(1.0F), span == 0.0F), span != 0.0F));
+}
 
 template <typename T>
 static inline auto rec709_luma(const metal::vec<T, 3> rgb) -> T {
@@ -119,37 +127,32 @@ static inline auto display_decoded(const float3 rgb, const metal_display_encodin
     return wide_gamut(encoding) ? display_p3_to_srgb * linear : linear;
 }
 
-static inline auto display_encoded_premultiplied(const float4 color, const metal_display_encoding encoding) -> float4 {
-    const auto encoded = [encoding](const float3 rgb) { return display_encoded(rgb, encoding); };
-    return transferred(encoding) ? map_unpremultiplied(color, encoded) : float4(encoded(color.rgb), color.a);
+template <bool Encode>
+static inline auto display_associated(const float4 color, const metal_display_encoding encoding) -> float4 {
+    const auto transfer = [encoding](const float3 rgb) { return Encode ? display_encoded(rgb, encoding) : display_decoded(rgb, encoding); };
+    return transferred(encoding) ? map_unpremultiplied(color, transfer) : float4(transfer(color.rgb), color.a);
 }
 
-static inline auto display_decoded_premultiplied(const float4 color, const metal_display_encoding encoding) -> float4 {
-    const auto decoded = [encoding](const float3 rgb) { return display_decoded(rgb, encoding); };
-    return transferred(encoding) ? map_unpremultiplied(color, decoded) : float4(decoded(color.rgb), color.a);
-}
+static inline auto display_encoded_premultiplied(const float4 color, const metal_display_encoding encoding) -> float4 { return display_associated<true>(color, encoding); }
 
-static inline auto display_decoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
+static inline auto display_decoded_premultiplied(const float4 color, const metal_display_encoding encoding) -> float4 { return display_associated<false>(color, encoding); }
+
+template <bool Encode>
+static inline auto display_pixel(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
+    const auto transfer = [&](const float3 rgb) { return Encode ? display_encoded(rgb, stored.encoding) : display_decoded(rgb, stored.encoding); };
     switch (stored.alpha) {
     case metal_pixel_alpha_premultiplied:
-        return display_decoded_premultiplied(pixel, stored.encoding);
+        return display_associated<Encode>(pixel, stored.encoding);
     case metal_pixel_alpha_straight:
-        return premultiply(float4(display_decoded(pixel.rgb, stored.encoding), pixel.a));
+        return Encode ? float4(transfer(unpremultiply(pixel).rgb), pixel.a) : premultiply(float4(transfer(pixel.rgb), pixel.a));
     case metal_pixel_alpha_opaque:
-        return float4(display_decoded(pixel.rgb, stored.encoding), 1.0F);
+        return float4(transfer(pixel.rgb), 1.0F);
     }
 }
 
-static inline auto display_encoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
-    switch (stored.alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return display_encoded_premultiplied(pixel, stored.encoding);
-    case metal_pixel_alpha_straight:
-        return float4(display_encoded(unpremultiply(pixel).rgb, stored.encoding), pixel.a);
-    case metal_pixel_alpha_opaque:
-        return float4(display_encoded(pixel.rgb, stored.encoding), 1.0F);
-    }
-}
+static inline auto display_decoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 { return display_pixel<false>(pixel, stored); }
+
+static inline auto display_encoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 { return display_pixel<true>(pixel, stored); }
 
 static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {
     const float3 spread = 1.0F + offset;
@@ -167,12 +170,12 @@ static inline auto power_curve_with_toe(const float3 magnitude, const float3 pow
 
 static inline auto ign_dither(const float2 pixel) -> float { return metal::fract(52.9829189F * metal::fract(metal::dot(pixel, float2(0.06711056F, 0.00583715F)))); }
 
-static inline auto dither_8bit_offset(const float2 pixel) -> float { return (ign_dither(pixel) + ign_dither(pixel + float2(17.0F, 59.0F)) - 1.0F) * (0.5F / 255.0F); }
+static inline auto dither_8bit_offset(const float2 pixel) -> half { return half((ign_dither(pixel) + ign_dither(pixel + float2(17.0F, 59.0F)) - 1.0F) * (0.5F / 255.0F)); }
 
 static inline auto dithered(const half4 color, const float2 pixel) -> half4 {
-    const float3 rgb(color.rgb);
+    const float3 rgb = float3(color.rgb);
     const float alpha = float(color.a);
-    const float3 adjusted = metal::clamp(rgb + dither_8bit_offset(pixel) * alpha, 0.0F, metal::max(alpha, 0.0F));
+    const float3 adjusted = metal::clamp(rgb + float(dither_8bit_offset(pixel)) * alpha, 0.0F, metal::max(alpha, 0.0F));
     return half4(half3(metal::select(rgb, adjusted, rgb >= 0.0F && rgb <= alpha)), color.a);
 }
 

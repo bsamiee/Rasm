@@ -55,6 +55,8 @@ struct Metric_camera {
 
     auto project(const uint2, const float3 world) const -> Projected { return projected(lens, window, view(world)); }
 
+    auto project_direction(const float3 world) const -> float2 { return present(located(lens, window, world * axes), lens.kind != metal_projection_code_orthographic); }
+
     static auto covers(const float depth) -> bool { return surface_depth(depth); }
 };
 #endif

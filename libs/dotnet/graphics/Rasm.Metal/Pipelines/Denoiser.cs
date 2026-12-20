@@ -1,5 +1,3 @@
-using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
@@ -81,11 +79,12 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class Denoiser {
-    private readonly record struct Transfer(IMTLTexture Texture, IMTLBuffer Buffer, nuint Offset, nuint RowBytes) {
+    private readonly record struct Transfer(IMTLTexture Texture, IMTLBuffer Buffer, nuint Offset, nuint RowBytes, bool RequiresCopy) {
         internal metal_denoise_plane Plane
-            => new() { buffer = (void*)(nint)Buffer.Handle, byte_offset = Offset, row_bytes = RowBytes, format = metal_pixel_format.float4 };
-
-        internal bool RequiresCopy => Texture.Buffer?.Handle != Buffer.Handle;
+            => new() {
+                buffer = (void*)(nint)Buffer.Handle, byte_offset = Offset, row_bytes = RowBytes,
+                format = Texture.PixelFormat is MTLPixelFormat.RGBA16Float ? metal_pixel_format.half4 : metal_pixel_format.float4,
+            };
 
         internal static Option<Transfer> Borrowed(IMTLTexture texture)
             => texture is {
@@ -93,11 +92,12 @@ internal static unsafe class Denoiser {
                 TextureType: MTLTextureType.k2D,
                 Buffer: { HazardTrackingMode: MTLHazardTrackingMode.Tracked, StorageMode: MTLStorageMode.Private or MTLStorageMode.Shared } buffer,
                 BufferBytesPerRow: > 0 and var row,
-            } ? Some(new Transfer(texture, buffer, texture.BufferOffset, row)) : None;
+            } ? Some(new Transfer(texture, buffer, texture.BufferOffset, row, RequiresCopy: false)) : None;
 
         internal static IO<Transfer> Staged(CommandScope scope, IMTLTexture texture, PixelExtent extent) {
-            nuint row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>();
-            return scope.Rented(row * (nuint)extent.Height).Map(buffer => new Transfer(texture, buffer, 0, row));
+            int scalar = texture.PixelFormat is MTLPixelFormat.RGBA16Float ? sizeof(Half) : sizeof(float);
+            nuint row = (nuint)extent.Width * 4u * (nuint)scalar;
+            return scope.Rented(row * (nuint)extent.Height).Map(buffer => new Transfer(texture, buffer, 0, row, RequiresCopy: true));
         }
     }
 
@@ -150,8 +150,15 @@ internal static unsafe class Denoiser {
                 from main in Read(scope, color, extent)
                 from albedo in guides.TraverseM(guide => scope.Image(guide.Albedo).Bind(image => Read(scope, image, extent))).As()
                 from normal in guides.Bind(static guide => guide.Normal).TraverseM(guide => scope.Image(guide).Bind(image => Read(scope, image, extent))).As()
-                from output in main.RequiresCopy ? IO.pure(main) : Transfer.Staged(scope, color.Texture, extent)
-                from copied in scope.Stream.Blit(blit => output.Cons(albedo.ToSeq() + normal.ToSeq())
+                let sharesFormat = color.PixelFormat == destination.PixelFormat
+                from output in (sharesFormat, main.RequiresCopy) switch {
+                    (true, true) => IO.pure(main),
+                    (true, false) => Transfer.Staged(scope, color.Texture, extent),
+                    (false, _) => Transfer.Staged(scope, destination.Texture, extent),
+                }
+                from initialized in sharesFormat ? IO.pure(unit) : IO.lift(() => scope.Stream.Transfer(
+                    color.Texture, destination.Texture, None, None, scope.Encoder.Pipelines)).Bind(static transfer => transfer)
+                from copied in scope.Stream.Blit(blit => (Seq(main, output) + albedo.ToSeq() + normal.ToSeq()).Distinct()
                     .Filter(static transfer => transfer.RequiresCopy)
                     .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, copy.Offset, copy.RowBytes, 0)))
                 from committed in IO.lift(scope.Stream.CommitAndContinue)
@@ -166,16 +173,19 @@ internal static unsafe class Denoiser {
                     kind = kind,
                     quality = pass.Quality.Code(),
                     flags = flags,
-                    memory_budget_mib = pass.MemoryBudgetMiB,
+                    memory_budget_mib = pass.MemoryBudgetMiB.IfNone(uint.MaxValue),
                 }))
                 from loaded in scope.Stream.Blit(blit => blit.CopyFromBuffer(output.Buffer, output.Offset, output.RowBytes, 0, size, destination.Texture, 0, 0, default))
                 select loaded).Bracket();
     }
 
-    private static IO<PixelExtent> Plane(MPSImage image)
-        => from extent in image.Colored
-           from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
-           select extent;
+    private static IO<PixelExtent> Plane(MPSImage image) {
+        IMTLTexture texture = image.Texture;
+        return IO.lift(Fault.Unless(
+                texture is { TextureType: MTLTextureType.k2D, PixelFormat: MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA32Float },
+                ImagingReason.Unsupported, (texture.TextureType, texture.PixelFormat)))
+            .Bind(_ => IO.lift(image.Dimensions));
+    }
 
     private static IO<Transfer> Read(CommandScope scope, MPSImage image, PixelExtent extent)
         => from size in Plane(image)

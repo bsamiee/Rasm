@@ -63,15 +63,12 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         => Contain(() => {
             if (_definition is not AnalysisDefinition.Wireframe && obj.UsePreviewMesh)
                 attributes.MeshSpecificAttributes.ShowMeshWires = true;
-            switch (_definition) {
-                case AnalysisDefinition.FalseColor mode:
-                    attributes.ShadeVertexColors = true;
-                    mode.PrepareAttributes.Iter(configure => configure(obj, attributes));
-                    break;
-                case AnalysisDefinition.Texture texture:
-                    texture.SetUp(obj, attributes);
-                    break;
-            }
+
+            if (_definition is AnalysisDefinition.FalseColor mode) {
+                attributes.ShadeVertexColors = true;
+                mode.PrepareAttributes.Iter(configure => configure(obj, attributes));
+            } else if (_definition is AnalysisDefinition.Texture texture)
+                texture.SetUp(obj, attributes);
         });
 
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes) {
@@ -84,7 +81,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
             Fin<AnalysisSamples> Sample(Mesh mesh, int index) => mode.Sample(obj, index, mesh);
             Fin<ColorLookup> Compile() => palette.Compile(units);
 
-            return _lookup.Swap(held => held.Filter(row => row.Palette == palette && row.Units == units) || Some((palette, units, new Lazy<Fin<ColorLookup>>(Compile))))
+            return _lookup.Swap(held => held.Exists(row => row.Palette == palette && row.Units == units) ? held : Some((palette, units, new Lazy<Fin<ColorLookup>>(Compile))))
                 .Match(Some: static row => row.Lookup.Value, None: Compile)
                 .Bind(lookup => mode.Cache.Match(
                     Some: row => row.Cache.PaintExisting(obj, meshes, row.Request(obj), Sample, lookup),

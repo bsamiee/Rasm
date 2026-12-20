@@ -10,17 +10,21 @@
 
 TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires only its runtime serial", "[rhino][document]") {
     REQUIRE(ready());
+    const auto* const live = &*document();
     const auto retired = [&] {
         const test::Headless_document another;
         REQUIRE(another.ready());
-        CHECK(&*another.document() != &*document());
+        auto& isolated = *another.document();
+        CHECK(&isolated != live);
         CHECK(another.serial() != serial());
-        REQUIRE(another.document()->AddPointObject(ON_3dPoint::Origin) != nullptr);
+        REQUIRE(isolated.AddPointObject(ON_3dPoint::Origin) != nullptr);
         return another.serial();
     }();
     CHECK(CRhinoDoc::FromRuntimeSerialNumber(retired) == nullptr);
-    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == &*document());
-    REQUIRE(document()->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
+    const auto still_live = document();
+    REQUIRE(still_live.has_value());
+    REQUIRE(&*still_live == live);
+    REQUIRE(still_live->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
 }
 
 TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native close and worker creation leaves the live document intact", "[rhino][document]") {

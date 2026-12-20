@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using BitFaster.Caching.Lru;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Media;
@@ -51,7 +50,10 @@ internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
     internal HashSet<Seq<Key>> Changed { get; init; }
     internal Option<Seq<Key>> Hovered { get; init; }
+    internal HashMap<Key, HashMap<int, float>> SharedColumns { get; init; }
     internal bool Mirrors { get; init; } = Format.Culture.TextInfo.IsRightToLeft;
+    internal float Height { get; init; } = float.PositiveInfinity;
+    internal bool Adapts { get; init; } = true;
 }
 
 internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, PhysicalAxis Along) {
@@ -60,12 +62,11 @@ internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, Physic
     internal float FittingSpace => float.Max(0f, MathF.BitIncrement(Along.End(Layout.Frame)) - Along.Of(Layout.Frame.Location) - 2f * Layout.Inset);
     internal (float Start, float Extent) Band => (Start, Space);
 
-    internal float Flowed(float start, float extent) => Along == PhysicalAxis.Horizontal && Pass.Mirrors ? 2f * Start + Space - start - extent : start;
+    internal float Flowed(float start, float extent) => Along == PhysicalAxis.Horizontal && Pass.Mirrors ? (float)(2d * Start + Space - start - extent) : start;
 }
 
 internal closed record LayoutNode {
-    private static readonly Lazy<float> s_nothing = new(0f);
-    private static readonly ConditionalWeakTable<LayoutNode, FastConcurrentLru<(bool Min, PhysicalAxis Along, int ProposalBits), float>> s_measurements = [];
+    private static readonly ConditionalWeakTable<LayoutNode, Lazy<float>> s_minimumWidths = [];
     private readonly object _structure = new();
 
     public virtual bool Equals([NotNullWhen(true)] LayoutNode? other) => ReferenceEquals(this, other);
@@ -80,24 +81,24 @@ internal closed record LayoutNode {
     internal required Cascade Inner { get; init; }
     internal required RoleStyle Style { get; init; }
     internal HashSet<StyleState> Live { get; init; }
-    internal HashMap<int, float> Columns { get; init; }
-    internal HashMap<Key, float> MeasuredExtents { get; init; }
-    internal Option<VirtualExtentIndex> Virtual { get; init; }
+    internal HashMap<int, float> Columns { get; init { field = value; _structure = new(); } }
+    internal Option<(float CrossExtent, VirtualExtentIndex Index)> Virtual { get; init; }
     internal bool Mirrors { get; init; }
+    internal bool HasSharedColumns => HasSharedMembers || View is View.Grid { Columns.Shared.IsSome: true };
+    internal SKSize Offer { get; init; }
     internal SKSize Intrinsic { get; init; }
-    internal Lazy<float> Least { get; init; } = s_nothing;
     internal SKRect Frame { get; init { field = value; Settled = None; } }
-    internal SKRect Data { get; init; }
+    internal SKRect Data { get; init { field = value; Settled = None; } }
     internal Corners Corners { get; init; }
     internal Seq<LayoutNode> Children { get; init { field = value; Settled = None; } }
-    internal Seq<LayoutNode> Members { get; init { field = value; Settled = None; } }
+    internal Seq<LayoutNode> Members { get; init { field = value; HasSharedMembers = value.Exists(static member => member.HasSharedColumns); Settled = None; } }
     internal Seq<int> Ordinals { get; init; }
+    private bool HasSharedMembers { get; init; }
     private Option<(Option<PlotFrame> Plot, Option<float> Rounded, SKRect Ink, SKRect Reach,
-        SKRect Touch, uint Self, uint Subtree)> Settled { get; init; }
+        SKRect Touch, uint Self, uint Subtree, HashMap<LayoutNode, float> StickyLimits)> Settled { get; init; }
 
-    internal float CachedMeasurement(bool min, PhysicalAxis along, float proposal, Func<LayoutNode, float> compute)
-        => s_measurements.GetValue(this, static _ => new FastConcurrentLru<(bool, PhysicalAxis, int), float>(capacity: 16))
-            .GetOrAdd((min, along, BitConverter.SingleToInt32Bits(proposal)), static (_, state) => state.Compute(state.Node), (Node: this, Compute: compute));
+    internal Lazy<float> Least => s_minimumWidths.GetValue(this, static node => new(
+        () => Layouts.Measure(node, PhysicalAxis.Horizontal, float.PositiveInfinity, minimum: true)));
 
     // --- [PROJECTIONS]
 
@@ -149,11 +150,7 @@ internal closed record LayoutNode {
 
     internal bool IsHandle => Path.Last == Some(Key.Slot.Handle);
 
-    internal Option<Text> TextNode
-        => this switch {
-            Text text => text,
-            Box => None,
-        };
+    internal Option<Text> TextNode => this is Text text ? Some(text) : None;
 
     internal float Alpha => (float)View.Style.Opacity * (ReferenceEquals(Style, Cascade.Enclosing) ? 1f : Style.Opacity);
 
@@ -164,8 +161,6 @@ internal closed record LayoutNode {
     private float Overhang => View.Style.Role.IsSome || View.Traced.IsSome ? Style.Overhang : 0f;
 
     private protected virtual SKRect Ink(Option<PlotFrame> plot) => SKRect.Inflate(Frame, Overhang, Overhang);
-
-    private Option<float> Rounded => Settled.Bind(static held => held.Rounded);
 
     internal Option<PlotFrame> Plotted(SKPoint origin) => View.Case<View.Plotted>().Map(plotted => plotted.Plane.In(Data).Translated(origin));
 
@@ -188,14 +183,29 @@ internal closed record LayoutNode {
 
     internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, States);
 
-    internal SKRect Pictured(View.Image image) => image.Rules.Fit.Fitted(ContentBox, Layouts.Points(image));
+    internal SKRect Pictured(View.Image image) => image.Rules.Fitted(ContentBox, image.Source.Info.Size);
 
-    internal SKRect Flowed(SKRect rect, bool mirrors) => mirrors ? SKRect.Create(2f * ContentBox.MidX - rect.Right, rect.Top, rect.Width, rect.Height) : rect;
+    internal SKRect Flowed(SKRect rect, bool mirrors) {
+        double across = double.Max(Frame.Width, 2d * Inset);
+        return mirrors ? new SKRect((float)(across - rect.Right), rect.Top, (float)(across - rect.Left), rect.Bottom) : rect;
+    }
 
     internal SKMatrix Turned(SKMatrix turn, SKPoint origin) {
         SKPoint pivot = new(origin.X + Frame.Width / 2f, origin.Y + Frame.Height / 2f);
         return SKMatrix.CreateTranslation(-pivot.X, -pivot.Y).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(pivot.X, pivot.Y));
     }
+
+    internal SKPoint Stuck(LayoutNode child, SKPoint origin, SKRect clip)
+        => child.View.BoxSizing.Sticks.Map(axis => {
+            bool reversed = Mirrors && axis == PhysicalAxis.Horizontal;
+            float direction = reversed ? -1f : 1f;
+            float start = direction * (axis.Of(origin) + (reversed ? child.Frame.Right : axis.Of(child.Frame.Location)));
+            float edge = direction * (reversed ? clip.Right : axis.Of(clip.Location));
+            float limit = Settled.Map(static held => held.StickyLimits).IfNone(() => StickyLimitsOf(Children)).Find(child)
+                .IfNone(() => reversed ? ContentBox.Left : axis.End(ContentBox));
+            float end = direction * (axis.Of(origin) + limit) - axis.Of(child.Frame.Size);
+            return (SKPoint)axis.With(Vector2.Zero, direction * (float.Clamp(edge, start, float.Max(start, end)) - start));
+        }).IfNone(SKPoint.Empty);
 
     // --- [SETTLING]
 
@@ -203,16 +213,15 @@ internal closed record LayoutNode {
         => Settled.Filter(held => held.Plot == plot).Map(_ => this).IfNone(() => {
             Option<PlotFrame> inner = Plotted(SKPoint.Empty) || plot.Map(held => held.Translated(SKPoint.Empty - Frame.Location));
             Seq<LayoutNode> children = Children.Map(child => child.Cornered(inner)).Strict();
-            Seq<float> inside = children.Choose(static child => child.Rounded).Strict();
-            float innerRadius = inside.Max(0f);
+            Option<float> inside = children.Choose(static child => child.Settled.Bind(static held => held.Rounded))
+                .Fold(Option<float>.None, static (radius, next) => Some(radius.Fold(next, float.Max)));
             Rounding rounding = Cascade.Theme.Theme.Rounding;
-            Option<float> most = rounding.Most.Map(Cascade.Theme.Points);
-            float radius = (View.Style.Role.IsSome, Style.Shape is Shape.Capsule, Style.Cascaded.Lengths.ContainsKey(StyleLength.Radius), inside.IsEmpty) switch {
-                (false, _, _, _) => 0f,
-                (true, true, _, _) => float.Min(Frame.Width, Frame.Height) / 2f,
-                (true, false, true, _) => Style[StyleLength.Radius],
-                (true, false, false, true) => most.Fold(rounding.Share * Cascade.Theme.Control, float.Min),
-                (true, false, false, false) => most.Fold(innerRadius + Inset, float.Min),
+            float radius = (View.Style.Role.IsSome, Style.Shape, Style.Cascaded.Lengths.ContainsKey(StyleLength.Radius)) switch {
+                (false, _, _) => 0f,
+                (true, Shape.Capsule, _) => float.Min(Frame.Width, Frame.Height) / 2f,
+                (true, _, true) => Style[StyleLength.Radius],
+                (true, _, false) => rounding.Most.Map(Cascade.Theme.Points)
+                    .Fold(inside.Map(value => value + Inset).IfNone(() => rounding.Share * Cascade.Theme.Control), float.Min),
             };
             Corners corners = new Corners(new Vector4(radius)).Fitted(Frame.Size);
             SKRect Projected(LayoutNode child, SKRect box)
@@ -228,18 +237,17 @@ internal closed record LayoutNode {
             uint subtree = children.Fold(self, static (mask, child) => mask | child.SubtreeTraits);
             return WithChildren(children) with {
                 Corners = corners,
-                Settled = (plot,
-                    (HasBackground, inside.IsEmpty) switch {
-                        (true, _) => Some(corners.Largest),
-                        (false, true) => None,
-                        (false, false) => Some(innerRadius),
-                    },
-                    ink, spilled.Reach,
-                    spilled.Touch,
-                    self,
-                    subtree),
+                Settled = (plot, HasBackground ? Some(corners.Largest) : inside, ink, spilled.Reach, spilled.Touch, self, subtree, StickyLimitsOf(children)),
             };
         });
+
+    private HashMap<LayoutNode, float> StickyLimitsOf(Seq<LayoutNode> children) {
+        SKRect box = ContentBox;
+        return children.FoldBack((Limits: HashMap<LayoutNode, float>(), Next: new Vector2(Mirrors ? box.Left : box.Right, box.Bottom)),
+            (state, child) => child.View.BoxSizing.Sticks.Map(axis => (
+                Limits: state.Limits.AddOrUpdate(child, axis.Of(state.Next)),
+                Next: axis.With(state.Next, Mirrors && axis == PhysicalAxis.Horizontal ? child.Frame.Right : axis.Of(child.Frame.Location)))).IfNone(state)).Limits;
+    }
 
     internal LayoutNode WithChildren(Seq<LayoutNode> children)
         => Children == children ? this : this with { Children = children, Members = Corresponding(Members, Children, children) };
@@ -247,20 +255,19 @@ internal closed record LayoutNode {
     internal LayoutNode WithMembers(Seq<LayoutNode> members)
         => Members == members ? this : this with { Members = members, Children = Corresponding(Children, Members, members) };
 
-    private static Seq<LayoutNode> Corresponding(Seq<LayoutNode> nodes, Seq<LayoutNode> before, Seq<LayoutNode> after)
-        => nodes == before ? after : Rebound(nodes, after);
+    private static Seq<LayoutNode> Corresponding(Seq<LayoutNode> nodes, Seq<LayoutNode> before, Seq<LayoutNode> after) {
+        return nodes == before ? after : nodes.IsEmpty || after.IsEmpty ? nodes : Replace();
 
-    private static Seq<LayoutNode> Rebound(Seq<LayoutNode> nodes, Seq<LayoutNode> after) {
-        HashMap<Seq<Key>, LayoutNode> replacements = toHashMap(after.Map(static node => (node.Path, node)));
-        return nodes.Map(node => replacements.Find(node.Path).IfNone(node)).Strict();
+        Seq<LayoutNode> Replace() {
+            HashMap<Seq<Key>, LayoutNode> replacements = toHashMap(after.Map(static node => (node.Path, node)));
+            return nodes.Map(node => replacements.Find(node.Path).IfNone(node)).Strict();
+        }
     }
 
     private static SKRect Joined(SKRect reach, SKRect other)
-        => (reach.IsEmpty, other.IsEmpty) switch {
-            (_, true) => reach,
-            (true, false) => other,
-            (false, false) => SKRect.Union(reach, other),
-        };
+        => other is { Width: > 0f, Height: > 0f }
+            ? reach is { Width: > 0f, Height: > 0f } ? SKRect.Union(reach, other) : other
+            : reach;
 
     // --- [CASES]
 

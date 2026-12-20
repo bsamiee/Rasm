@@ -131,6 +131,7 @@ public closed record AnalysisSamples {
                 double scaled = value * factor;
                 value = RhinoMath.IsValidDouble(value) && RhinoMath.IsValidDouble(scaled) ? scaled : double.NaN;
             }
+
         return projected;
     }
 
@@ -188,6 +189,7 @@ public closed record AnalysisSamples {
             if (RhinoMath.IsValidDouble(sample))
                 target[index] = sample;
         }
+
         return unit;
 
         double Face(int index) {
@@ -210,6 +212,7 @@ public closed record AnalysisSamples {
                     valid++;
                 }
             }
+
             return valid is 0 ? double.NaN : sum / valid;
         }
     }

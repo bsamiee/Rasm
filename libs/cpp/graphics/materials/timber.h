@@ -191,12 +191,12 @@ struct Timber {
             return windows.cells(float2(0.0F), metal::float3x4(0.0F), [&](const float2 id, const float2 position, const metal::float3x4 held) {
                 const float2 center = 0.5F - position;
                 const Chart_footprint relative{float2(0.0F), footprint.dx, footprint.dy};
-                const auto portion = relative.clipped(at, record.board, center - inset, center + inset);
+                const auto portion = relative.clipped(at, center - inset, center + inset);
                 return portion.area > 0.0F ? held + stock(field, portion.at, frame, chart, id, shared) * portion.area : held;
             });
         };
         const auto broad = [&] {
-            const float2 coverage = periodic_band(local, span, 2.0F * inset);
+            const float2 coverage(Band_profile{inset.x}(local.x, float2(footprint.dx.x, footprint.dy.x)).x, Band_profile{inset.y}(local.y, float2(footprint.dx.y, footprint.dy.y)).x);
             return (shared ? stock(field, at, frame, chart, cell, true) : averaged()) * (coverage.x * coverage.y);
         };
         const auto sample = crossfade(resolved, gathered, broad);

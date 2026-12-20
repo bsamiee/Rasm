@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Collections.Generic;
 using System.Data;
-using System.Data.Common;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -61,33 +60,27 @@ public static class PostgresCopy {
         where T : class
         => Operation.For<PostgresInterpreter, ulong>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: true)
             .Bind(selected => {
-                string command = $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) FROM STDIN (FORMAT BINARY)";
-                return postgres.Session(SqlAccess.Write, Imported, Some(IsolationLevel.ReadCommitted), scope);
-
-                IO<ulong> Imported(DataConnection db)
-                    => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Bind(Import);
-
-                IO<ulong> Import(DbConnection connection)
-                    => IO.liftAsync(env => ((NpgsqlConnection)connection).BeginBinaryImportAsync(command, env.Token)).Using(Copied);
-
-                IO<ulong> Copied(NpgsqlBinaryImporter importer)
+                IO<ulong> Copy(NpgsqlBinaryImporter importer)
                     => produce(importer, selected.Columns).Bind(_ => IO.liftVAsync(env => importer.CompleteAsync(env.Token)));
+
+                return postgres.Session(SqlAccess.Write, db => Opened(db).Bind(connection =>
+                    IO.liftAsync(env => connection.BeginBinaryImportAsync(
+                            $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) FROM STDIN (FORMAT BINARY)", env.Token))
+                        .Using(Copy)), Some(IsolationLevel.ReadCommitted), scope);
             }));
 
     public static Operation<TResult> ExportBinary<T, TResult>(Func<NpgsqlBinaryExporter, CancellationToken, ValueTask<TResult>> consume,
         Seq<ColumnRef<T>> columns = default) where T : class
         => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: false)
-            .Bind(selected => {
-                string command = $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) TO STDOUT (FORMAT BINARY)";
-                return postgres.Session(SqlAccess.Read, db => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token))
-                    .Map(static open => (NpgsqlConnection)open)
-                    .Bind(connection => IO.liftAsync(env => connection.BeginBinaryExportAsync(command, env.Token)).Using(
-                        exporter => IO.liftVAsync(env => consume(exporter, env.Token)),
-                        static (exporter, outcome) => when(outcome.IsFail, IO.liftAsync(() => exporter.CancelAsync().ToUnit()).IfFail(static _ => unitIO))
-                            .As()
-                            .Ensuring(IO.liftVAsync(() => exporter.DisposeAsync().ToUnit())))),
-                    scope: scope);
-            }));
+            .Bind(selected => postgres.Session(SqlAccess.Read, db => Opened(db).Bind(connection =>
+                IO.liftAsync(env => connection.BeginBinaryExportAsync(
+                        $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) TO STDOUT (FORMAT BINARY)", env.Token))
+                    .Using(exporter => IO.liftVAsync(env => consume(exporter, env.Token)),
+                        static (exporter, outcome) => when(outcome.IsFail, IO.liftAsync(() => exporter.CancelAsync().ToUnit())).As()
+                            .Ensuring(IO.liftVAsync(() => exporter.DisposeAsync().ToUnit())))), scope: scope)));
+
+    private static IO<NpgsqlConnection> Opened(DataConnection db)
+        => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static connection => (NpgsqlConnection)connection);
 
     public static Operation<TResult> ExportQuery<T, TResult>(Func<IDataContext, IQueryable<T>> query, Func<NpgsqlDataReader, CancellationToken, ValueTask<TResult>> consume)
         => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => postgres.Session(SqlAccess.Read, db => IO
@@ -162,7 +155,7 @@ public static class PostgresCopy {
     private static IO<long> Exported<T>(DataConnection db, Func<IDataContext, IQueryable<T>> build, CopyFormat format, Stream destination,
         Func<ReadOnlyMemory<byte>, int> measure)
         => IO.lift(() => build(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false })).Bind(query => (query.Parameters.Count is 0, format) switch {
-            (true, _) => from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
+            (true, _) => from connection in Opened(db)
                          let options = format switch {
                              CopyFormat.Binary => "FORMAT binary",
                              CopyFormat.Csv => "FORMAT csv, HEADER, ENCODING 'UTF8'",

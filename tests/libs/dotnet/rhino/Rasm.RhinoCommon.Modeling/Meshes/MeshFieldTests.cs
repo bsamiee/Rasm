@@ -1,6 +1,8 @@
 using CsCheck;
+using Rasm.Geometry.Fields;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
@@ -44,7 +46,7 @@ public sealed class MeshFieldTests {
     public async Task TheLaplacianRefusesVertexValuesEvenWhenTheTopologyHasTheSameCount() {
         using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4), 1, 1);
         MeshField field = MeshField.Validated(sheet, MeshVertexSpace.Vertex, [0d, 4d, 8d, 12d]).ThrowIfFail();
-        _ = await Expect.FailReasonAsync(field.Laplacian(sheet), RhinoReason.Mismatched);
+        _ = await Expect.FailReasonAsync(field.Laplacian(), RhinoReason.Mismatched);
     }
 
     [Fact]
@@ -55,10 +57,9 @@ public sealed class MeshFieldTests {
             mesh.Unweld(0.5d, modifyNormals: true);
             mesh.Vertices.CombineIdentical(ignoreNormals: welded, ignoreAdditional: welded);
             double level = eighth + 0.3;
-            MeshField field = (topology
-                ? MeshField.Validated(mesh, MeshVertexSpace.TopologyVertex, toSeq(Enumerable.Range(0, mesh.TopologyVertices.Count).Select(i => (double)mesh.TopologyVertices[i].Z)))
-                : MeshField.Validated(mesh, MeshVertexSpace.Vertex, toSeq(mesh.Vertices.Select(static at => (double)at.Z)))).ThrowIfFail();
-            using MeshContours contours = await RhinoHost.RunAsync(field.Levels(ModelGrid.Model, mesh, [level]));
+            ScalarField height = ScalarField.HalfSpace.Validated(Point3d.Origin.ToVector3D(), Vector3d.ZAxis.ToVector3D()).ThrowIfFail();
+            MeshField field = await RhinoHost.RunAsync(MeshField.Of(mesh, topology ? MeshVertexSpace.TopologyVertex : MeshVertexSpace.Vertex, height));
+            using MeshContours contours = await RhinoHost.RunAsync(field.Levels(ModelGrid.Model, [level]));
             Curve section = Assert.Single(Assert.Single(contours.Cuts).Curves);
             Assert.True(section.IsClosed);
             Assert.Equal(36d, section.GetLength(), ModelGrid.Model.Absolute);
@@ -71,7 +72,7 @@ public sealed class MeshFieldTests {
     public async Task AFailedLevelIdentifiesItsRequestEvenWhenEarlierHeightsWereUsable() {
         using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4), 1, 1);
         MeshField field = MeshField.Validated(sheet, MeshVertexSpace.Vertex, [0d, 4d, 8d, 12d]).ThrowIfFail();
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(field.Levels(ModelGrid.Model, sheet, [6d, 2d, double.NaN]), RhinoReason.OutOfRange);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(field.Levels(ModelGrid.Model, [6d, 2d, double.NaN]), RhinoReason.OutOfRange);
         Assert.Equal(Some(2), fault.Index);
     }
 }

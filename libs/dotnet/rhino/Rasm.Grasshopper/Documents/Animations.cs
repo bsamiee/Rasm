@@ -242,10 +242,15 @@ public sealed class AnimationEvaluation {
             }
 
             Task<bool> next = Replaced();
-            Fin<Unit> drawn = painting.IsCancellationRequested ? Fin.Succ(unit)
-                : await IO.liftVAsync(() => present.Scoped(scope.Resources).RunAsync(painting.Token)).RunSafeAsync().ConfigureAwait(false);
-            await waiting.CancelAsync().ConfigureAwait(false);
-            bool replaced = await next.ConfigureAwait(false);
+            Fin<Unit> drawn;
+            bool replaced;
+            try {
+                drawn = painting.IsCancellationRequested ? Fin.Succ(unit)
+                    : await IO.liftVAsync(() => present.Scoped(scope.Resources).RunAsync(painting.Token)).RunSafeAsync().ConfigureAwait(false);
+            } finally {
+                await waiting.CancelAsync().ConfigureAwait(false);
+                replaced = await next.ConfigureAwait(false);
+            }
             scope.Token.ThrowIfCancellationRequested();
             return replaced && drawn.Match(Succ: static _ => true, Fail: SolveNotice.Cancels)
                 ? Fin.Succ(unit) : drawn.Map(_ => Presented(frame));
@@ -307,7 +312,7 @@ public sealed class AnimationEvaluation {
                        ? Fin.Succ(explicitKeys)
                        : Conversions.Required(binding.Start ?? low, subject: binding.ObjectId).Map(start => (0, start).Cons(explicitKeys))
                    from ordered in leading.Last.Exists(key => key.Index == last)
-                       ? Fin.Succ(leading)
+                       ? leading
                        : Conversions.Required(binding.End ?? high, subject: binding.ObjectId).Map(end => leading.Add((last, end)))
                    select new Track(target, GrasshopperIO.IO.Duplicate(original),
                        [.. ordered.Map(static key => key.Index)],

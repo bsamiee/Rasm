@@ -16,6 +16,7 @@ internal enum SqliteObjectKind {
     Vector,
     Trigger,
     RowId,
+    Catalog,
 }
 
 internal enum SqliteChange {
@@ -29,12 +30,21 @@ internal enum SqliteChange {
 internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string Name, string Sql) {
     internal bool IsAttached => Kind is SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger;
 
+    internal Option<(string Type, string Name)> CatalogKey => Kind switch {
+        SqliteObjectKind.Table or SqliteObjectKind.Lexical or SqliteObjectKind.Vector => Some(("table", Name.IdentifierKey())),
+        SqliteObjectKind.Index => Some(("index", Name.IdentifierKey())),
+        SqliteObjectKind.Trigger => Some(("trigger", Name.IdentifierKey())),
+        SqliteObjectKind.Catalog => Some((Owner, Name.IdentifierKey())),
+        SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.Check or SqliteObjectKind.RowId => None,
+    };
+
     internal (SqliteObjectKind Space, string Owner, string Name) Identity
         => Kind switch {
-            SqliteObjectKind.RowId => (SqliteObjectKind.Column, Owner, Name),
-            SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.Check => (Kind, Owner, Name),
+            SqliteObjectKind.Catalog => (Kind, Owner.IdentifierKey(), Name.IdentifierKey()),
+            SqliteObjectKind.RowId => (SqliteObjectKind.Column, Owner.IdentifierKey(), Name.IdentifierKey()),
+            SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.Check => (Kind, Owner.IdentifierKey(), Name.IdentifierKey()),
             SqliteObjectKind.Table or SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger
-                => (SqliteObjectKind.Table, "", Name),
+                => (SqliteObjectKind.Table, "", Name.IdentifierKey()),
         };
 
     internal string Path => Identity.Owner.Length is 0 ? Name : $"{Owner}.{Name}";
@@ -43,7 +53,8 @@ internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string 
         => Kind switch {
             SqliteObjectKind.Table or SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger => Sql,
             SqliteObjectKind.Column or SqliteObjectKind.RowId => $"ALTER TABLE {Owner.Quoted()} ADD COLUMN {Sql}",
-            SqliteObjectKind.NotNull or SqliteObjectKind.Check => Sql,
+            SqliteObjectKind.NotNull => $"ALTER TABLE {Owner.Quoted()} ALTER COLUMN {Name.Quoted()} SET NOT NULL",
+            SqliteObjectKind.Check or SqliteObjectKind.Catalog => Sql,
         };
 
     internal string Dropped
@@ -52,17 +63,18 @@ internal sealed record SqliteObject(SqliteObjectKind Kind, string Owner, string 
             SqliteObjectKind.Index => $"DROP INDEX {Name.Quoted()}",
             SqliteObjectKind.Trigger => $"DROP TRIGGER {Name.Quoted()}",
             SqliteObjectKind.Column or SqliteObjectKind.RowId => $"ALTER TABLE {Owner.Quoted()} DROP COLUMN {Name.Quoted()}",
-            SqliteObjectKind.NotNull or SqliteObjectKind.Check => "",
+            SqliteObjectKind.NotNull => $"ALTER TABLE {Owner.Quoted()} ALTER COLUMN {Name.Quoted()} DROP NOT NULL",
+            SqliteObjectKind.Check or SqliteObjectKind.Catalog => "",
         };
 
     internal SqliteObject Reowned(string former, string next)
         => this with {
-            Owner = string.Equals(Owner, former, StringComparison.Ordinal) ? next : Owner,
-            Name = Kind is SqliteObjectKind.Table && string.Equals(Name, former, StringComparison.Ordinal) ? next : Name,
+            Owner = string.Equals(Owner.IdentifierKey(), former.IdentifierKey(), StringComparison.Ordinal) ? next : Owner,
+            Name = Kind is SqliteObjectKind.Table && string.Equals(Name.IdentifierKey(), former.IdentifierKey(), StringComparison.Ordinal) ? next : Name,
         };
 
     internal SqliteObject RekeyedColumn(string former, string next)
-        => Kind is SqliteObjectKind.Column or SqliteObjectKind.NotNull && string.Equals(Name, former, StringComparison.Ordinal)
+        => Kind is SqliteObjectKind.Column or SqliteObjectKind.NotNull && string.Equals(Name.IdentifierKey(), former.IdentifierKey(), StringComparison.Ordinal)
             ? this with { Name = next }
             : this;
 }
@@ -116,7 +128,7 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
     ];
 
     internal Seq<(string Name, string Sql)> Refills(bool hasVec0)
-        => Lexical.Map(static lexical => (lexical.Name, Sql: lexical.Rebuild)).ToSeq()
+        => Lexical.Map(static lexical => (lexical.Name, Sql: lexical.Command("rebuild"))).ToSeq()
             + (hasVec0 ? Vector.ToSeq().Bind(vector => vector.Refill(Descriptor.Name.Name, RowId).Map(sql => (vector.Name, Sql: sql))) : []);
 
     internal Option<SqliteColumn> Column(string name) => Columns.Find(column => string.Equals(column.Name, name, StringComparison.Ordinal));
@@ -125,7 +137,7 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
         => from descriptor in Descriptor.Described(column)
            from type in SqliteStorage.Declared(descriptor)
            from valid in Fault.Unless(
-               type == StrictType.Blob && (!writable || !descriptor.SkipOnUpdate),
+               type is StrictType.Blob && (!writable || (!descriptor.SkipOnUpdate && !Vector.Exists(index => index.Column == descriptor))),
                StorageReason.Invalid,
                (Row: typeof(TRow), Column: descriptor.MemberName, Type: type, Writable: writable))
            select descriptor;
@@ -142,18 +154,19 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
                 .Map(index => index.Format(formerTable(table), col => formerColumn(table, col)))
                 .IfNone(declared.Sql),
             SqliteObjectKind.RowId or SqliteObjectKind.NotNull or SqliteObjectKind.Check
-                or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger => declared.Sql,
+                or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger or SqliteObjectKind.Catalog => declared.Sql,
         };
     }
 
     internal SqliteChange Change(SqliteObject row, Option<SqliteObject> previous)
         => row.Kind switch {
             SqliteObjectKind.RowId when previous.Exists(static prior => prior.Kind is SqliteObjectKind.Column) => SqliteChange.Refused,
-            SqliteObjectKind.Table or SqliteObjectKind.RowId or SqliteObjectKind.NotNull or SqliteObjectKind.Check => SqliteChange.Rebuilt,
+            SqliteObjectKind.Table or SqliteObjectKind.RowId or SqliteObjectKind.Check => SqliteChange.Rebuilt,
             SqliteObjectKind.Column => Column(row.Name).Match(
                 Some: column => previous.IsSome ? column.Modification : column.Arrival,
                 None: () => Dropped.Contains(row.Name) ? SqliteChange.Altered : SqliteChange.Refused),
-            SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger => SqliteChange.Altered,
+            SqliteObjectKind.Index or SqliteObjectKind.Lexical or SqliteObjectKind.Vector or SqliteObjectKind.Trigger or SqliteObjectKind.NotNull => SqliteChange.Altered,
+            SqliteObjectKind.Catalog => SqliteChange.Refused,
         };
 
     internal string Created(string name)
@@ -170,7 +183,7 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
         string table = Descriptor.Name.Name;
         string staged = $"{table}__new";
         Seq<(string Column, string Source)> copied = Columns
-            .Filter(column => held.Contains(column.Name))
+            .Filter(column => held.Contains(column.Name.IdentifierKey()))
             .Choose(static column => column.Source.Map(source => (Column: column.Name.Quoted(), Source: source)));
         string targetRowId = RowId.Quoted();
         Seq<(string Column, string Source)> transfer = copied.Exists(copy => string.Equals(copy.Column, targetRowId, StringComparison.Ordinal))

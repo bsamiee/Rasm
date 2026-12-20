@@ -1,4 +1,5 @@
 using Taraz.CSharp;
+using Taraz.CSharp.ControlFlow;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
@@ -88,16 +89,16 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
         """,
             Generators = MetadataReferences.Generators,
             ExpectedDiagnostics = {
-                Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(1).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(2).WithArguments("Catch-all arm", "Tier", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(3).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(4).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(5).WithArguments("Catch-all arm", "Region", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(7).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(8).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(9).WithArguments("Catch-all arm", "RowsOrCount", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(0).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(1).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(2).WithArguments("Catch-all arm", "Tier", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(3).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(4).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(5).WithArguments("Catch-all arm", "Region", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(7).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(8).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(9).WithArguments("Catch-all arm", "RowsOrCount", "call generated `Switch`"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -162,10 +163,10 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
         """,
             Generators = MetadataReferences.Generators,
             ExpectedDiagnostics = {
-                Diagnostic("TRZ3004").WithLocation(0).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(1).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "call generated `Switch`"),
-                Diagnostic("TRZ3004").WithLocation(3).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(0).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(1).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "call generated `Switch`"),
+                Diagnostic("TNET0202").WithLocation(3).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -185,7 +186,7 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
 
             internal static double Absent(Work? work) => work switch { Work.Supplied => 1d, Work.Data => 2d, {|#2:_ => 0d|} };
 
-            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count, {|#3:var other => other.GetHashCode()|} };
+            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count, var other => other.GetHashCode() };
 
             internal static double Passed(Work work) => work switch { Work.Data data => data.Size, _ => Measured(work) };
 
@@ -201,10 +202,9 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
         }
         """,
             [
-                Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
-                Diagnostic("TRZ3004").WithLocation(1).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
-                Diagnostic("TRZ3004").WithLocation(2).WithArguments("Catch-all arm", "Work", "write `null` in its place"),
-                Diagnostic("TRZ3004").WithLocation(3).WithArguments("Catch-all arm", "Source", "delete it, as every case has an arm"),
+                Diagnostic("TNET0202").WithLocation(0).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
+                Diagnostic("TNET0202").WithLocation(1).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
+                Diagnostic("TNET0202").WithLocation(2).WithArguments("Catch-all arm", "Work", "write `null` in its place"),
             ],
             $$"""
         {{Closed}}
@@ -218,7 +218,7 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
 
             internal static double Absent(Work? work) => work switch { Work.Supplied => 1d, Work.Data => 2d, null => 0d };
 
-            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count };
+            internal static int Bound(Source source) => source switch { string text => text.Length, int count => count, var other => other.GetHashCode() };
 
             internal static double Passed(Work work) => work switch { Work.Data data => data.Size, _ => Measured(work) };
 
@@ -250,15 +250,15 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
             internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, {|#0:_ => 0d|} };
 
             internal static double MissingOrAbsent(Work? work) => work switch { Work.Supplied => 1d, {|#1:_ => 0d|} };
-            internal static double Present(Work? work) => work switch { null => -1d, Work.Supplied => 1d, {|TRZ3004:_ => 0d|} };
+            internal static double Present(Work? work) => work switch { null => -1d, Work.Supplied => 1d, {|TNET0202:_ => 0d|} };
 
             internal static int Wrapped(Source source) => source switch { int count => count, {|#2:_ => 0|} };
         }
         """,
             [
-                Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` and `Work.Data` in arms of their own"),
-                Diagnostic("TRZ3004").WithLocation(1).WithArguments("Catch-all arm", "Work", "name `Work.Data` and `null` in arms of their own"),
-                Diagnostic("TRZ3004").WithLocation(2).WithArguments("Catch-all arm", "Source", "name `string` in an arm of its own"),
+                Diagnostic("TNET0202").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` and `Work.Data` in arms of their own"),
+                Diagnostic("TNET0202").WithLocation(1).WithArguments("Catch-all arm", "Work", "name `Work.Data` and `null` in arms of their own"),
+                Diagnostic("TNET0202").WithLocation(2).WithArguments("Catch-all arm", "Source", "name `string` and `null` in arms of their own"),
             ],
             $$"""
         {{Closed}}
@@ -275,7 +275,7 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
             internal static double MissingOrAbsent(Work? work) => work switch { Work.Supplied => 1d, Work.Data or null => 0d };
             internal static double Present(Work? work) => work switch { null => -1d, Work.Supplied => 1d, Work.Data => 0d };
 
-            internal static int Wrapped(Source source) => source switch { int count => count, string => 0 };
+            internal static int Wrapped(Source source) => source switch { int count => count, string or null => 0 };
         }
         """);
 
@@ -292,7 +292,7 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
             private static double Measured(Work work) => work is Work.Data ? 1d : 0d;
         }
         """,
-            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"));
+            Diagnostic("TNET0202").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"));
 
     [Fact]
     public Task AsksForASwitchExpressionWhereTheCompilerChecksNoCoverage()
@@ -312,8 +312,8 @@ public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
             internal static double Single(Work work) => work is Work.Data data ? data.Size : 0d;
         }
         """,
-            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Work", "name every case in a `switch` expression over `work`"),
-            Diagnostic("TRZ3004").WithLocation(1).WithArguments("Conditional dispatch", "Work", "name every case in a `switch` expression over `work`"));
+            Diagnostic("TNET0202").WithLocation(0).WithArguments("Catch-all arm", "Work", "name every case in a `switch` expression over `work`"),
+            Diagnostic("TNET0202").WithLocation(1).WithArguments("Conditional dispatch", "Work", "name every case in a `switch` expression over `work`"));
 
     private const string Closed =
         """

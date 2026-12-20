@@ -110,7 +110,7 @@ public abstract class DefinedTab<TSelf>(RhinoDoc document) : RenderPanel<TSelf, 
 public abstract class DefinedPane<TSelf>(RhinoDoc document) : RenderPanel<TSelf, HostView.Pane>(document, static pane =>
     Session.Product.Map(product => Optional(RenderHosts.FindExistingPanelData(owner: null, product, typeof(TSelf).GUID))
         .Bind(data => Conversions.Present(RenderHosts.SidePaneUiIdFromPanelObject(data, pane)))))
-    where TSelf : DefinedPane<TSelf>, IDefined<HostView.Pane> { }
+    where TSelf : DefinedPane<TSelf>, IDefined<HostView.Pane>;
 
 internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
 

@@ -48,7 +48,8 @@ struct Settings {
 
     auto restore() noexcept -> std::expected<void, values::Rhino_error> {
         const auto revert = [this](std::expected<void, values::Rhino_error> result, Change& current) {
-            auto later = std::ranges::subrange(std::ranges::find(active, this) + 1, active.end()) | std::views::transform(&Settings::changes) | std::views::join;
+            const auto following = std::ranges::next(std::ranges::find(active, this), 1, active.end());
+            auto later = std::ranges::subrange(following, active.end()) | std::views::transform(&Settings::changes) | std::views::join;
             const auto successor = std::ranges::find_if(later, std::bind_front(&Change::matches, std::cref(current)));
             const auto undone = successor == later.end() ? values::pooled_catch(values::outcome_of, current.undo) : values::all().transform([&] { successor->undo = std::move(current.undo); });
             return result ? undone : result;
@@ -175,7 +176,7 @@ auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::ex
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::flag_set_of(settings.flags).and_then([&](auto) { return viewport_of(settings.viewport); }).and_then([&](CRhinoViewport& viewport) {
         return displays.settings.add([&] {
-            auto held = std::make_shared<Settings>();
+            std::shared_ptr<Settings> held{new Settings{}, values::Release_on_main_thread<Settings>{}};
             return change_settings(*held, viewport, settings).transform([&] { return std::move(held); });
         });
     });

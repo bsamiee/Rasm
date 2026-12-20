@@ -210,7 +210,7 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
 
     internal static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera, bool record = false)
         => from unlocked in Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Name)
-           from pushed in record ? Try.lift(viewport.PushViewProjection).Run() : Fin.Succ(unit)
+           from pushed in record ? Try.lift(viewport.PushViewProjection).Run() : unit
            from applied in Try.lift(() => Fault.Unless(viewport.SetViewProjection(camera, updateTargetLocation: false), RhinoReason.Declined, viewport.Name).Map(_ => {
                viewport.SetCameraTarget(camera.TargetPoint, updateCameraLocation: false);
                return unit;

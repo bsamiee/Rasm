@@ -156,3 +156,22 @@ static_assert(sizeof(shader_pixel_loupe) == 96U && alignof(shader_pixel_loupe) =
 static_assert(sizeof(shader_liquid_level) == 128U && alignof(shader_liquid_level) == 16U);
 static_assert(sizeof(shader_hold_fill) == 96U && alignof(shader_hold_fill) == 16U);
 static_assert(sizeof(shader_scan_reveal) == 64U && alignof(shader_scan_reveal) == 16U);
+
+#ifdef __METAL_VERSION__
+#include "../shading/fields.h"
+
+// --- [REGIONS] -------------------------------------------------------------------------
+
+static inline auto region_contour(const float2 point, const shader_region region) -> Field_contour {
+    const float2 half_size = 0.5F * region.rectangle.zw;
+    const float2 local = point - (region.rectangle.xy + half_size);
+    const float2 sides = metal::select(region.radii.xz, region.radii.yw, local.x > 0.0F);
+    const float radius = metal::select(sides.x, sides.y, local.y > 0.0F);
+    return metal::all(half_size > 0.0F) ? sdf_shape_contour(local, half_size, radius, true) : Field_contour{INFINITY, float2(0.0F)};
+}
+
+static inline auto region_reach(const float2 point, const float4 rectangle) -> float {
+    const float2 outside = metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw);
+    return metal::max3(outside.x, outside.y, 0.0F);
+}
+#endif

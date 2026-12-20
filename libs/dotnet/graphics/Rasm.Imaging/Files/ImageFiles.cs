@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -28,6 +29,8 @@ using SixLabors.ImageSharp.Processing;
 namespace Rasm.Imaging.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+internal enum ImageFamily { Exr, Tiff, Raster }
 
 public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset> Created, Option<double> Density, Map<string, string> Fields) {
     private const string StampForm = "yyyy:MM:dd HH:mm:ss";
@@ -244,12 +247,16 @@ public closed record ImageFile {
         public new Seq<ExrLayer<PixelFrame>> Layers { get; init; } = Layers;
 
         public Map<string, string> Fields { get; init; }
+        public Point DisplayOrigin { get; init; }
 
         public static string Suffix => ".exr";
         public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(static depth => depth.Levels.IsNone).Strict();
 
+        public static IO<T> Open<T>(string path, Func<ExrSource, IO<T>> read)
+            => Opened(path, (stream, family) => family is ImageFamily.Exr ? ExrSource.Open(stream, read) : WrongFormat<T>(path));
+
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
-            => OpenExr.Written(this, metadata with { Fields = metadata.Fields.AddOrUpdateRange(Fields.ToSeq()) }, stream);
+            => ExrOutput.Write(this, metadata with { Fields = metadata.Fields.AddOrUpdateRange(Fields.ToSeq()) }, stream);
     }
 
     public sealed record Document : ImageFile {
@@ -274,38 +281,50 @@ public closed record ImageFile {
 
     private static readonly TiffImageFormatDetector s_tiff = new();
 
-    public static IO<PixelFrame> Read(string path, Option<string> layer = default) => Opened(path, stream => OpenExr.Loaded(stream, layer), TiffFiles.Decoded, Decoded);
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default)
+        => Opened(path, (stream, family) => family switch {
+            ImageFamily.Exr => ExrSource.Open(stream, file => file.Read(layer)),
+            ImageFamily.Tiff => TiffFiles.Decoded(stream, path),
+            ImageFamily.Raster => Decoded(stream, path),
+        });
 
-    public static IO<Seq<ExrPlane>> ExrPlanes(string path)
-        => Opened(path, OpenExr.Planes, WrongFormat<Seq<ExrPlane>>, WrongFormat<Seq<ExrPlane>>);
+    public static IO<Seq<ExrPlane>> ExrPlanes(string path) => Exr.Open(path, static file => IO.pure(file.Planes));
 
     public static IO<PixelFrame> ReadPlane(string path, ExrPlane plane, Option<string> channel = default)
-        => Opened(path, stream => OpenExr.Loaded(stream, plane, channel), WrongFormat<PixelFrame>, WrongFormat<PixelFrame>);
+        => Exr.Open(path, file => file.Read(plane, channel));
 
-    private static IO<T> WrongFormat<T>(Stream _, string path) => IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, path));
+    internal static IO<T> WrongFormat<T>(string path) => IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, path));
 
     public static IO<Seq<string>> Layers(string path)
-        => Opened(path, OpenExr.Layers, Documents.LayerNames, static (stream, _) =>
-            IO.liftAsync(environment => SixLabors.ImageSharp.Image.DetectFormatAsync(stream, environment.Token)).Map(static _ => Seq<string>()));
+        => Opened(path, (stream, family) => family switch {
+            ImageFamily.Exr => ExrSource.Open(stream, static file => IO.pure(file.Layers)),
+            ImageFamily.Tiff => Documents.LayerNames(stream, path),
+            ImageFamily.Raster => IO.liftAsync(environment => SixLabors.ImageSharp.Image.DetectFormatAsync(stream, environment.Token)).Map(static _ => Seq<string>()),
+        });
 
     public static IO<FileMetadata> Metadata(string path)
-        => Opened(path, OpenExr.Described, static (stream, name) => Described(stream, name)
-            | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => TiffFiles.Described(stream, name)), Described);
+        => Opened(path, (stream, family) => family switch {
+            ImageFamily.Exr => ExrSource.Open(stream, static file => IO.pure(file.Metadata)),
+            ImageFamily.Tiff => Described(stream)
+                | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => TiffFiles.Described(stream, path)),
+            ImageFamily.Raster => Described(stream),
+        });
 
-    internal static IO<T> Opened<T>(string path, Func<FileStream, IO<T>> exr, Func<Stream, string, IO<T>> tiff, Func<Stream, string, IO<T>> raster)
+    internal static IO<T> Opened<T>(string path, Func<FileStream, ImageFamily, IO<T>> read)
         => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.Asynchronous))
             .Bind(stream => IO.lift(() => {
                 Span<byte> header = stackalloc byte[s_tiff.HeaderSize];
                 int count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
                 stream.Position = 0;
-                return TinyEXR.ExrFile.IsExr(header[..count]) ? exr(stream) : (s_tiff.TryDetectFormat(header[..count], out _) ? tiff : raster)(stream, path);
-            }).Bind(static read => read))
+                return TinyEXR.ExrFile.IsExr(header[..count]) ? ImageFamily.Exr
+                    : s_tiff.TryDetectFormat(header[..count], out _) ? ImageFamily.Tiff : ImageFamily.Raster;
+            }).Bind(family => read(stream, family)))
             .Bracket()
             | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), error => IO.fail<T>(Fault.Of(
                 error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>()
                     ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, path, inner: error)));
 
-    private static IO<FileMetadata> Described(Stream stream, string path)
+    private static IO<FileMetadata> Described(Stream stream)
         => IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token)).Map(static info => Stated(info.Metadata));
 
     private static FileMetadata Stated(ImageMetadata image)
@@ -327,13 +346,15 @@ public closed record ImageFile {
 
     private static DecoderOptions Decoding(ColorProfileHandling handling) => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
 
-    internal static IO<PixelFrame> Decoded(Stream stream, string path)
+    internal static IO<PixelFrame> Decoded(Stream stream, string path, Option<AlphaConvention> declaredAlpha = default)
         => from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
            from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
-           from chunked in info.Metadata is { CicpProfile: null, IccProfile: null } ? IO.lift(() => PngBands.Encoding(stream)) : IO.pure(Option<ColorEncoding>.None)
-           let alpha = info.PixelType.AlphaRepresentation is PixelAlphaRepresentation.None && !info.PixelType.ColorType.HasFlag(PixelColorType.Indexed)
+           from chunked in info.Metadata is { DecodedImageFormat: PngFormat, CicpProfile: null, IccProfile: null }
+               ? IO.lift(() => PngBands.Encoding(stream)) : IO.pure(Option<ColorEncoding>.None)
+           let alpha = declaredAlpha.IfNone(() => info.PixelType.AlphaRepresentation is PixelAlphaRepresentation.None
+               && !info.PixelType.ColorType.HasFlag(PixelColorType.Indexed)
                && (info.Metadata.DecodedImageFormat is not PngFormat || info.Metadata.GetFormatMetadata(PngFormat.Instance).TransparentColor is null)
-               ? AlphaConvention.Opaque : AlphaConvention.Straight
+               ? AlphaConvention.Opaque : AlphaConvention.Straight)
            from stated in info.PixelType.ComponentInfo?.GetMaximumComponentPrecision() switch {
                1 or 2 or 4 or 8 => Preserved<Rgba32>(stream, chunked, alpha),
                16 => Preserved<Rgba64>(stream, chunked, alpha),
@@ -342,8 +363,8 @@ public closed record ImageFile {
            from frame in stated.Match(Some: IO.pure, None: () => Converted(stream, path, alpha))
            select frame;
 
-    internal static IO<PixelFrame> Converted(Stream stream, string path, AlphaConvention? alpha = null)
-        => Pixels<RgbaVector>(stream, Converting, alpha ?? AlphaConvention.Straight, static _ => Some(ColorEncoding.Srgb))
+    internal static IO<PixelFrame> Converted(Stream stream, string path, AlphaConvention alpha)
+        => Pixels<RgbaVector>(stream, Converting, alpha, static _ => Some(ColorEncoding.Srgb))
             .Bind(converted => IO.lift(converted.ToFin(Fault.Of(ImagingReason.Unsupported, path))));
 
     private static IO<Option<PixelFrame>> Preserved<TPixel>(Stream stream, Option<ColorEncoding> chunked, AlphaConvention alpha) where TPixel : unmanaged, IPixel<TPixel>

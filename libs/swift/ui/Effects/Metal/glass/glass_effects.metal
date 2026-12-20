@@ -1,4 +1,5 @@
 #include "glass.h"
+#include "graphics/effects/glass.h"
 #include "graphics/imaging/optics/warping.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
@@ -17,28 +18,6 @@ static inline auto glass_frost(const Site at, const float2 texel, const float ra
     const float lod = metal::min(metal::fast::log2(metal::max(radius, 1.0F)), float(at.image.get_num_mip_levels() - 1U));
     const float4 color = float4(at.image.sample(trilinear, texel / float2(at.image.get_width(), at.image.get_height()), metal::level(lod)));
     return wide_gamut(at.encoding) ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
-}
-
-static inline auto rib_section(const float phase, const shader_rib_profile profile, const float shoulder) -> float3 {
-    const float cycle = metal::floor(phase);
-    const float along = phase - cycle;
-    switch (profile) {
-    case shader_rib_profile_round: {
-        const float turn = 2.0F * along;
-        const float area = 0.5F * phase - metal::fast::sinpi(turn) / (4.0F * M_PI_F);
-        return float3(0.5F - 0.5F * metal::fast::cospi(turn), area, 0.5F);
-    }
-    case shader_rib_profile_parabolic:
-        return float3(4.0F * along * (1.0F - along), (2.0F / 3.0F) * cycle + along * along * (2.0F - (4.0F / 3.0F) * along), 2.0F / 3.0F);
-    case shader_rib_profile_flat: {
-        const float width = shoulder * 0.5F;
-        const float2 sides = metal::saturate(float2(along, 1.0F - along) / metal::max(width, FLT_MIN));
-        const float2 deficit = sides - sides * sides * sides * (1.0F - 0.5F * sides);
-        const float height = width > 0.0F ? metal::smoothstep(0.0F, 1.0F, metal::min(sides.x, sides.y)) : 1.0F;
-        const float mean = 1.0F - width;
-        return float3(height, cycle * mean + along - width * (deficit.x + 0.5F - deficit.y), mean);
-    }
-    }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -181,8 +160,7 @@ struct Fluted_glass {
         const float resolved = 1.0F - metal::smoothstep(1.0F / 3.0F, 1.0F / 2.0F, footprint);
         const auto tap = at.clamped_linear();
         const auto refracted = [&] {
-            const auto profile = [&](const float point) { return rib_section(point, record.profile, record.shoulder).xy; };
-            const auto [slope, height] = (profile(phase + footprint * 0.5F) - profile(phase - footprint * 0.5F)) / footprint;
+            const auto [slope, height] = rib_footprint(phase, footprint, record.profile, record.shoulder);
             const float3 normal = safe_normalize(float3(-across * slope * resolved * (record.depth / record.pitch), 1.0F));
             const auto lettered = [&] {
                 const float4 first = tap(position + across * pixel);
@@ -212,7 +190,7 @@ struct Fluted_glass {
                 const float2 bend = across * metal::fast::length(float2(ray, blur));
                 const auto pair = [&](const float2 offset) { return tap(position + offset) + tap(position - offset); };
                 const float4 blurred = (4.0F * original + pair(smear) + pair(bend)) * 0.125F;
-                const float mean = rib_section(0.0F, record.profile, record.shoulder).z;
+                const float mean = rib_mean(record.profile, record.shoulder);
                 return float4(blurred.rgb * metal::mix(record.valley, 1.0F, mean), blurred.a);
             };
             const float4 result = resolved >= 1.0F ? refracted() : resolved > 0.0F ? metal::mix(flat(), refracted(), resolved) : flat();

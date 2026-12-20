@@ -1,8 +1,8 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "color.h"
-#include "primitives.h"
+#include "graphics/shading/color.h"
+#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,8 +13,9 @@ static inline auto lum(const float3 color) -> float { return metal::dot(color, f
 static inline auto sat(const float3 color) -> float { return metal::max3(color.r, color.g, color.b) - metal::min3(color.r, color.g, color.b); }
 
 static inline auto set_sat(const float3 color, const float saturation) -> float3 {
-    const float range = sat(color);
-    return range > 0.0F ? (color - metal::min3(color.r, color.g, color.b)) * (saturation / range) : float3(0.0F);
+    const float low = metal::min3(color.r, color.g, color.b);
+    const float high = metal::max3(color.r, color.g, color.b);
+    return high > low ? saturation * channel_fraction(color, float3(low), float3(high)) : float3(0.0F);
 }
 
 static inline auto clip_color(const float3 shifted, const float level) -> float3 {
@@ -123,8 +124,12 @@ static inline auto blend_normal_premul(const metal::vec<T, 4> backdrop, const me
 }
 
 static inline auto blend_source(const float4 backdrop, const float4 source, const Blending_mode_code mode) -> float3 {
-    const float3 overlap = source.a * blend(mode, unpremultiply_translucent(backdrop).rgb, unpremultiply_translucent(source).rgb);
-    return backdrop.a == 1.0F ? overlap : metal::mix(source.rgb, overlap, backdrop.a);
+    const auto mixed = [&] {
+        const float3 overlap = blend(mode, unpremultiply_translucent(backdrop).rgb, unpremultiply_translucent(source).rgb);
+        const float3 associated = source.a * overlap;
+        return backdrop.a == 1.0F ? associated : metal::fma(float3(backdrop.a), associated, (1.0F - backdrop.a) * source.rgb);
+    };
+    return mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || backdrop.a <= 0.0F || source.a <= 0.0F ? source.rgb : mixed();
 }
 
 template <typename T>

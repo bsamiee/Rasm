@@ -115,17 +115,18 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
             => ignore(Session.Run((
                 from target in _current.Target
                 from painting in _current.Painting
-                where _current.Opacity > 0f && !_current.Frame.IsEmpty && Optional(args.Viewport.ParentView).Exists(viewports)
-                select Shown(_current, target, painting, args)).IfNone(unitIO).Scoped(scope)));
+                from viewport in Optional(args.Viewport)
+                where _current.Opacity > 0f && !_current.Frame.IsEmpty && Optional(viewport.ParentView).Exists(viewports)
+                select Shown(_current, target, painting, viewport, args.Display)).IfNone(unitIO).Scoped(scope)));
 
-        private IO<Unit> Shown(Held held, Point3d target, Painting painting, DrawEventArgs args) {
-            float scale = args.Display.DpiScale;
+        private IO<Unit> Shown(Held held, Point3d target, Painting painting, RhinoViewport viewport, DisplayPipeline display) {
+            float scale = display.DpiScale;
             float per = Client(scale);
-            Point2d origin = args.Viewport.WorldToClient(target);
+            Point2d origin = viewport.WorldToClient(target);
             return _bitmap.Value.Map(static cached => cached.Value).Filter(cached => cached.Scale.Equals(scale)).Match(
                 Some: IO.pure,
                 None: () => Scopes.Replace(_bitmap, use(Rastered(painting, held.Frame.Size, held.Clip, held.Opacity, scale)).Map(bitmap => (Scale: scale, Image: bitmap))))
-                .Bind(cached => IO.lift(() => args.Display.DrawBitmap(cached.Image,
+                .Bind(cached => IO.lift(() => display.DrawBitmap(cached.Image,
                     (int)double.Round(origin.X + held.Frame.Left * per, MidpointRounding.ToEven),
                     (int)double.Round(origin.Y + held.Frame.Top * per, MidpointRounding.ToEven),
                     (int)MathF.Ceiling(held.Frame.Width * per),
@@ -153,7 +154,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                 }, clicks),
             }));
 
-        private Unit Received(Option<InputEvent> input) => ignore(Session.Run(input.Traverse(held => sent(new HostSignal.Received(key, held))).As()));
+        private Unit Received(Option<InputEvent> input) => ignore(Session.Run(input.Traverse(held => sent(new HostSignal.Received(key, held))).As().Scoped(scope)));
 
         protected override void OnMouseEnter(MouseState mouse) => Pointed(mouse, EditPhase.Step, 0);
 

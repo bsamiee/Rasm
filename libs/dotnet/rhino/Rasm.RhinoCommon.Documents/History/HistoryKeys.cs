@@ -24,14 +24,25 @@ internal sealed unsafe class HistoryReadContext(ReplayHistoryData data, bool com
 
     internal ReplayHistoryData Data { get; } = data;
 
-    internal Fin<Seq<T>> Read<TRow, T>(rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged {
+    internal Fin<Seq<T>> Read<TRow, T>(rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
+        => FromRecord((serial, id, index) => Native.Rows(slot, read, rows => index.Match(
+            found => DocumentNative.rhino_history_values_read_at(serial, found, kind, slot, *rows),
+            () => DocumentNative.rhino_history_values_read(serial, id, kind, slot, *rows)), Data));
+
+    internal Fin<Seq<GeometryBase>> ReadGeometry(int slot)
+        => FromRecord((serial, id, index) => Native.GeometryRows<nint, GeometryBase>(slot,
+            (_, geometry) => Conversions.Required(geometry, subject: slot), rows => index.Match(
+                found => DocumentNative.rhino_history_geometries_read_at(serial, found, slot, *rows),
+                () => DocumentNative.rhino_history_geometries_read(serial, id, slot, *rows)), Data));
+
+    private Fin<T> FromRecord<T>(Func<uint, Guid, Option<int>, Fin<T>> read) {
         Guid id = Data.RecordId;
         return Conversions.Required(Data.Document, subject: id).Bind(doc => {
             uint serial = doc.RuntimeSerialNumber;
             return composed
                 ? (_tableIndex ??= Native.Value<int>(id, index => DocumentNative.rhino_history_record_find(serial, id, index), Data))
-                    .Bind(index => Native.Rows(slot, read, rows => DocumentNative.rhino_history_values_read_at(serial, index, kind, slot, *rows), Data))
-                : Native.Rows(slot, read, rows => DocumentNative.rhino_history_values_read(serial, id, kind, slot, *rows), Data);
+                    .Bind(index => read(serial, id, Some(index)))
+                : read(serial, id, None);
         });
     }
 }
@@ -253,10 +264,7 @@ public static unsafe class HistoryKey {
         => new(1, write, (id, context) => IO.lift(() => context.Read(kind, id, read)));
 
     private static IO<Seq<GeometryBase>> Adopted(HistoryReadContext context, int slot)
-        => Scopes.Acquired(IO.lift(() => context.Read<nint, Option<GeometryBase>>(rhino_history_value_kind.geometries, slot,
-                static pointer => Optional(Interop.CreateFromNativePointer(pointer)))
-            .Bind(rows => Calls.Each(rows, (row, index) => Conversions.Required(row, index, subject: slot))
-                .MapFail(error => Calls.Disposed(rows.Somes()).Return(error)))));
+        => Scopes.Acquired(IO.lift(() => context.ReadGeometry(slot)));
 
     private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
         => Written(record, slot, rhino_history_value_kind.geometries, values.Map(static value => Interop.NativeGeometryConstPointer(value)), values);

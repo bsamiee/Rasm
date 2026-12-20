@@ -1,9 +1,10 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Arches.Commands;
-using Arches.Masonry;
-using Arches.Placement;
-using Arches.Profiles;
+using Arches.Modeling;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -62,7 +63,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let span = new Line(new Point3d(-3d * metre, metre, 0d), new Point3d(7d * metre, metre, 0d))
             let start = centered ? span.PointAt(0.5) : span.From
-            let invocation = string.Create(CultureInfo.InvariantCulture, $"{script} _{nameof(Placing.Plane)}=_{nameof(ArchPlane.CPlane)} {start} {span.To}")
+            let invocation = string.Create(CultureInfo.InvariantCulture, $"{script} _{nameof(PlacementSession.Plane)}=_{nameof(ArchPlane.CPlane)} {start} {span.To}")
             from drawn in Calls.Script(doc, invocation)
             from placed in IO.lift(() => {
                 RhinoObject selected = Assert.Single(doc.Objects);
@@ -103,10 +104,10 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let end = new Point3d(4d * metre, 0d, 0d)
             let top = new Point3d(2d * metre, height * metre, 0d)
             let crown = chosen ? string.Create(CultureInfo.InvariantCulture, $" {top}") : ""
-            let script = string.Create(CultureInfo.InvariantCulture, $"_-{family}{nameof(Arch)} _{nameof(Placing.Type)}=_{type} 0,0,0 {end}{crown}")
+            let script = string.Create(CultureInfo.InvariantCulture, $"_-{family}{nameof(Arch)} _{nameof(PlacementSession.Type)}=_{type} 0,0,0 {end}{crown}")
             from drawn in Calls.Script(doc, script)
             from selected in IO.lift(() => Assert.Single(doc.Objects))
-            from arch in IO.lift(Arch.Definition.State(selected))
+            from arch in IO.lift(ArchObjects.Definition.State(selected))
             from placed in IO.lift(() => {
                 Assert.True(selected.IsSelected(checkSubObjects: false) > 0);
                 Assert.Equal(ArchType.Get(type), arch.Shape.Type);
@@ -152,7 +153,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let command = Macro.Of(ArchPlacement.Definitions[ArchFamily.Circular],
                 MacroStep.Of(ArchPlacement.Type, ArchType.Semicircular),
-                new MacroStep.Assign(nameof(Placing.Stones), ScriptValue.On),
+                new MacroStep.Assign(nameof(PlacementSession.Stones), ScriptValue.On),
                 new MacroStep.Assign(nameof(ArchRing.Count), new ScriptValue.Number(Count)),
                 new MacroStep.Assign(nameof(ArchRing.Depth), new ScriptValue.Number(depth * metre))) with { Scripted = true, Entry = MacroEntry.Input }
             let history = RhinoApp.CommandHistoryWindowText.Length
@@ -178,7 +179,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, 2d * metre) { Count = 5 }) }
-            from id in Arch.Definition.Add(doc, arch)
+            from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             let edit = Macro.Of(ArchEditing.Edit, new MacroStep.Assign(nameof(ArchRing.LeftJamb), new ScriptValue.Number(-45d)),
                 new MacroStep.Assign(nameof(ArchRing.RightJamb), new ScriptValue.Number(45d)), new MacroStep.Enter()) with { Scripted = true, Entry = MacroEntry.Input }
@@ -208,11 +209,11 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let box = new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)
             from wall in use<GeometryBase>(() => extruded ? Extrusion.CreateBoxExtrusion(new Box(box), cap: true) : Brep.CreateFromBox(box))
             let parent = doc.Objects.Add(wall)
-            from ring in Arch.Definition.Add(doc, arch)
+            from ring in ArchObjects.Definition.Add(doc, arch)
             from picked in Calls.Accepted(() => doc.Objects.Select(parent))
             from opened in Macro.Of(WallOpening.Definition).Run(doc)
             let owner = Assert.IsType<RhinoObject>(doc.Objects.FindId(ring), exactMatch: false)
-            from attached in IO.lift(Arch.Definition.State(owner))
+            from attached in IO.lift(ArchObjects.Definition.State(owner))
             from fit in IO.lift(attached.Wall.ToFin())
             from cut in IO.lift(() => {
                 Assert.True(Assert.IsType<RhinoObject>(doc.Objects.FindId(parent), exactMatch: false).IsHidden);
@@ -251,11 +252,11 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from back in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -12d, 10d, 10d, -10d)))
             from assembled in IO.lift(() => front.Append(back))
             let wall = doc.Objects.AddBrep(front)
-            from placed in Arch.Definition.Add(doc, arch)
+            from placed in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(wall))
             from cut in Macro.Of(WallOpening.Definition).Run(doc)
             let owner = Assert.IsType<RhinoObject>(doc.Objects.FindId(placed), exactMatch: false)
-            from opened in IO.lift(Arch.Definition.State(owner))
+            from opened in IO.lift(ArchObjects.Definition.State(owner))
             from fit in IO.lift(opened.Wall.ToFin())
             from freed in IO.lift(() => {
                 Assert.Equal(2d, fit.Depth, doc.ModelAbsoluteTolerance);
@@ -282,7 +283,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from wall in use(static () => Brep.CreateFromBox(new BoundingBox(-2d, -1d, -22d, 8d, 10d, -20d)))
             let id = doc.Objects.AddBrep(wall)
             let span = ArchSpan.Create(Point3d.Origin, new Point3d(6d, 0d, 0d), Vector3d.ZAxis)
-            from added in Arch.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Semicircular), span))
+            from added in ArchObjects.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Semicircular), span))
             from picked in Calls.Accepted(() => doc.Objects.Select(id))
             select (id, added, RhinoApp.CommandHistoryWindowText.Length)).Bracket().OnMainThread);
 
@@ -305,16 +306,16 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from leftSpan in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
             from lineSpan in IO.lift(ArchSpan.Validated(new Point3d(6d * metre, 0d, 0d), new Point3d(10d * metre, 0d, 0d), Vector3d.ZAxis))
             from rightSpan in IO.lift(ArchSpan.Validated(new Point3d(12d * metre, 0d, 0d), new Point3d(16d * metre, 0d, 0d), Vector3d.ZAxis))
-            from first in Arch.Definition.Add(doc, new Arch(shape, leftSpan) { Ring = Some(ring) })
-            from middle in Arch.Definition.Add(doc, new Arch(shape, lineSpan))
-            from last in Arch.Definition.Add(doc, new Arch(shape, rightSpan) { Ring = Some(ring) })
+            from first in ArchObjects.Definition.Add(doc, new Arch(shape, leftSpan) { Ring = Some(ring) })
+            from middle in ArchObjects.Definition.Add(doc, new Arch(shape, lineSpan))
+            from last in ArchObjects.Definition.Add(doc, new Arch(shape, rightSpan) { Ring = Some(ring) })
             from selected in Calls.Accepted(() => doc.Objects.Select(first) && doc.Objects.Select(middle) && doc.Objects.Select(last))
             select (first, middle, last, RhinoApp.CommandHistoryWindowText.Length)).OnMainThread);
 
         Assert.Equal(Result.Failure, await CompletedAsync(doc, ArchEditing.Stones));
         await RhinoHost.RunAsync(IO.lift(() => {
             Assert.Equal(new[] { left, line, right }.Order(), doc.Objects.Select(static obj => obj.Id).Order());
-            Assert.All(doc.Objects, static obj => Assert.True(Arch.Definition.State(obj).IsSucc));
+            Assert.All(doc.Objects, static obj => Assert.True(ArchObjects.Definition.State(obj).IsSucc));
             Assert.Empty(doc.GetUndoRecords());
             Assert.Contains(ArchReason.Line.Message, RhinoApp.CommandHistoryWindowText[history..], StringComparison.Ordinal);
         }).OnMainThread);
@@ -331,7 +332,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let metre = LengthUnit.Scale(in LengthUnit.Meters, in length)
             from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
-            from id in Arch.Definition.Add(doc, arch)
+            from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             from separated in Macro.Of(ArchEditing.Stones).Run(doc)
             from numbered in IO.lift(() => {
@@ -349,12 +350,12 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                     string figure = Localization.FormatNumber(volume, LengthUnit.None, Rhino.UI.DistanceDisplayMode.Decimal, doc.ModelDistanceDisplayPrecision, appendUnitSystemName: false);
                     string label = $"{figure} {length.DisplaySymbol}³";
                     Assert.Equal(label, stone.Attributes.GetUserString(nameof(VolumeMassProperties.Volume)));
-                    Assert.True(Arch.Definition.State(stone).IsFail);
+                    Assert.True(ArchObjects.Definition.State(stone).IsFail);
                 });
             }).OnMainThread
             from undone in UndoRecords.Undo(doc)
             from original in IO.lift(() => Assert.Single(doc.Objects)).OnMainThread
-            from recovered in IO.lift(Arch.Definition.State(original))
+            from recovered in IO.lift(ArchObjects.Definition.State(original))
             from restored in IO.lift(() => {
                 Assert.Equal(id, original.Id);
                 Assert.Equal(arch.Ring, recovered.Ring);

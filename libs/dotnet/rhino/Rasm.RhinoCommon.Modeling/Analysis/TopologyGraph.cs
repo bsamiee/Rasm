@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using QuikGraph;
-using QuikGraph.Algorithms;
 using QuikGraph.Collections;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
+using Rasm.Traversals;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
@@ -15,13 +15,17 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 public readonly union TopologySource(Brep, Mesh, SubD, Seq<Curve>);
 
 public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<int, int>> Graph, Func<TaggedUndirectedEdge<int, int>, double> Weight) {
-    public Seq<Seq<int>> Components {
-        get {
-            Dictionary<int, int> labels = [with(Graph.VertexCount)];
-            _ = Graph.ConnectedComponents(labels);
-            return toSeq(Graph.Vertices.GroupBy(vertex => labels[vertex], static (_, vertices) => toSeq(vertices).Strict())).Strict();
-        }
-    }
+    public Seq<Seq<int>> Components => Graph.Components;
+
+    public IO<Option<(Seq<int> Vertices, Seq<int> Edges, double Length)>> Route(int start, int end, params Seq<int> via)
+        => cancelToken.Map(token => {
+            Seq<int> stops = start.Cons(via).Add(end);
+            return stops.Zip(stops.Tail).TraverseM(leg => Graph.ShortestPath(leg.First, leg.Second, Weight, token)).As().Map(legs => {
+                Seq<TaggedUndirectedEdge<int, int>> edges = legs.Bind(static leg => leg.Path).Strict();
+                return (Vertices: edges.Scan(start, static (at, edge) => edge.GetOtherVertex(at)).Strict(),
+                    Edges: edges.Map(static edge => edge.Tag).Strict(), Length: legs.Sum(static leg => leg.Distance));
+            });
+        });
 
     // --- [GRAPHS]
 

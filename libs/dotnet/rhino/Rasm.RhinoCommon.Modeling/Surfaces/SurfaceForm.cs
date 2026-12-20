@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using SuperLinq;
 
@@ -77,6 +78,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                     .Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
                 None: () => Calls.Of<Surface>(() => new PlaneSurface(frame, u, v))),
             Covering { Padding: not (>= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
+            Covering { Extent: null } => IO.fail<Surface>(Fault.Of(RhinoReason.Missing, nameof(Coverage))),
             Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => extent switch {
                 BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
@@ -104,8 +106,8 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  from shaped in Calls.Accepted(() =>
                      cells.ForAll(cell => points.SetPoint(cell.U, cell.V, new Point4d(cell.Cell[0], cell.Cell[1], cell.Cell[2], cell.Cell[3])))
                      && surface.KnotsU.CreateUniformKnots(1d) && surface.KnotsV.CreateUniformKnots(1d)
-                     && surface.SetDomain(SurfaceDirection.U.Index, new Interval(patch.U.Start, patch.U.End))
-                     && surface.SetDomain(SurfaceDirection.V.Index, new Interval(patch.V.Start, patch.V.End)))
+                     && surface.SetDomain(SurfaceDirection.U.Index, patch.U.ToInterval())
+                     && surface.SetDomain(SurfaceDirection.V.Index, patch.V.ToInterval()))
                  from valid in Calls.Of(() => surface)
                  select valid).BracketFail()),
             Hermite { Grid: var grid } => Placed(frame,
@@ -123,7 +125,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  select surface).Bracket()),
             Ruled { Directrix: var directrix, Ruling: var ruling, U: var u, V: var v } =>
                 Scopes.Acquired(Scopes.Transfer(Seq(v.T0, v.T1)
-                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame).Bind(static made => made.Only))))
+                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Single(conditions, frame))))
                     .Bind(static edges => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1])))
                     .Bracket(),
             Function { Point: var point, U: var u, V: var v } =>
@@ -134,8 +136,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                      Point3d.Origin, new Point3d(reachU, 0d, 0d), new Point3d(reachU, reachV, 0d), new Point3d(0d, reachV, 0d), conditions.Tolerances.Absolute)))
                  from morphed in Scopes.Acquired(new Deformed<Surface>
                      (new Morph.Function(at => placement * point(new Point2d(u.ParameterAt(at.X / reachU), v.ParameterAt(at.Y / reachV)))))
-                     .Run(conditions, sheet)
-                     .Bind(static made => made.Only))
+                     .Single(conditions, sheet))
                  from surface in (
                      from traced in Scopes.Acquired(Calls.Of(morphed.ToNurbsSurface))
                      from spanned in Calls.Accepted(() => traced.SetDomain(SurfaceDirection.U.Index, u) && traced.SetDomain(SurfaceDirection.V.Index, v))

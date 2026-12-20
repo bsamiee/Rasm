@@ -17,14 +17,13 @@ public sealed record RemoteLimits(
     internal int ChunkBytes => int.Min(int.Min(MaxChunkBytes, MaxFrameBytes - Frame.ChunkEnvelopeBytes), (int)PipeOptions.Default.PauseWriterThreshold);
 
     internal RemoteLimits SendingTo(RemoteLimits receiver)
-        => this with {
-            MaxFrameBytes = int.Min(MaxFrameBytes, receiver.MaxFrameBytes),
-            MaxChunkBytes = int.Min(MaxChunkBytes, receiver.MaxChunkBytes),
-            MaxBatchCommands = int.Min(MaxBatchCommands, receiver.MaxBatchCommands),
-            MaxFilterNodes = int.Min(MaxFilterNodes, receiver.MaxFilterNodes),
-            MaxFilterDepth = int.Min(MaxFilterDepth, receiver.MaxFilterDepth),
-            MaxInValues = int.Min(MaxInValues, receiver.MaxInValues),
-        };
+        => new(
+            int.Min(MaxFrameBytes, receiver.MaxFrameBytes),
+            int.Min(MaxChunkBytes, receiver.MaxChunkBytes),
+            int.Min(MaxBatchCommands, receiver.MaxBatchCommands),
+            int.Min(MaxFilterNodes, receiver.MaxFilterNodes),
+            int.Min(MaxFilterDepth, receiver.MaxFilterDepth),
+            int.Min(MaxInValues, receiver.MaxInValues));
 
     internal Fin<RemoteLimits> Validated()
         => Fault.Unless(

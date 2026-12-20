@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rasm.Skia.Editing.Quantities;
 using Rhino.Geometry.Collections;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
@@ -43,7 +44,12 @@ public closed record KnotChange {
 
     internal const int MaximumDegree = 11;
 
-    internal static Interval PointCounts(int degree, int limit = int.MaxValue) => new(degree + 1d, limit);
+    private static Interval PointCounts(int degree, int limit) => new(degree + 1d, limit);
+
+    internal static Scale PointScale(int degree, int limit = int.MaxValue) {
+        Interval counts = PointCounts(degree, limit);
+        return Scale.Count.Within(counts.T0, counts.T1);
+    }
 
     internal static bool Fits(int degree, int points, int limit = int.MaxValue) => degree is >= 1 and <= MaximumDegree && PointCounts(degree, limit).IncludesParameter(points);
 

@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.UI;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -48,7 +47,7 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
         => IO.lift(() => {
             RenderMeshProvider.Flags flags = Flags;
             RenderMeshes? meshes = rhinoObject.RenderMeshes(Type, Viewport, [.. ancestry], ref flags, Requester.ValueUnsafe(), Display.ValueUnsafe());
-            return (flags & (RenderMeshProvider.Flags.Canceled | RenderMeshProvider.Flags.Incomplete)) is 0
+            return (flags & (RenderMeshProvider.Flags.Canceled | RenderMeshProvider.Flags.Incomplete)) is RenderMeshProvider.Flags.None
                 ? Conversions.Required(meshes, subject: rhinoObject.Id).Map(Some)
                 : Discarded(meshes, flags.HasFlag(RenderMeshProvider.Flags.Canceled));
 

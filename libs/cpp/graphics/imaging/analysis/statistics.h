@@ -164,8 +164,8 @@ static_assert(sizeof(Chart_patches) == 84U && alignof(Chart_patches) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename T, typename Reduce, typename Combine>
-[[gnu::always_inline]] static inline auto group_reduced(const T value, const T identity, threadgroup T* const subtotals, threadgroup T& total,
-    const uint lane, const uint wave, const uint waves, const Reduce reduce, const Combine combine) -> T {
+[[gnu::always_inline]] static inline auto group_reduced(
+    const T value, const T identity, threadgroup T* const subtotals, threadgroup T& total, const uint wave, const uint waves, const Reduce reduce, const Combine combine) -> T {
     const T subtotal = reduce(value);
     const auto across = [&] {
         static_cast<void>(metal::simd_is_first() ? (subtotals[wave] = subtotal) : subtotal);
@@ -175,7 +175,7 @@ template <typename T, typename Reduce, typename Combine>
             const uint index = metal::simd_prefix_exclusive_sum(1U);
             const T partial = fold(index, waves, width, identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); });
             const T merged = reduce(partial);
-            static_cast<void>(lane == 0U ? (total = merged) : merged);
+            static_cast<void>(metal::simd_is_first() ? (total = merged) : merged);
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return total;
@@ -195,6 +195,30 @@ template <typename Read, typename Write>
         const auto total = prior + metal::simd_sum(count);
         return bin < bins ? (write(bin, through), total) : total;
     }));
+}
+
+template <typename Histogram>
+[[gnu::always_inline]] static inline auto histogram_vote(const Histogram counts, const uint bin, const uint votes) -> uint {
+    const bool uniform = metal::simd_all(bin == metal::simd_broadcast_first(bin));
+    const uint tally = uniform ? metal::simd_sum(votes) : votes;
+    return !uniform || metal::simd_is_first() ? metal::atomic_fetch_add_explicit(&counts[bin], tally, metal::memory_order_relaxed) : 0U;
+}
+
+template <uint Bins, typename Count, typename Observe>
+[[gnu::always_inline]] static inline auto cumulative_histogram(
+    threadgroup metal::atomic_uint (&counts)[Bins], threadgroup Count (&cumulative)[Bins], const uint index, const uint stride, const uint wave, const Observe observe) {
+    each(index, Bins, stride, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto recorded = observe([&](const uint bin, const uint votes) { return histogram_vote(&counts[0], bin, votes); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(wave, 1U, 1U, [&](const uint) {
+        histogram_prefix(
+            Bins,
+            [&](const uint bin) { return metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed); },
+            [&](const uint bin, const uint through) { cumulative[bin] = as_type<Count>(through); });
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    return recorded;
 }
 
 template <typename Read>

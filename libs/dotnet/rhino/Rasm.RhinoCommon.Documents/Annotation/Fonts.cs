@@ -15,7 +15,14 @@ public sealed record MissingFontReading(Option<uint> RhinoCount, Seq<string> Can
 
 public sealed record TextMesh(Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings);
 
-public sealed record TextMeshOptions(bool Kerning = true, double LineSpaceScale = 1d, Option<uint> ManagedFontSerial = default);
+public enum TextMeshLayout {
+    Shaped = (int)rhino_text_layout.shaped,
+    CodePoints = (int)rhino_text_layout.code_points,
+}
+
+public sealed record TextMeshOptions(bool Kerning = true, double LineSpaceScale = 1d, Option<uint> ManagedFontSerial = default) {
+    public TextMeshLayout Layout { get; init; } = TextMeshLayout.Shaped;
+}
 
 public sealed record FontMetrics(
     double Ascent,
@@ -58,7 +65,7 @@ public static class Fonts {
     public static bool IsSimulated(Font font) => font.IsSimulated;
 
     public static unsafe IO<FontMetrics> Metrics(Font font)
-        => Native.Available
+        => unitIO.Bind(_ => Native.Available
             ? IO.lift(() => Native.Rows<rhino_font_metrics, FontMetrics>(
                     font.FamilyName,
                     static row => new FontMetrics(
@@ -67,8 +74,8 @@ public static class Fonts {
                         row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
                     rows => DocumentNative.rhino_font_metrics_read((void*)FontConstPointer(font), *rows),
                     font)
-                .Bind(rows => Conversions.Required(rows.Head, subject: font.FamilyName))).OnMainThread
-            : IO.fail<FontMetrics>(Native.Unavailable);
+                .Bind(rows => Conversions.Required(rows.Head, subject: font.FamilyName)))
+            : IO.fail<FontMetrics>(Native.Unavailable)).OnMainThread;
 
     // --- [MISSING]
 
@@ -85,14 +92,9 @@ public static class Fonts {
                 .Map(static font => Conversions.Present(font.PostScriptName).IfNone(() => font.FamilyName))
             let dots = Candidates(toSeq(geometry.OfType<TextDot>()).Map(static dot => dot.FontFace))
             let installed = dots.IsEmpty ? Seq<Font>() : Conversions.Rows(Font.InstalledFonts())
-            let unknown = dots.Filter(candidate => !installed.Exists(font =>
-                StringComparer.OrdinalIgnoreCase.Equals(font.FamilyName, candidate)
-                || StringComparer.OrdinalIgnoreCase.Equals(font.EnglishFamilyName, candidate)
-                || StringComparer.OrdinalIgnoreCase.Equals(font.LogfontName, candidate)
-                || StringComparer.OrdinalIgnoreCase.Equals(font.PostScriptName, candidate)
-                || StringComparer.OrdinalIgnoreCase.Equals(font.FamilyPlusFaceName, candidate)
-                || StringComparer.OrdinalIgnoreCase.Equals(font.QuartetName, candidate)
-                || StringComparer.OrdinalIgnoreCase.Equals(font.EnglishQuartetName, candidate))).Strict()
+            let names = installed.Bind(static font => Seq(font.FamilyName, font.EnglishFamilyName, font.LogfontName, font.PostScriptName,
+                font.FamilyPlusFaceName, font.QuartetName, font.EnglishQuartetName, font.RichTextFontName)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            let unknown = dots.Filter(candidate => !names.Contains(candidate))
             select new MissingFontReading(None, Candidates(missing + unknown))).As().OnMainThread;
 
     private static Seq<string> Candidates(Seq<string> names) => toSeq(names.Filter(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)).Strict();
@@ -102,28 +104,22 @@ public static class Fonts {
     public static IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances)
         => Mesh(font, text, height, tolerances, new TextMeshOptions());
 
-    public static unsafe IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances, TextMeshOptions options)
-        => IO.lift(() => Native.Available
-                ? Fault.Unless(height is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, height)
-                    .Bind(_ => Fault.Unless(options.LineSpaceScale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, options.LineSpaceScale))
-                : Native.Unavailable)
-            .Bind(_ => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() =>
-                Native.Value<rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(font.FamilyName, family =>
-                    Native.Sent(font.PostScriptName, postscript => Native.Sent(text, sent => {
-                        rhino_typeface stated = new() {
-                            family = family,
-                            postscript_name = postscript,
-                            line_space_scale = options.LineSpaceScale,
-                            managed_font_serial = Conversions.Unset(options.ManagedFontSerial),
-                            weight = (uint)font.Weight,
-                            style = (uint)font.Style,
-                            stretch = (uint)font.Stretch,
-                            underlined = font.Underlined,
-                            strikeout = font.Strikeout,
-                            kerning = options.Kerning,
-                        };
-                        return DocumentNative.rhino_text_mesh_create(&stated, sent, height, tolerances.Absolute, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
-                    }))), mesh, font)
-                    .Map(found => new TextMesh(mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings)))))
-            .OnMainThread;
+    public static IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances, TextMeshOptions options)
+        => unitIO.Bind(_ => Native.Available
+            ? Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => MeshInto(mesh, font, text, height, tolerances, options)))
+            : IO.fail<TextMesh>(Native.Unavailable)).OnMainThread;
+
+    private static unsafe Fin<TextMesh> MeshInto(Mesh mesh, Font font, string text, double height, Tolerances tolerances, TextMeshOptions options)
+        => Native.Value<rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(text, sent => {
+            rhino_text_mesh_parameters parameters = new() {
+                height = height,
+                tolerance = tolerances.Absolute,
+                line_space_scale = options.LineSpaceScale,
+                layout = (rhino_text_layout)options.Layout,
+                managed_font_serial = Conversions.Unset(options.ManagedFontSerial),
+                kerning = options.Kerning,
+            };
+            return DocumentNative.rhino_font_mesh_create((void*)FontConstPointer(font), sent, &parameters, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
+        }), mesh, font)
+            .Map(found => new TextMesh(mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings));
 }

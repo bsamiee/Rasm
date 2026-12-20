@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Resources;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
@@ -14,7 +14,7 @@ public sealed class UnremovedHandlerTests : CSharpRuleTest<UnremovedHandlerRule>
 
             internal Preview() {
                 _current = Draw;
-                {|TRZ3053:Console.CancelKeyPress += _current|};
+                {|TNET0406:Console.CancelKeyPress += _current|};
                 _current = Update;
                 Console.CancelKeyPress += _current;
             }
@@ -34,7 +34,7 @@ public sealed class UnremovedHandlerTests : CSharpRuleTest<UnremovedHandlerRule>
         internal sealed class Preview : IDisposable {
             internal Preview(ConsoleCancelEventHandler external) {
                 Console.CancelKeyPress += Update;
-                {|TRZ3053:Console.CancelKeyPress += Draw|};
+                {|TNET0406:Console.CancelKeyPress += Draw|};
                 Console.CancelKeyPress += external;
                 Console.CancelKeyPress += Tick;
             }
@@ -55,7 +55,7 @@ public sealed class UnremovedHandlerTests : CSharpRuleTest<UnremovedHandlerRule>
         internal sealed class Preview : IDisposable {
             private void Invalidate() { }
 
-            internal void Start() => {|TRZ3053:Console.CancelKeyPress += (_, _) => Invalidate()|};
+            internal void Start() => {|TNET0406:Console.CancelKeyPress += (_, _) => Invalidate()|};
 
             internal void Stop() => Console.CancelKeyPress -= (_, _) => Invalidate();
 

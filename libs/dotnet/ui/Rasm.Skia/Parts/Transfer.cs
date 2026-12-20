@@ -29,9 +29,8 @@ public sealed partial class Placement {
     public static readonly Placement After = new();
 
     internal static Placement At(Fraction along, bool nests)
-        => nests
-            ? Items[int.Min((int)((float)along * Items.Count), Items.Count - 1)]
-            : along < Fraction.Half ? Before : After;
+        => !nests ? along < Fraction.Half ? Before : After
+            : (int)((float)along * Items.Count) switch { 0 => Before, 1 => Inside, _ => After };
 }
 
 public sealed record Lift(Func<Seq<Key>, IO<Transfer>> Payload) {

@@ -1,7 +1,8 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rhino.Commands;
 using Rhino.Runtime.InteropWrappers;
@@ -11,6 +12,8 @@ namespace Rasm.RhinoCommon.Modeling.Booleans;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record MeshBooleanShapes(params Seq<Mesh> Values) : Shapes<Mesh>(Values) {
+    public Result Outcome { get; init; } = Result.Success;
+
     public Seq<int> Open { get; init; }
 
     public Seq<(int First, int Second)> Unmerged { get; init; }
@@ -25,99 +28,125 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
 
     public bool ResolveSelfIntersections { get; init; }
 
+    public Option<double> OverlapTolerance { get; init; }
+
     public IO<MeshBooleanShapes> Run(Conditions conditions, Operands<Mesh> meshes)
+        => Scopes.Transfer(Reported(conditions, meshes), result =>
+            IO.lift(result.Outcome.ToFin(Operation).MapFail(error => WithFindings(error, result.Findings)).Map(_ => result)));
+
+    public static IO<MeshBooleanShapes> SelfUnion(Conditions conditions, Mesh mesh)
+        => Calls.OnGeometry([mesh], Completed(conditions, new Operands<Mesh>([mesh]), rhino_mesh_boolean_kind.self_union, new rhino_mesh_boolean()));
+
+    public IO<MeshBooleanShapes> Reported(Conditions conditions, Operands<Mesh> meshes)
         => Calls.OnGeometry(meshes.Held, unitIO.Bind(_ => (
-            Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, Cutting.CompleteOpenCuts) switch {
-                (true, true) when Native.Available => Completed(conditions, meshes),
-                (true, false) => Managed(conditions, meshes),
-                _ when Operation == SetOperation.Split && !ResolveSelfIntersections => Split(conditions, meshes),
+            Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, OverlapTolerance.IsNone) switch {
+                (true, _) when Native.Available => Completed(conditions, meshes, Operation.Map(
+                    union: rhino_mesh_boolean_kind.union,
+                    intersection: rhino_mesh_boolean_kind.intersection,
+                    difference: rhino_mesh_boolean_kind.difference,
+                    split: rhino_mesh_boolean_kind.split), new() {
+                        completes_open_cuts = Cutting.CompleteOpenCuts,
+                        resolves_self_intersections = ResolveSelfIntersections,
+                        overlap_tolerance = OverlapTolerance.IfNone(conditions.Tolerances.MeshIntersection),
+                    }),
+                (true, true) when !Cutting.CompleteOpenCuts => Managed(conditions, meshes),
+                (_, true) when Operation == SetOperation.Split && !ResolveSelfIntersections => Split(conditions, meshes),
                 _ => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unsupported, this)),
             }));
 
     private IO<MeshBooleanShapes> Managed(Conditions conditions, Operands<Mesh> meshes)
         => Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections }).Bind(options =>
-            (from answer in Shapes.Captured(Operation.Map<Func<(Mesh[] Meshes, Result Result, int[][] Map)>>(
+            (from answer in Scopes.Captured(Operation.Map<Func<(Mesh[] Meshes, Result Result, int[][] Map)>>(
                  union: () => (Mesh.CreateBooleanUnion(meshes.All, options, out Result result, out int[][] map), result, map),
                  intersection: () => (Mesh.CreateBooleanIntersection(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map),
                  difference: () => (Mesh.CreateBooleanDifference(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map),
                  split: () => (Mesh.CreateBooleanSplit(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map)), static made => made.Meshes ?? [])
+             from complete in options.CancellationToken.Active
              let openCutEnds = Conversions.Rows(options.OpenCutEnds)
-             let diagnostics = Diagnostics(openCutEnds, Conversions.Present(options.TextLog.ToString()))
-             from ended in IO.lift(answer.Result.ToFin(Operation).MapFail(error => WithFindings(error, diagnostics)))
-             from pieces in Calls.Many(() => answer.Meshes, minimum: 0)
-             from sources in IO.lift(Shapes<Mesh>.Owners(answer.Map, pieces.Count))
+             let diagnostics = MeshCutting.Diagnostics(openCutEnds, Conversions.Present(options.TextLog.ToString()))
+             from ended in IO.lift(answer.Result is Result.Failure or Result.Nothing ? unit : answer.Result.ToFin(Operation))
+             from pieces in answer.Result is Result.Success
+                 ? Calls.Many(() => answer.Meshes, minimum: 0)
+                 : IO.lift(() => Calls.Disposed(toSeq(answer.Meshes ?? [])).Return(Seq<Mesh>()))
+             from sources in IO.lift(pieces.IsEmpty ? Seq<Seq<int>>() : Shapes.Owners(answer.Map, pieces.Count))
              let shapes = new MeshBooleanShapes(pieces) {
+                 Outcome = answer.Result,
                  Sources = sources,
                  Open = Conversions.Rows(options.OpenResults),
                  Unmerged = Conversions.Rows(options.UnmergedResultPairs).Map(static pair => (pair.I, pair.J)).Strict(),
                  Failed = Conversions.Rows(options.FailedInputPairs).Map(static pair => (pair.I, pair.J)).Strict(),
                  OpenCutEnds = openCutEnds,
              }
-             select shapes with { Findings = diagnostics + shapes.Unused(meshes.All.Count) }).BracketFail()).Bracket();
+             select shapes with { Findings = diagnostics + (answer.Result is Result.Success ? shapes.Unused(meshes.All.Count) : []) }).BracketFail()).Bracket();
 
     private IO<MeshBooleanShapes> Split(Conditions conditions, Operands<Mesh> meshes) {
         MeshCut.ByMeshes cut = new(meshes.Second) { Cutting = Cutting };
-        return Scopes.Transfer(meshes.First.Map(mesh => cut.Run(conditions, mesh)))
+        return Scopes.Transfer(meshes.First.Map((mesh, index) => cut.Run(conditions.Part(index, meshes.First.Count), mesh)))
             .Map(static rows => Shapes<Mesh>.Sourced(rows.Map(static row => row.Values), made => new MeshBooleanShapes(made) {
                 OpenCutEnds = rows.Bind(static row => row.OpenCutEnds).Strict(),
                 Findings = rows.Bind(static row => row.Findings).Strict(),
             }));
     }
 
-    private unsafe IO<MeshBooleanShapes> Completed(Conditions conditions, Operands<Mesh> meshes)
-        => (from first in Pointed(meshes.First)
-            from second in Pointed(meshes.Second)
+    private static unsafe IO<MeshBooleanShapes> Completed(Conditions conditions, Operands<Mesh> meshes, rhino_mesh_boolean_kind kind, rhino_mesh_boolean settings)
+        => (from first in MeshCombination.Pointed(meshes.First)
+            from second in MeshCombination.Pointed(meshes.Second)
             from made in use(static () => new SimpleArrayMeshPointer())
             from token in cancelToken
-            let read = Shapes.Captured(() => (
-                Facts: Native.Cancelable(cancellation => Native.Rows<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(
-                    Operation,
-                    static fact => fact,
-                    rows => {
-                        rhino_mesh_boolean request = new() {
-                            kind = Operation.Map(
-                                union: rhino_mesh_boolean_kind.union,
-                                intersection: rhino_mesh_boolean_kind.intersection,
-                                difference: rhino_mesh_boolean_kind.difference,
-                                split: rhino_mesh_boolean_kind.split),
-                            completes_open_cuts = true,
-                            resolves_self_intersections = ResolveSelfIntersections,
-                            tolerance = conditions.Tolerances.MeshIntersection,
-                            overlap_tolerance = conditions.Tolerances.MeshIntersection,
-                            cancellation = cancellation,
-                        };
-                        return ModelingNative.rhino_mesh_boolean_create(
-                            (void*)first.ConstPointer(), meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(), &request, (void*)made.NonConstPointer(), *rows);
-                    },
-                    meshes.First,
-                    meshes.Second), token), Meshes: made.ToNonConstArray()), static result => result.Meshes ?? [])
+            let read = Scopes.Captured(() => (
+                Answer: Observed(conditions.Progress, observer => Native.Cancelable(cancellation =>
+                    Native.Rows<rhino_mesh_boolean_outcome, rhino_mesh_boolean_fact, rhino_mesh_boolean_fact, rhino_text, string>(
+                        kind, static fact => fact, Native.Text, (outcome, facts, log) => {
+                            rhino_mesh_boolean request = settings with { kind = kind, tolerance = conditions.Tolerances.MeshIntersection, cancellation = cancellation };
+                            rhino_mesh_boolean_observer callbacks = observer with { log = &log };
+                            return ModelingNative.rhino_mesh_boolean_create_reported((void*)first.ConstPointer(),
+                                meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(), &request, (void*)made.NonConstPointer(), &facts, &callbacks, outcome);
+                        }, meshes.First, meshes.Second), token)),
+                Meshes: made.ToNonConstArray() ?? []), static result => result.Meshes)
             from shapes in (from result in read
-                            from facts in IO.lift(result.Facts.BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))
-                            let report = facts.ToLookup(static fact => fact.kind)
-                            let openCutEnds = toSeq(report[rhino_mesh_boolean_fact_kind.open_cut_end]).Map(static fact => fact.point).Strict()
-                            let diagnostics = Diagnostics(openCutEnds, None)
-                            from accepted in IO.lift(Fault.Unless(!report.Contains(rhino_mesh_boolean_fact_kind.declined), RhinoReason.Declined, Operation)
-                                .MapFail(error => WithFindings(error, diagnostics)))
-                            from changed in IO.lift(Fault.Unless(!report.Contains(rhino_mesh_boolean_fact_kind.unchanged), RhinoReason.Nothing, Operation)
-                                .MapFail(error => WithFindings(error, diagnostics)))
+                            from complete in token.Active
+                            from answer in IO.lift(result.Answer)
+                            from outcome in IO.lift(Conversions.Known(answer.Value))
                             from held in Calls.Many(() => result.Meshes, minimum: 0)
+                            let report = answer.Rows.ToLookup(static fact => fact.kind)
                             let sources = report[rhino_mesh_boolean_fact_kind.contributor].ToLookup(static fact => fact.first, static fact => fact.second)
                             let built = new MeshBooleanShapes(held) {
+                                Outcome = outcome switch {
+                                    rhino_mesh_boolean_outcome.declined => Result.Failure,
+                                    rhino_mesh_boolean_outcome.unchanged => Result.Nothing,
+                                    rhino_mesh_boolean_outcome.changed => Result.Success,
+                                },
                                 Sources = held.Map((_, index) => toSeq(sources[index]).Strict()).Strict(),
-                                OpenCutEnds = openCutEnds,
+                                OpenCutEnds = toSeq(report[rhino_mesh_boolean_fact_kind.open_cut_end]).Map(static fact => fact.point).Strict(),
                                 Unmerged = toSeq(report[rhino_mesh_boolean_fact_kind.unmerged_pair]).Map(static fact => (fact.first, fact.second)).Strict(),
                                 Open = toSeq(report[rhino_mesh_boolean_fact_kind.open_result]).Map(static fact => fact.first).Strict(),
                                 Failed = toSeq(report[rhino_mesh_boolean_fact_kind.failed_pair]).Map(static fact => (fact.first, fact.second)).Strict(),
                             }
-                            select built with { Findings = diagnostics + built.Unused(meshes.All.Count) }).BracketFail()
+                            let diagnostics = MeshCutting.Diagnostics(built.OpenCutEnds, answer.Extra.Head.Bind(static text => Conversions.Present(text)))
+                            select built with { Findings = diagnostics + (built.Outcome is Result.Success ? built.Unused(meshes.All.Count) : []) }).BracketFail()
             select shapes).Bracket();
 
-    private static Seq<Finding> Diagnostics(Seq<Point3d> openCutEnds, Option<string> log)
-        => log.Map(static Finding (text) => new Finding.Log(text)).ToSeq() + Finding.Locations((DefectKind.BadIntersections, openCutEnds));
+    private static unsafe Fin<T> Observed<T>(Option<IProgress<double>> progress, Func<rhino_mesh_boolean_observer, Fin<T>> run)
+        => progress.Match(
+            Some: target => {
+                Lock gate = new();
+                Fin<double> last = double.NegativeInfinity;
+                void Report(double next) {
+                    lock (gate) last = last.Bind(previous => next <= previous ? previous : Try.lift(() => {
+                        target.Report(next);
+                        return next;
+                    }).Run());
+                }
+
+                using GCHandle<Action<double>> context = new(Report);
+                Fin<T> answer = run(new() { context = (void*)GCHandle<Action<double>>.ToIntPtr(context), progress = &Progress });
+                return last.Bind(_ => answer);
+            },
+            None: () => run(default));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void Progress(void* context, double value) => GCHandle<Action<double>>.FromIntPtr((nint)context).Target?.Invoke(value);
 
     private static Error WithFindings(Error error, Seq<Finding> findings)
-        => findings.IsEmpty ? error : Fault.Contextualize(error, error is Fault<RhinoReason> fault ? fault.Reason.IfNone(RhinoReason.Declined) : RhinoReason.Declined, findings);
-
-    private static IO<SimpleArrayMeshPointer> Pointed(Seq<Mesh> meshes)
-        => use(static () => new SimpleArrayMeshPointer()).Bind(array => IO.lift(() => meshes.Iter(mesh => array.Add(mesh, asConst: true))).Map(_ => array));
+        => findings.IsEmpty ? error : Fault.Contextualize(error, error.Reasons<RhinoReason>().Head.IfNone(RhinoReason.Declined), findings);
 }

@@ -48,21 +48,22 @@ public sealed class ConditionTests(RustFs server) {
         Assert.Empty((await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, TestContext.Current.CancellationToken)).S3Objects ?? []);
     }
 
-    public static TheoryData<S3Conditions, int> Policies => new() { { S3Conditions.Verified, 1 }, { S3Conditions.Assumed, 0 } };
+    public static TheoryData<S3Conditions> Policies => [
+        S3Conditions.PutAbsent,
+        S3Conditions.PutAbsent | S3Conditions.PutMatching,
+    ];
 
     [Theory]
     [MemberData(nameof(Policies))]
-    public async Task OpeningProbesOnceUnderVerifiedConditions(S3Conditions policy, int count) {
+    public async Task OpeningUsesDeclaredConditionsWithoutWritingObjects(S3Conditions policy) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         using AmazonS3Client raw = server.CreateClient();
         _ = await raw.PutBucketVersioningAsync(new PutBucketVersioningRequest {
             BucketName = address.Bucket, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Enabled },
         }, token);
-        await using Store store = await (address with { Conditions = policy }).Open(RustFs.Now).RunAsync(token);
-        System.Collections.Generic.List<S3ObjectVersion> probes = (await raw.ListVersionsAsync(address.Bucket, token)).Versions ?? [];
-        Assert.Equal(count, probes.Count(static version => version.IsLatest is true));
-        Assert.All(probes.Where(static version => version.IsLatest is true), static version => Assert.True(version.IsDeleteMarker));
+        await using Store store = await (address with { Conditions = Some(policy) }).Open(RustFs.Now).RunAsync(token);
+        Assert.Empty((await raw.ListVersionsAsync(address.Bucket, token)).Versions ?? []);
         Operation<WriteOutcome<FileReceipt>> create = Blob.Write(new BlobTarget.Named("item"), new BlobSource.Bytes("value"u8.ToArray()),
             when: Some<Precondition>(new Precondition.Absent()));
         Fin<WriteOutcome<FileReceipt>>[] attempts = await Fixtures.TogetherAsync(() => Expect.RunSafeAsync(store.Run(create)), () => Expect.RunSafeAsync(store.Run(create)));
@@ -71,8 +72,7 @@ public sealed class ConditionTests(RustFs server) {
         _ = await Expect.FailReasonAsync(store.Run(create), StorageReason.Taken);
 
         ListVersionsResponse versions = await raw.ListVersionsAsync(address.Bucket, token);
-        Assert.Equal(probes.Count, versions.Versions.Count(static version => version.Key is not "item"));
-        _ = Assert.Single(versions.Versions, static version => version.Key is "item");
+        Assert.Equal("item", Assert.Single(versions.Versions).Key);
     }
 }
 
@@ -90,7 +90,7 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
     [Theory]
     [MemberData(nameof(Conflicts), DisableDiscoveryEnumeration = true)]
     public async Task OnlyConditionalConflictsUseTheWriteConditionAndNeedNoHeadRequest(string code, Precondition condition, StorageReason expected) {
-        S3Address address = server.Address("conflicts") with { Conditions = S3Conditions.Assumed };
+        S3Address address = server.Address("conflicts");
         await using Store store = await address.Open(RustFs.Now).RunAsync(TestContext.Current.CancellationToken);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.Named(code), s_body, when: condition)), expected);
     }
@@ -113,12 +113,12 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
             when: Some<Precondition>(new Precondition.Absent()))), StorageReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.ContentAddressed("archive", DigestKind.Sha256), s_body)), StorageReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(StagedSet.Prepare(Guid.NewGuid(), "stage", [("page", "report")])), StorageReason.Unsupported);
-        _ = Assert.Single(server.WritesForIgnoredConditions.Distinct(StringComparer.Ordinal));
+        Assert.Empty(server.WritesForIgnoredConditions);
     }
 
     [Fact]
     public async Task APartialDeleteFailureReportsEveryRefusalExceptAnAlreadyMissingKey() {
-        await using Store store = await (server.Address("bulk") with { Conditions = S3Conditions.Assumed }).Open(RustFs.Now)
+        await using Store store = await server.Address("bulk").Open(RustFs.Now)
             .RunAsync(TestContext.Current.CancellationToken);
         Seq<string> keys = ["gone", "locked", "busy"];
         Error failure = await store.Run(keys.Traverse(static key => Blob.Delete(key)).As().In(new Scope.Batch())).RequireFailureAsync();

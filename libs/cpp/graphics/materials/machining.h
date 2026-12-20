@@ -26,10 +26,13 @@ struct Machined {
             const auto advance = [&](const metal::float2x2 axes, const float2 direction, const float distance, const float cycles, const uint seed) {
                 const float2 scale = record.jitter_scale / pitch;
                 const Surface_location marks{float3((point * axes) * scale, 0.0F), float3((site.dx.xy * axes) * scale, 0.0F), float3((site.dy.xy * axes) * scale, 0.0F)};
-                const float visible = record.jitter * detail_weight(marks.footprint());
-                const float4 wander = visible > 0.0F ? visible * gradient_noise_slope(marks.point, seed) : float4(0.0F);
-                const float phase = cycles * (distance / pitch + wander.w);
-                return float3(cycles * (direction / pitch + axes * (wander.xy * scale)), phase);
+                const auto wander = [&] {
+                    const float visible = record.jitter * detail_weight(marks.footprint());
+                    return visible > 0.0F ? visible * gradient_noise_slope(marks.point, seed) : float4(0.0F);
+                };
+                const float4 jitter = record.jitter > 0.0F ? wander() : float4(0.0F);
+                const float rate = cycles / pitch;
+                return float3(rate * direction + cycles * (axes * (jitter.xy * scale)), period_product(distance, rate) + cycles * jitter.w);
             };
             const float2 across = site.differential(float3(-radial.y, radial.x, 0.0F));
             const float curvature = safe_div(metal::length_squared(across), 24.0F * metal::max(radius, 0.5F * planar_width(site)));
@@ -49,7 +52,7 @@ struct Machined {
             const metal::float2x2 basis((math_tau * fade) * a.xy, math_tau * b.xy);
             const float2 slope = basis * float2(first.slope, second.slope) + profile * taper;
             const float2 variance(first.variance, second.variance);
-            const float2 response(first.response, second.response);
+            const float2 response(first.response(), second.response());
             const float3 mixed = slope_moment(basis, variance, covariance);
             const float3 grain = mixed + slope_moment(basis, 0.5F * response * response, 0.0F);
             return metal::float2x4(float4(height, slope, mixed.x + metal::length_squared(slope)), float4(grain, response.x + response.y));

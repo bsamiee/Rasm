@@ -1,4 +1,5 @@
 using Taraz.CSharp;
+using Taraz.CSharp.Declarations;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
@@ -52,9 +53,9 @@ public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
             internal static string Read(Reads reads) => reads.SharedName + reads.GuardedName + reads.ProtectedName + reads.WrittenName;
         }
         """,
-            Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "File.Name"),
-            Diagnostic("TRZ3012").WithLocation(1).WithArguments("SharedName", "Shared.Name"),
-            Diagnostic("TRZ3012").WithLocation(2).WithArguments("Fields", "GenericReads<string>.Count"));
+            Diagnostic("TNET0104").WithLocation(0).WithArguments("Name", "File.Name"),
+            Diagnostic("TNET0104").WithLocation(1).WithArguments("SharedName", "Shared.Name"),
+            Diagnostic("TNET0104").WithLocation(2).WithArguments("Fields", "GenericReads<string>.Count"));
 
     [Fact]
     public Task ShadowingAndNameofCanMakeAPrivateForwarderNecessary()
@@ -86,8 +87,8 @@ public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
             internal string ReadNamed() => NamedName + nameof(NamedName);
         }
         """,
-            Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "Source.Name"),
-            Diagnostic("TRZ3012").WithLocation(1).WithArguments("Extension", "folder.Extension"));
+            Diagnostic("TNET0104").WithLocation(0).WithArguments("Name", "Source.Name"),
+            Diagnostic("TNET0104").WithLocation(1).WithArguments("Extension", "folder.Extension"));
 
     [Fact]
     public Task ReportsUnchangedReturnOfAnotherMemberButNotATransformOrContract()
@@ -168,9 +169,9 @@ public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
             }
         }
         """,
-            Diagnostic("TRZ3012").WithLocation(0).WithArguments("Utc", "DateTime.UtcNow"),
-            Diagnostic("TRZ3012").WithLocation(1).WithArguments("HeldCount", "Held.Value.Count"),
-            Diagnostic("TRZ3012").WithLocation(2).WithArguments("Clear", "Values.Clear"));
+            Diagnostic("TNET0104").WithLocation(0).WithArguments("Utc", "DateTime.UtcNow"),
+            Diagnostic("TNET0104").WithLocation(1).WithArguments("HeldCount", "Held.Value.Count"),
+            Diagnostic("TNET0104").WithLocation(2).WithArguments("Clear", "Values.Clear"));
 
     [Fact]
     public Task ReportsIndexerPassingItsParametersInOrderButNotPermutedShiftedOrWritable()
@@ -211,8 +212,8 @@ public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
             }
         }
         """,
-            Diagnostic("TRZ3012").WithLocation(0).WithArguments("this[]", "Values[index]"),
-            Diagnostic("TRZ3012").WithLocation(1).WithArguments("this[]", "Grid[row, column]"));
+            Diagnostic("TNET0104").WithLocation(0).WithArguments("this[]", "Values[index]"),
+            Diagnostic("TNET0104").WithLocation(1).WithArguments("this[]", "Grid[row, column]"));
 
     [Fact]
     public Task OnlyTheForwarderOwnedByThisProjectCanBeRemoved()
@@ -230,7 +231,7 @@ public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
             """),
                 ("/Local.cs", """
             internal static class Local {
-                internal static string {|TRZ3012:Folder|} => System.Environment.CurrentDirectory;
+                internal static string {|TNET0104:Folder|} => System.Environment.CurrentDirectory;
                 internal static string Read() => Shared.Folder + Folder;
             }
             """),

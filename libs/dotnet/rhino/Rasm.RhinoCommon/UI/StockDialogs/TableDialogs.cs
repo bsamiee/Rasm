@@ -18,25 +18,22 @@ public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : 
     public bool OffersNewLayer { get; init; } = true;
     public Option<bool> SetsCurrent { get; init; }
 
-    internal override IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Shown(Option<RhinoDoc> owner) => Several ? Multiple() : Single();
-
-    private IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Multiple()
-        => Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index)).Bind(indices =>
-            StockDialog.Answered(() => Dialogs.ShowSelectMultipleLayersDialog(indices, Title.Local, OffersNewLayer, out int[] selected)
-                ? Some((toSeq(selected).Map<ComponentRef<Layer>>(static index => new ComponentRef<Layer>.ByIndex(index)).Strict(), false))
-                : None));
-
-    private IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Single()
-        => Initial.Head.Match(
-               Some: layer => Layers.Table.Find(Document, layer).Map(static found => found.Index),
-               None: () => IO.lift(() => Document.Layers.CurrentLayerIndex))
-           .Bind(start => StockDialog.Answered(() => {
-               int index = start;
-               bool current = SetsCurrent.IfNone(noneValue: false);
-               return Dialogs.ShowSelectLayerDialog(ref index, Title.Local, OffersNewLayer, SetsCurrent.IsSome, ref current)
-                   ? Some((Seq<ComponentRef<Layer>>(new ComponentRef<Layer>.ByIndex(index)), current))
-                   : None;
-           }));
+    internal override IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Shown(Option<RhinoDoc> owner)
+        => Several
+            ? Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index)).Bind(indices =>
+                StockDialog.Answered(() => Dialogs.ShowSelectMultipleLayersDialog(indices, Title.Local, OffersNewLayer, out int[] selected)
+                    ? Some((toSeq(selected).Map<ComponentRef<Layer>>(static index => new ComponentRef<Layer>.ByIndex(index)).Strict(), false))
+                    : None))
+            : Initial.Head.Match(
+                    Some: layer => Layers.Table.Find(Document, layer).Map(static found => found.Index),
+                    None: () => IO.lift(() => Document.Layers.CurrentLayerIndex))
+                .Bind(start => StockDialog.Answered(() => {
+                    int index = start;
+                    bool current = SetsCurrent.IfNone(noneValue: false);
+                    return Dialogs.ShowSelectLayerDialog(ref index, Title.Local, OffersNewLayer, SetsCurrent.IsSome, ref current)
+                        ? Some((Seq<ComponentRef<Layer>>(new ComponentRef<Layer>.ByIndex(index)), current))
+                        : None;
+                }));
 }
 
 public sealed record LayerMaterialDialog(RhinoDoc Document, Seq<ComponentRef<Layer>> Targets) : StockDialog<Unit> {
@@ -67,12 +64,12 @@ public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document)
         });
 }
 
-public sealed record PrintWidthDialog(LocalizeStringPair Title) : StockDialog<PlotWeight> {
+public sealed record PlotWeightDialog(LocalizeStringPair Title) : StockDialog<PlotWeight> {
     public Option<PlotWeight> Initial { get; init; }
     public Option<LocalizeStringPair> Message { get; init; }
 
     internal override IO<PlotWeight> Shown(Option<RhinoDoc> owner)
-        => StockDialog.Modal(owner, () => new Rhino.UI.Forms.PrintWidthDialog(Title.Local, Conversions.Unset(Message.Map(static said => said.Local)), Initial.IfNone(PlotWeight.Default).ToHost()),
+        => StockDialog.Modal(owner, () => new PrintWidthDialog(Title.Local, Conversions.Unset(Message.Map(static said => said.Local)), Initial.IfNone(PlotWeight.Default).ToHost()),
             static dialog => PlotWeight.FromHost(dialog.SelectedWidth));
 }
 

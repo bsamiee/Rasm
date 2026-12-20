@@ -38,7 +38,7 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
                  }, RhinoReason.Invalid, seen.Eye)
                      .Bind(_ => Calls.Each(seen.Clips, static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)).Map(static _ => unit)),
              })
-             from answer in Shapes.Captured(() => this switch {
+             from answer in Scopes.Captured(() => this switch {
                  Seen { Eye: ViewportInfo view } seen => Silhouette.Compute(source, seen.Kinds, view, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
                  Seen { Eye: Point3d eye } seen => Silhouette.Compute(source, seen.Kinds, eye, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
                  Seen { Eye: Vector3d direction } seen => Silhouette.Compute(source, seen.Kinds, direction, tolerances.Absolute, tolerances.Angle, seen.Clips, token),

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -52,8 +51,8 @@ struct Placed_primitive {
 
     static constexpr auto command(rhino_input_kind kind, double choice = 0.0) -> rhino_input {
         rhino_input input{};
-        input.kind = kind;
         input.choice = choice;
+        input.kind = kind;
         return input;
     }
 
@@ -62,7 +61,7 @@ struct Placed_primitive {
             return {.x = {.constant = point.x, .program = {}}, .y = {.constant = point.y, .program = {}}, .z = {.constant = point.z, .program = {}}};
         };
         rhino_part posed{};
-        posed.frame = rhino::values::plane_record(ON_xy_plane);
+        posed.frame = rhino::values::plane_record(ON_Plane::World_xy);
         posed.origin = place(origin);
         posed.repeat_offset = place(offset);
         posed.shown.constant = static_cast<double>(visible);
@@ -98,8 +97,9 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
     const ON_Viewport& camera = viewport.VP();
     rhino::interactive::scene::View view{
         .viewport = camera,
+        .document = viewport.DocumentRuntimeSerialNumber(),
         .id = viewport.ViewportId(),
-        .projection = {.camera = {}, .clip = camera.ClipModXform()},
+        .projection = {},
         .device = {},
         .local = {},
         .dpi = options.dpi,
@@ -111,9 +111,9 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
         return extent > 0 && extent <= std::numeric_limits<int>::max();
     };
     auto& port = view.port;
-    const bool projected = transform(ON::world_cs, ON::camera_cs, view.projection.camera) && transform(ON::world_cs, ON::screen_cs, view.device) && transform(ON::screen_cs, ON::world_cs, view.local)
-                           && view.projection.clip.IsValid() && camera.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && usable(port.left, port.right)
-                           && usable(port.top, port.bottom);
+    const bool projected = transform(ON::world_cs, ON::camera_cs, view.projection.camera) && transform(ON::world_cs, ON::clip_cs, view.projection.clip.emplace())
+                           && transform(ON::world_cs, ON::screen_cs, view.device) && transform(ON::screen_cs, ON::world_cs, view.local)
+                           && camera.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && usable(port.left, port.right) && usable(port.top, port.bottom);
     const bool scaled = ON_IsValidPositiveNumber(view.dpi) && ON_IsValidPositiveNumber(1.0 / view.dpi) && ON_IsValid(pickbox_radius) && pickbox_radius >= 0.0 && ON_IsValid(pickbox_radius * view.dpi);
     const std::array pools{
         std::pair{rhino_display_pool_parts, placed.size()},
@@ -176,8 +176,6 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
         .transform([&view](rhino::interactive::scene::Rows rows) {
             auto list = std::make_shared<rhino::interactive::scene::List>(
                 rhino::values::Registration{display_callbacks}, std::weak_ptr<rhino::interactive::scene::Scene>{}, rhino_handle{}, std::make_shared<const rhino::interactive::scene::Rows>());
-            const auto [x, y, _, w] = std::bit_cast<std::array<std::array<double, 4>, 4>>(view.device.m_xform);
-            view.projection.device = {x, y, w};
             constexpr rhino::interactive::scene::Clock::time_point at{};
             rhino::interactive::scene::define(*list, std::move(rows), at);
             rhino::interactive::scene::prepare(*list, view, at);

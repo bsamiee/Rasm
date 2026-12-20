@@ -9,10 +9,10 @@ namespace Rasm.Testing;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class MacOSTestHost {
-    private static Task<int> Main(string[] args) {
+    private static async Task<int> Main(string[] args) {
         using NSAutoreleasePool pool = new();
         Task<int> run = Task.Run(() => TestPlatformTestFramework.RunAsync(args, static (builder, arguments) => builder.AddSelfRegisteredExtensions(arguments)));
         MainRunLoop.Pump(run);
-        return run;
+        return await run;
     }
 }

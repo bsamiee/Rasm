@@ -253,7 +253,3 @@ static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash)
 static_assert(sizeof(shader_radiance) == 24U && alignof(shader_radiance) == 4U);
 static_assert(sizeof(shader_indirect_light) == 16U && alignof(shader_indirect_light) == 4U);
 static_assert(sizeof(shader_light_join) == 20U && alignof(shader_light_join) == 4U);
-
-#ifdef __METAL_VERSION__
-static inline auto layer_coverage_falloff(const float coverage, const float falloff) -> float { return falloff == 1.0F ? coverage : metal::fast::powr(metal::saturate(coverage), falloff); }
-#endif

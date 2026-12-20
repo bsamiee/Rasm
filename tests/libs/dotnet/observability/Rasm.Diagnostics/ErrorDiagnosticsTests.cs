@@ -21,7 +21,11 @@ public sealed class ErrorDiagnosticsTests {
     }
 
     [Fact]
-    public void CancellationCannotMaskAnotherFailedOperation() => Assert.False(Error.Many(Errors.Cancelled, Error.New("save failed")).IsCancellation);
+    public void CancellationCannotMaskAnotherFailedOperation() {
+        Error failure = Error.Many(Errors.Cancelled, Error.New(409, "save failed"));
+
+        Assert.Equal((false, "409"), (failure.IsCancellation, failure.ErrorType));
+    }
 
     [Fact]
     public void MultiLeafCancellationIsRecognizedWhileEmptyErrorsAreNeitherCancelledNorPopulated() {
@@ -68,13 +72,6 @@ public sealed class ErrorDiagnosticsTests {
     [InlineData(ActivitySamplingResult.PropagationData, false)]
     public async Task SpanOptionsApplyParentTagsLinksAndEnrichOnlyWhenRecordingData(ActivitySamplingResult sampling, bool enriched) {
         using ActivitySource source = new(nameof(SpanOptionsApplyParentTagsLinksAndEnrichOnlyWhenRecordingData));
-        List<Activity> stopped = [];
-        using ActivityListener listener = new() {
-            ShouldListenTo = candidate => ReferenceEquals(candidate, source),
-            Sample = (ref _) => sampling,
-            ActivityStopped = stopped.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
         ActivityContext parent = new(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded, isRemote: true);
         ActivityLink link = new(new ActivityContext(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded));
         int enrichCalls = 0;
@@ -89,7 +86,10 @@ public sealed class ErrorDiagnosticsTests {
             }),
         };
 
-        int outcome = await source.Span("consume", options, IO.pure(9)).RunAsync(TestContext.Current.CancellationToken);
+        IO<int> observed = source.Span("consume", options, IO.pure(9));
+        List<Activity> stopped = [];
+        using ActivityListener listener = Listen(source, stopped.Add, sampling);
+        int outcome = await observed.RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(9, outcome);
         Assert.Equal(enriched ? 1 : 0, enrichCalls);
@@ -121,12 +121,7 @@ public sealed class ErrorDiagnosticsTests {
     public async Task AThrownEffectReachesTheCallerButOnlyARecordingSpanCollectsTheException(ActivitySamplingResult sampling, ActivityStatusCode status) {
         using ActivitySource source = new(nameof(AThrownEffectReachesTheCallerButOnlyARecordingSpanCollectsTheException));
         List<Activity> stopped = [];
-        using ActivityListener listener = new() {
-            ShouldListenTo = candidate => ReferenceEquals(candidate, source),
-            Sample = (ref _) => sampling,
-            ActivityStopped = stopped.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using ActivityListener listener = Listen(source, stopped.Add, sampling);
         IOException full = new("disk full");
         Activity? parent = Activity.Current;
 
@@ -143,12 +138,7 @@ public sealed class ErrorDiagnosticsTests {
     public async Task ACancelledOperationEndsItsSpanWithoutReportingAnError() {
         using ActivitySource source = new(nameof(ACancelledOperationEndsItsSpanWithoutReportingAnError));
         List<Activity> stopped = [];
-        using ActivityListener listener = new() {
-            ShouldListenTo = candidate => ReferenceEquals(candidate, source),
-            Sample = static (ref _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = stopped.Add,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using ActivityListener listener = Listen(source, stopped.Add, ActivitySamplingResult.AllDataAndRecorded);
 
         Error cancellation = await source.Span("plot", IO.fail<int>(Errors.Cancelled)).RequireFailureAsync();
 
@@ -156,5 +146,15 @@ public sealed class ErrorDiagnosticsTests {
         Activity span = Assert.Single(stopped);
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
         Assert.Null(span.GetTagItem("error.type"));
+    }
+
+    private static ActivityListener Listen(ActivitySource source, Action<Activity> stopped, ActivitySamplingResult sampling) {
+        ActivityListener listener = new() {
+            ShouldListenTo = candidate => ReferenceEquals(candidate, source),
+            Sample = (ref _) => sampling,
+            ActivityStopped = stopped,
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
     }
 }

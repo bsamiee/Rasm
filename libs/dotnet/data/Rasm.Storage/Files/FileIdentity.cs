@@ -84,10 +84,4 @@ public static partial class FilePublication {
         };
         return (result, result is 0 ? 0 : Marshal.GetLastPInvokeError(), device, inode, mode);
     }
-
-    private static Fin<ulong> Device(string path)
-        => StatUnix(path, follow: true) switch {
-            (0, _, var device, _, _) => device,
-            (_, var code, _, _, _) => Refusal(code, path),
-        };
 }

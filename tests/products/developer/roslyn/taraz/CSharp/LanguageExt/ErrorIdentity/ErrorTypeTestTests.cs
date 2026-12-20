@@ -12,14 +12,14 @@ public sealed class ErrorTypeTestTests : CSharpRuleTest<ErrorTypeTestRule> {
         using LanguageExt.Common;
 
         internal static class Classified {
-            internal static bool Tested(Error error) => {|TRZ1003:error is Expected|};
-            internal static int Bound(Error error) => {|TRZ1003:error is Expected expected|} ? expected.Code : 0;
-            internal static int Cast(Error error) => ({|TRZ1003:(Expected)error|}).Code;
-            internal static Type Kind(Error error) => {|TRZ1003:error.GetType()|};
-            internal static Expected? Optional(Error error) => {|TRZ1003:error as Expected|};
+            internal static bool Tested(Error error) => {|TNET0802:error is Expected|};
+            internal static int Bound(Error error) => {|TNET0802:error is Expected expected|} ? expected.Code : 0;
+            internal static int Cast(Error error) => ({|TNET0802:(Expected)error|}).Code;
+            internal static Type Kind(Error error) => {|TNET0802:error.GetType()|};
+            internal static Expected? Optional(Error error) => {|TNET0802:error as Expected|};
             internal static string TypeMember(Error error) => nameof(error.GetType);
             internal static bool Aggregate(Error error) => error is ManyErrors;
-            internal static bool HeadTested(Error error) => {|TRZ1003:error.Head is Expected|};
+            internal static bool HeadTested(Error error) => {|TNET0802:error.Head is Expected|};
             internal static bool Boxed(object value) => value is Expected;
         }
         """);
@@ -55,16 +55,16 @@ public sealed class ErrorTypeTestTests : CSharpRuleTest<ErrorTypeTestRule> {
         using static LanguageExt.Prelude;
 
         internal static class Iterated {
-            internal static bool Leaves(Error error) => error.AsIterable().Where(static leaf => leaf.Code > 0).Any(static leaf => {|TRZ1003:leaf is Expected|});
+            internal static bool Leaves(Error error) => error.AsIterable().Where(static leaf => leaf.Code > 0).Any(static leaf => {|TNET0802:leaf is Expected|});
             internal static bool Looped(Error error) {
                 foreach (Error leaf in error.AsIterable())
-                    if ({|TRZ1003:leaf is Expected|})
+                    if ({|TNET0802:leaf is Expected|})
                         return true;
                 return false;
             }
-            internal static bool Wrapped(Error error) => Seq(error).Exists(static item => {|TRZ1003:item is Expected|});
+            internal static bool Wrapped(Error error) => Seq(error).Exists(static item => {|TNET0802:item is Expected|});
             internal static bool Replaced(Error leaves, Error replacement) =>
-                leaves.AsIterable().Select(_ => replacement).Any(static item => {|TRZ1003:item is Expected|});
+                leaves.AsIterable().Select(_ => replacement).Any(static item => {|TNET0802:item is Expected|});
         }
         """);
 
@@ -76,12 +76,12 @@ public sealed class ErrorTypeTestTests : CSharpRuleTest<ErrorTypeTestRule> {
 
         internal static class Dispatched {
             internal static int Aggregated(Error error) => error switch { ManyErrors => 0, Expected => 1, _ => 2 };
-            internal static int Leading(Error error) => error switch { {|TRZ1003:Expected|} => 1, ManyErrors => 0, _ => 2 };
+            internal static int Leading(Error error) => error switch { {|TNET0802:Expected|} => 1, ManyErrors => 0, _ => 2 };
             internal static int Guarded(Error error, bool skip) =>
-                error switch { ManyErrors when skip => 0, {|TRZ1003:Expected|} => 1, _ => 2 };
+                error switch { ManyErrors when skip => 0, {|TNET0802:Expected|} => 1, _ => 2 };
             internal static int Labelled(Error error) {
                 switch (error) {
-                    case {|TRZ1003:Expected|}:
+                    case {|TNET0802:Expected|}:
                         return 1;
                     case ManyErrors:
                         return 0;

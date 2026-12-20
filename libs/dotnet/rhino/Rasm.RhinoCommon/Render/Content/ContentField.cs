@@ -26,7 +26,6 @@ public sealed record ContentField<TState> where TState : notnull {
     public Option<RenderMaterial.StandardChildSlots> Slot { get; init; }
     public int Section { get; init; }
     public Option<(object Least, object Most)> Limits { get; init; }
-
     internal Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> Bind { get; }
     internal Func<Field, TState, Fin<TState>> Read { get; }
     internal Func<TState, object> Value { get; }
@@ -35,9 +34,7 @@ public sealed record ContentField<TState> where TState : notnull {
 
 public closed record ParameterOwner {
     public sealed record Content(RenderContent Value, Option<string> Requirement = default) : ParameterOwner;
-
     public sealed record Meshes(RhinoObject Value, Guid Provider) : ParameterOwner;
-
     public sealed record Effect(PostEffectData Value) : ParameterOwner;
 
     // --- [PARAMETERS]

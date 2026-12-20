@@ -21,11 +21,15 @@ public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {
     public static Seq<DomainRule<Bloom>> Domains { get; } = [
         DomainRule.Of(static (Bloom state) => state.Strength, static _ => Scale.Percent with { Usual = Some((0d, 0.25d)) }),
+        DomainRule.Of(static (Bloom state) => state.Size, static _ => Scale.Percent with { High = double.PositiveInfinity, Usual = Some((0d, 1d)) }),
+        DomainRule.Of(static (Bloom state) => state.Threshold, static _ => Scale.Free.Stepped(0.01d) with { Signed = true, Usual = Some((-4d, 4d)) }),
         DomainRule.Of(static (Bloom state) => state.Falloff, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 8d)) }),
     ];
 
     public static Bloom Default { get; } = new();
 
+    [Display(Name = "Spread")]
+    [Description("Reach of the outermost halo as a share of a picture's short side")]
     public ShortSideLength Size { get; init; } = ShortSideLength.Create(0.5f);
     [Range(0d, 1d)] public float Strength { get; init; } = 0.12f;
     public Option<LensDirt> Dirt { get; init; }

@@ -222,7 +222,7 @@ public closed record CoverageSource {
         ])).Opaque;
 
     private static PixelPass KeyedSky(PixelPass input, EffectContext context) {
-        PixelPass linear = input.Straight.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding);
+        PixelPass linear = input.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding);
         PixelPass profile = new PixelPass.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
         return context.Field(new ProceduralField.SkyKey(linear, profile));
     }

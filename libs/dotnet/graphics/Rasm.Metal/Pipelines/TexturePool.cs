@@ -96,10 +96,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             });
             (released.Bind(static entry => entry.Entry.Ancestors) + toSeq(fresh[true]).Bind(static made => made.Value.Ancestors)).Distinct()
                 .Iter(ancestor => Optional(_entries.GetValueOrDefault(ancestor)).Iter(entry => _entries[ancestor] = entry with { Use = use }));
-            dropped.Concat(fresh[false].Select(static made => made.Value.Texture)).AsIterable().Iter(resource => {
-                Track(resource);
-                _ = Discarded(resource);
-            });
+            dropped.Concat(fresh[false].Select(static made => made.Value.Texture)).AsIterable().Iter(resource => Discarded(resource));
             _spares.AddRange(spared.Select(rented => {
                 Track(rented.Resource);
                 return Idle(rented.Shape, rented.Resource, use);
@@ -173,17 +170,15 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         _spares.RemoveRange(0, count);
     }
 
-    private Unit Discarded(IMTLResource resource, IMTLResource? backing = null, bool empty = true) {
-        IMTLResource storage = backing ?? resource;
-        _ = Purgeability(resource, storage, empty ? MTLPurgeableState.Empty : MTLPurgeableState.KeepCurrent);
+    private Unit Discarded(IMTLResource resource, IMTLResource? backing = null) {
         _lent = _lent.Remove(resource.Handle);
-        Optional(ReferenceEquals(resource, storage) ? null : storage).Iter(static held => held.Dispose());
+        Optional(backing).Filter(held => !ReferenceEquals(resource, held)).Iter(static held => held.Dispose());
         resource.Dispose();
         return unit;
     }
 
     private MTLPurgeableState Purgeability(IMTLResource resource, IMTLResource storage, MTLPurgeableState state)
-        => state is MTLPurgeableState.KeepCurrent || _lent.Contains(resource.Handle) ? MTLPurgeableState.KeepCurrent : storage.SetPurgeableState(state);
+        => _lent.Contains(resource.Handle) ? MTLPurgeableState.KeepCurrent : storage.SetPurgeableState(state);
 
     public void Dispose() {
         lock (_gate) {
@@ -223,7 +218,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         => Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared)
             .Bind(lease => Filled(lease, target => Written(target.Texture, frame, straightEncoding)));
 
-    public unsafe Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
+    public Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
         fixed (byte* start = bytes)
             return Leased(shape, (nint)start, bytes.Length, bytesPerRow);
     }
@@ -267,10 +262,8 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     }
 
     private static Fin<T> Filled<T>(T resource, Func<T, Fin<IMTLTexture>> write) where T : IDisposable
-        => Try.lift(() => write(resource)).Run().Bind(identity).Map(_ => resource).MapFail(error => {
-            resource.Dispose();
-            return error;
-        });
+        => Try.lift(() => write(resource)).Run().Map(_ => resource)
+            .MapFail(error => Try.lift(resource.Dispose).Run().Match(Succ: _ => error, Fail: cleanup => error + cleanup));
 
     private static int TexelBytes(MTLPixelFormat format) => format switch {
         MTLPixelFormat.A8Unorm or MTLPixelFormat.R8Unorm or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.R8Snorm or MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint => 1,
@@ -303,13 +296,13 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         });
 
     private Fin<IMTLTexture> Linear(MTLTextureDescriptor descriptor, nuint stride) {
-        using IMTLBuffer? storage = device.CreateBuffer(stride * descriptor.Height, MTLResourceOptions.StorageModeShared | MTLResourceOptions.HazardTrackingModeTracked);
+        using IMTLBuffer? storage = device.CreateBuffer(stride * descriptor.Height, MTLResourceOptions.HazardTrackingModeTracked);
         return Optional(storage?.CreateTexture(descriptor, 0, stride)).ToFin(Fault.Of(MetalReason.Refused, (descriptor.Width, descriptor.Height, descriptor.PixelFormat, stride)));
     }
 
     private Unit Returned(SpareShape shape, IMTLTexture texture, bool reusable) {
         lock (_gate)
-            return reusable && !_disposed ? ReturnedSpare(shape, texture) : Discarded(texture, shape.StorageOf(texture), empty: reusable);
+            return reusable && !_disposed ? ReturnedSpare(shape, texture) : Discarded(texture, shape.StorageOf(texture));
     }
 
     private Unit ReturnedSpare(SpareShape shape, IMTLTexture texture) {
@@ -372,7 +365,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             return Fin.Succ(Replaced(texture, texels.Span, extent));
         }));
 
-    private static unsafe IMTLTexture Replaced(IMTLTexture texture, ReadOnlySpan<Vector4> texels, PixelExtent extent) {
+    private static IMTLTexture Replaced(IMTLTexture texture, ReadOnlySpan<Vector4> texels, PixelExtent extent) {
         fixed (Vector4* start = texels)
             return Replaced(texture, (nint)start, extent, ColorPixels.RowBytes(extent));
     }

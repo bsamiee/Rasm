@@ -9,7 +9,7 @@ arguments: [target, concern]
 
 Reduction rebuilds logic until each fact and operation sits once, at the source stating it: language, standard library, host, package, or upstream declaration. Models hold valid states alone: construction excludes invalid ones, no guard rechecks them, and boundaries validate foreign input once. Domain logic is pure and expression-oriented, dependent steps bind and independent steps combine, one parameterized form replaces families differing by one value, values derive from variables already holding them, and logic walks its input once with keyed lookups.
 
-Reduce code and public paths while preserving every capability. Decode strings once, derive values at their source and use the host or package operation directly. Remove forwarding and repeated work. Language references describe the tools and APIs for each target.
+Build the missing operations a caller needs and keep every useful capability reachable. Reduce code and public paths by eliminating repeated decisions, forwarding and work. Decode strings once, derive values at their source and use the host or package operation directly.
 
 [REFERENCES]:
 - [01]-[TYPESCRIPT](references/typescript.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of TypeScript and JavaScript targets
@@ -90,17 +90,15 @@ History reads `git log -S '<literal>' -- <path>` for guards, flags, or forms wit
 
 Unit declarations each take one row before any edit: name, kind, and visibility; fact it states that no source states; readers with members and shape each reads; like work; sources of its values; and cause of its shape, read from source, compiler, or history.
 
-Visibility levels narrow without removing capability:
+The package contract defines public visibility. Implementation details follow their readers.
 - File-private: declaration its own file reads alone
 - Package-internal: TypeScript export no package entry lists, C# `internal`, Rust `pub(crate)`, Swift `internal`
-- Public: package entry export read outside the package (code, doc, or skill), C# `public`, Rust items the crate root reaches, Swift `public`
-- Entry-listed: TypeScript export of a file a package entry lists that no outside reader reads, package-internal in substance and public in reach
+- Public: operations and choices the package offers its users, including entry exports, C# `public`, Rust items the crate root reaches and Swift `public`
 
 Readers resolve by symbol identity through each language's compiler tools its reference names, and `rg -nw` finds literals, comments, strings, and non-code mentions (docs, skills, manifests) alone. Readers decide shape:
 - Readers each rebuilding one value (key list, lookup, unwrap) -> declaration holding wrong shape
-- Readers reading one member alone -> shape wider than its use, unless it exposes less authority by design
-- No readers -> public API, planned capability, and unread code stating its own fact stay unreported, rebuilt to their source
-- Entry-listed export with no outside reader -> no public API, narrowed by an exports pass
+- Readers needing one member -> make that operation directly usable while preserving the rest of the contract
+- No local reader -> trace the published contract, plans, host registration and external uses. Preserve useful operations and finish incomplete ones
 
 Like work is code doing another declaration's job without reading it, found by behavior (members it calls, literals it spells, fields it declares, clones), sibling projects first. Reasons it skips the declaration are findings of their own, and sessions read both forms with their readers before either stays:
 - Shape too narrow for its second reader, or too wide and driving readers away -> one shape at its contract's width, both readers rebuilt
@@ -204,7 +202,7 @@ Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation
 
 ### [07.7]-[EXPORTS]
 
-Exports state capability once, under one name per concept, at the narrowest visibility level its readers need:
+Exports give callers rich, direct operations. Combine repeated work and keep the distinct choices available to callers.
 - Forwarding with no change to visibility, stability or caller ergonomics -> readers on the declaring module
 - Implementation detail -> narrowest visibility that includes its readers
 - Operations on one receiver -> methods where the language supports them. Group independent operations in their owning module

@@ -48,7 +48,7 @@ public sealed class ThemeTests {
         => RhinoHost.RunAsync(IO.lift(static () => {
             const PropertyId Width = PropertyId.Lit | PropertyId.Shape | PropertyId.Thickness;
             GrasshopperTheme theme = new("Invalid") {
-                Skin = static _ => [new SkinEdit.Set(Width, Binding.Literal(SkinValue.From(Colors.Blue)))],
+                Layers = [static _ => [new SkinEdit.Set(Width, Binding.Literal(SkinValue.From(Colors.Blue)))]],
             };
             Assert.Equal("Lit.Shape.Thickness", Expect.FailedReason(theme.Definition, RhinoReason.Invalid).Subject);
         }).OnMainThread);
@@ -92,11 +92,11 @@ public sealed class ThemeTests {
             const PropertyId Face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex;
             const PropertyId Side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab;
             GrasshopperTheme first = new("Base") {
-                Skin = static _ => [SkinEdit.Colour(Face, Colors.Green)],
+                Layers = [static _ => [SkinEdit.Colour(Face, Colors.Green)]],
                 Preview = Some<Func<Guises, Guises>>(static guises => guises.WithStandard(guises.Standard.WithColour(Colors.Red))),
             };
             GrasshopperTheme second = new("Overlay") {
-                Skin = static basis => [SkinEdit.Colour(Side, basis.Resolve(Face).ToEto())],
+                Layers = [static basis => [SkinEdit.Colour(Side, basis.Resolve(Face).ToEto())]],
                 Preview = Some<Func<Guises, Guises>>(static guises => guises.WithSelected(guises.Selected.WithColour(Colors.Blue))),
             };
             GrasshopperTheme composed = first.Compose(second);

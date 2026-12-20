@@ -12,7 +12,9 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ClosestPoint(Point3d Point, Option<ComponentIndex> Component, Seq<double> Parameters, Option<Vector3d> Normal);
+public sealed record ClosestPoint(Point3d Point, Option<ComponentIndex> Component, Seq<double> Parameters, Option<Vector3d> Normal) {
+    public Option<Vector3d> Tangent { get; init; }
+}
 
 public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther, double Distance) {
     public Option<int> Candidate { get; init; }
@@ -83,7 +85,7 @@ public closed record Closest {
         => subject switch {
             Curve curve => curve.ClosestPoint(point, out double t, reach) && curve.PointAt(t) is var at
                 ? Some(new ClosestPoint(at, curve is PolyCurve polycurve ? Some(new ComponentIndex(ComponentIndexType.PolycurveSegment, polycurve.SegmentIndex(t))) : None,
-                    [t], Some(curve.TangentAt(t))))
+                    [t], None) { Tangent = Conversions.Present(curve.TangentAt(t)).Filter(static direction => !direction.IsZero) })
                 : None,
             BrepFace face => face.ClosestPointOnFace(point, out double u, out double v, reach) && face.PointAt(u, v) is var at
                 ? Some(new ClosestPoint(at, Some(new ComponentIndex(ComponentIndexType.BrepFace, face.FaceIndex)), [u, v], Conversions.Present(face.OrientedNormalAt(u, v))))
@@ -93,7 +95,9 @@ public closed record Closest {
                 ? Some(new ClosestPoint(at, None, [u, v], Conversions.Present(surface.NormalAt(u, v))))
                 : None,
             Brep brep => brep.ClosestPoint(point, out Point3d at, out ComponentIndex component, out double s, out double t, reach, out Vector3d normal)
-                ? Some(new ClosestPoint(at, Some(component), component.ComponentIndexType is ComponentIndexType.BrepEdge ? [s] : [s, t], Conversions.Present(normal)))
+                ? Some(component.ComponentIndexType is ComponentIndexType.BrepEdge
+                    ? new ClosestPoint(at, component, [s], None) { Tangent = Conversions.Present(normal) }
+                    : new ClosestPoint(at, component, [s, t], Conversions.Present(normal)))
                 : None,
             Mesh mesh => Optional(mesh.ClosestMeshPoint(point, reach)).Map(found => new ClosestPoint(
                 found.Point, Some(found.ComponentIndex), found.ComponentIndex.ComponentIndexType switch {
@@ -118,7 +122,7 @@ public closed record Closest {
         return Conversions.Required(brep).Bind(solid => Reached(solid, point, reach));
     }
 
-    private static Fin<double> Reach(Option<double> within)
+    internal static Fin<double> Reach(Option<double> within)
         => within.Match(
             Some: static reach => Fault.Unless(reach > 0d, RhinoReason.OutOfRange, reach).Map(_ => double.IsPositiveInfinity(reach) ? 0d : reach),
             None: static () => 0d);

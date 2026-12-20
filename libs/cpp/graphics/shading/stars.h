@@ -29,25 +29,37 @@ static inline auto star_glare(const float gain) -> float { return gain / (1.0F +
 
 template <typename Emission>
 static inline auto star_palette(const uint count, const float draw, const Emission emission) -> float3 {
-    const uint last = count - 1U;
-    const float at = metal::saturate(draw) * float(last);
-    const uint first = metal::min(uint(at), last);
-    const float3 near = emission(first);
-    return first < last ? metal::mix(near, emission(first + 1U), at - float(first)) : near;
+    const auto interpolated = [&] {
+        const uint last = count - 1U;
+        const float at = metal::saturate(draw) * float(last);
+        const uint first = metal::min(uint(at), last);
+        const float3 near = emission(first);
+        return first < last ? metal::mix(near, emission(first + 1U), at - float(first)) : near;
+    };
+    return count != 0U ? interpolated() : float3(0.0F);
 }
 
-[[gnu::always_inline]] static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain) -> float {
+[[gnu::always_inline]] static inline auto star_reach(const float2 lobes, const float size, const float gain) -> float {
     constexpr float threshold = 0.001F;
-    constexpr float limit = 32.0F;
-    const float lit = gain * star_glare(gain);
-    const float2 peak = lit * metal::max(float2(stars.halo, stars.spikes), 0.0F);
-    const float2 bound = limit * limit * float2(limit, 1.0F);
-    const float2 reach = metal::min(peak, threshold * bound) / threshold;
-    return size * metal::max(2.0F * metal::max(metal::fast::powr(reach.x, 1.0F / 3.0F), metal::fast::sqrt(reach.y)), 3.5F);
+    const float2 peak = gain * star_glare(gain) * lobes / threshold;
+    const float halo = metal::fast::powr(peak.x, 2.0F / 3.0F);
+    return size * metal::max(2.0F * metal::sqrt(metal::max(metal::max(halo, peak.y) - 1.0F, 0.0F)), 3.5F);
 }
 
 [[gnu::always_inline]] static inline auto star_smear(const metal_star_parameters stars, const float2 at, const Scatter_lattice lattice) -> float2 {
     return float2(stars.streak) * metal::fast::exp2(stars.elements.parallax * lattice.depth) + at * (lattice.approach * stars.flight);
+}
+
+static inline auto star_gaussian(const float2 offset, const float2 along, const float span) -> float {
+    const float middle = metal::dot(offset, along) + 0.5F * span;
+    const auto averaged = [&] {
+        const float near = metal::abs(middle) - 0.5F * span;
+        const float far = metal::abs(middle) + 0.5F * span;
+        const float mass = normal_survival(near) - normal_survival(far);
+        const float cross = metal::dot(offset, float2(-along.y, along.x));
+        return metal::fast::exp(-0.5F * cross * cross) * (metal::sqrt(math_tau) * metal::max(mass, 0.0F) / span);
+    };
+    return span > metal::sqrt(FLT_EPSILON) ? averaged() : metal::fast::exp(-0.5F * metal::length_squared(offset + along * (0.5F * span)));
 }
 
 template <typename Read, typename Tint>
@@ -62,88 +74,65 @@ template <typename Read, typename Tint>
     const float ray_width = 1.0F) -> float3 {
     const metal_scatter_parameters scatter = stars.elements;
     const float finest = 0.6F * pixel;
+    const float2 lobes(metal::max(stars.halo, 0.0F), stars.points > 0.0F && ray_width > 0.0F ? metal::max(stars.spikes, 0.0F) : 0.0F);
+    const auto sweep_limit = [](const Scatter_lattice lattice) { return 2.0F * lattice.cell; };
+    const auto distance_to_trail = [](const float2 offset, const float2 smear, const float length, const float trail) {
+        return trail > 0.0F ? segment_offset(offset, -smear * (trail / length), float2(0.0F)) : offset;
+    };
     const auto lit = [&](const float3 held, const Scattered star, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
-        const float radius = metal::min(star_reach(stars, star.size, star.gain), 2.0F * lattice.cell);
+        const float bound = sweep_limit(lattice);
+        const float radius = metal::min(star_reach(lobes, star.size, star.gain), bound);
         const float2 smear = star_smear(stars, star.site, lattice);
         const float length = metal::length(smear);
-        const float trail = metal::min(length, 2.0F * lattice.cell - radius);
-        const float2 delta = trail > 0.0F ? segment_offset(offset, -smear * (trail / length), float2(0.0F)) : offset;
+        const float trail = metal::min(length, bound - radius);
+        const float2 delta = distance_to_trail(offset, smear, length, trail);
         const float distance = metal::length_squared(delta);
         const auto shine = [&]() __attribute__((always_inline)) {
             const float squared = distance / (star.size * star.size);
             const float edge = 1.0F - distance / (radius * radius);
             const float fall = 1.0F / (1.0F + 0.25F * squared);
-            const auto spikes = [&]() __attribute__((always_inline)) {
-                const float sector = math_tau / stars.points;
+            const auto spikes = [&] {
                 const float angle = metal::precise::atan2(delta.y, delta.x) - rotation;
-                const float across = metal::fast::sqrt(squared) * metal::sin(angle - sector * metal::rint(angle / sector)) / ray_width;
-                return stars.spikes * metal::fast::exp(-across * across);
+                const float cycles = period_product(angle / math_tau, stars.points);
+                const float off_axis = (cycles - metal::rint(cycles)) * (math_tau / stars.points);
+                const float across = metal::sqrt(squared) * metal::sin(off_axis) / ray_width;
+                return lobes.y * metal::fast::exp(-across * across);
             };
-            const auto twinkled = [&]() __attribute__((always_inline)) {
-                const float3 phase = stars.rate * stars.elements.time + 64.0F * star.draw.y + float3(0.0F, 0.17F, 0.31F);
-                const float3 noise = float3(gradient_noise(phase.x, star.key), gradient_noise(phase.y, star.key), gradient_noise(phase.z, star.key));
-                return metal::fast::exp2(stars.twinkle * noise);
+            const auto twinkled = [&] {
+                const Noise_point phase = Noise_point(scatter.time) * stars.rate;
+                const auto channel = [&](const float channel_offset) { return gradient_noise(phase, star.key, float4(64.0F * star.draw.y + channel_offset)); };
+                return metal::fast::exp2(stars.twinkle * float3(channel(0.0F), channel(0.17F), channel(0.31F)));
             };
-            const float rays = stars.spikes > 0.0F && stars.points > 0.0F && ray_width > 0.0F ? spikes() : 0.0F;
-            const float glare = fall * (stars.halo * metal::fast::sqrt(fall) + rays);
-            const float spread = metal::fast::exp(-0.5F * squared) + star_glare(star.gain) * glare;
-            const float light = star.gain * star.share / (1.0F + trail / (star.size * metal::fast::sqrt(math_tau)));
-            const float3 color = tint(star.draw.x) * (stars.twinkle == 0.0F ? float3(1.0F) : twinkled());
-            return color * (light * edge * edge * spread);
+            const float rays = lobes.y > 0.0F ? spikes() : 0.0F;
+            const float glare = fall * (lobes.x * metal::fast::sqrt(fall) + rays);
+            const float span = trail / star.size;
+            const float2 along = trail > 0.0F ? smear / length : float2(0.0F);
+            const float spread = star_gaussian(offset / star.size, along, span) + star_glare(star.gain) * glare / (1.0F + span / metal::sqrt(math_tau));
+            return tint(star.draw.x) * (stars.twinkle == 0.0F ? float3(1.0F) : twinkled()) * (star.gain * star.share * edge * edge * spread);
         };
         return distance < radius * radius && star.gain > 0.0F ? held + shine() : held;
     };
-    const auto planned = [&](const int level) __attribute__((always_inline)) {
+    const auto planned = [&](const int level) {
         const Scatter_lattice lattice = scatter_lattice(scatter, level);
-        const float jitter = placement < 0.0F ? 1.0F - scatter.evenness : placement;
-        const float bound = 2.0F * lattice.cell;
-        const float half_cell = 0.5F * jitter * lattice.cell;
+        const float bound = sweep_limit(lattice);
         const float2 most = scatter_attribute_bound(scatter, lattice, variation);
-        const float max_radius = metal::min(star_reach(stars, metal::max(most.x, finest), most.y), bound);
-        const float max_radius2 = max_radius * max_radius * 1.002F;
-        const float k = lattice.approach * stars.flight;
-        const float s_min = 1.0F - metal::max(0.0F, k);
-        const float2 v = star_smear(stars, at, lattice);
-        const float v_len = metal::length(v);
-        const bool tight = s_min > 0.1F;
-        const float r_eff = tight ? metal::min(max_radius / s_min, bound) : bound;
-        const float bound_pad = tight && k > 0.5F ? (2.0F * k - 1.0F) / s_min * max_radius : 0.0F;
-        const float tau_max = tight && v_len > 1e-6F ? metal::min(1.0F / s_min, (bound + bound_pad) / v_len) : 0.0F;
-        const float2 sweep = v * tau_max;
-        const float sweep_len = v_len * tau_max;
-        const float2 dir = sweep_len > 1e-6F ? v / v_len : float2(1.0F, 0.0F);
-        const float2 min_reach = tight ? metal::max(metal::min(float2(0.0F), sweep) - r_eff, float2(-bound)) : float2(-bound);
-        const float2 max_reach = tight ? metal::min(metal::max(float2(0.0F), sweep) + r_eff, float2(bound)) : float2(bound);
-        const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
-        const float2 margin = float2(0.5F * jitter);
-        const int2 first = int2(metal::ceil(point + min_reach / lattice.cell - margin));
-        const int2 last = int2(metal::floor(point + max_reach / lattice.cell + margin));
-        const float box_pad = half_cell * (metal::abs(dir.x) + metal::abs(dir.y));
-        const float perp_limit = r_eff + box_pad;
-        const bool cull_oriented = tight && sweep_len > 1e-6F;
-        const bool x_major = metal::abs(dir.x) >= metal::abs(dir.y);
-        const float dm = x_major ? dir.x : dir.y;
-        const float dn = x_major ? dir.y : dir.x;
-        const float slope = cull_oriented ? dn / dm : 0.0F;
-        const float n_half = cull_oriented ? perp_limit / (metal::abs(dm) * lattice.cell) + 1e-4F : 0.0F;
-        const float4 axes = float4(lattice.origin, at);
-        const int4 cells = int4(first.x, last.x, first.y, last.y);
-        return Scatter_band{x_major ? axes : axes.yxwz, x_major ? cells : cells.zwxy, lattice, slope, n_half, max_radius2, x_major, cull_oriented};
+        const float radius = metal::min(star_reach(lobes, metal::max(most.x, finest), most.y), bound);
+        const float approach = lattice.approach * stars.flight;
+        const float remaining = 1.0F - metal::max(approach, 0.0F);
+        const float2 smear = star_smear(stars, at, lattice);
+        const float width = remaining > 0.0F ? metal::min(radius / remaining, bound) : bound;
+        const float2 sweep = remaining > 0.0F ? smear / (1.0F - approach) : float2(0.0F);
+        const float2 low = metal::max(metal::min(float2(0.0F), sweep) - width, -bound);
+        const float2 high = metal::min(metal::max(float2(0.0F), sweep) + width, bound);
+        const float2 axis = width < bound ? safe_normalize(smear) : float2(0.0F);
+        return scatter_window(lattice, at, float4(low, high), scatter_jitter(scatter, placement), axis, width, metal::nextafter(radius * radius, INFINITY));
     };
-    const auto near_site = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
-        const float2 offset = at - site;
+    const auto near = [&](const Scatter_band plan, const float2 site) {
         const float2 smear = star_smear(stars, site, plan.lattice);
-        const float len2 = metal::length_squared(smear);
-        const auto streaked = [&]() __attribute__((always_inline)) {
-            const float scale = metal::min(1.0F, 2.0F * plan.lattice.cell * metal::fast::rsqrt(len2));
-            const float proj = metal::clamp(metal::dot(offset, -smear) / len2, 0.0F, scale);
-            return offset + smear * proj;
-        };
-        const float2 delta = len2 > 0.0F ? streaked() : offset;
+        const float length = metal::length(smear);
+        const float2 delta = distance_to_trail(at - site, smear, length, metal::min(length, sweep_limit(plan.lattice)));
         return metal::length_squared(delta) <= plan.reach;
     };
-    return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
-               ? float3(0.0F)
-               : scatter_swept(scatter, at, finest, read, float3(0.0F), planned, near_site, lit, scatter_start(scatter), int(scatter.levels) - 1, placement, variation);
+    return scatter_swept(scatter, at, finest, read, float3(0.0F), planned, near, lit, scatter_start(scatter), scatter_end(scatter), placement, variation);
 }
 #endif

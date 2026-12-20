@@ -18,18 +18,15 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
     // --- [SCHEMES]
 
     public static Theme Of(HostAppearance host)
-        => new(
-            host.Palette,
-            new Metrics(host.ControlHeight),
+        => new(host.Palette, new Metrics(host.ControlHeight),
             new TypeScale(host.Face, host.TextSize).Styled(TypeRole.Code, style => style with { Face = host.CodeFace }),
             new Rounding(host.CornerShare));
 
     public static Theme Neutral(Theme host)
         => host with {
-            Palette = (host.Palette.Dark switch {
-                true => host.Palette with { Ground = new Unicolour("#2D2D2D"), Ink = Css.Gainsboro },
-                false => host.Palette with { Ground = new Unicolour("#EBEBEB"), Ink = new Unicolour("#282828") },
-            }) with { Accent = Css.RoyalBlue },
+            Palette = (host.Palette.Dark
+                ? host.Palette with { Ground = new Unicolour("#2D2D2D"), Ink = Css.Gainsboro }
+                : host.Palette with { Ground = new Unicolour("#EBEBEB"), Ink = new Unicolour("#282828") }) with { Accent = Css.RoyalBlue },
             Metrics = host.Metrics with { Control = 20f },
             Rounding = host.Rounding with { Share = 0.2f },
             TypeScale = host.TypeScale with { Face = host.TypeScale.Face.Combine(new TextFace { Weight = SKFontStyleWeight.Light }) },
@@ -59,53 +56,69 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
         HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale.Styled(role)))));
         return (
             Fault.Unless(Tiers.Values.All(static tier => (float)tier.Least <= (float)tier.Most && tier.LightThreshold is >= 0d and <= 1d
-                    && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)
-                    && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)), SkiaReason.Range, Tiers),
-            Fault.Unless(floors is ( >= 1d and <= 21d, >= 1d and <= 21d, >= 1d and <= 21d), SkiaReason.Range, floors),
+                && tier.Elevation is >= 0f and < float.PositiveInfinity
+                && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d) && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)
+                && tier.Surface.ForAll(FiniteColor) && tier.LightSurface.ForAll(FiniteColor) && tier.MarkSurface.ForAll(FiniteColor)), SkiaReason.Range, Tiers),
+            Fault.Unless(floors is ( >= 1d and <= 21d, >= 1d and <= 21d, >= 1d and <= 21d)
+                && Seq(Palette.Ground, Palette.Ink, Palette.Accent).ForAll(FiniteColor) && double.IsFinite(Palette.Distinction)
+                && double.IsFinite(Palette.Good.Degrees) && double.IsFinite(Palette.Warning.Degrees) && double.IsFinite(Palette.Failed.Degrees)
+                && Palette.Changed.ForAll(static angle => double.IsFinite(angle.Degrees))
+                && Elevation is { Drop: >= 0f and < float.PositiveInfinity, Spread: >= 0f and < float.PositiveInfinity, Strength: >= 0f and <= 1f },
+                SkiaReason.Range, (Palette, Elevation)),
             Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity,
-                > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity),
-                SkiaReason.Range, tokens),
+                > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity), SkiaReason.Range, tokens),
             Fault.Unless(types.Values.All(static style => style.Size is > 0f and < float.PositiveInfinity && float.IsFinite(style.Tracking)
                 && style.Face.LetterSpacing.ForAll(float.IsFinite) && style.Face.LineHeight.ForAll(static height => height is > 0f and < float.PositiveInfinity)),
                 SkiaReason.Range, TypeScale),
             Fault.Unless((Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact) is ( >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity,
                     >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
                 && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), SkiaReason.Range, Metrics))
-            .Apply(static (_, _, _, _, _) => unit).As().Bind(_ =>
-                types[TypeRole.Label].Stem(host.Shaping).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
+            .Apply(static (_, _, _, _, _) => unit).As().Bind(_ => types[TypeRole.Label].Stem(host.Shaping).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
     }
 
-    internal HashMap<Ink, Unicolour> InksOver(Unicolour ink, Unicolour ground, (double Strong, double Soft, double Mark) floors) {
-        double luminance = ground.RelativeLuminance;
-        Unicolour pigment = ink.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut().WithAlpha(1d);
-        return [(Ink.Strong, Floored(floors.Strong)), (Ink.Soft, Floored(floors.Soft)), (Ink.Mark, Floored(floors.Mark)),
-            (Ink.Faint, pigment.WithAlpha((float)Palette.Faint))];
+    private static bool FiniteColor(Unicolour color) => double.IsFinite(color.RelativeLuminance);
 
-        Unicolour Floored(double floor) => PaneColors.Raised(pigment, (luminance, luminance), floor, Palette.Gamut) switch {
-            (var shade, var reached) when reached > floor => PaneColors.Passing(share => Mixed(shade, ground, share).Contrast(ground) - floor, 1d, 0d)
-                .Map(share => Mixed(shade, ground, share)).IfNone(shade),
-            (var shade, _) => shade,
-        };
+    internal HashMap<Ink, Unicolour> InksOver(Unicolour seed, Unicolour ground, (double Darkest, double Lightest) beneath, (double Strong, double Soft, double Mark) floors) {
+        Unicolour strong = PaneColors.Adjusted(seed.WithAlpha(1d), beneath, floors.Strong, Palette.Gamut).Shade;
+        return [(Ink.Strong, strong), (Ink.Soft, Floored(floors.Soft)), (Ink.Mark, Floored(floors.Mark)), (Ink.Faint, strong.WithAlpha((float)Palette.Faint))];
+
+        Unicolour Floored(double floor)
+            => PaneColors.Contrast(strong.RelativeLuminance, beneath) > floor && PaneColors.Contrast(ground.RelativeLuminance, beneath) < floor
+                ? PaneColors.Passing(share => PaneColors.Contrast(Mixed(share).RelativeLuminance, beneath) - floor, 1d, 0d).Map(Mixed).IfNone(strong)
+                : PaneColors.Adjusted(strong, beneath, floor, Palette.Gamut).Shade;
+
+        Unicolour Mixed(double share) => strong.Mix(ground, ColourSpace.Oklab, share, premultiplyAlpha: false).MapToRgbGamut();
     }
 
-    private static Unicolour Mixed(Unicolour shade, Unicolour ground, double amount) => shade.Mix(ground, ColourSpace.Oklab, amount, premultiplyAlpha: false).MapToRgbGamut();
+    internal (double Resting, double Hover, double Press) FillsOver(Unicolour ink, Unicolour ground, (double Darkest, double Lightest) beneath, double floor) {
+        double luminance = ink.RelativeLuminance;
+        double contrast = PaneColors.Contrast(luminance, beneath);
+        double limit = contrast >= floor && floor > 1d ? (contrast - floor) / ((contrast - 1d) * (luminance > beneath.Lightest ? floor : 1d)) : 1d;
+        return (Filled(Palette.Fills.Resting), Filled(Palette.Fills.Hover), Filled(Palette.Fills.Press));
 
-    internal HashMap<StyleState, double> FillsOver(Unicolour ink, Unicolour ground) {
-        double pressed = Filled(Palette.Fills.Press);
-        return [(StyleState.Rest, Filled(Palette.Fills.Resting)), (StyleState.Hovered, Filled(Palette.Fills.Hover)),
-            (StyleState.Pressed, pressed), (StyleState.Dragged, pressed), (StyleState.Disabled, 0d)];
-
-        double Filled(int steps)
-            => steps <= 0 || Palette.Distinction <= 0d
-                ? 0d
-                : PaneColors.Passing(alpha => ink.WithAlpha(alpha).Blend(ground, BlendMode.Normal).Difference(ground, DeltaE.Ok) - steps * Palette.Distinction, 0d, 1d)
-                    .IfNone(1d);
+        double Filled(int steps) => steps <= 0 || Palette.Distinction <= 0d ? 0d
+            : PaneColors.Passing(alpha => ink.WithAlpha(alpha).Blend(ground, BlendMode.Normal).Difference(ground, DeltaE.Ok) - steps * Palette.Distinction, 0d, limit)
+                .IfNone(limit);
     }
 }
 
-public sealed record Elevation(float Drop, float Spread, float Strength);
+public sealed record Elevation(float Drop, float Spread, float Strength) {
+    public Seq<(float Drop, float Blur, Fraction Strength)> Layers { get; init; } = [(0.35f, 0.25f, new Fraction(0.45f)), (1f, 1f, Fraction.MaxValue)];
+
+    public Seq<Shadow> Shadows(float level, float control, Option<ColorValue> color = default)
+        => (Depth: level * control, Drop, Spread, Strength) switch {
+            ( > 0f and < float.PositiveInfinity and var depth, >= 0f and < float.PositiveInfinity, >= 0f and < float.PositiveInfinity, > 0f and <= 1f)
+                when level > 0f && color.IfNone(static () => new ColorValue.Fixed(Css.Black)) is var tint
+                => Layers.Map(layer => new Shadow(tint with { Alpha = Fraction.Clamped((float)tint.Alpha * Strength * (float)layer.Strength) },
+                    Spread * depth * layer.Blur) { Y = Drop * depth * layer.Drop }),
+            _ => [],
+        };
+}
 
 public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) {
+    private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7",
+        "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
+
     public Option<Angle> Changed { get; init; }
     public Angle Good { get; init; } = Angle.FromDegrees(150d);
     public Angle Warning { get; init; } = Angle.FromDegrees(64d);
@@ -116,6 +129,7 @@ public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) 
     public (int Resting, int Hover, int Press) Fills { get; init; } = (2, 4, 6);
     public Fraction Faint { get; init; } = new(0.38f);
     public Configuration Gamut { get; init; } = Configuration.Default;
+    public Seq<Unicolour> Categorical { get; init; } = s_categorical;
 
     public bool Dark => Ground.Oklch.L < Ink.Oklch.L;
 }
@@ -123,15 +137,16 @@ public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) 
 [SmartEnum]
 public sealed partial class PaletteHue {
     public static readonly PaletteHue Accent = new(static (colors, palette, tint)
-        => tint.Equals(Angle.FromDegrees(palette.Accent.Oklch.H)) ? colors.Accent : colors.Hued(tint));
+        => tint.Filter(held => !double.IsFinite(palette.Accent.Oklch.H) || !held.Equals(Angle.FromDegrees(palette.Accent.Oklch.H)))
+            .Map(colors.Hued).IfNone(colors.Accent));
     public static readonly PaletteHue Mark = new(static (colors, _, _) => colors.Mark);
-    public static readonly PaletteHue Changed = new(static (colors, palette, tint) => colors.Hued(palette.Changed.IfNone(tint)));
+    public static readonly PaletteHue Changed = new(static (colors, palette, tint) => (palette.Changed | tint).Map(colors.Hued).IfNone(colors.Accent));
     public static readonly PaletteHue Good = new(static (colors, palette, _) => colors.Hued(palette.Good));
     public static readonly PaletteHue Warning = new(static (colors, palette, _) => colors.Hued(palette.Warning));
     public static readonly PaletteHue Failed = new(static (colors, palette, _) => colors.Hued(palette.Failed));
 
     [UseDelegateFromConstructor]
-    internal partial Unicolour Resolved(PaneColors colors, Palette palette, Angle tint);
+    internal partial Unicolour Resolved(PaneColors colors, Palette palette, Option<Angle> tint);
 }
 
 [SmartEnum]
@@ -149,7 +164,7 @@ public sealed record Metrics(float Control, double Ratio = 1.5d) {
     public double Compact { get; init; } = 0.8d;
     public HashMap<Gap, float> Stated { get; init; }
 
-    public float Points(Gap gap) => Stated.Find(gap).IfNone(() => float.Round((float)(Control * First * double.Pow(Ratio, gap.Step)), MidpointRounding.ToEven));
+    public float Points(Gap gap) => Stated.Find(gap).IfNone(() => (float)(Control * First * double.Pow(Ratio, gap.Step)));
 }
 
 [SmartEnum]
@@ -211,20 +226,21 @@ public sealed partial class CornerCurve {
 }
 
 public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {
+    public double Tightening { get; init; } = 0.03d;
     public HashMap<TypeRole, TypeStyle> Stated { get; init; }
 
     public TypeStyle Styled(TypeRole role) => Stated.Find(role).IfNone(role.Default);
 
-    public TypeScale Styled(TypeRole role, Func<TypeStyle, TypeStyle> change)
-        => this with { Stated = Stated.AddOrUpdate(role, change(Styled(role))) };
+    public TypeScale Styled(TypeRole role, Func<TypeStyle, TypeStyle> change) => this with { Stated = Stated.AddOrUpdate(role, change(Styled(role))) };
 
     internal SolvedType Solved(TypeStyle style) {
-        float size = style.Face.Size.IfNone(() => (float)(Face.Size.IfNone(Size) * double.Pow(Ratio, style.Step)));
+        float body = Face.Size.IfNone(Size);
+        float size = style.Face.Size.IfNone(() => (float)(body * double.Pow(Ratio, style.Step)));
         TextFace face = (style.Tabular ? TextFace.Tabular : TextFace.Empty)
             .Combine(Face)
             .Combine(new TextFace { Weight = style.Weight.Map(static weight => (SKFontStyleWeight)weight) })
             .Combine(style.Face);
-        return new(face with { Size = size }, size, style.Ink, style.Tracking, style.Case, style.Tabular);
+        return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)), style.Case);
     }
 }
 
@@ -240,13 +256,13 @@ public sealed partial class TypeRole {
     public static readonly TypeRole Title = new(new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
     public static readonly TypeRole Heading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
     public static readonly TypeRole Label = new(new TypeStyle(0, None, Ink.Soft));
-    public static readonly TypeRole Prose = new(new TypeStyle(1, None, Ink.Strong));
+    public static readonly TypeRole Prose = new(new TypeStyle(1, None, Ink.Strong) { Face = new TextFace { LineHeight = 1.25f } });
     public static readonly TypeRole Body = new(new TypeStyle(0, None, Ink.Strong));
     public static readonly TypeRole Value = new(new TypeStyle(0, None, Ink.Strong) { Tabular = true });
     public static readonly TypeRole Note = new(new TypeStyle(-1, None, Ink.Soft) { Tabular = true });
     public static readonly TypeRole Reading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong) { Tabular = true });
     public static readonly TypeRole Figure = new(new TypeStyle(5, None, Ink.Strong) { Tabular = true });
-    public static readonly TypeRole Code = new(new TypeStyle(0, None, Ink.Strong) { Face = TextFace.Tabular });
+    public static readonly TypeRole Code = new(new TypeStyle(0, None, Ink.Strong) { Tabular = true });
 
     public TypeStyle Default { get; }
 }
@@ -298,6 +314,8 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
 
 public closed record Backdrop {
     internal Seq<Filter> Effects => this switch {
+        Blur { Saturation: not 1d and var saturation } blur
+            => Filter.Css.Validated(FilterFunction.Saturate, (float)saturation).Map(static Filter (css) => css).ToOption().ToSeq() + blur.Filters,
         Blur blur => blur.Filters,
         Glass glass => glass.Filters,
         Solid => [],
@@ -318,11 +336,6 @@ public closed record Backdrop {
 }
 
 public sealed record GlassStyle((Vector2 Side, Vector2 End) Light, (Vector2 Side, Vector2 End) Dark) {
-    public static GlassStyle Regular { get; } = new(
-        (new(0.8266f, 1.2402f), new(0.8822f, 1.1543f)),
-        (new(0.3867f, 0.4890f), new(0.5761f, 0.7615f)));
-
-    public static GlassStyle Clear { get; } = new(
-        (new(0.7731f, 1.3750f), Vector2.One),
-        (new(0.6434f, 1.1787f), Vector2.One));
+    public static GlassStyle Regular { get; } = new((new(0.8266f, 1.2402f), new(0.8822f, 1.1543f)), (new(0.3867f, 0.4890f), new(0.5761f, 0.7615f)));
+    public static GlassStyle Clear { get; } = new((new(0.7731f, 1.3750f), Vector2.One), (new(0.6434f, 1.1787f), Vector2.One));
 }

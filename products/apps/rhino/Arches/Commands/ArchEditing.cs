@@ -1,10 +1,11 @@
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Globalization;
 using System.Numerics;
-using Arches.Arcades;
-using Arches.Masonry;
-using Arches.Profiles;
+using Arches.Modeling;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
 using Arches.Viewport;
+using Arches.Viewport.Controls;
 using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
@@ -15,6 +16,7 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -37,17 +39,13 @@ internal static class ArchEditing {
     // --- [SELECTION]
 
     private static readonly ObjectRequest s_pickArches = new(ObjectType.Curve | ObjectType.Brep) {
-        Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Owner(found).IsSome), End = new SelectionEnd.OnEnter(),
+        Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsSome), End = new SelectionEnd.OnEnter(),
     };
 
     private static readonly Prompt<Seq<ObjRef>, Seq<Guid>> s_arches = Prompt.Of("Select arches", s_pickArches,
-        static picks => IO.pure(picks.Choose(static pick => Optional(pick.Object()).Bind(Owner).Map(static owner => owner.Id)).Distinct().Strict()));
+        static picks => IO.pure(picks.Choose(static pick => Optional(pick.Object()).Bind(ArchState.OwnerOf).Map(static owner => owner.Id)).Distinct().Strict()));
 
-    private static Option<RhinoObject> Owner(RhinoObject found) => Arch.Definition.OwnerOf(found).Filter(static owner => Arch.Definition.State(owner).IsSucc);
-
-    private static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids)
-        => (Selection.Empty
-            with { Objects = ids.Map(static id => (id, ObjectSelection.Persistent)) }).Select(doc, SelectionChange.Replaced);
+    internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids) => Selection.OfObjects(ids).Select(doc, SelectionChange.Replaced);
 
     // --- [EDIT]
 
@@ -59,18 +57,22 @@ internal static class ArchEditing {
         static run => from ids in s_arches.Ask(run.Document)
                       from selected in Selected(run.Document, ids)
                       select ArchState.Selected(run.Document, ids.Head),
-        static (run, source) => RowOptions(run.Document, commit => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name)))) {
+        static (run, source) => RowOptions(run.Document, source, (commit, targets) =>
+            run.Commit(commit.Name, source.Apply(commit, targets)) >> CommandRun.Tell(commit.Name)))) {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
 
-    internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, Func<Commit<ArchState>, IO<Unit>> written) => [
-        new Operation<ArchState>(_ => Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
-            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Owner(found).IsNone), PreSelect = false,
-            DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
-        }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArchRail.Of(curve))).Bracket()).Ask(doc)
-            .Bind(rail => written(new Commit<ArchState>("Bays along a curve", state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With))))) {
-            Name = AlongCurve,
-        },
+    internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
+        Func<Commit<ArchState>, Option<HashSet<Key>>, IO<Unit>> written) => [
+        new Operation<ArchState>(_ =>
+            from targets in source.Keyed.Traverse(static keyed => keyed.Read.Map(rows => toHashSet(rows.Map(static row => row.Identity)))).As()
+            from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
+                Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsNone), PreSelect = false,
+                DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
+            }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArcadeRail.Of(curve))).Bracket()).Ask(doc)
+            from changed in written(new Commit<ArchState>("Bays along a curve",
+                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)), targets)
+            select unit) { Name = AlongCurve },
         new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Map(state.With)) {
             Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome,
         },
@@ -79,7 +81,7 @@ internal static class ArchEditing {
     public static CommandDefinition Thrust { get; } = new("ArchThrust", new CommandInput.Document(static run =>
         from selected in s_arches.Ask(run.Document)
         let masonry = selected.Filter(id => Optional(run.Document.Objects.FindId(id)).Exists(owner =>
-            Arch.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))).Strict()
+            ArchObjects.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))).Strict()
         from available in IO.lift(() => Fault.Unless(!masonry.IsEmpty, ArchReason.NoStones, selected))
         from changed in ArchState.Pinned(run.Document).SwapIO(prior => masonry.ForAll(prior.Contains)
             ? prior.RemoveRange(masonry) : prior.AddRange(masonry))
@@ -101,8 +103,7 @@ internal static class ArchEditing {
                 Properties = [KeepOriginal],
             }.Ask(run.Document);
         return run.Mode switch {
-            RunMode.Scripted => (from selected in IO.lift(() => toSeq(run.Document.Objects.GetSelectedObjects(includeLights: false, includeGrips: false))
-                                     .Choose(Owner).Map(static found => found.Id).Distinct().Strict()).OnMainThread
+            RunMode.Scripted => (from selected in ArchState.SelectedOwners(run.Document).OnMainThread
                                  from seeded in Scopes.Acquired(Scopes.Transfer(selected.Map(id => Calls.Of(() => new ObjRef(run.Document, id)))))
                                  from shown in Asked(s_pickArches with {
                                      PreSelect = false,
@@ -139,26 +140,30 @@ internal static class ArchEditing {
     private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members)> Cut(
         RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
-           from arch in IO.lift(() => Arch.Definition.State(owner)).OnMainThread
+           from arch in IO.lift(() => ArchObjects.Definition.State(owner)).OnMainThread
            from linked in IO.lift(() => Fault.Unless(keep || !WallOpening.CutExists(doc, id, arch), ArchReason.OpeningHeld, id)).OnMainThread
-           from members in IO.lift(() => keep ? Seq<RhinoObject>() : Arch.Definition.ObjectIds(owner)
+           from members in IO.lift(() => keep ? Seq<RhinoObject>() : ArchObjects.Definition.ObjectIds(owner)
                .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
                        .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
-           from form in IO.lift(arch.Section.ToFin(Fault.Of(ArchReason.NoStones, id)))
+           from bays in IO.lift(arch.Bays.Bind(arches => arches.Traverse(bay =>
+               bay.Section.ToFin(Fault.Of(ArchReason.NoStones, id)).Map(section =>
+                   (Bay: bay, Section: section, Faces: ArchGeometry.Faces(bay, section).Strict()))).As()))
+           let offsets = bays.Scan(0, static (start, bay) => start + bay.Faces.Count)
+           let layout = bays.Zip(offsets).Map((pair, bay) => StoneOrder(pair.First.Section, pair.First.Faces).Map(member =>
+               (Index: pair.Second + member, Bay: bay, Member: member, Layout: pair.First))).Flatten().Strict()
            from stones in Scopes.Acquired(ArchGeometry.Stones(tolerances, arch))
-           let faces = ArchGeometry.Faces(arch, form).Strict()
-           from order in IO.lift(() => Fault.Unless(stones.Values.Count == arch.Row.Bays * faces.Count, RhinoReason.Mismatched, id))
+           from order in IO.lift(() => Fault.Unless(stones.Values.Count == layout.Count, RhinoReason.Mismatched, id))
            from source in Scopes.Acquired(Calls.Of(() => owner.Attributes.Duplicate()).OnMainThread)
            let profile = source.Name is { Length: > 0 } name ? name : arch.Shape.Type.Title
-           let numbered = StoneOrder(form, faces)
-           let indices = toSeq(Enumerable.Range(0, arch.Row.Bays)).Bind(bay => numbered.Map(index => bay * faces.Count + index)).Strict()
-           from attributes in Scopes.Acquired(Scopes.Transfer(indices.Map((index, ordinal) =>
-               IO.lift(() => stones.Values[index].GetVolume() is > 0d and < double.PositiveInfinity and var volume
-                   ? StoneData(arch, form, faces, index, volume).Map(data => (Data: data, Volume: volume))
-                   : Fault.Of(RhinoReason.Unreadable, id, index))
+           let numbered = layout.Map(piece => (Geometry: stones.Values[piece.Index], piece.Bay, piece.Member, piece.Layout)).Strict()
+           from attributes in Scopes.Acquired(Scopes.Transfer(numbered.Map((piece, ordinal) =>
+               IO.lift(() => piece.Geometry.GetVolume() is > 0d and < double.PositiveInfinity and var volume
+                   ? StoneData(piece.Layout.Bay.Length, piece.Layout.Section, piece.Layout.Faces[piece.Member], piece.Bay, piece.Member, volume)
+                       .Map(data => (Data: data, Volume: volume))
+                   : Fault.Of(RhinoReason.Unreadable, id, ordinal))
                    .Bind(held => Numbered(source, ordinal + 1, measured(held.Volume), held.Data)))))
-           select (members, $"{profile} stones", indices.Zip(attributes, (index, data) => new GeometryPair(stones.Values[index], data)).Strict());
+           select (members, $"{profile} stones", numbered.Zip(attributes, static (piece, data) => new GeometryPair(piece.Geometry, data)).Strict());
 
     internal static Seq<int> StoneOrder(RingSection section, Seq<Seq<Complex>> faces) {
         int stones = section.Stones.Count;
@@ -178,10 +183,9 @@ internal static class ArchEditing {
                _ => Calls.Accepted(() => doc.Objects.Undelete(original))))
            select placed;
 
-    private static Fin<ArchivableDictionary> StoneData(Arch arch, RingSection section, Seq<Seq<Complex>> faces, int index, double volume) {
-        (int bay, int member) = int.DivRem(index, faces.Count);
+    private static Fin<ArchivableDictionary> StoneData(double span, RingSection section, Seq<Complex> face, int bay, int member, double volume) {
         bool voussoir = member < section.Stones.Count;
-        string role = (voussoir, section.Ring.Keystone && section.Middle.Exists(member.Equals), faces[member][0].Real < 0d) switch {
+        string role = (voussoir, section.Ring.Keystone && section.Middle.Exists(member.Equals), face[0].Real < 0d) switch {
             (true, true, _) => "Keystone",
             (true, false, _) => "Voussoir",
             (false, _, true) => "Left jamb",
@@ -189,8 +193,8 @@ internal static class ArchEditing {
         };
         ArchivableDictionary data = new();
         return Fault.Unless(data.Set("Bay", bay + 1) && data.Set("CourseIndex", member + 1) && data.Set("Role", role)
-            && data.Set(nameof(VolumeMassProperties.Volume), volume) && (!voussoir || RingData(data, arch.Length, section, member)),
-            RhinoReason.Unwritable, index + 1).Map(_ => data);
+            && data.Set(nameof(VolumeMassProperties.Volume), volume) && (!voussoir || RingData(data, span, section, member)),
+            RhinoReason.Unwritable, (bay, member)).Map(_ => data);
     }
 
     private static bool RingData(ArchivableDictionary data, double span, RingSection section, int index) {

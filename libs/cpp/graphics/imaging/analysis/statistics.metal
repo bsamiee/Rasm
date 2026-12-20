@@ -27,58 +27,29 @@ auto sampled(const metal::texture2d<float, metal::access::read> source, const Sa
 // --- [SCOPES]
 
 auto cell(const float2 place, const int2 plot, const bool covered) -> float4 {
-    const float2 at = metal::min(metal::floor(place * float2(plot)), float2(plot - 1));
     const bool inside_plot = covered && metal::all(place >= 0.0F && place <= 1.0F);
-    return float4(inside_plot ? at.y * float(plot.x) + at.x : -1.0F, float3(0.0F));
+    const float2 at = metal::min(metal::floor(place * float2(plot)), float2(plot - 1));
+    return float4(inside_plot ? metal::fma(at.y, float(plot.x), at.x) : -1.0F, float3(0.0F));
 }
 
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-[[kernel]] void luminance_samples(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Luminance_samples& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Luminance_samples parameters) -> float4 {
     const float4 color = sampled(source, parameters.region, position, parameters.stored);
-    const float level = metal::select(metal::dot(color.rgb, float3(parameters.weights)), metal::max3(color.r, color.g, color.b), parameters.greatest != 0);
-    const float measured = parameters.logarithmic != 0 ? metal::log2(metal::max(level, parameters.floor)) : level;
-    const bool4 covered = bool4(color.a > 0.0F && metal::isfinite(level));
-    output.write(metal::select(float4(float3(parameters.uncovered), 0.0F), float4(float3(measured), 1.0F), covered), position);
+    const float level = parameters.greatest != 0U ? metal::max3(color.r, color.g, color.b) : metal::dot(color.rgb, float3(parameters.weights));
+    const float value = parameters.logarithmic != 0U ? metal::log2(metal::max(level, parameters.floor)) : level;
+    return color.a > 0.0F && metal::isfinite(level) ? float4(float3(value), 1.0F) : float4(float3(parameters.uncovered), 0.0F);
 }
 
-[[kernel]] void color_samples(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Color_samples& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Color_samples parameters) -> float4 {
     const float4 color = sampled(source, parameters.region, position, parameters.stored);
-    output.write(float4(color.rgb, float(color.a > 0.0F)), position);
+    return float4(color.rgb, float(color.a > 0.0F));
 }
 
-[[kernel]] void reach_samples(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> reference [[texture(2)]],
-    constant Reach_samples& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 color = sampled(source, parameters.region, position, parameters.stored);
-    const float4 other = sampled(reference, parameters.region, position, parameters.stored);
-    const float3 delta = metal::abs(color.rgb - other.rgb);
-    const float peak = metal::max3(delta.r, delta.g, delta.b);
-    const float sum = delta.r + delta.g + delta.b;
-    const bool valid = color.a > 0.0F && other.a > 0.0F && metal::isfinite(sum);
-    output.write(valid ? float4(peak, sum, 0.0F, 1.0F) : float4(0.0F), position);
-}
-
-[[kernel]] void chromatic_chroma(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Chromatic_chroma_samples& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Chromatic_chroma_samples parameters) -> float4 {
     const float4 color = sampled(source, parameters.region, position);
-    output.write(float4(sat(color.rgb), 0.0F, 0.0F, float(color.a > 0.0F)), position);
+    return float4(sat(color.rgb), 0.0F, 0.0F, float(color.a > 0.0F));
 }
 
-[[kernel]] void chromatic_band(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Chromatic_band_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Chromatic_band_parameters parameters) -> float4 {
     const float4 color = sampled(source, parameters.region, position);
     const auto weight = [&]() -> float {
         const float y = metal::dot(color.rgb, float3(parameters.luminance));
@@ -95,7 +66,83 @@ auto cell(const float2 place, const int2 plot, const bool covered) -> float4 {
     };
     const float w = color.a > 0.0F ? weight() : 0.0F;
     const float4 sample = float4(color.rgb * w, w);
-    output.write(present(sample) ? sample : float4(0.0F), position);
+    return present(sample) ? sample : float4(0.0F);
+}
+
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Lighting_levels parameters) -> float4 {
+    const float4 color = source.read(position);
+    const float level = metal::max(metal::dot(color.rgb, float3(parameters.weights)), parameters.floor);
+    return color.a > 0.0F && present(color) && metal::isfinite(level) ? float4(level, level, 0.0F, 1.0F) : float4(0.0F, parameters.floor, 0.0F, 0.0F);
+}
+
+auto measured(const metal::texture2d<float, metal::access::read> values, const uint2, const Statistic_texel parameters) -> float4 {
+    switch (parameters.reduced) {
+    case reduction_mean: {
+        const float4 total = values.read(uint2(0U));
+        return total.a > 0.0F ? float4(total.rgb / total.a, total.a) : float4(0.0F);
+    }
+    case reduction_minimum:
+        return float4(values.read(uint2(0U)).rgb, values.read(uint2(1U, 0U)).a);
+    case reduction_maximum:
+        return values.read(uint2(1U, 0U));
+    }
+}
+
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Waveform_parameters parameters) -> float4 {
+    const float4 color = source.read(position);
+    const float4 levels = present(float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance))), color.a > 0.0F);
+    const float column = float(ulong(position.x) * uint(parameters.width) / source.get_width());
+    const float4 rows = metal::clamp(metal::floor(levels * float(parameters.height)), 0.0F, float(parameters.height - 1));
+    return metal::select(metal::fma(rows, float4(float(parameters.width)), float4(column)), float4(-1.0F), metal::isnan(levels));
+}
+
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Vectorscope_parameters parameters) -> float4 {
+    const float4 color = source.read(position);
+    const float2 chroma = (transform(parameters.to_ypbpr) * float4(color.rgb, 1.0F)).yz;
+    return cell(0.5F * safe_div(chroma, float2(parameters.reach)) + 0.5F, int2(parameters.width, parameters.height), color.a > 0.0F && present(color) && parameters.reach > 0.0F);
+}
+
+auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Chromaticity_parameters parameters) -> float4 {
+    const float4 color = source.read(position);
+    const float3 xyz = (transform(parameters.to_xyz) * float4(color.rgb, 1.0F)).xyz;
+    const float3 magnitude = metal::abs(xyz);
+    const float3 scaled = xyz / metal::max(1.0F, metal::max3(magnitude.x, magnitude.y, magnitude.z));
+    const float total = scaled.x + scaled.y + scaled.z;
+    return cell(safe_div(scaled.xy, float2(total)), int2(parameters.width, parameters.height), color.a > 0.0F && present(color) && total > 0.0F);
+}
+
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+template <typename Parameters>
+[[kernel]] void measured_texels(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    output.write(measured(source, position, parameters), position);
+}
+
+INSTANTIATE_KERNEL("luminance_samples", measured_texels, Luminance_samples);
+INSTANTIATE_KERNEL("color_samples", measured_texels, Color_samples);
+INSTANTIATE_KERNEL("chromatic_chroma", measured_texels, Chromatic_chroma_samples);
+INSTANTIATE_KERNEL("chromatic_band", measured_texels, Chromatic_band_parameters);
+INSTANTIATE_KERNEL("lighting_levels", measured_texels, Lighting_levels);
+INSTANTIATE_KERNEL("statistic_texel", measured_texels, Statistic_texel);
+INSTANTIATE_KERNEL("waveform", measured_texels, Waveform_parameters);
+INSTANTIATE_KERNEL("vectorscope", measured_texels, Vectorscope_parameters);
+INSTANTIATE_KERNEL("chromaticity", measured_texels, Chromaticity_parameters);
+
+[[kernel]] void reach_samples(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> reference [[texture(2)]],
+    constant Reach_samples& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float4 color = sampled(source, parameters.region, position, parameters.stored);
+    const float4 other = sampled(reference, parameters.region, position, parameters.stored);
+    const float3 delta = metal::abs(color.rgb - other.rgb);
+    const float sum = delta.r + delta.g + delta.b;
+    const bool covered = color.a > 0.0F && other.a > 0.0F && metal::isfinite(sum);
+    output.write(covered ? float4(metal::max3(delta.r, delta.g, delta.b), sum, 0.0F, 1.0F) : float4(0.0F), position);
 }
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void tile_tones(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -104,7 +151,6 @@ auto cell(const float2 place, const int2 plot, const bool covered) -> float4 {
     const uint2 tile [[threadgroup_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
-    const uint lane [[thread_index_in_simdgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
     constexpr uint bins = 64U;
@@ -126,59 +172,29 @@ auto cell(const float2 place, const int2 plot, const bool covered) -> float4 {
         const float y = metal::dot(color.rgb, float3(parameters.luminance));
         return present(metal::saturate(y), color.a > 0.0F && present(color) && metal::isfinite(y));
     };
-    const auto extremes = [&] {
-        const float2 identity = float2(INFINITY, -INFINITY);
-        const auto combine = [](const float2 left, const float2 right) { return float2(metal::fmin(left.x, right.x), metal::fmax(left.y, right.y)); };
-        const auto simd = [](const float2 value) { return float2(metal::simd_min(value.x), metal::simd_max(value.y)); };
-        const float2 bounds = fold(index, pixels, stride, identity, [&](const uint offset, const float2 held) {
+    const bool2 endpoints(parameters.low == 0.0F, parameters.high == 1.0F);
+    const float2 identity(INFINITY, -INFINITY);
+    const auto combine = [](const float2 left, const float2 right) { return float2(metal::fmin(left.x, right.x), metal::fmax(left.y, right.y)); };
+    const auto simd = [](const float2 value) { return float2(metal::simd_min(value.x), metal::simd_max(value.y)); };
+    const auto observed = [&](const auto record) {
+        return fold(index, pixels, stride, identity, [&](const uint offset, const float2 held) {
             const float y = luminance(offset);
-            return combine(held, float2(y));
+            return metal::isfinite(y) ? (record(y), metal::any(endpoints) ? combine(held, float2(y)) : held) : held;
         });
-        return group_reduced(bounds, identity, extrema, merged, lane, wave, waves, simd, combine);
     };
-    const auto ranked = [&] {
-        each(index, bins, stride, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(index, pixels, stride, [&](const uint offset) {
-            const float y = luminance(offset);
-            const auto vote = [&] {
-                const uint bin = uint(metal::powr(y, 1.0F / display_gamma) * float(bins - 1U) + 0.5F);
-                return metal::atomic_fetch_add_explicit(&counts[bin], 1U, metal::memory_order_relaxed);
-            };
-            return metal::isfinite(y) ? vote() : 0U;
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(wave, 1U, 1U, [&](const uint) {
-            const auto count = [&](const uint bin) { return metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed); };
-            histogram_prefix(bins, count, [&](const uint bin, const uint through) { cumulative[bin] = through; });
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const auto quantile = [&](const float share) {
-            const uint bin = histogram_rank(bins, share, [&](const uint at) { return cumulative[at]; });
-            return metal::powr(float(bin) / float(bins - 1U), display_gamma);
-        };
-        return index == 0U && cumulative[bins - 1U] > 0U ? float2(quantile(parameters.low), quantile(parameters.high)) : float2(NAN);
+    const float2 bounds = metal::all(endpoints) ? observed([](const float) {}) : cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
+        return observed([&](const float y) { return vote(uint(metal::powr(y, 1.0F / display_gamma) * float(bins - 1U) + 0.5F), 1U); });
+    });
+    const float2 edges = metal::any(endpoints) ? group_reduced(bounds, identity, extrema, merged, wave, waves, simd, combine) : identity;
+    const auto quantile = [&](const float share) {
+        const uint bin = histogram_rank(bins, share, [&](const uint at) { return cumulative[at]; });
+        return metal::powr(float(bin) / float(bins - 1U), display_gamma);
     };
-    const float2 tones = parameters.low == 0.0F && parameters.high == 1.0F ? extremes() : ranked();
-    each(index, 1U, 1U, [&](const uint) { output.write(present(tones) ? float4(tones, 0.0F, 1.0F) : float4(0.0F), tile); });
-}
-
-[[kernel]] void statistic_texel(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> values [[texture(1)]], constant Statistic_texel& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const auto measured = [&]() -> float4 {
-        switch (parameters.reduced) {
-        case reduction_mean: {
-            const float4 low = values.read(uint2(0U));
-            return low.a > 0.0F ? float4(low.rgb / low.a, low.a) : float4(0.0F);
-        }
-        case reduction_minimum:
-            return float4(values.read(uint2(0U)).rgb, values.read(uint2(1U, 0U)).a);
-        case reduction_maximum:
-            return values.read(uint2(1U, 0U));
-        }
-    };
-    output.write(measured(), position);
+    each(index, 1U, 1U, [&](const uint) {
+        const bool available = metal::all(endpoints) ? present(edges) : cumulative[bins - 1U] > 0U;
+        const float2 tones(endpoints.x ? edges.x : quantile(parameters.low), endpoints.y ? edges.y : quantile(parameters.high));
+        output.write(available ? float4(tones, 0.0F, 1.0F) : float4(0.0F), tile);
+    });
 }
 
 [[kernel]] void texture_digest(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
@@ -249,15 +265,6 @@ INSTANTIATE_KERNEL("clipping_tallies", clipping, true);
     output.write(found ? float4(float(nearest), place, 1.0F) : float4(-1.0F, 0.0F, 0.0F, 0.0F), position);
 }
 
-[[kernel]] void lighting_levels(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sample [[texture(1)]], constant Lighting_levels& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 color = sample.read(position);
-    const float level = metal::max(metal::dot(color.rgb, float3(parameters.weights)), parameters.floor);
-    const bool covered = color.a > 0.0F && present(color) && metal::isfinite(level);
-    output.write(covered ? float4(level, level, 0.0F, 1.0F) : float4(0.0F, parameters.floor, 0.0F, 0.0F), position);
-}
-
 [[kernel]] void lighting_gradients(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> levels [[texture(1)]],
     metal::texture2d<float, metal::access::read> across [[texture(2)]],
@@ -265,11 +272,14 @@ INSTANTIATE_KERNEL("clipping_tallies", clipping, true);
     constant Lighting_gradients& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float covered = levels.read(position).a;
-    const float2 gradient = float2(across.read(position).y, down.read(position).y);
-    const float2 slope = metal::abs(gradient);
-    const float magnitude = metal::length(gradient);
-    const float3 moment = parameters.steepest != 0U ? float3(metal::max(slope.x, slope.y)) : magnitude * float3(gradient, magnitude);
-    output.write(metal::select(float4(0.0F), covered * float4(moment, 1.0F), bool4(covered > 0.0F)), position);
+    const auto measured = [&] {
+        const float2 gradient = float2(across.read(position).y, down.read(position).y);
+        const float2 slope = metal::abs(gradient);
+        const float magnitude = metal::length(gradient);
+        const float3 moment = parameters.steepest != 0U ? float3(metal::max(slope.x, slope.y)) : magnitude * float3(gradient, magnitude);
+        return present(gradient) && present(moment) ? covered * float4(moment, 1.0F) : float4(0.0F);
+    };
+    output.write(covered > 0.0F ? measured() : float4(0.0F), position);
 }
 
 [[kernel]] void lighting_band(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -325,18 +335,11 @@ INSTANTIATE_KERNEL("clipping_tallies", clipping, true);
     const float4 stops = metal::fma(float4(parameters.linear_span), metal::min(positive, parameters.floor) / parameters.floor, logarithmic);
     const uint stride = parameters.bins;
     const uint lanes = size.x * size.y;
-    const bool4 counted = bool4(parameters.alpha == metal_pixel_alpha_opaque || color.a > 0.0F) && !metal::isnan(levels);
+    const bool4 counted = bool4(parameters.alpha == metal_pixel_alpha_opaque || (color.a > 0.0F && metal::isfinite(color.a))) && !metal::isnan(levels);
     const uint4 slots = uint4(0U, 1U, 2U, 3U) * stride + uint4(metal::select(float4(0.0F), metal::clamp(stops * parameters.bins_per_stop, 0.0F, float(stride - 1U)), counted));
-    const uint active = metal::simd_sum(1U);
     const auto accumulated = [&](const auto histogram) {
-        const auto tallied = [&](const uint plane) {
-            const uint slot = slots[plane];
-            const uint first = metal::simd_broadcast_first(slot);
-            const bool uniform = metal::simd_all(counted[plane] && slot == first);
-            const uint count = uniform ? (metal::simd_is_first() ? active : 0U) : uint(counted[plane]);
-            return count != 0U ? metal::atomic_fetch_add_explicit(&histogram[slot], count, metal::memory_order_relaxed) : 0U;
-        };
-        [&](const auto... plane) { (tallied(plane), ...); }(0U, 1U, 2U, 3U);
+        const auto voted = [&](const uint plane) { return counted[plane] ? histogram_vote(histogram, slots[plane], 1U) : 0U; };
+        each(0U, 4U, 1U, voted);
     };
     const auto gathered = [&] {
         each(index, 4U * stride, lanes, [&](const uint bin) { metal::atomic_store_explicit(&local_bins[bin], 0U, metal::memory_order_relaxed); });
@@ -360,39 +363,6 @@ template <typename Channel>
 
 INSTANTIATE_KERNEL("histogram_counts", histogram_counts, float);
 INSTANTIATE_KERNEL("histogram_integer_counts", histogram_counts, uint);
-
-[[kernel]] void waveform(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Waveform_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 color = source.read(position);
-    const float4 levels = present(float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance))), color.a > 0.0F);
-    const uint width = source.get_width();
-    const uint columns = uint(parameters.width);
-    const float column = float(columns <= metal::numeric_limits<uint>::max() / width ? position.x * columns / width : uint(ulong(position.x) * columns / width));
-    const float4 rows = metal::clamp(metal::floor(levels * float(parameters.height)), 0.0F, float(parameters.height - 1));
-    output.write(metal::select(rows * float(parameters.width) + column, float4(-1.0F), metal::isnan(levels)), position);
-}
-
-[[kernel]] void vectorscope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Vectorscope_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 color = source.read(position);
-    const float2 chroma = (transform(parameters.to_ypbpr) * float4(color.rgb, 1.0F)).yz;
-    output.write(cell((chroma + parameters.reach) / (2.0F * parameters.reach), int2(parameters.width, parameters.height), color.a > 0.0F && parameters.reach > 0.0F), position);
-}
-
-[[kernel]] void chromaticity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    constant Chromaticity_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 color = source.read(position);
-    const float3 xyz = (transform(parameters.to_xyz) * float4(color.rgb, 1.0F)).xyz;
-    const float3 magnitude = metal::abs(xyz);
-    const float3 normalized = xyz / metal::max(1.0F, metal::max3(magnitude.x, magnitude.y, magnitude.z));
-    const float total = normalized.x + normalized.y + normalized.z;
-    output.write(total > 0.0F ? cell(normalized.xy / total, int2(parameters.width, parameters.height), color.a > 0.0F) : float4(-1.0F, 0.0F, 0.0F, 0.0F), position);
-}
 
 [[kernel]] void chart_patches(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

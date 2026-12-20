@@ -48,7 +48,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
             from deposit in when(attempt is 1, writer.Run(Tables.Write(WriteMode.Update, Seq(new Account("cash", 9)))).Map(static _ => unit)).As()
             let balance = rows.Single()
             from updated in inner.Run(Tables.Write(WriteMode.Update, Seq(balance with { Amount = balance.Amount * 2 })))
-            select updated, IsolationLevel.Serializable);
+            select updated, IsolationLevel.Serializable, replayOnRollback: true);
         _ = await reader.Run(interest).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand amount = db.CreateCommand("""SELECT "Amount" FROM accounts WHERE "Name" = 'cash'""");

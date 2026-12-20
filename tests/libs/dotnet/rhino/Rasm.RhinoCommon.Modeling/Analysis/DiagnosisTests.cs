@@ -30,7 +30,7 @@ public sealed class DiagnosisTests {
                 Point3d.Origin, new(width, 0, 0), new(width, depth, 0), new(0, depth, 0), new(0, 0, ModelGrid.Model.Absolute * (1d - deviation / 1000d)),
             ]);
             Diagnosis<Curve> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open));
-            using Curve closed = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open).Bind(static made => made.Only));
+            using Curve closed = await RhinoHost.RunAsync(diagnosis.Repair.Single(ModelGrid.Model, open));
             Assert.True(closed.IsClosed);
             Assert.False(open.IsClosed);
             Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);

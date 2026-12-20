@@ -1,17 +1,16 @@
+using Rasm.Traversals;
 using Darkroom.Interface.Views;
 using System.Globalization;
-using System.Numerics;
 using Darkroom.Interface.Grading;
 using Darkroom.Interface.Picture;
 using Darkroom.Looks;
 using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Editing.Properties;
@@ -21,7 +20,6 @@ using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia;
 using SkiaSharp;
@@ -29,7 +27,7 @@ using Wacton.Unicolour;
 
 namespace Darkroom.Interface.Filmstrips;
 
-internal sealed record StripLayout(float Width, float Scale, float Height, float Rest, float Chosen, float Hovered, float Side, float Bottom) {
+internal sealed record StripLayout(float Width, float Scale, float Height, float Rest, float Chosen, float Lean, float Side, float Bottom) {
     public const float Inset = 6f;
     public const float End = 34f;
     public const float EndGap = 2f;
@@ -41,7 +39,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
             scope == ScopeKind.Histogram ? Height + theme.Control / 2f : Height + 2.5f * theme.Control);
 
     public static Option<StripLayout> Of(SessionView session)
-        => session.Stage.Regions.Head.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
+        => session.Stage.Active.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
             not { Width: > 0f and < float.PositiveInfinity, Height: >= 330f and < float.PositiveInfinity } => None,
             ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 46f, 40f, 112f, 20f, 10f, 8f)),
             var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 64f, 58f, 168f, 36f, 70f, 14f)),
@@ -50,12 +48,10 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
     public Metric Margin(SolvedTheme theme) => new Metric.Points(float.Max(0f, Bottom - theme.Points(Gap.Float)));
 
     public Option<SKSizeI> Rendered(DarkroomState room)
-        => room.Picture.Frame.Map(static graded => graded.Camera.Pixels)
-            .Filter(static pixels => pixels is { Width: > 0, Height: > 0 })
-            .Map(pixels => {
-                double scale = double.Min(1d, Scale * double.Max((double)Chosen / pixels.Width, (double)Height / pixels.Height));
-                return new SKSizeI(int.CreateSaturating(double.Ceiling(pixels.Width * scale)), int.CreateSaturating(double.Ceiling(pixels.Height * scale)));
-            });
+        => room.Picture.Frame.Map(static graded => graded.Extent).Map(pixels => {
+            double scale = double.Min(1d, Scale * double.Max((double)Chosen / pixels.Width, (double)Height / pixels.Height));
+            return new SKSizeI(int.CreateSaturating(double.Ceiling(pixels.Width * scale)), int.CreateSaturating(double.Ceiling(pixels.Height * scale)));
+        });
 
     public CollectionView<T> Framed<T>(CollectionView<T> collection, float controls) where T : notnull {
         Seq<T> items = collection.Items.Value.IfNone([]);
@@ -68,14 +64,14 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
         int fits = 1 + int.Max(0, int.CreateSaturating(float.Floor((budget - lead) / (Rest + Spacing))));
         int count = int.Min(items.Count, int.Min(fits, ComparisonPage.Length));
         float ideal = items.IsEmpty ? 0f : lead + (count - 1) * (Rest + Spacing);
-        float hover = gallery ? float.Clamp(budget - ideal, 0f, Hovered) : Hovered;
+        float hover = gallery ? float.Clamp(budget - ideal, 0f, Lean) : Lean;
         float room = gallery ? float.Min(budget, ideal + hover) : budget;
         return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = DarkroomInterface.Fixed(Height),
                 Rest = DarkroomInterface.Fixed(Rest) with { Limits = new Limits(new Metric.Points(gallery ? Rest : 1f), None) },
                 Chosen = new Metric.Points(float.Clamp(room - hover - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
-                PreserveWidths = gallery,
+                Widths = gallery ? FramePolicy.Preserved : FramePolicy.Adaptive,
                 Hovered = new Metric.Points(!gallery && selected ? 0f : hover),
                 Magnified = new Metric.Points(63f),
                 Neighbours = [new Metric.Points(35f), new Metric.Points(20f)],
@@ -96,13 +92,18 @@ internal static class Filmstrip {
     private static readonly StyleRole s_margin = new();
     private static readonly StyleRole s_surface = new();
     private static readonly StyleRole s_end = new();
+    private static readonly StyleRole s_selection = new();
+    private static readonly ImageFit s_height = new(static (frame, image) => {
+        float width = frame.Height * image.Width / float.Max(1f, image.Height);
+        return new SKRect(frame.MidX - width / 2f, frame.Top, frame.MidX + width / 2f, frame.Bottom);
+    });
     private static readonly ViewStyle s_lit = ViewStyle.Unpainted with {
         Opacity = Fraction.MaxValue,
         Text = new ColorValue.Ink(Ink.Strong),
         Fills = Seq<Material>(new Material.Solid(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) })),
     };
     private static readonly StyleSheet s_film = new([
-            (s_surface, DarkroomPanes.Frost with {
+            (s_surface, ViewStyle.Unpainted with {
                 Lengths = [
                     (StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Inset, new Metric.Points(StripLayout.Inset)),
                     (StyleLength.Gap, new Metric.Points(StripLayout.Inset)),
@@ -121,12 +122,6 @@ internal static class Filmstrip {
                 Clip = Clipping.Content,
                 Lengths = [(StyleLength.Radius, new Metric.Points(2f))],
                 States = [
-                    (StyleState.Chosen, new ViewStyle {
-                        Within = [(StyleRole.OverlayCaption, new ViewStyle {
-                            Strokes = Seq(new Stroke(DarkroomPanes.White with { Alpha = Fraction.Create(0.86f) })),
-                            Lengths = [(StyleLength.Stroke, new Metric.Points(1f)), (StyleLength.Radius, new Metric.Points(2f))],
-                        })],
-                    }),
                     (StyleState.Muted, new ViewStyle { Opacity = Fraction.Create(0.28f) }),
                     (StyleState.Refused, new ViewStyle {
                         Strokes = Seq(new Stroke(new ColorValue.Fixed(new Unicolour("#FF6242")))),
@@ -134,7 +129,11 @@ internal static class Filmstrip {
                     }),
                 ],
             }),
-            (StyleRole.OverlayCaption, new ViewStyle {
+            (s_selection, ViewStyle.Unpainted with {
+                Strokes = Seq(new Stroke(DarkroomPanes.White with { Alpha = Fraction.Create(0.88f) })),
+                Lengths = [(StyleLength.Stroke, new Metric.Points(1f)), (StyleLength.Radius, new Metric.Points(2f))],
+            }),
+            (StyleRole.OverlayCaption, ViewStyle.Unpainted with {
                 Text = DarkroomPanes.White,
                 Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
                 Fills = Seq<Material>(new Material.Gradient(new ColorRamp.Smooth([
@@ -276,14 +275,18 @@ internal static class Filmstrip {
 
         Item<Option<Looks.Look.Stack>> Face(Option<Looks.Look.Stack> item) => new(item.Map(look => look.DisplayName(culture))
             .IfNone(() => DarkroomWords.Write(culture, room.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"))) {
-            Picture = room.Picture.Frame.Map<ItemPicture>(frame => RenderPicture.Thumbnail(room,
-                item.Map(look => LookLibrary.ForFrame(look, room.Stack, frame)).IfNone(room.Stack), pixels: layout.Rendered(room))),
+            Picture = room.Picture.Frame.Map<ItemPicture>(frame => Frame(RenderPicture.Thumbnail(room,
+                item.Map(look => LookLibrary.ForFrame(look, room.Stack, frame)).IfNone(room.Stack), pixels: layout.Rendered(room)),
+                active == item.Map(static look => look.Id))),
             Note = item.Bind(look => look.Description(culture)),
             Actions = item.Map(Actions).IfNone([]),
         };
 
         Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Apply"), _ => ChooseLook(room, held)),
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.CompareSteps"), _ => DarkroomState.Write(room.Document,
+                        view => (room with { View = view }).ShutWall().Tooled(Some<PictureTool>(
+                            new PictureTool.Strip(new TestStrip(new StripSource.LookSettings(held.Id))))).View)),
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Compare"), _ => DarkroomState.Write(room.Document, view =>
                         (room with { View = view }).ShutWall().Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()).AtLook(room, Some(held.Id))))).View)),
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(room, held, culture) >> DarkroomState.Write(room.Document, view =>
@@ -339,17 +342,19 @@ internal static class Filmstrip {
     private static CollectionView<QueuedRender> Views(DarkroomState room, Items<DarkroomState, QueuedRender> views,
         Snapshot<DarkroomState> snapshot, float aspect = 0f) {
         Seq<QueuedRender> entries = views.Member.Read(room).IfNone([]).Filter(entry => views.Holds(room, entry)).Strict();
-        Option<Guid> active = views.Weight.IsSome ? room.Run.Rendering
+        bool weighted = views.Weight.IsSome;
+        RunTimeline timeline = room.Run.Timeline(entries, DarkroomPlugIn.Now, weighted ? TimelinePhase.Run : TimelinePhase.Plan);
+        Option<Guid> active = views.Weight.IsSome ? room.View.Entry || room.Run.Rendering
             : room.View.Entry || entries.Find(entry => entry.Id == room.Picture.SourceId).Map(static entry => entry.Id)
             || entries.Find(entry => entry.View is RenderView.Active && !room.Run.Kept.ContainsKey(entry.Id)).Map(static entry => entry.Id);
-        HashMap<Guid, float> spans = views.Weight.Map(measure => toHashMap(entries.Map(entry => (entry.Id, measure(room, entry))))).IfNone([]);
+        HashMap<Guid, float> spans = weighted ? timeline.Weights : [];
         float total = Enumerable.Sum(spans.Values);
         Item<QueuedRender> Face(QueuedRender entry) {
             Item<QueuedRender> item = views.Face(room, entry);
             Item<QueuedRender> face = item with {
                 Name = DarkroomPanes.CameraName(room, Some(entry)),
                 Progress = item.Progress.Filter(static progress => progress is Progress.Failed),
-                Omitted = !entry.Active || room.View.LeftOut.Contains(entry.Id),
+                Omitted = !entry.Active || room.Run.Skipped(entry.Id).IsSome || room.Run.Missing(entry.Id).IsSome,
             };
             int cells = spans.Find(entry.Id).Filter(_ => total > 0f && entry.Frames > 1)
                 .Map(width => int.Min(entry.Frames, int.CreateSaturating(float.Ceiling(aspect * width / total)))).IfNone(1);
@@ -367,21 +372,21 @@ internal static class Filmstrip {
         Key frames = views.Member.Key;
         CollectionView<QueuedRender> film = Frames(frames, entries, static entry => DarkroomInterface.KeyOf(entry.Id), active.Map(DarkroomInterface.KeyOf), snapshot.Hovered,
             Face,
-            entry => ViewRows.Stand(room, entry), static _ => unitIO,
+            entry => weighted ? ViewRows.Select(room, entry) : ViewRows.Stand(room, entry), static _ => unitIO,
             views.Renamed.Map<Func<QueuedRender, Edit<string>, IO<Unit>>>(rename => (entry, edit) => rename(room, entry, edit)));
         return film with {
-            Chosen = views.Weight.IsSome ? film.Chosen.Map(static selected => selected with { Settable = false }) : film.Chosen,
-            Weight = views.Weight.Map<Func<QueuedRender, float>>(_ => entry => spans[entry.Id]),
+            Weight = Conversions.Present<Func<QueuedRender, float>>(weighted, entry => spans[entry.Id]),
             Track = Conversions.Present<Func<Seq<(QueuedRender Item, float Start, float End)>, View>>(timed, layout =>
-                ViewTimeline.Of(room, layout, frames, snapshot, active.Map(DarkroomInterface.KeyOf), views.Weight.IsSome, finished)),
+                ViewTimeline.Of(room, timeline, layout, frames, snapshot, active.Map(DarkroomInterface.KeyOf), views.Weight.IsSome, finished)),
         };
     }
 
     // --- [STRENGTHS]
 
     private static CollectionView<TestBand> Strengths(DarkroomState room, StripLayout layout, StripSource.Strengths source, Seq<TestBand> bands, Option<Key> hover) {
-        Option<UnitRect> crop = room.Picture.Reaches.Find(source.Effect).Filter(static reach => reach.Peak > 0f).Map(static reach => Crop(reach.Place, 0.62f));
-        Option<string> name = room.Stack.Find(source.Effect).Map(static effect => effect.Kind.Name);
+        Option<Effect> effect = room.Stack.Find(source.Effect);
+        Option<UnitRect> crop = effect.Bind(held => StrengthCrop(room, layout, held));
+        Option<string> name = effect.Map(static held => held.Kind.Name);
         return Frames(new Key.Named(nameof(StripContent.Strengths)), bands, static band => band.Id,
             bands.Find(static band => band.Current).Map(static band => band.Id), hover,
             band => new Item<TestBand>(name.Filter(_ => band.Current).Map(effect =>
@@ -391,11 +396,18 @@ internal static class Filmstrip {
                     Row.Run<TestBand>(DarkroomWords.Write(LocalText.Culture, "Strip.CompareSteps"), _ => DarkroomState.Write(room.Document, view =>
                         view with { Preview = None, Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(source))) })),
                 ],
-                Picture = band.Chain.Map<ItemPicture>(stack => RenderPicture.Thumbnail(room, stack, band.Current ? None : crop, layout.Rendered(room))),
+                Picture = band.Chain.Map<ItemPicture>(stack => Frame(RenderPicture.Thumbnail(room, stack, crop, layout.Rendered(room),
+                    effect.Map(static held => held.Kind.Scale).IfNone(EffectScale.Broad)), band.Current)),
             },
             band => IO.lift(band.Pick(room)).Bind(static run => run).Ensuring(Preview(room, None)),
             band => Preview(room, band.Filter(static held => !held.Current).Bind(static held => held.Chain).Map<PicturePreview>(static stack => new PicturePreview.Chain(stack))));
     }
+
+    private static ItemPicture.Drawn Frame(ItemPicture.Live picture, bool selected)
+        => new(new View.Layers([
+            new LivePicture(picture) { Rules = ImageRules.Default with { Fit = s_height } }.Grown(),
+            .. selected ? Seq<View>(new View.Layers { Style = new(s_selection) }.Grown()) : [],
+        ]));
 
     private static CollectionView<T> Frames<T>(Key key, Seq<T> items, Func<T, Key> identify, Option<Key> active,
         Option<Key> hover, Func<T, Item<T>> face, Func<T, IO<Unit>> pick, Func<Option<T>, IO<Unit>> preview,
@@ -414,8 +426,8 @@ internal static class Filmstrip {
 
     private static IO<Unit> Preview(DarkroomState room, Option<PicturePreview> preview) => DarkroomState.Write(room.Document, view => view with { Preview = preview });
 
-    private static UnitRect Crop(UnitPoint at, float span) {
-        Vector2 from = Vector2.Clamp(at.Vector - new Vector2(span / 2f), Vector2.Zero, new Vector2(1f - span));
-        return new(UnitPoint.Clamped(from), UnitPoint.Clamped(from + new Vector2(span)));
-    }
+    internal static Option<UnitRect> StrengthCrop(DarkroomState room, StripLayout layout, Effect effect)
+        => from frame in room.Picture.Frame
+           from size in layout.Rendered(room)
+           select RenderPicture.StrengthArea(frame.Extent, effect.Kind.Scale, EffectRows.Spot(room, effect), size);
 }

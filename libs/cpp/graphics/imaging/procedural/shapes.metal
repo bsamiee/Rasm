@@ -12,9 +12,9 @@ namespace {
 
 constexpr constant uint bolt_threads = 256U;
 constexpr constant uint bolt_trunk_nodes = (1U << bolt_limit_levels) + 1U;
-constexpr constant uint bolt_fork_nodes = (1U << bolt_limit_forks) + 1U;
 constexpr constant uint bolt_chain_segments = 1U << bolt_limit_forks;
-constexpr constant uint bolt_trunk_chains = 1U << (bolt_limit_levels - bolt_limit_forks);
+constexpr constant uint bolt_fork_nodes = bolt_chain_segments + 1U;
+constexpr constant uint bolt_trunk_chains = (bolt_trunk_nodes - 1U) / bolt_chain_segments;
 constexpr constant uint bolt_max_forks = (1U << bolt_limit_levels) - 1U;
 constexpr constant uint bolt_max_nodes = bolt_trunk_nodes + bolt_max_forks * bolt_fork_nodes;
 constexpr constant uint bolt_max_chains = bolt_trunk_chains + bolt_max_forks;
@@ -24,8 +24,6 @@ struct Bolt_chain {
     float radius;
     bool active;
 };
-
-static inline auto bolt_chain_start(const uint chain) -> uint { return chain < bolt_trunk_chains ? chain * bolt_chain_segments : bolt_trunk_nodes + (chain - bolt_trunk_chains) * bolt_fork_nodes; }
 
 static inline auto box_distance_squared(const float2 point, const float4 box) -> float {
     const float2 delta = metal::max(metal::max(box.xy - point, point - box.zw), 0.0F);
@@ -42,11 +40,10 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
     const int2 at = int2(position);
     const auto forked = [&]() -> float4 {
         const Bolt_subfork branch = bolt_subfork(parameters, at.y);
-        return at.x <= forks && branch.active
-                   ? float4(bolt_vertex<bolt_limit_forks>(parameters, at, branch.start, branch.direction, branch.reach), bolt_branch_radius(parameters, branch.scale, at.x), 1.0F)
-                   : float4(0.0F);
+        return branch.active ? float4(bolt_vertex<bolt_limit_forks>(parameters, at, branch.start, branch.direction, branch.reach), bolt_branch_radius(parameters, branch.scale, at.x), 1.0F)
+                             : float4(0.0F);
     };
-    output.write(at.y == 0 ? float4(bolt_channel(parameters, at.x), bolt_trunk_radius(parameters, at.x), 1.0F) : forked(), position);
+    output.write(at.y == 0 ? float4(bolt_channel(parameters, at.x), bolt_trunk_radius(parameters, at.x), 1.0F) : at.x <= forks ? forked() : float4(0.0F), position);
 }
 
 [[kernel, max_total_threads_per_threadgroup(bolt_threads)]] void bolt_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -57,28 +54,31 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
     const uint2 position = grid_position();
     threadgroup float4 nodes[bolt_max_nodes];
     threadgroup Bolt_chain chains[bolt_max_chains];
-    const uint channel = paths.get_width();
-    const uint forks = paths.get_height() - 1U;
+    const uint channel = metal::min(paths.get_width(), bolt_trunk_nodes);
+    const uint branches = metal::min(paths.get_height() - 1U, bolt_max_forks);
+    const uint fork_nodes = metal::min(channel, bolt_fork_nodes);
+    const uint trunk_chains = metal::max(1U, (channel + bolt_chain_segments - 2U) / bolt_chain_segments);
     const uint lane = local.y * size.x + local.x;
     const uint group_size = size.x * size.y;
-    const uint total = channel + forks * bolt_fork_nodes;
-    const uint chain_count = bolt_trunk_chains + forks;
+    const uint total = channel + branches * fork_nodes;
+    const uint chain_count = trunk_chains + branches;
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
     const auto load_node = [&](const uint flat) {
         const uint spill = flat - channel;
-        const uint2 texel = flat < channel ? uint2(flat, 0U) : uint2(spill % bolt_fork_nodes, 1U + spill / bolt_fork_nodes);
-        const float4 node = paths.read(texel);
-        nodes[flat] = float4(node.xyz, texel.x == 0U ? 0.0F : node.w);
+        nodes[flat] = paths.read(flat < channel ? uint2(flat, 0U) : uint2(spill % fork_nodes, 1U + spill / fork_nodes));
     };
-
+    const auto chain_range = [=](const uint chain) {
+        const uint first = chain < trunk_chains ? chain * bolt_chain_segments : channel + (chain - trunk_chains) * fork_nodes;
+        return uint2(first, chain < trunk_chains ? metal::min(first + bolt_fork_nodes, channel) : first + fork_nodes);
+    };
     const auto build_chain = [&](const uint chain) {
-        const uint start = bolt_chain_start(chain);
-        const float4 first = nodes[start];
-        const auto scan = [&](const uint k, const Bolt_chain held) -> Bolt_chain {
-            const float4 node = nodes[start + k];
+        const uint2 span = chain_range(chain);
+        const float4 first = nodes[span.x];
+        const auto scan = [&](const uint index, const Bolt_chain held) -> Bolt_chain {
+            const float4 node = nodes[index];
             return {float4(metal::min(held.bounds.xy, node.xy), metal::max(held.bounds.zw, node.xy)), metal::max(held.radius, node.z), held.active || node.w != 0.0F};
         };
-        chains[chain] = fold(1U, bolt_chain_segments + 1U, 1U, Bolt_chain{first.xyxy, first.z, false}, scan);
+        chains[chain] = fold(span.x + 1U, span.y, 1U, Bolt_chain{first.xyxy, first.z, first.w != 0.0F}, scan);
     };
     each(lane, total, group_size, load_node);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
@@ -88,15 +88,17 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
         const float distance = box_distance_squared(point, chains[chain].bounds);
         return distance < held.x ? float2(distance, float(chain)) : held;
     };
-    const uint first_chain = uint(fold(1U, bolt_trunk_chains, 1U, float2(box_distance_squared(point, chains[0].bounds), 0.0F), nearest).y);
+    const uint first_chain = uint(fold(1U, trunk_chains, 1U, float2(box_distance_squared(point, chains[0].bounds), 0.0F), nearest).y);
     const auto trace = [&](const uint chain, const Field_sample held) {
-        const uint first = bolt_chain_start(chain);
+        const uint2 span = chain_range(chain);
         const auto segment = [&](const uint k, const Field_sample stroke) {
             const float4 a = nodes[k];
             const float4 b = nodes[k + 1U];
             return b.w != 0.0F ? bolt_nearer(stroke, field_capsule(point, a.xy, b.xy, a.z, b.z)) : stroke;
         };
-        return fold(first, first + bolt_chain_segments, 1U, held, segment);
+        const float4 node = nodes[span.x];
+        const auto cap = [&] { return bolt_nearer(held, field_capsule(point, node.xy, node.xy, node.z, node.z)); };
+        return span.y > span.x + 1U ? fold(span.x, span.y - 1U, 1U, held, segment) : node.w != 0.0F ? cap() : held;
     };
     const auto sweep_chains = [&](const uint chain, const Field_sample best) {
         const Bolt_chain bounds = chains[chain];
@@ -134,7 +136,7 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
     const float2 at = pixel_offset(position, extent) * pixel;
     const Shape_layer style = parameters.style;
     const bool inverted = style.inverted != 0U;
-    const float rim = metal::max(0.0F, inverted ? -style.outline_offset : style.outline_offset + style.outline_width) + style.roughness + 0.5F * style.band;
+    const float rim = metal::max(0.0F, inverted ? -style.outline_offset : style.outline_offset + style.outline_width) + metal::abs(style.roughness) + 0.5F * style.band;
     const auto reach = [rim](const float size, const float, const Scatter_lattice) { return size + rim; };
     const float4 fill = colors.get_width() > 1U ? colors.read(uint2(1U, 0U)) : float4(0.0F);
     const float4 outline = colors.read(uint2(0U));

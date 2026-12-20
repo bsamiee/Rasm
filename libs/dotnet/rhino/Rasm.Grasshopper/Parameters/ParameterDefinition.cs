@@ -1,3 +1,4 @@
+using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.Data;
@@ -44,8 +45,8 @@ public sealed record ParameterDefinition<T>(Guid Id) : ValueDefinition<T>(Id) wh
 
     internal bool HandlesCollection => !ReferenceEquals(Collected, s_identity);
 
-    internal override Fin<Type> Host<TMarker>()
-        => Conversions.Unique(Modifiers, static modifier => modifier.Key).Map(static _ => typeof(ParameterHost<TMarker, T>));
+    internal override Fin<ObjectFactory> Host<TMarker>()
+        => Conversions.Unique(Modifiers, static modifier => modifier.Key).Map(_ => Factory<ParameterHost<TMarker, T>>());
 }
 
 public sealed record Picking<T>(IO<Option<Pear<T>>> One) where T : notnull {
@@ -60,11 +61,11 @@ public sealed record Picking<T>(IO<Option<Pear<T>>> One) where T : notnull {
 }
 
 public sealed record ParameterModifier<T>(GrasshopperIO.Name Key, Nomen Nomen, IIcon Icon, Func<Tree<T>, IO<Tree<T>>> Apply) where T : notnull {
-    public Option<Eto.Drawing.Color> Colour { get; init; }
+    public Option<Color> Colour { get; init; }
 }
 
 public sealed record PinDefinition<T>(Guid Id, T Fallback) : ValueDefinition<T>(Id) where T : notnull {
     public Option<string> Code { get; init; }
 
-    internal override Fin<Type> Host<TMarker>() => typeof(PinHost<TMarker, T>);
+    internal override Fin<ObjectFactory> Host<TMarker>() => Factory<PinHost<TMarker, T>>();
 }

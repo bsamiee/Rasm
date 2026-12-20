@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Traversals;
@@ -62,6 +63,11 @@ public static class Scopes {
              from registered in Released(IO.lift(() => Calls.Disposed(rows)))
              select rows).Uninterrupted);
 
+    public static IO<T> Captured<T>(Func<T> make, Func<T, IEnumerable<IDisposable?>> outputs) => Captured(IO.lift(make), outputs);
+
+    public static IO<T> Captured<T>(IO<T> make, Func<T, IEnumerable<IDisposable?>> outputs)
+        => Acquired(make, result => IO.lift(() => Calls.Disposed(toSeq(outputs(result)))));
+
     public static IO<Owned<T>> Owned<T>(IO<T> body)
         => IO.env.Bind(parent =>
             (from scope in IO.env
@@ -81,6 +87,16 @@ public static class Scopes {
                             run.Worker.Join.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
                         .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterrupted)).Uninterrupted);
+
+    public static IO<T> Started<T>(Func<Func<T, IO<Unit>>, IO<Unit>> run)
+        => IO.lift(static () => new TaskCompletionSource<Fin<T>>(TaskCreationOptions.RunContinuationsAsynchronously)).Bind(ready =>
+            (from worker in Forked(run(value => IO.lift(() => ignore(ready.TrySetResult(value))))
+                 .Ensuring(outcome => IO.lift(() => ignore(ready.TrySetResult(outcome.Match<Fin<T>>(
+                     Succ: static _ => Errors.Closed,
+                     Fail: static error => error))))))
+             from opened in IO.liftAsync(env => ready.Task.WaitAsync(env.Token))
+             from value in IO.lift(opened)
+             select value).BracketFail());
 
     public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open) {
         return Acquired(Transfer(static () => new AsyncSemaphore(1), gate =>

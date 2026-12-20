@@ -12,22 +12,27 @@ internal sealed class FigureScene : IDisposable {
     private Frame? _frame;
     private bool _closed;
 
-    private sealed record Frame(Scoped<EnvIO> Resources, BoundingBox Bounds,
-        FrozenDictionary<DisplayImage, Image> Images, Func<DisplayPipeline, Fin<Unit>> Paint) {
+    private sealed class Frame(Scoped<EnvIO> resources, BoundingBox bounds,
+        FrozenDictionary<DisplayImage, Image> images, Func<DisplayPipeline, Fin<Unit>> paint) {
         private readonly Lock _gate = new();
         private (Guid View, Rectangle Area, Error Failure)? _last;
 
+        internal Scoped<EnvIO> Resources { get; } = resources;
+        internal BoundingBox Bounds { get; } = bounds;
+        internal FrozenDictionary<DisplayImage, Image> Images { get; } = images;
+
         internal void Draw(DisplayPipeline pipeline) {
-            Fin<Unit> result = Try.lift(() => Paint(pipeline)).Run();
+            (Guid, Rectangle, Error)? next = Try.lift(() => paint(pipeline)).Run().Match<(Guid, Rectangle, Error)?>(
+                Succ: static _ => null,
+                Fail: error => pipeline.Viewport is { } view ? (view.Id, view.Bounds, error) : (Guid.Empty, Rectangle.Empty, error));
             lock (_gate) {
-                _last = result.Match<(Guid, Rectangle, Error)?>(
-                    Succ: static _ => null,
-                    Fail: error => {
-                        RhinoViewport viewport = pipeline.Viewport;
-                        (Guid, Rectangle, Error) next = (viewport.Id, viewport.Bounds, error);
-                        return _last == next ? next : Session.Failed(error, nameof(Figure.Drawn)).Return(next);
-                    });
+                if (_last == next)
+                    return;
+                _last = next;
             }
+
+            if (next is { } failure)
+                _ = Session.Failed(failure.Item3, nameof(Figure.Drawn));
         }
     }
 
@@ -66,19 +71,26 @@ internal sealed class FigureScene : IDisposable {
     }
 
     private IO<Unit> Prepare(Seq<Figure> figures, Frame? prior) {
-        Dictionary<DisplayImage, Image> images = new(ReferenceEqualityComparer.Instance);
-        IO<Func<DisplayPipeline, Rectangle, Fin<Unit>>> Picture(DisplayImage source)
-            => images.TryGetValue(source, out Image? ready) ? IO.pure(ready.Draw)
-                : Scopes.Acquired(prior is not null && prior.Images.TryGetValue(source, out Image? kept)
-                        ? IO.lift(kept.Retain)
-                        : Retained(source.Loaded, static (draw, scope) => new Image(scope, draw)))
-                    .Map(image => {
-                        images.Add(source, image);
-                        return image.Draw;
-                    });
+        static Seq<DisplayImage> Pictures(Seq<Figure> nodes) => nodes.Bind(static node => node switch {
+            Figure.Picture picture => Seq(picture.Image),
+            Figure.Placed placed => Pictures(placed.Figures),
+            Figure.Held held => Pictures(held.Figures),
+            Figure.Shaded or Figure.Wires or Figure.Points or Figure.Arrows or Figure.Annotation or Figure.Words or Figure.Dot or Figure.Panel
+                or Figure.Sprites or Figure.Object or Figure.Block or Figure.Analyzed or Figure.Field or Figure.Outlined or Figure.Directions or Figure.Custom => Seq<DisplayImage>(),
+        });
+        IEqualityComparer<DisplayImage> identity = ReferenceEqualityComparer.Instance;
+        IO<(DisplayImage Source, Image Image)> PrepareImage(DisplayImage source)
+            => Scopes.Acquired(prior is not null && prior.Images.TryGetValue(source, out Image? kept)
+                    ? IO.lift(kept.Retain)
+                    : Retained(source.Loaded, static (draw, scope) => new Image(scope, draw)))
+                .Map(image => (source, image));
 
-        return Retained(new FigureDrawing(Picture).Compile(figures), (draw, resources) =>
-                new Frame(new Scoped<EnvIO>(resources), Figure.Joined(figures, Transform.Identity), images.ToFrozenDictionary<DisplayImage, Image>(ReferenceEqualityComparer.Instance), draw))
+        return Retained(
+                from loaded in toSeq(Pictures(figures).AsEnumerable().Distinct(identity)).MapM(PrepareImage)
+                let images = loaded.ToFrozenDictionary(static row => row.Source, static row => row.Image, identity)
+                from draw in new FigureDrawing(source => IO.pure(images[source].Draw)).Compile(figures)
+                select (Images: images, Draw: draw),
+                (scene, resources) => new Frame(new Scoped<EnvIO>(resources), Figure.Joined(figures, Transform.Identity), scene.Images, scene.Draw))
             .Bind(next => IO.lift(() => {
                 Frame? retired;
                 lock (_gate)
@@ -95,8 +107,9 @@ internal sealed class FigureScene : IDisposable {
         Frame? retired;
         lock (_gate) {
             _closed = true;
-            retired = Interlocked.Exchange(ref _frame, null);
+            retired = Interlocked.Exchange(ref _frame, value: null);
         }
+
         retired?.Resources.Dispose();
     }
 }

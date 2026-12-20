@@ -162,56 +162,56 @@ static inline auto ggx_isotropic_lobe(const float3 normal, const float3 view, co
     return evaluate_brdf_lobe(make_brdf_lobes(normal, float3(0.0F), view, {.base_color = packed_float3(base), .roughness = roughness}, dielectric_f0, 0.02F), source);
 }
 
-template <typename Integrand, uint... Index>
+template <uint Rings = 2U, typename Integrand, uint... Index>
 static inline auto hemisphere_quadrature(const Integrand sample, metal::integer_sequence<uint, Index...>) -> float3 {
-    constexpr uint rings = 2U;
-    constexpr uint sectors = sizeof...(Index) / rings;
+    constexpr uint sectors = sizeof...(Index) / Rings;
     const auto tap = [&](const uint index) {
         const float ring = float(index / sectors);
-        return sample(bearing(math_tau * (float(index % sectors) + 0.5F * ring) / float(sectors)), (ring + 0.5F) / float(rings));
+        return sample(bearing(math_tau * (float(index % sectors) + metal::fract(0.5F * ring)) / float(sectors)), (ring + 0.5F) / float(Rings));
     };
     return (... + tap(Index)) / float(sizeof...(Index));
 }
 
-template <typename Radiance>
+template <uint Rings = 2U, uint Sectors = 4U, typename Radiance>
 static inline auto environment_brdf_lobe(const Brdf_lobes surface, const Radiance incoming) -> float3 {
     const float3 view = surface.view;
     const auto reflected = [&] {
-        constexpr auto samples = metal::make_integer_sequence<uint, 8U>{};
+        constexpr auto samples = metal::make_integer_sequence<uint, Rings * Sectors>{};
         const auto incident = [&](const float3 light) { return incoming(surface.frame * light); };
-        const auto microsurface = [&](const float2 alpha, const auto reflectance) {
+        const auto microsurface = [&](const float2 width_squared, const auto reflectance) {
+            const float2 alpha = metal::min(metal::sqrt(width_squared), 1.0F);
             const float3 stretched = view * float3(alpha, 1.0F);
             const float length = metal::length(stretched);
             const float3 visible = stretched / length;
-            return hemisphere_quadrature([&](const float2 azimuth, const float fraction) {
-                const float z = metal::fma(-fraction, 1.0F + visible.z, 1.0F);
-                const float3 cap(azimuth * metal::sqrt(metal::saturate(1.0F - z * z)), z);
-                const float3 half_vector = safe_normalize((cap + visible) * float3(alpha, 1.0F));
-                const float vo_h = metal::saturate(metal::dot(view, half_vector));
-                const float3 light = metal::reflect(-view, half_vector);
-                const auto lit = [&] {
-                    const float visibility = 2.0F * (view.z + length) * projected_smith(view.z, length, light, alpha);
-                    return incident(light) * reflectance(layer_throughput(surface, light.z), vo_h) * visibility;
-                };
-                return light.z > 0.0F ? lit() : float3(0.0F);
-            }, samples);
+            return hemisphere_quadrature<Rings>(
+                [&](const float2 azimuth, const float fraction) {
+                    const float3 cap = cap_direction(azimuth, fraction * (1.0F + visible.z));
+                    const float3 half_vector = safe_normalize((cap + visible) * float3(alpha, 1.0F));
+                    const float vo_h = metal::saturate(metal::dot(view, half_vector));
+                    const float3 light = metal::reflect(-view, half_vector);
+                    const auto lit = [&] {
+                        const float visibility = 2.0F * (view.z + length) * projected_smith(view.z, length, light, alpha);
+                        return incident(light) * reflectance(layer_throughput(surface, light.z), vo_h) * visibility;
+                    };
+                    return light.z > 0.0F ? lit() : float3(0.0F);
+                },
+                samples);
         };
         const auto diffuse = [&] {
-            return hemisphere_quadrature([&](const float2 azimuth, const float fraction) {
-                const float3 light(azimuth * metal::sqrt(fraction), metal::sqrt(1.0F - fraction));
-                const float3 half_vector = safe_normalize(view + light);
-                const float cosine = metal::saturate(metal::dot(view, half_vector));
-                const float3 response = diffuse_and_sheen(surface, light, half_vector, dielectric_reflection(surface, cosine), layer_throughput(surface, light.z).x);
-                return incident(light) * (M_PI_F / light.z) * response;
-            }, samples);
+            return hemisphere_quadrature<Rings>(
+                [&](const float2 azimuth, const float fraction) {
+                    const float3 light(azimuth * metal::sqrt(fraction), metal::sqrt(1.0F - fraction));
+                    const float3 half_vector = safe_normalize(view + light);
+                    const float cosine = metal::saturate(metal::dot(view, half_vector));
+                    const float3 response = diffuse_and_sheen(surface, light, half_vector, dielectric_reflection(surface, cosine), layer_throughput(surface, light.z).x);
+                    return incident(light) * (M_PI_F / light.z) * response;
+                },
+                samples);
         };
-        const float3 body = microsurface(metal::min(metal::sqrt(surface.width_squared), 1.0F), [&](const float2 layers, const float half_cosine) {
-            return layers.x * base_reflection(surface, half_cosine, dielectric_reflection(surface, half_cosine));
-        });
+        const float3 body = microsurface(
+            surface.width_squared, [&](const float2 layers, const float half_cosine) { return layers.x * base_reflection(surface, half_cosine, dielectric_reflection(surface, half_cosine)); });
         const auto coated = [&] {
-            return microsurface(float2(metal::min(metal::sqrt(surface.coat_width_squared), 1.0F)), [&](const float2 layers, const float half_cosine) {
-                return float3(layers.y * fresnel_schlick(half_cosine, dielectric_f0));
-            });
+            return microsurface(float2(surface.coat_width_squared), [&](const float2 layers, const float half_cosine) { return float3(layers.y * fresnel_schlick(half_cosine, dielectric_f0)); });
         };
         const float3 diffuse_and_cloth = surface.metalness < 1.0F || surface.sheen > 0.0F ? diffuse() : float3(0.0F);
         return body + diffuse_and_cloth + (surface.coat > 0.0F ? coated() : float3(0.0F));

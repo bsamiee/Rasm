@@ -1,4 +1,5 @@
 using Darkroom.Interface.Views;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -12,10 +13,8 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Editing;
@@ -30,18 +29,18 @@ using Rasm.Traversals;
 using Rhino.Display;
 using Rhino;
 using SkiaSharp;
+using SuperLinq;
 using Wacton.Unicolour;
-using static Rasm.Skia.View;
 
 namespace Darkroom.Interface.Cameras;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record KeyPlanCamera(Option<Guid> Entry, Vector2 Position, Seq<Vector2> Footprint, GradientShape Fade, CameraView Camera) {
+internal sealed record KeyPlanCamera(Option<Guid> Entry, Vector2 Position, Vector2 Direction, Seq<Vector2> Field, GradientShape Fade, CameraView Camera) {
     internal Option<double> HorizontalAngle => Camera.HorizontalFieldOfView;
 }
 
-internal sealed record KeyPlanCue(Guid View, int Frame, Point3d Eye, Vector2 Position);
+internal sealed record KeyPlanCue(CameraCue Cue, int Frame, Point3d Eye, Vector2 Position);
 internal sealed record KeyPlanTrace(bool Aim, Seq<Point3d> World, Seq<Vector2> Plan);
 
 internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<KeyPlanCamera> Cameras, DocumentUnits Units) {
@@ -52,6 +51,8 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     private Option<PlanProjection> Projection { get; init; }
     private Option<(Guid Entry, CameraTrack Track)> Selection { get; init; }
 
+    internal Seq<int> Cuts(Guid entry) => Selection.Filter(held => held.Entry == entry).Map(static held => held.Track.CutFrames).IfNone([]);
+
     internal Seq<KeyPlanCamera> Displayed(DarkroomView view) {
         Option<KeyPlanCamera> current =
             from frame in view.CameraPlayback.Bind(live => live.Camera.Map(camera => (live.Entry, Camera: camera)))
@@ -61,13 +62,8 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                     select (held.Entry, Camera: camera))
             from plan in Projection
             select Projected(plan, Some(frame.Entry), In(frame.Camera, Units.Length));
-        Seq<KeyPlanCamera> stations = current.Fold(Cameras, static (cameras, now) =>
+        return current.Fold(Cameras, static (cameras, now) =>
             cameras.Map(station => station.Entry == now.Entry ? now : station).Strict());
-        float extent = Cameras.Map(camera => camera.Footprint.Map(point => Vector2.Distance(camera.Position, point)).Max(0f)).Max(0f);
-        float scale = extent < float.PositiveInfinity && extent > Reach ? Reach / extent : 1f;
-        return scale == 1f ? stations : stations.Map(camera => camera with {
-            Footprint = camera.Footprint.Map(point => Vector2.Lerp(camera.Position, point, scale)).Strict(),
-        }).Strict();
     }
 
     // --- [CAPTURE]
@@ -76,10 +72,10 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     internal sealed record Request((long Model, long Cameras) Revision, Seq<Source> Sources, Option<CameraView> Live, Option<Guid> Moving);
     internal sealed record Source(Guid Entry, RenderView View, Option<Guid> Id, Option<AnimationSeries> Motion, Option<CameraFraming> Framing, Option<Size> Pixels, Option<long> Projection);
 
-    private sealed record Travel(Seq<(bool Aim, Seq<Point3d> Points)> Paths, Seq<(Guid View, int Frame, Point3d Eye)> Cues) {
-        internal Travel Scaled(double scale) => scale == 1d ? this : new(
+    private sealed record Travel(Seq<(bool Aim, Seq<Point3d> Points)> Paths, Seq<(CameraCue Cue, int Frame, Point3d Eye)> Cues) {
+        internal Travel Scaled(double scale) => scale is 1d ? this : new(
             Paths.Map(path => (path.Aim, path.Points.Map(point => point * scale).Strict())).Strict(),
-            Cues.Map(cue => (cue.View, cue.Frame, cue.Eye * scale)).Strict());
+            Cues.Map(cue => (cue.Cue, cue.Frame, cue.Eye * scale)).Strict());
 
         internal Seq<Point3d> Extents => Paths.Bind(static path => path.Points) + Cues.Map(static cue => cue.Eye);
     }
@@ -98,17 +94,14 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
 
     private static float Reach => Points.Height / 8f;
 
-    private static Option<CameraView> Current(DarkroomState room)
-        => room.View.ShowViewport ? room.Picture.LiveCamera || room.Picture.Frame.Map(static frame => frame.Camera)
-            : room.Picture.Frame.Map(static frame => frame.Camera) || room.Picture.LiveCamera;
-
     internal static Request KeyOf(DarkroomState room)
         => room.View.CameraPlayback.Bind(_ => For(room.Document).Plan.Value.Ready.Map(static held => held.Key))
             .IfNone(() => new Request(room.Picture.PlanRevision, room.Queue.Entries.Map(entry => new Source(
                 entry.Id, entry.View, entry.SourceId, entry.Series.Filter(static series => series.Moves), entry.Framing,
                 entry.Size is RenderSize.Fixed { Pixels: var pixels } ? Some(pixels) : None,
                 entry.Opening.IsNone && entry.View is RenderView.Specific ? entry.SourceId.Bind(room.Picture.PlanPorts.Find) : None)).Strict(),
-                room.Queue.Entries.IsEmpty ? Current(room)
+                room.Queue.Entries.IsEmpty ? room.View.ShowViewport ? room.Picture.LiveCamera || room.Picture.Frame.Map(static frame => frame.Camera)
+                    : room.Picture.Frame.Map(static frame => frame.Camera) || room.Picture.LiveCamera
                     : room.Queue.Entries.Exists(static entry => entry.Opening.IsNone && entry.View is RenderView.Active) ? room.Picture.LiveCamera : None,
                 room.Chosen.Filter(entry => entry.Series.Exists(static series => series.Moves)).Map(static entry => entry.Id)));
 
@@ -131,11 +124,12 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     private static IO<KeyPlanSnapshot> Capture(DarkroomState room, Cache cache, Request key) {
         RhinoDoc doc = room.Document;
         long revision = key.Revision.Model;
+        IO<Site> survey = cache.Site.ValueIO.Bind(found => found.Filter(site => site.Revision == revision)
+            .Map(IO.pure).IfNone(() => ReadSite(doc, revision).Bind(site => cache.Site.SwapIO(prior =>
+                prior.Exists(held => held.Revision > site.Revision) ? prior : Some(site)).Map(_ => site))));
         return from cameras in room.Queue.Entries.MapM(entry => Available(ReadCamera(doc, entry))
                    .Map(found => found.Map(camera => (Entry: Some(entry.Id), camera.View, camera.Track)))).Map(static rows => rows.Somes().Strict())
-               from site in cache.Site.ValueIO.Bind(found => found.Filter(site => site.Revision == revision)
-                   .Map(IO.pure).IfNone(() => ReadSite(doc, revision).Bind(site => cache.Site.SwapIO(prior =>
-                       prior.Exists(held => held.Revision > site.Revision) ? prior : Some(site)).Map(_ => site))))
+               from site in survey
                let units = site.Units
                let stations = cameras.Map(static row => (row.Entry, row.View))
                let located = (key.Sources.IsEmpty ? key.Live.Map(static camera => (Entry: Option<Guid>.None, View: camera)).ToSeq() : stations)
@@ -143,11 +137,10 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                let selected = from row in cameras.Find(row => row.Entry == key.Moving)
                               from track in row.Track
                               from entry in room.Chosen
-                              select (entry.Id, Track: track.Map(entry.OutputCamera), Views: entry.Series
-                                  .Bind(static series => series.Sequence.Kind is AnimationKind.Keyframes keys ? Some(keys.Views) : None).IfNone([]),
+                              select (entry.Id, Track: track.Map(entry.OutputCamera),
                                   Aim: entry.Series.Exists(static series => series.Sequence.Kind is AnimationKind.CameraAndTarget),
-                                  Unit: row.View.Unit)
-               let motion = selected.Map(held => Trace(held.Track, held.Views, held.Aim).Scaled(Scale(held.Unit, units.Length))).IfNone(static () => new Travel([], []))
+                                  row.View.Unit)
+               let motion = selected.Map(held => Trace(held.Track, held.Aim).Scaled(Scale(held.Unit, units.Length))).IfNone(static () => new Travel([], []))
                let bounds = BoundingBox.Union(site.Model, new BoundingBox(located.Map(static row => row.Camera.Pose.Frame.Origin) + motion.Extents))
                from plan in IO.lift<Option<PlanProjection>>(() => bounds.IsValid
                    ? PlanProjection.Fit(site.Compass.IfNone(Rhino.Geometry.Plane.WorldXY), bounds, Pixels, units.Length,
@@ -193,21 +186,21 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
            from sized in IO.lift(entry.OutputCamera(track.Bind(static found => found.Frame(0).ToOption()).IfNone(opening)))
            select (sized, track);
 
-    private static Travel Trace(CameraTrack track, Seq<Guid> views, bool aim) {
+    private static Travel Trace(CameraTrack track, bool aim) {
         int samples = int.Min(track.Count, Points.Width / 4);
         double end = int.Max(1, track.Count - 1);
         double[] cuts = [.. track.CutFrames.Map(frame => frame / end)];
-        Seq<(Guid View, int Frame, CameraView Camera)> cues = views.Zip(track.CueFrames).Choose(cue => track.Frame(cue.Second).ToOption()
-            .Map(view => (cue.First, cue.Second, view))).Strict();
+        Seq<(CameraCue Cue, int Frame, CameraView Camera)> cues = track.Cues.Choose(cue => track.Frame(cue.Frame).ToOption()
+            .Map(view => (cue.Cue, cue.Frame, view))).Strict();
         IEnumerable<(double At, Option<CameraView> Camera)> positions = cues.Map(cue => (cue.Frame / end, Some(cue.Camera)))
-            .Concat(track.CutFrames.Map(frame => ((frame - 1d) / end, track.Frame(frame - 1).ToOption())))
+            .Concat(track.CutFrames.Bind(frame => Seq(frame - 1, frame)).Map(frame => (frame / end, track.Frame(frame).ToOption())))
             .Concat(Enumerable.Range(0, samples).Select(index => ((double)index / int.Max(1, samples - 1), Option<CameraView>.None)));
         Seq<(bool Aim, Seq<Point3d> Points)> paths = toSeq(positions.DistinctBy(static sample => sample.At).OrderBy(static sample => sample.At).GroupBy(Part))
             .Choose(group => toSeq(group).Traverse(sample => sample.Camera.Map<Fin<CameraView>>(static camera => camera).IfNone(() => track.At(sample.At))).As().ToOption())
             .Filter(static path => path.Count > 1)
             .Bind(path => Seq((Aim: false, Points: path.Map(static camera => camera.Pose.Frame.Origin).Strict()))
                 + Conversions.Present(aim, (Aim: true, Points: path.Map(static camera => camera.Pose.Target).Strict())).ToSeq()).Strict();
-        return new Travel(paths, cues.Map(static cue => (cue.View, cue.Frame, cue.Camera.Pose.Frame.Origin)).Strict());
+        return new Travel(paths, cues.Map(static cue => (cue.Cue, cue.Frame, cue.Camera.Pose.Frame.Origin)).Strict());
 
         int Part((double At, Option<CameraView> Camera) sample)
             => System.Array.BinarySearch(cuts, sample.At) switch { < 0 and var missing => ~missing, var cut => cut + 1 };
@@ -218,19 +211,20 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
         => new(lines, views.Map(row => Projected(plan, row.Entry, row.Camera)).Strict(), site.Units) {
             Tracks = motion.Paths.Map(path => new KeyPlanTrace(path.Aim, path.Points,
                 path.Points.Map(point => OnMap(plan.Project(point))).Strict())).Strict(),
-            Cues = motion.Cues.Map(cue => new KeyPlanCue(cue.View, cue.Frame, cue.Eye, OnMap(plan.Project(cue.Eye)))).Strict(),
+            Cues = motion.Cues.Map(cue => new KeyPlanCue(cue.Cue, cue.Frame, cue.Eye, OnMap(plan.Project(cue.Eye)))).Strict(),
             ModelWidth = Some(plan.Camera.Window.Width), NorthUp = site.Compass.IsSome, Projection = Some(plan),
         };
 
     private static KeyPlanCamera Projected(PlanProjection plan, Option<Guid> entry, CameraView camera) {
         Vector2 origin = OnMap(plan.Project(camera.Pose.Frame.Origin));
+        Vector2 direction = OnMap(plan.Project(camera.Pose.Target)) - origin;
         return (from frustum in camera.Frustum(new Interval(0d, camera.TargetDepth))
                 from field in plan.Project(frustum)
                 let outline = field.Outline.Map(OnMap).Strict()
                 let near = OnMap(field.Near)
                 let far = OnMap(field.Far)
-                select new KeyPlanCamera(entry, origin, outline, Faded(outline, near, far), camera))
-            .IfFail(_ => new KeyPlanCamera(entry, origin, [], new GradientShape.Radial(UnitPoint.Center), camera));
+                select new KeyPlanCamera(entry, origin, direction, outline, Faded(outline, near, far), camera))
+            .IfFail(_ => new KeyPlanCamera(entry, origin, direction, [], new GradientShape.Radial(UnitPoint.Center), camera));
     }
 
     private static Vector2 OnMap(Point2d normalized)
@@ -248,7 +242,6 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
             ? new GradientShape.Radial(from) : new GradientShape.Axial(new UnitLine(from, to));
     }
 }
-
 
 // --- [PRESENTATION]
 
@@ -278,14 +271,9 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
 
     private static ColorValue Gray(float alpha) => s_gray with { Alpha = Fraction.Clamped(alpha) };
 
-    private static ColorValue Edge(float contrast)
-        => new ColorValue.Relative(new ColorValue.Mixed(new ColorValue.Fill(), s_gray, Fraction.Clamped(contrast)), ColourSpace.Oklab) {
-            Scale = Vector256.Create(1d, 0d, 0d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d),
-        };
-
     public override View Drawn(Context context) {
         KeyPlanSnapshot.Request key = KeyPlanSnapshot.KeyOf(Room);
-        var (light, _, _) = context.Theme.Over(Tier.Panel, None).Inked(Ink.Soft).GetRepresentation(ColourSpace.Oklab);
+        (double light, _, _) = context.Theme.Over(Tier.Panel, None).Inked(Ink.Soft).GetRepresentation(ColourSpace.Oklab);
         return new LivePicture(new ItemPicture.Live((key, light), size => KeyPlanSnapshot.Read(Room, key)
             .Bind(snapshot => IO.lift(() => Painted(size, snapshot, light))))) {
             Presentation = Some<Func<Content<ImageSource>, View>>(content => content.Drawn(image =>
@@ -304,10 +292,12 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
         bool interactive = Behavior.Part.IsNone;
         Seq<KeyPlanCamera> all = snapshot.Displayed(Room.View);
         Seq<KeyPlanCamera> cameras = interactive ? all : (all.Find(Chosen) || all.Head).ToSeq();
-        Seq<Pinned> coverage = Grouped(cameras.Filter(static camera => camera.Footprint.Count >= 2),
-            static camera => (camera.Position, camera.Footprint),
-            (camera, group) => Inked(camera, new Figure.Path(camera.Footprint) { Closed = camera.Footprint.Count >= 3 },
-                new Key.Named(nameof(Covered)).Under(KeyOf(camera)), s_coverage, Covered(camera, timing), BehaviorFor(camera, group, station: false)));
+        bool measured = Room.View.CameraFields && interactive;
+        Seq<Pinned> coverage = measured
+            ? Grouped(cameras.Filter(static camera => camera.Field.Count >= 2), static camera => (camera.Position, camera.Field),
+                (camera, group) => Inked(camera, new Figure.Path(camera.Field) { Closed = camera.Field.Count >= 3 },
+                    new Key.Named(nameof(Covered)).Under(KeyOf(camera)), s_coverage, Covered(camera, timing), BehaviorFor(camera, group, station: false)))
+            : cameras.Bind(Direction);
         ViewStyle station = Station(timing);
         Seq<Pinned> stations = Grouped(cameras, static camera => Vector2.Round(camera.Position / 2f),
             (camera, group) => Inked(camera, new Figure.Points([camera.Position]) { Marker = Some(s_ring) },
@@ -316,9 +306,10 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
             path.Aim ? s_aimDash : [])) : [];
         Seq<Pinned> cues = interactive && !snapshot.Cues.IsEmpty ? Room.Chosen.Map(entry => {
             Func<Guid, int, string> labels = CameraMotion.CueLabels(Room, entry);
-            return snapshot.Cues.Map(cue => Cue(entry, cue, timing, labels(cue.View, cue.Frame)));
+            return snapshot.Cues.Map(cue => Cue(entry, cue, timing, labels(cue.Cue.View, cue.Frame),
+                snapshot.Cues.Filter(peer => Vector2.DistanceSquared(peer.Position, cue.Position) <= StationReach * StationReach), labels));
         }).IfNone([]) : [];
-        Seq<Pinned> legend = interactive ? Legend(snapshot) : [];
+        Seq<Pinned> legend = interactive ? Legend(snapshot, measured) : [];
         return new Layers(Backing(image), new Plotted(s_plane, coverage + motion + cues + stations + legend) {
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
         }).Grown();
@@ -340,15 +331,42 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
         }
     }
 
-    private Pinned Cue(QueuedRender entry, KeyPlanCue cue, TimingCurve timing, string caption) {
+    private Seq<Pinned> Direction(KeyPlanCamera camera) {
+        float length = camera.Direction.Length();
+        return length > 0f && float.IsFinite(length) ? Lines(camera.Direction / length) : [];
+
+        Seq<Pinned> Lines(Vector2 direction) {
+            Vector2 across = new(-direction.Y, direction.X);
+            float reach = KeyPlanSnapshot.Points.Height / 8f;
+            Vector2 eye = camera.Position;
+            Vector2 tip = eye + direction * reach;
+            float alpha = Chosen(camera) || Pointed(camera) ? 0.76f : 0.42f;
+            Seq<Pinned> sides = camera.HorizontalAngle.Match(
+                Some: angle => {
+                    (float sine, float cosine) = float.SinCos((float)angle / 2f);
+                    Vector2 center = eye + direction * (reach * cosine);
+                    Vector2 side = across * (reach * sine);
+                    return Seq(Linework([center - side, eye, center + side], alpha));
+                },
+                None: () => {
+                    Vector2 side = across * (reach / 4f);
+                    return Seq(Linework([eye - side, tip - side], alpha), Linework([eye + side, tip + side], alpha));
+                });
+            Vector2 tick = direction * (reach / 5f);
+            return sides.Add(Linework([tip - tick, tip], alpha));
+        }
+    }
+
+    private Pinned Cue(QueuedRender entry, KeyPlanCue cue, TimingCurve timing, string caption,
+        Seq<KeyPlanCue> nearby, Func<Guid, int, string> label) {
         bool active = Room.View.CameraFrame.Exists(frame => frame.Entry == entry.Id && frame.Frame == cue.Frame);
         Key key = CameraGuides.CueKey(entry, cue);
         return new(s_plane.Center, new Mark(new Figure.Points([cue.Position]) { Marker = Some(s_diamond) }) {
             Key = Some(key),
             Inspect = false,
-            Style = MarkStyle(s_cue, Station(timing) with { Fills = [new Material.Solid(Gray(0.58f))] }, active, Hover.Exists(held => held.Within(key))),
+            Style = MarkStyle(s_cue, Station(timing) with { Fills = Seq<Material>(new Material.Solid(Gray(0.58f))) }, active, Hover.Exists(held => held.Within(key))),
             Behavior = Behavior.None with {
-                Part = Some<Part>(new Part.Press(_ => CameraNavigation.Seek(Room.Document, entry, cue.Frame))),
+                Part = Some<Part>(new Part.Press(_ => CameraGuides.Visit(Room, entry, cue, nearby, label))),
                 Help = new Adaptive(_ => Note(caption)),
             },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = caption },
@@ -381,12 +399,14 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
     private static ViewStyle Covered(KeyPlanCamera camera, TimingCurve timing) {
         ViewStyle Emphasis(float fill, float edge, float width)
             => new() {
-                Fills = camera.Footprint.Count < 3 ? [] : Seq<Material>(new Material.Gradient(new ColorRamp.Smooth([
+                Fills = camera.Field.Count < 3 ? [] : Seq<Material>(new Material.Gradient(new ColorRamp.Smooth([
                     new Stop(Gray(fill), Fraction.MinValue),
                     new Stop(Gray(fill * 0.42f), Fraction.Half),
                     new Stop(Gray(0f), Fraction.MaxValue),
                 ]), camera.Fade)),
-                Strokes = Seq(new Stroke(Edge(edge))),
+                Strokes = Seq(new Stroke(new ColorValue.Relative(new ColorValue.Mixed(new ColorValue.Fill(), s_gray, Fraction.Clamped(edge)), ColourSpace.Oklab) {
+                    Scale = Vector256.Create(1d, 0d, 0d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d),
+                })),
                 Lengths = [(StyleLength.Stroke, new Metric.Stems(width))],
             };
         ViewStyle pointed = Emphasis(0.31f, 0.92f, 1.1f);
@@ -421,28 +441,32 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
         => new(s_plane.Center, new Mark(new Figure.Path(points)) {
             Inspect = false,
             Style = MarkStyle(s_track, ViewStyle.Unpainted with {
-                Strokes = [new Stroke(Gray(alpha)) { Patterns = patterns.IsEmpty ? [] : [patterns] }],
+                Strokes = Seq(new Stroke(Gray(alpha)) { Patterns = patterns.IsEmpty ? [] : [patterns] }),
                 Lengths = [(StyleLength.Stroke, new Metric.Stems(0.8f))],
             }),
         });
 
-    private static Seq<Pinned> Legend(KeyPlanSnapshot snapshot) {
+    private Seq<Pinned> Legend(KeyPlanSnapshot snapshot, bool measured) {
         const float Inset = 10f;
         const float Tick = 3f;
         float baseline = KeyPlanSnapshot.Points.Height - Inset;
         Seq<Pinned> compass = snapshot.NorthUp
-            ? [new(new Vector2(Inset, Inset / 2f), Note(DarkroomWords.Write("Views.North"))) { Align = UnitPoint.Top },
+            ? [new(new Vector2(Inset, Inset / 2f), Note(DarkroomWords.Write(LocalText.Culture, "Views.North"))) { Align = UnitPoint.Top },
                 Linework([new(Inset - Tick, Inset * 2.5f), new(Inset, Inset * 2f), new(Inset + Tick, Inset * 2.5f)], 0.65f),
                 Linework([new(Inset, Inset * 2f), new(Inset, Inset * 3f)], 0.65f)]
             : [];
-        return compass + (from width in snapshot.ModelWidth
-                          where !LengthUnit.IsNone(snapshot.Units.Length)
-                          from domain in AxisRange.Validated(0f, (float)width).ToOption()
-                          from length in new Axis.Linear(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
-                          let end = Inset + (float)(length.Value / width * KeyPlanSnapshot.Points.Width)
-                          select Seq<Pinned>(
-                              Linework([new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)], 0.65f),
-                              new(new Vector2(Inset, baseline - Tick * 2f), Note(snapshot.Units.Format(length.Value))) { Align = UnitPoint.BottomLeading }))
+        Pinned mode = new(new Vector2(KeyPlanSnapshot.Points.Width - Inset, baseline), PanelLayout.Button(
+            DarkroomWords.Write(LocalText.Culture, measured ? "Views.CameraFields" : "Views.CameraDirections"),
+            Some(DarkroomState.Write(Room.Document, static view => view with { CameraFields = !view.CameraFields })),
+            Some(DarkroomWords.Write(LocalText.Culture, measured ? "Views.ShowCameraDirections" : "Views.ShowCameraFields")))) { Align = UnitPoint.BottomTrailing };
+        return compass + Conversions.Present(!snapshot.Cameras.IsEmpty, mode).ToSeq() + (from width in snapshot.ModelWidth
+                                                                                         where !LengthUnit.IsNone(snapshot.Units.Length)
+                                                                                         from domain in AxisRange.Validated(0f, (float)width).ToOption()
+                                                                                         from length in new Axis.Linear(domain).Ticks(0.18f).Find(static item => item.Major && item.Value > 0f)
+                                                                                         let end = Inset + (float)(length.Value / width * KeyPlanSnapshot.Points.Width)
+                                                                                         select Seq<Pinned>(
+                                                                                             Linework([new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)], 0.65f),
+                                                                                             new(new Vector2(Inset, baseline - Tick * 2f), Note(snapshot.Units.Format(length.Value))) { Align = UnitPoint.BottomLeading }))
             .IfNone([]);
     }
 
@@ -452,14 +476,14 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
         IO<Unit> Visit(QueuedRender queued) => ViewRows.Stand(Room, queued,
             Room.View.CameraFrame.Filter(frame => frame.Entry == queued.Id).Map(static frame => frame.Frame), showViewport: true);
         Seq<(QueuedRender Entry, string Caption)> choices = group.Count < 2 ? [] : group.Map(choice => (choice.Entry, Caption(choice.Entry, choice.Camera))).Strict();
-        HashSet<string> repeated = toHashSet(choices.GroupBy(static choice => choice.Caption, StringComparer.Ordinal)
-            .Where(static same => same.Skip(1).Any()).Select(static same => same.Key));
-        Seq<(QueuedRender Entry, string Name)> names = choices.Map((choice, index) => (choice.Entry, Name: repeated.Contains(choice.Caption)
-            ? string.Create(LocalText.Culture, $"{choice.Caption} ({index + 1})") : choice.Caption)).Strict();
+        System.Collections.Generic.HashSet<string> duplicates = choices.Map(static choice => choice.Caption).Duplicates(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        Seq<(QueuedRender Entry, string Name)> names = toSeq(choices.IndexBy(static choice => choice.Caption, StringComparer.Ordinal))
+            .Map(row => (row.item.Entry, Name: duplicates.Contains(row.item.Caption)
+                ? string.Create(LocalText.Culture, $"{row.item.Caption} ({row.index + 1})") : row.item.Caption)).Strict();
         Seq<Command<Unit>> options = names.Map(choice => (Command<Unit>)Row.Run<Unit>(choice.Name, _ => Visit(choice.Entry)) with {
             Key = DarkroomInterface.KeyOf(choice.Entry.Id),
         }).Strict();
-        string label = !choices.IsEmpty ? DarkroomWords.Write("Views.OverlappingCameras",
+        string label = !choices.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Views.OverlappingCameras",
             ("count", choices.Count)) : caption;
         IO<Unit> Open(QueuedRender queued) => !choices.IsEmpty
             ? ViewRows.Chosen(Room, "Views.ChooseCamera", queued, group.Map(static choice => choice.Entry),
@@ -478,7 +502,7 @@ internal sealed record CameraPlan(DarkroomState Room) : View.Component {
             ]) { Gap = Gap.Inner }),
         }, station ? Accessible.Derived with { Role = entry.IsSome ? AccessRole.Button : AccessRole.Image, Label = label } : Accessible.Derived);
 
-        string Caption(QueuedRender queued, KeyPlanCamera station) => string.Join(" · ", Seq(DarkroomWords.Write("Views.CameraEntry",
+        string Caption(QueuedRender queued, KeyPlanCamera station) => string.Join(" · ", Seq(DarkroomWords.Write(LocalText.Culture, "Views.CameraEntry",
             ("view", DarkroomPanes.CameraName(Room, Some(queued))), ("size", ViewRows.SizeOf(queued.Size, Some(station.Camera)))))
             + queued.LookName(Room.Looks, Room.ActiveLook, Room.Stack).ToSeq());
     }

@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Resources;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ViewLifetime;
@@ -14,29 +14,29 @@ public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEsc
         internal static class Buffers {
             internal static ReadOnlyMemory<byte> Sliced() {
                 using (IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4))
-                    return {|TRZ3024:owner.Memory.Slice(0, 4)|};
+                    return {|TNET0401:owner.Memory.Slice(0, 4)|};
             }
 
             internal static Memory<byte> Ranged() {
                 using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
-                return {|TRZ3024:owner.Memory[..4]|};
+                return {|TNET0401:owner.Memory[..4]|};
             }
 
             internal static ReadOnlySpan<byte> Alias() {
                 using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
                 ReadOnlyMemory<byte> bytes = owner.Memory;
-                return {|TRZ3024:bytes.Span|};
+                return {|TNET0401:bytes.Span|};
             }
 
             internal static ReadOnlyMemory<byte> TakesOwnership(IMemoryOwner<byte> owner) {
                 using (owner)
-                    return {|TRZ3024:owner.Memory|};
+                    return {|TNET0401:owner.Memory|};
             }
 
             internal static Memory<byte> OwnerAlias() {
                 using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
                 IMemoryOwner<byte> alias = owner;
-                return {|TRZ3024:alias.Memory|};
+                return {|TNET0401:alias.Memory|};
             }
 
             internal static ReadOnlyMemory<byte> Forwarded(bool first) {
@@ -45,7 +45,7 @@ public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEsc
                 ReadOnlyMemory<byte> bytes;
                 if (first) bytes = left.Memory;
                 else bytes = right.Memory;
-                return {|TRZ3024:bytes|};
+                return {|TNET0401:bytes|};
             }
         }
         """);
@@ -61,12 +61,12 @@ public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEsc
         internal static class Buffers {
             internal static ReadOnlySequence<byte> Borrowed(RecyclableMemoryStreamManager manager) {
                 using RecyclableMemoryStream stream = manager.GetStream();
-                return {|TRZ3024:stream.GetReadOnlySequence().Slice(0)|};
+                return {|TNET0401:stream.GetReadOnlySequence().Slice(0)|};
             }
 
             internal static ReadOnlyMemory<byte> FirstSegment(RecyclableMemoryStreamManager manager) {
                 using RecyclableMemoryStream stream = manager.GetStream();
-                return {|TRZ3024:stream.GetReadOnlySequence().First|};
+                return {|TNET0401:stream.GetReadOnlySequence().First|};
             }
 
             internal static byte[] Copied(RecyclableMemoryStreamManager manager) {
@@ -86,12 +86,12 @@ public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEsc
         internal static class Buffers {
             internal static Memory<byte> PooledMemory() {
                 using MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate(4);
-                return {|TRZ3024:owner.Memory|};
+                return {|TNET0401:owner.Memory|};
             }
 
             internal static ReadOnlySpan<byte> PooledSpan() {
                 using SpanOwner<byte> owner = SpanOwner<byte>.Allocate(4);
-                return {|TRZ3024:owner.Span[..4]|};
+                return {|TNET0401:owner.Span[..4]|};
             }
         }
         """);
@@ -166,7 +166,7 @@ public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEsc
                         view.CopyTo(caller.Memory);
                         return caller.Memory[..1];
                     }
-                    return {|TRZ3024:view[..1]|};
+                    return {|TNET0401:view[..1]|};
                 }
             }
         }

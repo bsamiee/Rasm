@@ -1,19 +1,22 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
+using System.Collections.Generic;
 using System.Globalization;
-using Arches.Profiles;
+using Arches.Modeling.Profiles;
+using Arches.Viewport.Inspection;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 
-namespace Arches.Viewport;
+namespace Arches.Viewport.Drawing;
 
 // --- [DRAWING] -------------------------------------------------------------------------
 
@@ -27,8 +30,6 @@ internal static class ArchMotion {
     private static readonly ICache<(ArchShape From, ArchShape To), Seq<(System.Numerics.Complex From, System.Numerics.Complex To)>> s_correspondence =
         new ConcurrentLruBuilder<(ArchShape, ArchShape), Seq<(System.Numerics.Complex, System.Numerics.Complex)>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    private static WidgetPart Line(Primitive path, WidgetStyle style) => new(path) { Role = WidgetRole.Trace, Style = style };
-
     private static WidgetPart Note(Point3d point, Readout words)
         => new(new Primitive.Label(words, point) {
             Places = [new(new Vector2d(0d, 24d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 30,
@@ -39,7 +40,7 @@ internal static class ArchMotion {
             },
         };
 
-    public static Widget Proposed(Arch before, Arch after, Scalar progress) {
+    public static Widget Proposed(Arch before, Arch after, Scalar progress, bool shaded) {
         Scalar share = progress.Max(0d).Min(1d);
         bool aligned = before.Shape != after.Shape && before.Span == after.Span && before.Row == after.Row && before.Up == after.Up;
         Scalar arrived = aligned ? share * share : share;
@@ -50,7 +51,8 @@ internal static class ArchMotion {
                 + ArchPreview.Preview(after,
                     proposed with { Opacity = Some(arrived) },
                     proposed with { Width = Some<Scalar>(1d), Opacity = Some(0.68d * arrived) },
-                    proposed with { Width = Some<Scalar>(1d), Dash = DashPattern.Of(3d, 3d), Opacity = Some(0.37d * arrived) }).While(arrived);
+                    proposed with { Width = Some<Scalar>(1d), Dash = DashPattern.Of(3d, 3d), Opacity = Some(0.37d * arrived) },
+                    shaded ? ArchPreview.Relief : null).While(arrived);
     }
 
     private static Widget ProfileTrace(Arch before, Arch after, Scalar share, WidgetStyle style) {
@@ -59,7 +61,7 @@ internal static class ArchMotion {
             return ProfileLine.Sampling(0d, 2d, from, to).Map(station => (from.At(station), to.At(station))).Strict();
         });
         Scalar trace = 4d * share * (1d - share);
-        return Line(Primitive.Path.Between(profiles.Map(pair => (before.At(pair.From), after.At(pair.To))), share),
+        return GuideDrawing.Trace(Primitive.Path.Between(profiles.Map(pair => (before.At(pair.From), after.At(pair.To))), share),
             style with { Dash = DashPattern.Of(4d, 3d), Opacity = Some(0.85d * trace) }).While(trace);
     }
 
@@ -69,12 +71,15 @@ internal static class ArchMotion {
 
     public static Widget Echo(ArchState before, ArchState after)
         => before.Arch == after.Arch || after.Menu.IsSome ? Widget.Empty
-            : Change(before, after).Map(row => Echoed(before, after, row.Name, row.Value, row.At)).IfNone(Widget.Empty);
+            : (from first in before.Arch.Stood.Last
+               from last in after.Arch.Stood.Last
+               from row in Change(before, after, first.Span.End, last.Span.End)
+               select Echoed(before, after, row.Name, row.Value, row.At)).IfNone(Widget.Empty);
 
-    private static Option<(string Name, Func<ArchState, Readout> Value, Func<ArchState, Point3d> At)> Change(ArchState before, ArchState after) {
+    private static Option<(string Name, Func<ArchState, Readout> Value, Func<ArchState, Point3d> At)> Change(ArchState before, ArchState after, Point3d beforeEnd, Point3d afterEnd) {
         static Point3d Top(ArchState state) => state.Arch.Top;
         static Point3d Edge(ArchState state) => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(state.Arch.Top);
-        static Point3d End(ArchState state) => state.Arch.Stood[^1].Span.End;
+        Point3d End(ArchState state) => ReferenceEquals(state, before) ? beforeEnd : afterEnd;
         static Point3d Back(ArchState state) => state.Arch.Deep(state.Depth, belowSpringing: true) * state.Arch.Span.End;
         static Point3d Arm(ArchState state) => state.Arch.Span.At(0.95d);
         static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
@@ -137,8 +142,8 @@ internal static class ArchMotion {
         return new Widget(start, end)
             + Note(to, Readout.Of($"{name}  {value(before)} → {value(after).Weighted(Font.FontWeight.Medium).Accented(1d)}"))
             + trail
-            + (Line(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active) with { Shown = Some(apart) })
-            + (Line(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }) with { Shown = Some(apart) });
+            + (GuideDrawing.Trace(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active) with { Shown = Some(apart) })
+            + (GuideDrawing.Trace(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }) with { Shown = Some(apart) });
     }
 
     // --- [GROUND]
@@ -152,16 +157,18 @@ internal static class ArchMotion {
                 Point3d origin = before.Span.Frame.Origin;
                 Point3d here = moved.Span.Frame.Origin;
                 Vector3d shift = here - origin;
-                Widget ground = ArchPreview.Contour(before, s_trace)
-                    + Line(new Primitive.Path(before.Span.Start, before.Span.End), s_trace)
-                    + Line(new Primitive.Path(moved.Span.Start, moved.Span.End), s_active);
+                Seq<Arch> rest = state.Menu.IsSome ? widget.Targets.Tail.Choose(target => target.Arch.Moved(transform).ToOption()) : [];
+                Widget ground = Monoid.combine(moved.Cons(rest).Map(static next => ArchPreview.Preview(next))) + ArchPreview.Contour(before, s_trace)
+                    + GuideDrawing.Trace(new Primitive.Path(before.Span.Start, before.Span.End), s_trace)
+                    + GuideDrawing.Trace(new Primitive.Path(moved.Span.Start, moved.Span.End), s_active);
                 Widget motion = (change.Scale - new Vector3d(1d, 1d, 1d)).Length > RhinoMath.SqrtEpsilon
                     ? Sized(moved, Graduation.Linear(widget.Units))
                     : Turned(before.Span.Frame, moved.Span.Frame).Match(
                         Some: turn => Sweep(before, moved, turn.Axis, turn.Angle, viewport, Graduation.Angular(widget.Document))
                             + Travel(here - shift * turn.Axis * turn.Axis, here, Graduation.Linear(widget.Units)),
                         None: () => Travel(origin, here, Graduation.Linear(widget.Units)) + Clearance(state, moved, widget.Units.Tolerances));
-                return ground + motion + new ArchDetail(state.With(moved), viewport, []).Moved(before, widget);
+                return ground + motion + DetailViewport.Of(viewport)
+                    .Bind(screen => new ArchDetail(state.With(moved), viewport, screen, []).Moved(before, widget)).Map(static pose => pose.Widget).IfNone(Widget.Empty);
             }).IfNone(Widget.Empty);
     }
 
@@ -169,14 +176,14 @@ internal static class ArchMotion {
         double length = from.DistanceTo(to);
         return length > RhinoMath.ZeroTolerance
             ? Ruler(from, to, length, graduation)
-                + Line(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active)
+                + GuideDrawing.Trace(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active)
                 + Note(to, Readout.Length(length).Sized(20d) + "  Move\n"
                     + Readout.Of($"X  {Readout.Length(to.X)}   Y  {Readout.Length(to.Y)}   Z  {Readout.Length(to.Z)}"))
             : Widget.Empty;
     }
 
     private static WidgetPart Ruler(Point3d from, Point3d to, double length, Seq<Graduation> graduation)
-        => Line(new Primitive.Ruler(new Rail(new Primitive.Path(from, to), 0d, length), graduation) {
+        => GuideDrawing.Trace(new Primitive.Ruler(new Rail(new Primitive.Path(from, to), 0d, length), graduation) {
             TickSpacing = 12d, Spacing = 56d, Ends = false,
         }, s_ink);
 
@@ -215,19 +222,19 @@ internal static class ArchMotion {
         Point2d centerScreen = viewport.WorldToClient(pivot);
         Point2d endScreen = viewport.WorldToClient(end);
         Point3d label = centerScreen.IsValid && endScreen.IsValid && centerScreen.DistanceTo(endScreen) > 18d ? end : moved.Top;
-        return Line(new Primitive.Ruler(sweep, graduation) {
+        return GuideDrawing.Trace(new Primitive.Ruler(sweep, graduation) {
             Facing = new RulerFacing.In(plane), Side = RulerSide.Right, Major = 7d, Medium = 7d, Minor = 3d, Ends = false,
         }, s_ink with { Opacity = Some<Scalar>(0.65d) })
-            + Line(new Primitive.Sector(plane, 0d, radius, low, high), s_active with { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })
-            + Line(new Primitive.Sector(plane, radius, low, high), s_active with { Width = Some<Scalar>(2d) })
-            + Line(new Primitive.Path(pivot, At(0d)), s_trace)
-            + Line(new Primitive.Path(pivot, end), s_active)
+            + GuideDrawing.Trace(new Primitive.Sector(plane, 0d, radius, low, high), s_active with { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })
+            + GuideDrawing.Trace(new Primitive.Sector(plane, radius, low, high), s_active with { Width = Some<Scalar>(2d) })
+            + GuideDrawing.Trace(new Primitive.Path(pivot, At(0d)), s_trace)
+            + GuideDrawing.Trace(new Primitive.Path(pivot, end), s_active)
             + Note(label, Readout.Angle(repeat).Sized(20d) + $"  {kind}");
     }
 
     private static Widget Clearance(ArchState state, Arch moved, Tolerances tolerances) {
         double parallel = double.Cos(tolerances.Angle);
-        Seq<Arch> neighbors = state.Beside.Bind(static arch => arch.Stood).Strict();
+        Seq<Arch> neighbors = state.Beside.Map(static row => row.Bay);
         static Point3d Bearing(Arch arch, bool right)
             => arch.Section.Map(section => arch.Facing.PointAt(section.Outer(right ? 2d : 0d).Real * arch.Length, -arch.Stilt))
                 .IfNone(() => right ? arch.Span.End : arch.Span.Start);
@@ -244,7 +251,7 @@ internal static class ArchMotion {
             WidgetStyle style = overlap ? s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Fault) } : s_ink;
             Readout readout = double.Abs(pair.Distance) <= tolerances.Absolute ? "Bearings meet"
                 : (Readout)(overlap ? "Bearing overlap  " : "Clear between bearings  ") + Readout.Length(double.Abs(pair.Distance));
-            return Line(new Primitive.Path(pair.Start, pair.End), style) + Note(pair.Start + (pair.End - pair.Start) / 2d, readout);
+            return GuideDrawing.Trace(new Primitive.Path(pair.Start, pair.End), style) + Note(pair.Start + (pair.End - pair.Start) / 2d, readout);
         }).IfNone(Widget.Empty);
 
         static Option<(Point3d Start, Point3d End, double Distance)> Gap(Arch bay, Arch other, Plane frame, bool right, bool aligned) {

@@ -45,17 +45,17 @@ public static class Diagnosis {
     // --- [FAMILIES]
 
     public static IO<Diagnosis<Mesh>> Of(Conditions conditions, Mesh mesh)
-        => Repaired(conditions, mesh, kind => kind.SwitchPartially<Seq<GeometryEdit<Mesh>>>(
-            @default: static _ => [],
-            zeroAreaFaces: static () => [new MeshEdit.CullDegenerate { ZeroArea = true }],
-            nakedEdges: static () => [new MeshEdit.FillHoles()],
-            shortEdges: () => [new MeshEdit.CollapseByEdgeLength(conditions.Tolerances.Absolute)],
-            badNormals: static () => [new MeshEdit.ComputeNormals()],
-            duplicateFaces: static () => [new MeshEdit.CullDuplicates()],
-            randomNormals: static () => [new MeshEdit.UnifyNormals()],
-            unusedVertices: static () => [new MeshEdit.CullUnused()],
-            invalidNgons: static () => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
-            inwardSolid: static () => [new MeshEdit.Flip()]));
+        => Repaired(conditions, mesh, kind => kind.SwitchPartially<double, Seq<GeometryEdit<Mesh>>>(conditions.Tolerances.Absolute,
+            @default: static (_, _) => [],
+            zeroAreaFaces: static _ => [new MeshEdit.CullDegenerate { ZeroArea = true }],
+            nakedEdges: static _ => [new MeshEdit.FillHoles()],
+            shortEdges: static tolerance => [new MeshEdit.CollapseByEdgeLength(tolerance)],
+            badNormals: static _ => [new MeshEdit.ComputeNormals()],
+            duplicateFaces: static _ => [new MeshEdit.CullDuplicates()],
+            randomNormals: static _ => [new MeshEdit.UnifyNormals()],
+            unusedVertices: static _ => [new MeshEdit.CullUnused()],
+            invalidNgons: static _ => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
+            inwardSolid: static _ => [new MeshEdit.Flip()]));
 
     public static IO<Diagnosis<Brep>> Of(Conditions conditions, Brep brep)
         => Repaired(conditions, brep, static kind => kind.SwitchPartially<Seq<GeometryEdit<Brep>>>(

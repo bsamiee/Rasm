@@ -15,7 +15,7 @@ public sealed class BrepFormTests {
     public async Task ConvertingABrepDoesNotHandOwnershipOfTheOriginalToTheCaller() {
         using Brep original = new BoundingBox(0, 0, 0, 2, 3, 5).ToBrep();
         Assert.NotNull(original);
-        using (Brep converted = await RhinoHost.RunAsync(new BrepConversion().Run(ModelGrid.Model, original).Bind(static made => made.Only))) {
+        using (Brep converted = await RhinoHost.RunAsync(new BrepConversion().Single(ModelGrid.Model, original))) {
             Assert.True(converted.Translate(Vector3d.XAxis));
             RhinoHost.PointsClose(new Point3d(2, 1.5, 2.5), converted.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
         }
@@ -33,7 +33,7 @@ public sealed class BrepFormTests {
             using PolylineCurve inner = new(new Rectangle3d(plane, new Interval(2, 3), new Interval(0.5, 2.5)).ToPolyline());
             double height = negative ? -rise : rise;
             using Extrusion extruded = await RhinoHost.RunAsync(new ProfileExtrusion(plane, height) { Nested = true }
-                .Run(ModelGrid.Model, [outer, inner]).Bind(static made => made.Only));
+                .Single(ModelGrid.Model, [outer, inner]));
             using Brep solid = extruded.ToBrep();
             Assert.NotNull(solid);
             BoundingBox bounds = solid.GetBoundingBox(accurate: true);
@@ -56,11 +56,11 @@ public sealed class BrepFormTests {
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, rise));
         FaceExtrusion.Along extrusion = new(path);
         await Assert.AllAsync([
-            new BrepEdit.Extrude(path).Run(ModelGrid.Model, source),
-            extrusion.Run(ModelGrid.Model, face),
-            (extrusion with { Loop = Some(face.OuterLoop.LoopIndex) }).Run(ModelGrid.Model, face),
+            new BrepEdit.Extrude(path).Single(ModelGrid.Model, source),
+            extrusion.Single(ModelGrid.Model, face),
+            (extrusion with { Loop = Some(face.OuterLoop.LoopIndex) }).Single(ModelGrid.Model, face),
         ], async operation => {
-            using Brep solid = await RhinoHost.RunAsync(operation.Bind(static made => made.Only));
+            using Brep solid = await RhinoHost.RunAsync(operation);
             Assert.Equal(BrepSolidOrientation.Outward, solid.SolidOrientation);
             Assert.Equal(12d * Math.Abs(rise), solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(2, 1.5, rise / 2d), solid.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);

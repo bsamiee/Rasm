@@ -11,6 +11,7 @@ using LinqToDB.Data;
 using LinqToDB.Mapping;
 using Marten;
 using Marten.Events;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NodaTime;
 using Npgsql;
@@ -67,8 +68,13 @@ public sealed record PostgresLimits {
     public NodaTime.Duration Transaction { get; init; } = NodaTime.Duration.FromMinutes(1);
 }
 
-public sealed record PostgresAddress(PostgresConnections Connections) : StoreAddress {
+public sealed record PostgresAddress(PostgresConnections Connections) : StoreAddress, IHostedStoreAddress {
     private const int MinimumServerMajor = 19;
+    private static readonly Marten.Services.OpenTelemetryOptions s_events = new();
+
+    TelemetryPlan IHostedStoreAddress.Telemetry => new([s_events.ActivitySource.Name], [s_events.Meter.Name], Postgres: true);
+
+    StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
 
     // --- [STORE]
 
@@ -225,10 +231,12 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                 select unit,
             scope));
 
-    public static Operation<Seq<(Option<T> Old, T New)>> UpsertReturning<T>(Seq<T> rows, Seq<ColumnRef<T>> conflictColumns, ConflictAction onConflict) where T : class
+    public static Operation<Seq<(Option<T> Old, T New)>> UpsertReturning<T>(Seq<T> rows, Seq<ColumnRef<T>> conflictColumns = default,
+        ConflictAction onConflict = ConflictAction.Update) where T : class
         => Operation.For<PostgresInterpreter, Seq<(Option<T> Old, T New)>>(Replay.Atomic, (postgres, scope) => {
             EntityDescriptor entity = postgres.Sources.Mapping.GetEntityDescriptor(typeof(T));
-            return from keys in conflictColumns.Traverse(column => entity.Described(column.MemberName)).As()
+            Fin<Seq<ColumnDescriptor>> columns = conflictColumns.IsEmpty ? entity.PrimaryKey : conflictColumns.Traverse(entity.Described).As();
+            return from keys in columns
                    from stated in Fault.Unless(!keys.IsEmpty && !keys.Exists(static key => key.SkipOnInsert)
                        && keys.Map(static key => key.ColumnName).ToFrozenSet(StringComparer.Ordinal).Count == keys.Count && Enum.IsDefined(onConflict),
                        StorageReason.Invalid, (Row: typeof(T), ConflictColumns: conflictColumns, OnConflict: onConflict))

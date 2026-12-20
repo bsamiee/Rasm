@@ -12,7 +12,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport.Output;
 using Rasm.Skia.Editing.Values;
 using Rasm.Traversals;
@@ -28,7 +27,7 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     public Option<DocumentStamp> Scene { get; init; }
 }
 
-internal sealed record ViewportStyleKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, long Appearance);
+internal sealed record ViewportStyleKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, Option<StyleRevision> Appearance);
 
 [SupportedOSPlatform("macos")]
 internal sealed class PictureCache : IDisposable {
@@ -74,7 +73,10 @@ internal sealed class PictureCache : IDisposable {
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
     internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
-        => use(Lease(_styles, key, () => capture().Bind(texture => Trim(_styles, texture).Map(texture)).Uninterrupted.OnMainThread, key.Comparison))
+        => use(Lease(_styles, key, () => capture().Bind(texture => IO.lift(() => Drop(_styles, old => old.Comparison == key.Comparison
+                && old.Capture.Mode == key.Capture.Mode
+                && old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))) >> Trim(_styles, texture).Map(texture))
+            .Uninterrupted.OnMainThread, key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
@@ -113,8 +115,13 @@ internal sealed class PictureCache : IDisposable {
             .Map(found => room with { Picture = room.Picture with { Prints = toHashMap(found.Somes()) } }));
 
     internal HashMap<Guid, MeasuredValue.Reach> Reaches(Guid source, long revision, EffectChain stack)
-        => toHashMap(stack.Effects.Choose(effect => _reaches.TryGet((source, revision, stack, effect.Id), out MeasuredValue.Reach? found)
-            ? Some((effect.Id, found)) : None));
+        => toHashMap(stack.Effects.Choose(effect => (effect.On
+                ? Found(stack, effect.Id, source, revision)
+                : stack.Applied(new EffectEdit.Replace(effect with { On = true })).ToOption().Bind(enabled => Found(enabled, effect.Id, source, revision)))
+            .Map(reach => (effect.Id, reach))));
+
+    private Option<MeasuredValue.Reach> Found(EffectChain stack, Guid effect, Guid source, long revision)
+        => _reaches.TryGet((source, revision, stack, effect), out MeasuredValue.Reach? found) ? Some(found) : None;
 
     public void InvalidateSource(Guid sourceId) {
         Drop(_pictures, key => key.SourceId == sourceId);
@@ -138,7 +145,8 @@ internal sealed class PictureCache : IDisposable {
             let picture = held.Value
             from first in IO.lift(picture.First)
             from trimmed in when(first, Trim(_pictures, picture.Texture)).As()
-            from posted in picture.Reach.Filter(_ => first).Traverse(reach => key.Kind is PictureKind.Film film
+            from posted in picture.Reach.Filter(_ => first).Traverse(reach => key.Kind is PictureKind.Film { Analysis.IsNone: true } film
+                && film.Gain is not DifferenceGain.Scaled { Analysis.IsSome: true } and not DifferenceGain.Scaled { Interior.IsSome: true } and not DifferenceGain.Scaled { Window.IsSome: true }
                 ? IO.lift(() => ignore(_reaches.GetOrAdd((key.SourceId, key.SourceRevision, film.Stack, film.Effect), static (_, value) => value, reach)))
                     >> _changes.Post(unit)
                 : unitIO).As()

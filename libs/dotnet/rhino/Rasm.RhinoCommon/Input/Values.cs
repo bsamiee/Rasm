@@ -110,12 +110,12 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
                from admitted in Allowed.Admitted(item)
                from word in PromptOptions.Worded(admitted)
                select new NothingEntry<TOut>(Some(word.Local), IO.pure(new Entered<T>(admitted, GotDefault: true)).Bind(answered))).As())
-           let choices = PromptOptions.Choices(asked.Text, items, Default, item => answered(new Entered<T>(item, GotDefault: false)))
-           from answer in (asked with {
-               Accepts = asked.Accepts with { Nothing = asked.Accepts.Nothing || fallback },
-               Options = choices.After(asked.Options),
-           }).Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => [])
-           select answer).OnMainThread;
+            let choices = PromptOptions.Choices(asked.Text, items, Default, item => answered(new Entered<T>(item, GotDefault: false)))
+            from answer in (asked with {
+                Accepts = asked.Accepts with { Nothing = asked.Accepts.Nothing || fallback },
+                Options = choices.After(asked.Options),
+            }).Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => [])
+            select answer).OnMainThread;
 
     private static IO<TOut> Text<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<string> request, Func<Entered<string>, IO<TOut>> answered) {
         IO<TOut> Enter(Entered<string> entry) => IO.lift(request.Allowed.Entered(entry.Value, asked.Text)).Bind(value => answered(entry with { Value = value }));
@@ -129,15 +129,17 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
             (getter, _) => request.Default.Traverse(held => IO.lift(() => getter.SetDefaultString(held))).As().Map(_ => request.Entry.Get(getter)),
             getter => [new Route<TOut>(GetResult.String, IO.lift(() => new Entered<string>(getter.StringResult(), getter.GotDefault())).Bind(answered))]);
 
-    private static IO<TOut> Filed<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<string> request, FileRules rules, Func<Entered<string>, IO<TOut>> answered)
-        => asked.Refused(IO.lift(static () => RhinoApp.IsRunningUnattended || Rhino.Commands.Command.InScriptRunnerCommand())
+    private static IO<TOut> Filed<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<string> request, FileRules rules, Func<Entered<string>, IO<TOut>> answered) {
+        Fin<string> FileName(GetFileNameMode mode, bool scripted)
+            => Conversions.Known(mode).Bind(known => Conversions.Present(scripted
+                ? RhinoGet.GetFileNameScripted(known, Conversions.Unset(request.Default))
+                : RhinoGet.GetFileName(known, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled));
+
+        return asked.Refused(IO.lift(static () => RhinoApp.IsRunningUnattended || Rhino.Commands.Command.InScriptRunnerCommand())
             .Bind(scripted => (request.FileMode || (scripted || rules.Kinds.IsEmpty
             ? rules.Choice.Map(open: Some(GetFileNameMode.Open), save: Some(GetFileNameMode.Save), folder: Option<GetFileNameMode>.None)
             : None)).Match(
-                Some: mode => PromptWake.Wait(doc, _ => IO.lift(() => Conversions.Known(mode).Bind(known =>
-                    Conversions.Present(scripted
-                        ? RhinoGet.GetFileNameScripted(known, Conversions.Unset(request.Default))
-                        : RhinoGet.GetFileName(known, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled))))
+                Some: mode => PromptWake.Wait(doc, _ => IO.lift(() => FileName(mode, scripted)))
                     .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path)))),
                 None: () => scripted
                     ? Typed(doc, asked, request with { Entry = TextEntry.Literal }, answered)
@@ -145,6 +147,7 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
                     .Bind(current => new ValueDialog<FilePath>(LocalText.Of(asked.Text), ValueKind.File(rules)) { Initial = current }.Ask(Some(doc)))
                     .Map(static chosen => chosen.To())
                     .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))))))).OnMainThread;
+    }
 
     private static IO<TOut> Colored<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<System.Drawing.Color> request, Func<Entered<System.Drawing.Color>, IO<TOut>> answered)
         => asked.Run(
@@ -201,9 +204,9 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
 
     private IO<T> Waited(RhinoDoc doc, string prompt)
         => (from getter in use(() => new GetCancel {
-                ProgressReporting = Meter.IsSome,
-                ProgressMessage = Conversions.Unset(Meter.Map(static meter => LocalText.Of(meter).Local)),
-            })
+            ProgressReporting = Meter.IsSome,
+            ProgressMessage = Conversions.Unset(Meter.Map(static meter => LocalText.Of(meter).Local)),
+        })
             from prompted in IO.lift(() => getter.SetCommandPrompt(prompt))
             let progress = new WorkProgress<T>(Total)
             from reported in when(Meter.IsSome, progress.Changed.Within(_ => progress.Now.Bind(now => IO.lift(() => Reported(getter, now.Content))))).As()
@@ -211,8 +214,8 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
             from scope in use(() => EnvIO.New(token: getter.Token))
             let start = Session.Detached(IO.lift(() => Work(progress)).Flatten()).Scoped(Some(scope))
             from value in IO.lift(() => environment.Token.Register(getter.Cancel)).Using(_ => start.Using(
-                running => IO.lift(() => getter.Wait(running, doc).ToFin(prompt)) >> IO.liftAsync(() => running).Bind(static ran => IO.lift(ran)),
-                running => running.IsCompleted ? unitIO : IO.lift(getter.Cancel) >> IO.liftAsync(() => running).Map(unit)))
+                running => IO.lift(() => getter.Wait(running, doc).ToFin(prompt)) >> IO.liftAsync(env => running.WaitAsync(env.Token)).Bind(static ran => IO.lift(ran)),
+                running => running.IsCompleted ? unitIO : IO.lift(getter.Cancel) >> IO.liftAsync(() => running.WaitAsync(CancellationToken.None).ToUnit())))
             select value).Bracket();
 
     private static Unit Reported(GetCancel getter, Content<T> content)

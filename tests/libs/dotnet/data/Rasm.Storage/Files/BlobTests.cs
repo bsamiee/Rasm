@@ -45,20 +45,21 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
         await using Store store = await address.Open(Now).RunAsync(token);
-        Revision previous = await store.Run(Document.Put("drafts", "page", 1, Number, schemaVersion: 1)).RunAsync(token);
+        DocumentSet<int> drafts = new("drafts", Number, WriteVersion: 1);
+        Revision previous = await store.Run(drafts.Put("page", 1)).RunAsync(token);
         string page = Path.Join(address.Root.To(), "drafts", "page.msgpack");
         DateTime written = File.GetLastWriteTimeUtc(page);
         await File.WriteAllBytesAsync(page, [2], token);
         File.SetLastWriteTimeUtc(page, written);
 
-        _ = await Expect.FailReasonAsync(store.Run(Document.Get("drafts", "page", Number, 1)), StorageReason.Contended);
+        _ = await Expect.FailReasonAsync(store.Run((drafts with { Schema = new SchemaRange(Maximum: 1) }).Read("page").MapFin(static entry => entry.Envelope())), StorageReason.Contended);
 
         string replacement = Path.Join(address.Root.To(), "replacement");
         await File.WriteAllBytesAsync(replacement, [3], token);
         File.SetLastWriteTimeUtc(replacement, written);
         File.Move(replacement, page, overwrite: true);
 
-        Stored<int> current = Assert.Single((await store.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).Present.ToSeq());
+        Stored<int> current = Assert.Single((await store.Run(drafts.Read("page").MapFin(static entry => entry.Envelope())).RunAsync(token)).Present.ToSeq());
         Assert.Equal((3, Option<int>.None), (current.Value, current.SchemaVersion));
         Assert.NotEqual(previous, current.Revision);
     }

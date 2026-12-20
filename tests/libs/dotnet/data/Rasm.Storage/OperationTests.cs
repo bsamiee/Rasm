@@ -35,7 +35,7 @@ public sealed class OperationTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(s_now).RunAsync(token);
         TaskCompletionSource invoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Operation<int> fill = Cache.GetOrAdd("counts", 1, () => IO.lift(() => { invoked.SetResult(); return 1; }));
+        Operation<int> fill = Cache.Entry<int, int>("counts", 1).GetOrAdd(() => IO.lift(() => { invoked.SetResult(); return 1; }));
         Operation<int> plan = Operation.Apply(fill.Map<Func<Option<BlobMeta>, int>>(static value => _ => value), Blob.Head("image")).As();
         _ = Expect.FailedReason(store.Check(plan), StorageReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(plan), StorageReason.Unsupported);
@@ -49,8 +49,8 @@ public sealed class OperationTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
         Atom<int> attempts = Atom(0);
-        Operation<int> write = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => attempts.SwapIO(static count => count + 1)
-            .Map(attempt => attempt is 1 ? IO.fail<int>(Fault.Of(StorageReason.Contended, first)) : IO.pure(attempt)));
+        Operation<int> write = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct<int>(attempts.SwapIO(static count => count + 1)
+            .Bind(attempt => attempt is 1 ? IO.fail<int>(new StorageFailure(WriteDisposition.NotStarted, first, Fault.Of(StorageReason.Contended, first))) : IO.pure(attempt))));
         Operation<int> read = Operation.Pure(5).As();
         Operation<int> plan = first
             ? Operation.Apply(write.Map<Func<int, int>>(static x => y => x - y), read).As()
@@ -66,8 +66,8 @@ public sealed class OperationTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
         Atom<int> applied = Atom(0);
-        Operation<bool> change = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => applied.SwapIO(static count => count + 1).Map(static _ => IO.pure(value: true)));
-        Operation<bool> read = Operation.For<StoreInterpreter, bool>(replay, (_, _) => IO.pure(IO.fail<bool>(Fault.Of(StorageReason.Contended, 2))));
+        Operation<bool> change = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => Execution.Direct<bool>(applied.SwapIO(static count => count + 1).Map(static _ => true), static value => value));
+        Operation<bool> read = Operation.For<StoreInterpreter, bool>(replay, (_, _) => Execution.Direct<bool>(IO.fail<bool>(Fault.Of(StorageReason.Contended, 2))));
         Operation<bool> plan = Operation.Apply(change.Map<Func<bool, bool>>(static a => b => a && b), read).As();
         _ = await Expect.FailReasonAsync(store.Run(plan), StorageReason.Contended);
         Assert.Equal(1, applied.Value);
@@ -82,34 +82,47 @@ public sealed class OperationTests(Fixtures fixtures) {
         const string Collection = "rows";
         StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
         Operation<Seq<Stored<Unit>>> list = Document.List(Collection);
-        _ = await store.Run(Seq("a", "b").Traverse(key => Document.Put(Collection, key, 0, codec, schemaVersion: 1)).As()).RunAsync(token);
+        _ = await store.Run(Seq("a", "b").Traverse(key => new DocumentSet<int>(Collection, codec, WriteVersion: 1).Put(key, 0)).As()).RunAsync(token);
         ChangeNotice notice = new(Collection, "a", ChangeKind.Upserted, None, Instant.FromUnixTimeSeconds(1));
         TaskCompletionSource captured = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Unit> resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<ChangeNotice> nextNotice = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource staleSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource sourceIdle = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource releasing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using SemaphoreSlim released = new(initialCount: 0, maxCount: 1);
-        Operation<Seq<Stored<Unit>>> read = Operation.For<StoreInterpreter, Seq<Stored<Unit>>>(Replay.Idempotent, (_, _) => IO.pure(
+        Atom<int> reads = Atom(0);
+        IO<Unit> idle = IO.liftAsync(static env => Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, env.Token).ToUnit());
+        IO<Seq<Stored<Unit>>> read =
             from rows in store.Run(list)
-            from first in IO.lift(captured.TrySetResult)
-            from resumed in first ? IO.liftAsync(env => resume.Task.WaitAsync(env.Token)) : unitIO
-            select rows));
+            from number in reads.SwapIO(static count => count + 1)
+            from resumed in number switch {
+                1 => IO.lift(captured.SetResult) >> IO.liftAsync(env => resume.Task.WaitAsync(env.Token)),
+                3 => IO.lift(staleSettled.SetResult) >> idle,
+                _ => unitIO,
+            }
+            select rows;
         await using LiveView<Stored<Unit>> view = new(store, read, static row => row.Key,
-            row => Document.Put(Collection, row.Key, 1, codec, schemaVersion: row.SchemaVersion).Map(static _ => unit),
+            row => new DocumentSet<int>(Collection, codec, WriteVersion: row.SchemaVersion).Put(row.Key, 1).Map(static _ => unit),
             await store.Run(list).RunAsync(token));
-        IO<Unit> tail = IO.lift(drained.SetResult) >> IO.liftAsync(static env => Task.Delay(Timeout.InfiniteTimeSpan, TimeProvider.System, env.Token).ToUnit())
+        IO<Unit> tail = (IO.lift(sourceIdle.SetResult) >> idle)
             .Ensuring(IO.lift(releasing.SetResult) >> IO.liftAsync(env => released.WaitAsync(env.Token).ToUnit()));
+        Source<ChangeNotice> next = new(SourceT.liftIO<IO, ChangeNotice>(IO.liftAsync(env => nextNotice.Task.WaitAsync(env.Token))));
         Source<ChangeNotice> end = new(SourceT.liftIO<IO, Unit>(tail).Bind(static _ => SourceT.empty<IO, ChangeNotice>()));
+        await using WatchSubscription subscription = await WatchSubscription.FromSource(Collection, None, IO.pure(Source.pure(notice).Combine(next).Combine(end)))
+            .RunAsync(token);
         Task stopping;
         try {
-            _ = await view.Watching(Source.pure(notice).Combine(end)).RunAsync(token);
+            _ = await view.Start(subscription).RunAsync(token);
             await captured.Task.WaitAsync(token);
 
-            _ = await store.Run(Document.Put(Collection, "b", 2, codec, schemaVersion: 3)).RunAsync(token);
+            _ = await store.Run(new DocumentSet<int>(Collection, codec, WriteVersion: 3).Put("b", 2)).RunAsync(token);
             await view.Apply(static row => row with { SchemaVersion = 2 }, "a").RunAsync(token);
             Seq<Stored<Unit>> refreshed = await view.Read.RunAsync(token);
             resume.SetResult(unit);
-            await drained.Task.WaitAsync(token);
+            nextNotice.SetResult(notice);
+            await staleSettled.Task.WaitAsync(token);
+            await sourceIdle.Task.WaitAsync(token);
             Assert.Equal(Seq(("a", Some(2)), ("b", Some(3))), refreshed.Map(static row => (row.Key, row.SchemaVersion)));
             Assert.Equal(refreshed, await view.Read.RunAsync(token));
 
@@ -129,8 +142,8 @@ public sealed class OperationTests(Fixtures fixtures) {
         ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(1)), RetryWhen: Some<Func<Error, bool>>(static _ => true));
         await using Store store = await new MemoryAddress(8).Open(s_now, policy).RunAsync(token);
         Atom<int> attempts = Atom(0);
-        Operation<int> change = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => attempts.SwapIO(static value => value + 1)
-            .Map(static attempt => IO.fail<int>(Fault.Of(StorageReason.Unavailable, attempt))));
+        Operation<int> change = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => Execution.Direct<int>(attempts.SwapIO(static value => value + 1)
+            .Bind(static attempt => IO.fail<int>(new StorageFailure(WriteDisposition.Unknown, attempt, Fault.Of(StorageReason.Unavailable, attempt))))));
         _ = await Expect.FailReasonAsync(store.Run(change), StorageReason.Unavailable);
         Assert.Equal(1, attempts.Value);
     }
@@ -141,10 +154,10 @@ public sealed class OperationTests(Fixtures fixtures) {
         ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(2)), RetryWhen: Some(StorageReason.TimedOut.IsCauseOf));
         await using Store store = await new MemoryAddress(8).Open(s_now, policy).RunAsync(token);
         Atom<int> attempts = Atom(0);
-        Operation<int> read = Operation.For<StoreInterpreter, int>(Replay.Idempotent, (_, _) => attempts.SwapIO(static value => value + 1)
-            .Map(static attempt => IO.fail<int>(attempt is 1
+        Operation<int> read = Operation.For<StoreInterpreter, int>(Replay.Idempotent, (_, _) => Execution.Direct<int>(attempts.SwapIO(static value => value + 1)
+            .Bind(static attempt => IO.fail<int>(attempt is 1
                 ? Error.Many(Seq<Error>(Fault.Of(StorageReason.Invalid, attempt), Fault.Of(StorageReason.TimedOut, attempt)))
-                : Fault.Of(StorageReason.Unavailable, attempt))));
+                : Fault.Of(StorageReason.Unavailable, attempt)))));
         _ = await Expect.FailReasonAsync(store.Run(read), StorageReason.Unavailable);
         Assert.Equal(2, attempts.Value);
     }

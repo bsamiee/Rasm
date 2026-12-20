@@ -46,7 +46,7 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
         => Crossed(() => (Intersection.BrepSurface(brep, surface, tolerance, Join, out Curve[] curves, out Point3d[] points), (curves, points)));
 
     private static IO<CrossingShapes> Crossed(Func<(bool Accepted, (Curve[]? Curves, Point3d[]? Points) Out)> host)
-        => (from answer in Shapes.Captured(host, static result => result.Out.Curves ?? [])
+        => (from answer in Scopes.Captured(host, static result => result.Out.Curves ?? [])
             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, nameof(ShapeCrossing)))
             from curves in Calls.Many(() => answer.Out.Curves, minimum: 0)
             select new CrossingShapes(curves) { Points = Conversions.Rows(answer.Out.Points) }).BracketFail();
@@ -96,13 +96,13 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
     [SupportedOSPlatform("macos")]
     private unsafe IO<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject)
         => use(static () => new SimpleArrayCurvePointer()).Bind(curves =>
-            (from answer in Shapes.Captured(() => (Rows: Native.Rows<rhino_surface_crossing, rhino_surface_crossing>(subject, static row => row, crossings => {
-                 rhino_surface_intersection options = new() {
-                     tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
-                 };
-                 return ModelingNative.rhino_surface_crossings_read(
-                     (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, *crossings, (void*)curves.NonConstPointer());
-             }, subject.First, subject.Second, curves), Curves: curves.ToNonConstArray()), static output => output.Curves ?? [])
+            (from answer in Scopes.Captured(() => (Rows: Native.Rows<rhino_surface_crossing, rhino_surface_crossing>(subject, static row => row, crossings => {
+                rhino_surface_intersection options = new() {
+                    tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
+                };
+                return ModelingNative.rhino_surface_crossings_read(
+                    (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, *crossings, (void*)curves.NonConstPointer());
+            }, subject.First, subject.Second, curves), Curves: curves.ToNonConstArray()), static output => output.Curves ?? [])
              from rows in IO.lift(answer.Rows)
              from pieces in Calls.Many(() => answer.Curves, minimum: 0)
              from contacts in IO.lift(Calls.Each(rows, (row, index) => Contact(row, pieces, index)))

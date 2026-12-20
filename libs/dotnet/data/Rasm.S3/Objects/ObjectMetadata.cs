@@ -8,9 +8,10 @@ namespace Rasm.S3.Objects;
 
 // --- [MODELS] ------------------------------------------------------------------------
 
-internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, ContentDigest> Digests) {
+internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, ContentDigest> Digests, Option<string> Version, Option<string> Provenance) {
     private const string MetadataPrefix = "x-amz-meta-";
     private const string DigestPrefix = "digest-";
+    internal const string ProvenanceField = "publication-entry";
 
     internal bool Holds(FileReceipt receipt) => Blob.ByteCount == receipt.ByteCount && Digests.Find(receipt.Digest.Kind) == Some(receipt.Digest);
 
@@ -28,7 +29,8 @@ internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, Content
                     && fields.ForAll(static item => NameValueHeaderValue.TryParse(item.Name, out NameValueHeaderValue? token)
                         && token.Value is null && string.Equals(token.Name, item.Name, StringComparison.Ordinal)
                         && item.Field.Length > 0 && !item.Field.StartsWith(MetadataPrefix, StringComparison.OrdinalIgnoreCase)
-                        && !item.Field.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase))
+                        && !item.Field.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(item.Field, ProvenanceField, StringComparison.OrdinalIgnoreCase))
                     && fields.Map(static item => item.Field).ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count == fields.Count,
                 StorageReason.Invalid,
                 headers)
@@ -44,7 +46,8 @@ internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, Content
             .Apply((revision, at, count) => new BlobMeta(key, count, None, revision, at.ToUniversalTime().ToInstant(), new BlobHeaders()))
             .As();
 
-    internal static Fin<ObjectMetadata> From(string key, string? etag, DateTime? modified, long byteCount, HeadersCollection headers, MetadataCollection metadata)
+    internal static Fin<ObjectMetadata> From(string key, string? etag, DateTime? modified, long byteCount,
+        HeadersCollection headers, MetadataCollection metadata, string? version)
         => (Listed(key, etag, modified, byteCount),
                 toSeq(DigestKind.Items)
                     .Choose(kind => Optional(metadata[Name(kind)]).Map(text => (Kind: kind, Text: text)))
@@ -58,9 +61,11 @@ internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, Content
                         Optional(headers.ContentEncoding),
                         toMap(toSeq(metadata.Keys)
                             .Map(name => (Name: Field(name), Value: metadata[name]))
-                            .Filter(static entry => !entry.Name.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase)))),
+                            .Filter(static entry => !entry.Name.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(entry.Name, ProvenanceField, StringComparison.OrdinalIgnoreCase)))),
                 },
-                toHashMap(digests.Map(static digest => (digest.Kind, digest)))))
+                toHashMap(digests.Map(static digest => (digest.Kind, digest))),
+                Optional(version), Optional(metadata[ProvenanceField])))
             .As();
 
     private static Fin<ContentDigest> Stated(string key, DigestKind kind, string text)

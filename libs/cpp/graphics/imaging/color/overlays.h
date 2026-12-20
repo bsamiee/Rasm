@@ -57,16 +57,19 @@ static inline auto hatch_coverage(const Hatch_geometry geometry, const float2 po
     const auto covered = [&] {
         const float duty = metal::saturate(geometry.duty);
         const float2 normal = rotation(geometry.turn) * float2(1.0F);
-        const float phase = metal::fract(metal::fract(metal::dot(point, normal) / pitch) + geometry.phase);
         const float width = geometry.filter_width * metal::dot(metal::abs(normal), float2(1.0F)) / pitch;
         const auto filtered = [&] {
             const float span = metal::fract(width);
-            const float start = metal::fract(phase - metal::fract(width * 0.5F));
-            const float before_wrap = metal::min(span, 1.0F - start);
-            const float ink = metal::clamp(duty - start, 0.0F, before_wrap) + metal::min(span - before_wrap, duty);
-            return metal::saturate(duty + (ink - span * duty) / width);
+            const auto partial = [&] {
+                const float phase = metal::fract(metal::fract(metal::dot(point, normal) / pitch) + geometry.phase);
+                const float start = metal::fract(phase - metal::fract(width * 0.5F));
+                const float before_wrap = metal::min(span, 1.0F - start);
+                const float ink = metal::clamp(duty - start, 0.0F, before_wrap) + metal::min(span - before_wrap, duty);
+                return width <= FLT_EPSILON ? float(phase < duty) : metal::saturate(duty + (ink - span * duty) / width);
+            };
+            return span != 0.0F || width == 0.0F ? partial() : duty;
         };
-        return width <= FLT_EPSILON ? float(phase < duty) : metal::isfinite(width) ? filtered() : duty;
+        return duty > 0.0F && duty < 1.0F && metal::isfinite(width) ? filtered() : duty;
     };
     return pitch > 0.0F ? covered() : 0.0F;
 }

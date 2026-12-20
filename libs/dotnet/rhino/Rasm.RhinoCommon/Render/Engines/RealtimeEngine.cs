@@ -129,7 +129,7 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
                 from gesture in toSeq(HudGesture.Items)
                 where (control.Act.IsSome && gesture == HudGesture.Left) || run.Work.Hud.IsSome
                 select (Control: control, Gesture: gesture))
-            .MapM(row => row.Gesture.Of(row.Control)(this).Within(_ => Clicked(row.Control, row.Gesture)))
+            .IterM(row => row.Gesture.Of(row.Control)(this).Within(_ => Clicked(row.Control, row.Gesture)))
            from passes in HostEvent.Of<HudMaxPassesChangedEventArgs>(handler => MaxPassesChanged += handler, handler => MaxPassesChanged -= handler)
                .Within(args => Edited(args.MaxPasses))
            from settings in run.Work.Settings.Traverse(react => HostEvent.Of<DisplayPipelineSettingsChangedEventArgs>(
@@ -160,7 +160,7 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
 
     internal IO<Unit> Hooked<T>(Func<RealtimeWork, Option<Func<T, IO<Unit>>>> hook, T value)
         => IO.lift(() => _runs.Value.Bind(owned => hook(owned.Value.Work)))
-            .Bind(active => active.Traverse(react => react(value)).As()).Map(static _ => unit);
+            .Bind(active => active.Map(react => react(value)).IfNone(unitIO));
 
     // --- [FRAMES]
 
@@ -265,7 +265,7 @@ public static class RealtimeEngine {
     public static IO<Unit> Register<TSelf>() where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
         => (Native.Available && TSelf.Definition.DynamicMeshes
             ? IO.lift(static () => new RealtimeMode<TSelf>()).Bind(static host => host.Register)
-            : IO.lift(Session.PlugIn).Bind(static plugIn => Registrations.Register(plugIn, typeof(TSelf).Assembly, [Registrations.DisplayMode<RealtimeEngineInfo<TSelf>>()]))).Scoped();
+            : IO.lift(Session.PlugIn).Bind(static plugIn => Registrations.Register(plugIn, [Registrations.DisplayMode<RealtimeEngineInfo<TSelf>>()]))).Scoped();
 
     public static IO<Option<TSelf>> In<TSelf>(RhinoDoc doc, ViewportTarget viewport) where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
         => Viewports.With(doc, viewport, static row => IO.lift(() => RealtimeEngine<TSelf>.s_running.Value.Find(row.Viewport.Id).Map(static active => active.Engine)));

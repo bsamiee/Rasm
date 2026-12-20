@@ -8,7 +8,6 @@
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -30,6 +29,7 @@ namespace rhino::interactive::hosts {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Overlay;
+struct Overlays;
 
 enum class Stage : std::uint8_t { idle, commanded, held };
 
@@ -55,15 +55,25 @@ struct Part_reference {
 
     friend auto operator==(const Part_reference&, const Part_reference&) -> bool = default;
 
-    auto index_in(const scene::List& list) const -> std::optional<std::uint32_t> { return list.defined == defined ? std::optional{at.part} : id == 0U ? std::nullopt : list.rows->part_index(id); }
+    auto index_in(const scene::List& list) const noexcept -> std::optional<std::uint32_t> {
+        const auto& rows = list.rows;
+        return at.list != list.handle || !rows ? std::nullopt
+               : defined < list.defined       ? rows->part_index(id)
+               : list.current(defined) && at.part < rows->parts.size() && rows->parts[at.part].id == id ? std::optional{at.part} : std::nullopt;
+    }
 };
 
 struct Pointer_hit {
     Part_reference target;
     ON_3dPoint station;
     std::optional<ON_2dPoint> surface{};
+    std::optional<ON_2dPoint> source{};
+    std::optional<ON_3dPoint> world{};
+    std::optional<scene::Aperture_map> aperture{};
 
     auto part() const noexcept -> Part { return target.at; }
+
+    auto point() const -> ON_3dPoint { return source ? ON_3dPoint{*source} : surface ? ON_3dPoint{*surface} : station; }
 };
 
 inline auto is_primary(const CRhinoMouseEventArgs& mouse) -> bool {
@@ -83,13 +93,8 @@ struct Held_part {
 
     auto reference() const noexcept -> Part_reference { return {.at = part(), .defined = defined, .id = row().id}; }
 
-    static auto at(std::shared_ptr<scene::List> list, std::uint32_t index) -> std::optional<Held_part> {
-        const auto rows = list ? list->rows : nullptr;
-        const auto ready = [&] {
-            const auto definition = list->defined;
-            return Held_part{.list = std::move(list), .rows = rows, .index = index, .defined = definition};
-        };
-        return rows && index < rows->parts.size() ? std::optional{ready()} : std::nullopt;
+    static auto at(const std::shared_ptr<scene::List>& list, std::uint32_t index) noexcept -> std::optional<Held_part> {
+        return list && list->rows && index < list->rows->parts.size() ? std::optional<Held_part>{std::in_place, list, list->rows, index, list->defined} : std::nullopt;
     }
 };
 
@@ -118,6 +123,8 @@ struct Pointer_position {
     ON_2fPoint at;
     ON_2fPoint device;
 
+    auto operator==(const Pointer_position&) const -> bool = default;
+
     static auto of(const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse) -> Pointer_position {
         return {.viewport = viewport.RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
     }
@@ -126,56 +133,84 @@ struct Pointer_position {
 // --- [GESTURES]
 
 struct Waiting {
-    Part part;
-    std::uint64_t defined;
+    Held_part target;
+    unsigned int viewport;
+    std::shared_ptr<gestures::Authority> authority{};
 };
 
 struct Pressing {
     std::shared_ptr<scene::List> list;
+    std::shared_ptr<gestures::Authority> authority{};
     Part_reference target;
-    unsigned int viewport;
     gestures::Pointer down;
+    unsigned int viewport;
+    Pointer_position position{};
 
-    auto current() const -> std::optional<std::uint32_t> {
-        const auto& pressed = list->interaction.pressed;
-        const auto index = target.index_in(*list);
-        return pressed && index == pressed->part ? index : std::nullopt;
+    auto current() const noexcept -> std::optional<std::uint32_t> {
+        const auto owner = authority && !authority->finished && !authority->superseded_press ? authority->list.lock() : nullptr;
+        const auto pressed = owner && owner == list ? owner->interaction.held(authority->contact.hold) : std::nullopt;
+        return pressed && target.index_in(*owner) == pressed ? pressed : std::nullopt;
     }
 };
 
-struct Running {};
+struct Running {
+    std::shared_ptr<gestures::Authority> authority{};
+};
 
-struct Solving {
-    enum class Progress : std::uint8_t { pressed, moved, sampled };
+struct Accepted_pointer {
+    gestures::Pointer pointer;
+    ON_Xform transform;
+    unsigned int viewport;
+};
 
+struct Pointer_drag {
     gestures::Hold held;
     std::unique_ptr<gestures::Resolver> solver;
-    std::uint64_t defined;
     ON_2dVector offset{ON_2dVector::ZeroVector};
-    std::optional<ON_2dVector> axis{};
     std::optional<ON_3dPoint> grabbed{};
+    std::optional<scene::Aperture_map> aperture{};
     Pointer_position down;
-    Progress progress{};
+    std::optional<Accepted_pointer> accepted{};
+    bool moved{};
+    bool sampling{};
 
     auto moving(const Pointer_position& pointer) const -> bool;
 };
 
-struct Stepping {
+struct Solving {
+    std::shared_ptr<Pointer_drag> state;
+};
+
+struct Step_edit {
     gestures::Hold held;
     double steps{};
     unsigned int viewport;
     bool moved{};
+    bool sampling{};
+};
+
+struct Stepping {
+    std::shared_ptr<Step_edit> state;
 };
 
 struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Solving, Stepping> {
     using variant::variant;
 
     template <typename Case>
-    auto held() [[clang::lifetimebound]] -> std::optional<Case&> {
-        return visit<std::optional<Case&>>(values::Overloaded{[](Case& value) { return std::optional<Case&>{value}; }, [](auto&) { return std::nullopt; }});
+    auto held() & [[clang::lifetimebound]] -> std::optional<Case&> {
+        return visit<std::optional<Case&>>(values::Overloaded{[](Case& active [[clang::lifetimebound]]) static -> Case& { return active; }, [](auto&) static { return std::nullopt; }});
     }
 
-    auto release(bool interrupted) -> Gesture;
+    template <typename Case>
+    auto take(Gesture next = {}) -> std::optional<Case> {
+        return held<Case>().and_then([&](Case& active) -> std::optional<Case> {
+            auto taken = std::move(active);
+            *this = std::move(next);
+            return taken;
+        });
+    }
+
+    auto authority() const -> std::shared_ptr<gestures::Authority>;
 };
 
 struct Scroll {
@@ -209,20 +244,18 @@ struct Key_stroke {
 
 // --- [LISTS]
 
-auto active_viewport(const CRhinoDoc& document) -> ON_UUID;
 auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part>;
 
-template <std::ranges::bidirectional_range Stops, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<Stops>> Projection = std::identity, typename Stop = std::ranges::range_value_t<Stops>>
+template <std::ranges::bidirectional_range Stops, typename Projection = std::identity>
     requires std::ranges::common_range<Stops>
 auto next_of(
-    Stops stops, std::optional<std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<Stops>>>> current, Direction direction, Projection projection = {}, bool wrap = false)
-    -> std::optional<Stop> {
+    Stops&& stops, std::optional<std::iter_value_t<std::projected<std::ranges::iterator_t<Stops>, Projection>>> current, Direction direction, Projection projection = {}, bool wrap = false) {
     const auto first = std::ranges::begin(stops);
     const auto last = std::ranges::end(stops);
-    const auto at = current ? std::ranges::find(stops, *current, projection) : last;
-    const auto next = direction == Direction::forward ? (at == last ? first : std::ranges::next(at)) : (at == first ? last : std::ranges::prev(at));
-    const auto selected = next != last || !wrap || first == last ? next : direction == Direction::forward ? first : std::ranges::prev(last);
-    return selected == last ? std::nullopt : std::optional<Stop>{*selected};
+    const auto step = [&](const auto& at) { return direction == Direction::forward ? (at == last ? first : std::ranges::next(at)) : (at == first ? last : std::ranges::prev(at)); };
+    const auto reached = step(current ? std::ranges::find(stops, *current, std::move(projection)) : last);
+    const auto selected = wrap && reached == last ? step(last) : reached;
+    return selected == last ? std::nullopt : std::optional<std::ranges::range_value_t<Stops>>{*selected};
 }
 
 // --- [KEYS]
@@ -245,6 +278,8 @@ auto held_of(const Gesture& gesture) -> std::optional<Part>;
 
 auto abandon(Overlay& overlay, scene::Clock::time_point now, bool interrupted = true) -> void;
 
+auto interrupt(const Overlays& overlays, const std::shared_ptr<scene::List>& list, std::uint64_t hold, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
 auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
 
 auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, scene::Clock::time_point now) -> std::optional<Pointer_hit>;
@@ -253,11 +288,16 @@ auto approach(const Overlay& overlay, const Pointer_position& pointer, scene::Cl
 
 auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
-auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
+auto take_focus(Overlay& overlay,
+    CRhinoDoc& document,
+    Part part,
+    CRhinoUserInterfaceObject::FocusReason reason,
+    scene::Clock::time_point now,
+    unsigned int viewport = 0U) -> void;
 
 auto handle_mouse_down(Overlay& overlay,
-    CRhinoDoc& document,
-    const CRhinoViewport& viewport,
+    const CRhinoDoc& source,
+    const CRhinoViewport& origin,
     const CRhinoMouseEventArgs& mouse,
     const Pointer_position& pointer,
     std::optional<Pointer_hit> hit,

@@ -29,11 +29,8 @@ public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, Vie
 
 public closed record RealtimeControl {
     public sealed record Pause(bool Paused) : RealtimeControl;
-
     public sealed record Lock(bool Locked) : RealtimeControl;
-
     public sealed record Effects(bool Shown) : RealtimeControl;
-
     public sealed record Limit(Option<int> Passes) : RealtimeControl;
 }
 
@@ -63,11 +60,8 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
 
 public closed record RealtimeReport {
     public sealed record Pass(int Number, ViewInfo View) : RealtimeReport;
-
     public sealed record Converged : RealtimeReport;
-
     public sealed record Reset : RealtimeReport;
-
     public sealed record Status(Option<string> Text) : RealtimeReport;
 }
 
@@ -176,6 +170,5 @@ public sealed partial class HudControl {
 
 public closed record HudEvent {
     public sealed record Clicked(HudControl Control, HudGesture Gesture) : HudEvent;
-
     public sealed record MaxPassesEdited(int MaxPasses) : HudEvent;
 }

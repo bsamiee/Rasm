@@ -10,6 +10,7 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
+using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -23,13 +24,13 @@ public closed record EditorExtension {
 
     public sealed record Attached(Func<Editor, IO<Unit>> Body) : EditorExtension;
 
-    private static readonly ConditionalWeakTable<Canvas, Ref<Seq<PanelCommands>>> s_panels = [];
+    private static readonly ConditionalWeakTable<Canvas, Atom<Seq<PanelCommands>>> s_panels = [];
 
     private sealed record PanelCommands(Seq<CanvasCommand> Items);
 
     public static IO<Unit> Attach(Editor editor, params Seq<EditorExtension> extensions)
-        => (from commands in IO.lift(() => Registered(editor, toSeq(extensions.OfType<Commands>()).Bind(static batch => batch.Items).Strict())).Flatten()
-            from attached in toSeq(extensions.OfType<Attached>()).MapM(extension => extension.Body(editor))
+        => (from commands in IO.lift(() => Registered(editor, extensions.Bind(static item => item is Commands batch ? batch.Items : []).Strict())).Flatten()
+            from attached in extensions.Choose(static item => Optional(item as Attached)).MapM(extension => extension.Body(editor))
             select unit).BracketFail().OnMainThread;
 
     public static IO<Unit> Opened(Func<Editor, IO<Unit>> attach)
@@ -66,7 +67,7 @@ public closed record EditorExtension {
     }
 
     private static IO<Unit> RegisteredPanels(Canvas canvas, PanelCommands batch)
-        => from panels in IO.lift(() => s_panels.GetValue(canvas, static _ => Ref(Seq<PanelCommands>())))
+        => from panels in IO.lift(() => s_panels.GetValue(canvas, static _ => Atom(Seq<PanelCommands>())))
            from added in Scopes.Acquired(panels.SwapIO(held => held.Add(batch)),
                _ => panels.SwapIO(held => held.Filter(item => !ReferenceEquals(item, batch)).Strict()).Map(unit))
            select unit;
@@ -76,7 +77,7 @@ public closed record EditorExtension {
                && owner.Document is { } document && ReferenceEquals(canvas.Document, document) && ReferenceEquals(document.Objects.Find(owner.InstanceId), owner)))
            from added in target.Traverse(canvas =>
                from hit in IO.lift(() => CanvasEvents.Pick(owner, canvas.Map(Mouse.Position, CoordinateSystem.Screen, CoordinateSystem.Content)))
-               from registrations in IO.lift(() => s_panels.GetValue(canvas, static _ => Ref(Seq<PanelCommands>())))
+               from registrations in IO.lift(() => s_panels.GetValue(canvas, static _ => Atom(Seq<PanelCommands>())))
                from appended in registrations.Value.Bind(batch => batch.Items.Choose(command => Placed(command, place => Matches(place, hit)))
                        .Map(command => command with { Enabled = held => registrations.Value.Exists(live => ReferenceEquals(live, batch)) && command.Enabled(held) }))
                    .MapM(command => Appended(canvas, panel, command, hit))
@@ -90,26 +91,26 @@ public closed record EditorExtension {
                 from buttons in categoryAction.Commands.MapM(child => Appended(canvas, panel, child.Under(command), pick))
                 select unit).Bracket(),
             CanvasAction.Choice choice =>
-                from checkedAt in choice.Checked.Read
-                from shown in IO.lift(static () => Ref(Seq<RadioToggle>()))
-                let refresh = shown.ValueIO.Bind(radios => choice.Checked.Read.Map(current => radios.Map(static (radio, index) => (Radio: radio, Index: index))
-                    .Filter(row => row.Radio.State != current(row.Index)).Iter(row => row.Radio.SetState(current(row.Index)))))
-                from radios in IO.lift(() => choice.Items.Map((item, index) => new RadioToggle(command.Icon.ValueUnsafe(), item.Nomen.WithSection(command.Nomen.Name),
-                    checkedAt(index), active => Selected(command, choice, index, active).Execute(canvas, Some(pick), Some(refresh))) {
-                    Enabled = command.Available(canvas, Some(pick)),
-                    Style = Styled(command),
-                }).Strict())
-                from held in shown.SwapIO(_ => radios)
+                from radios in command.Radios(choice, canvas, Some(pick), (name, active, choose) =>
+                    new RadioToggle(command.Icon.ValueUnsafe(), name.WithSection(command.Nomen.Name), active, choose) {
+                        Enabled = command.Available(canvas, Some(pick)),
+                        Style = Styled(command),
+                    }, static (radio, active) => radio.SetState(active))
                 from added in IO.lift(() => panel.AddBar(drawCategoryLabels: false, [.. radios]))
                 select unit,
             CanvasAction.Toggle toggle =>
-                from active in toggle.State.Read
-                from check in IO.lift(() => new CheckBox { Text = command.Nomen.Name, ToolTip = command.Nomen.Info, Checked = active, Enabled = command.Available(canvas, Some(pick)) })
-                let refresh = toggle.State.Read.Bind(current => when(check.Checked != current, IO.lift(() => check.Checked = current).Map(unit)).As())
-                from hooked in IO.lift(() => check.CheckedChanged += (_, _) => Optional(check.Checked).Iter(chosen =>
-                    (command with { Action = new CanvasAction.Run(_ => toggle.State.Read.Bind(current => when(current != chosen, toggle.State.Write(chosen)).As())) })
-                        .Execute(canvas, Some(pick), Some(refresh))))
-                from added in IO.lift(() => panel.Add(check))
+                command.Toggle(toggle, canvas, Some(pick), (active, choose) =>
+                    panel.AddCheck(command.Nomen.Name, active, choose, command.Nomen.Info), static (check, active) => check.Checked = active)
+                    .Map(check => ignore(check.Enabled = command.Available(canvas, Some(pick)))),
+            CanvasAction.Number number =>
+                from control in command.Bound(number.Reading, canvas, Some(pick), (initial, set) => {
+                    NumberSlider slider = new(command.Nomen, initial, value => set(number.Set(value))) { Enabled = command.Available(canvas, Some(pick)) };
+                    slider.Slider.GripDisplay = number.Grip;
+                    _ = number.GripColour.Iter(colour => slider.Slider.GripColour = colour);
+                    _ = number.Format.Iter(format => slider.Slider.Format = format);
+                    return slider;
+                }, static (control, value) => control.Slider.SetLimits(value))
+                from added in IO.lift(() => panel.AddBar(drawCategoryLabels: false, control))
                 select unit,
             CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit =>
                 IO.lift(() => panel.AddBar(drawCategoryLabels: false, new PushButton(command.Icon.ValueUnsafe(), command.Nomen, () => command.Execute(canvas, Some(pick))) {
@@ -117,9 +118,6 @@ public closed record EditorExtension {
                     Style = Styled(command),
                 })).Map(unit),
         };
-
-    private static CanvasCommand Selected(CanvasCommand command, CanvasAction.Choice choice, int index, bool active)
-        => command with { Action = new CanvasAction.Run(_ => when(active, choice.Checked.Read.Bind(current => when(!current(index), choice.Items[index].Select).As())).As()) };
 
     private static IconTextStyle Styled(CanvasCommand command) => command.Icon.IsSome ? IconTextStyle.Both : IconTextStyle.Text;
 
@@ -143,7 +141,7 @@ public closed record EditorExtension {
         return command.Action switch {
             CanvasAction.Group group => group.Commands.Bind(child => Shortcuts(child.Under(command), places)),
             CanvasAction.Choice => [],
-            CanvasAction.Run or CanvasAction.Edit or CanvasAction.Picked or CanvasAction.Toggle
+            CanvasAction.Run or CanvasAction.Edit or CanvasAction.Picked or CanvasAction.Toggle or CanvasAction.Number
                 => command.Shortcut is Keys.None || (command.Action is not CanvasAction.Picked && places.Exists(static place => place is CommandPlace.Menu))
                     ? [] : [command with { Places = places }],
         };

@@ -7,6 +7,13 @@ namespace Rasm.Skia.Interfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[SmartEnum]
+public sealed partial class FramePolicy {
+    public static readonly FramePolicy Adaptive = new();
+    public static readonly FramePolicy Preserved = new();
+    public static readonly FramePolicy PinnedChosen = new();
+}
+
 public closed record Arrangement {
     public sealed record Form : Arrangement;
 
@@ -29,9 +36,10 @@ public closed record Arrangement {
     public sealed record Table : Arrangement;
 
     public sealed record Frames : Arrangement {
+        private readonly FramePolicy? _widths;
         public Sizing Height { get; init; } = Sizing.Content;
         public Sizing Rest { get; init; } = Sizing.Content;
-        public bool PreserveWidths { get; init; }
+        public FramePolicy Widths { get => _widths ?? FramePolicy.Adaptive; init => _widths = value; }
         public Option<Metric> Chosen { get; init; }
         public Option<Metric> Hovered { get; init; }
         public Seq<Metric> Neighbours { get; init; }
@@ -40,10 +48,16 @@ public closed record Arrangement {
         public Option<Metric> DenseGap { get; init; }
         public Option<Metric> CaptionMin { get; init; }
         public UnitPoint CaptionAlignment { get; init; } = UnitPoint.Bottom;
-        public Option<(Metric BelowWidth, Metric BelowHeight, Frames Compact)> Compact { get; init; }
-        public FootprintPolicy Footprint { get; init; } = new FootprintPolicy.Exact();
-
+        public FootprintPolicy Footprint { get; init; } = FootprintPolicy.Default;
+        public Option<(Metric BelowWidth, Metric BelowHeight, Frames Compact)> Compact {
+            get => field.Map(inner => (inner.BelowWidth, inner.BelowHeight, inner.Compact with {
+                Footprint = inner.Compact.Footprint.Inherit(Footprint),
+                Widths = inner.Compact._widths ?? Widths,
+            }));
+            init;
+        }
     }
+
     public sealed record Sheets(SKMatrix Tilt, Metric Width, Factor Aspect, Limits Pitch) : Arrangement {
         public Fraction WidthShare { get; init; } = Fraction.MaxValue;
         public Option<Metric> Rise { get; init; }
@@ -62,8 +76,7 @@ public closed record Arrangement {
         public Option<Func<int, Metric>> RowHeight { get; init; }
         public Option<Metric> Spacing { get; init; }
         public Option<(Metric Height, Factor Aspect, Metric Caption)> Fit { get; init; }
-        public FootprintPolicy Footprint { get; init; } = new FootprintPolicy.Exact();
-
+        public FootprintPolicy Footprint { get; init; } = FootprintPolicy.Default;
     }
 
     public sealed record Tabs : Arrangement;

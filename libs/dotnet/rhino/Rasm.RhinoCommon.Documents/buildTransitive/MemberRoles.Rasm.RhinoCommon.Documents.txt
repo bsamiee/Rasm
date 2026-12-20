@@ -1,0 +1,5 @@
+M:Rasm.RhinoCommon.Documents.Host.Conversions.Present``1(System.Boolean,``0);OptionalWhen
+M:Rasm.RhinoCommon.Documents.Host.Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});Cleanup
+M:Rasm.RhinoCommon.Documents.Host.Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});BlockingRelease
+O:Rasm.RhinoCommon.Documents.Host.Scopes.Released;Cleanup
+O:Rasm.RhinoCommon.Documents.Host.Session.OnMainThread;UiDispatch

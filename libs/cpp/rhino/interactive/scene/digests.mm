@@ -9,6 +9,7 @@
 #include <span>
 #include <tuple>
 
+#include "rhino/interactive/scene/geometry.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/host.hpp"
 
@@ -70,9 +71,12 @@ auto Digest::accumulate(const CRhinoObject& object) -> void {
     object.GetHighlightedSubObjects(highlighted);
     object.GetSubobjectMaterialComponents(components);
     const auto material = [&object](const ON_COMPONENT_INDEX& index) -> std::tuple<ON_COMPONENT_INDEX, const CRhinoMaterial&> { return {index, object.ObjectMaterial(index)}; };
+    const auto geometry = values::borrowed(object.Geometry()).transform(Geometry::content_of);
     ON_Xform dynamic;
     const CRhinoObjectAttributes& attributes = object.Attributes();
-    add(object.RuntimeSerialNumber(),
+    add(object.ModelObjectId(),
+        object.RuntimeSerialNumber(),
+        geometry,
         object.IsDeleted(),
         object.IsHidden(),
         object.IsLocked(),
@@ -154,8 +158,10 @@ auto Digest::accumulate(const CRhinoViewport& source) -> void {
         return {info, values::borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(document, info.m_plane_id)))};
     };
     add(source.DocumentRuntimeSerialNumber(),
+        source.RuntimeSerialNumber(),
         source.ViewportId(),
         source.ChangeCounter(),
+        source.VP(),
         model,
         mark,
         marked,

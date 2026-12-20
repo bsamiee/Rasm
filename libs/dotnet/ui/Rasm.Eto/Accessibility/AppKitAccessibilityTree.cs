@@ -4,8 +4,8 @@ using CoreGraphics;
 using Foundation;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Input;
+using Rasm.Skia.Styling;
 using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
@@ -16,21 +16,28 @@ namespace Rasm.Eto.Accessibility;
 internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool> send) {
     private AccessibilityPeers<AppKitAccessibility> _elements = AccessibilityPeers<AppKitAccessibility>.Empty;
     private HashMap<Key, NSView> _native;
-    private HashMap<Key, Seq<AccessibilityNode>> _titles;
 
     internal Option<TextSession> Entering { get; private set; }
 
     internal AccessibilityTree Tree => _elements.Tree;
 
-    internal QuantityFormat Format => Tree.Format;
+    internal Seq<NSObject> Children => ChildrenFor(Tree.Roots);
 
-    internal Seq<NSObject> Children => Tree.Roots.Choose(Element);
+    internal NSAccessibilityElement[]? Navigation => NavigationFor(Tree.Roots);
 
-    internal Seq<NSAccessibilityElement> Navigation => Ordered(Tree.Roots);
+    internal Option<NSObject> Focused
+        => Entering.Bind(session => FocusFor(session.Field))
+            || Tree.Flattened.Find(static node => node.Phase.Has(StyleState.Focused)).Bind(node => FocusFor(node.FullPath));
 
-    internal Seq<NSAccessibilityElement> Ordered(Seq<AccessibilityNode> nodes)
-        => toSeq(nodes.OrderBy(static node => node.LogicalOrder))
-            .Choose(node => _elements.Peers.Find(node.FullPath).Map(static NSAccessibilityElement (element) => element));
+    internal Option<NSObject> FocusFor(Key key)
+        => Tree.Find(key).Bind(node => node.Spoken.Relations.Bind(static relations => relations.ActiveDescendant).Bind(Find) || Element(node));
+
+    internal Seq<NSObject> ChildrenFor(Seq<AccessibilityNode> nodes)
+        => nodes.Choose(Element);
+
+    internal NSAccessibilityElement[]? NavigationFor(Seq<AccessibilityNode> nodes)
+        => nodes.Exists(node => node.NativeIn(_native).IsSome) ? null
+            : [.. ChildrenFor(nodes).OfType<NSAccessibilityElement>()];
 
     internal Option<NSObject> Element(AccessibilityNode node)
         => node.NativeIn(_native).Map(static NSObject (view) => view)
@@ -38,47 +45,50 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
 
     internal Option<NSObject> Find(Key key) => Tree.Find(key).Bind(Element);
 
-    internal NSObject Parent(AccessibilityNode node) => Tree.Parents.Find(node.FullPath).Bind(Element).IfNone(pane);
+    internal Option<AccessibilityNode> Current(Key path, AppKitAccessibility peer)
+        => _elements.Current(path, peer);
 
-    internal Seq<NSObject> Titles(Key key) => _titles.Find(key).IfNone([]).Choose(Element);
+    internal bool Send(InputEvent input) => send(input);
+
+    internal NSObject Parent(AccessibilityNode node) => Tree.ParentOf(node.FullPath).Bind(Element).IfNone(pane);
 
     internal Unit SyncText(Option<TextSession> session) {
-        Option<TextSession> prior = Entering;
         Entering = session;
-        return Seq(prior, session).Somes().Map(static held => held.Field).Distinct()
-            .Choose(Tree.FindByPath)
-            .Iter(node => ignore(_elements.Peers.Find(node.FullPath).Iter(peer => ignore(peer.Update(node, this)))));
+        return unit;
     }
 
     internal Unit Publish(AccessibilityTree tree, Seq<AccessibilityNotice> notices, Option<TextSession> entering, HashMap<Key, NSView> native) {
-        AccessibilityPeers<AppKitAccessibility> next = _elements.Reconcile(tree, node => node.NativeIn(native).IsSome,
-            node => new AppKitAccessibility(pane, node.FullPath, node.Role, send));
-        _elements.Peers.Filter((key, prior) => next.Peers.Find(key).ForAll(held => !ReferenceEquals(held, prior)))
-            .Iter(static (_, peer) => peer.Dispose());
-        (_elements, _native, Entering) = (next, native, entering);
-        _titles = toHashMap(tree.Flattened.Choose(node => node.Spoken.LabelledBy.Bind(tree.Find).Map(label => (Label: label.FullPath, Node: node)))
-            .GroupBy(static held => held.Label, static held => held.Node).Select(static group => (group.Key, toSeq(group).Strict())));
-        tree.Flattened.Iter(node => _elements.Peers.Find(node.FullPath).Iter(peer => ignore(peer.Update(node, this))));
-        return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, pane, Find, tree.Find)));
+        AccessibilityPeers<AppKitAccessibility> prior = _elements;
+        Entering = entering;
+        if (!ReferenceEquals(prior.Tree, tree) || _native.PlacementsChanged(native)) {
+            AccessibilityPeers<AppKitAccessibility> next = prior.Reconcile(tree, node => node.NativeIn(native).IsSome,
+                node => new AppKitAccessibility(this, node.FullPath));
+            (_elements, _native) = (next, native);
+            prior.Peers.Filter((key, peer) => next.Peers.Find(key).ForAll(held => !ReferenceEquals(held, peer)))
+                .Iter(static (_, peer) => peer.Dispose());
+            next.Peers.Iter((key, peer) => tree.FindByPath(key).Iter(node => ignore(peer.Update(node, this))));
+        }
+
+        return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, pane, this)));
     }
 
     internal Option<NSObject> HitTest(CGPoint point)
-        => Optional(pane.Window).Bind(window => {
+        => LocalFromScreen(point).Bind(local => Tree.HitTest(local, eligible: node => node.NativeIn(_native)
+            .ForAll(view => !view.IsHiddenOrHasHiddenAncestor && view.Bounds.Contains(view.ConvertPointFromView(new CGPoint(local.X, local.Y), pane)))))
+            .Bind(Element).Map(element => element is NSView view ? view.GetAccessibilityHitTest(point) ?? view : element);
+
+    internal Option<SKPoint> LocalFromScreen(CGPoint point)
+        => Optional(pane.Window).Map(window => {
             CGPoint local = pane.ConvertPointFromView(window.ConvertPointFromScreen(point), aView: null);
-            return HitChildren(pane, Children, new SKPoint((float)local.X, (float)local.Y), point);
+            return new SKPoint((float)local.X, (float)local.Y);
         });
 
-    internal static Option<NSObject> HitChildren(NSView pane, Seq<NSObject> children, SKPoint local, CGPoint screen)
-        => children.Rev().Choose(child => child switch {
-            AppKitAccessibility element => element.HitTest(local, screen),
-            NSView view when !view.IsHiddenOrHasHiddenAncestor && view.Bounds.Contains(view.ConvertPointFromView(new CGPoint(local.X, local.Y), pane))
-                => Optional(view.GetAccessibilityHitTest(screen)) || Some<NSObject>(view),
-            _ => Option<NSObject>.None,
-        }).Head;
+    internal CGRect Screened(SKRect frame) => pane.Window is null
+        ? CGRect.Empty : NSAccessibility.GetFrameInView(pane, new CGRect(frame.Left, frame.Top, frame.Width, frame.Height));
 
     internal void Clear() {
         AccessibilityPeers<AppKitAccessibility> prior = _elements;
-        (_elements, _native, _titles, Entering) = (AccessibilityPeers<AppKitAccessibility>.Empty, [], [], None);
+        (_elements, _native, Entering) = (AccessibilityPeers<AppKitAccessibility>.Empty, [], None);
         prior.Peers.Iter(static (_, element) => element.Dispose());
     }
 }

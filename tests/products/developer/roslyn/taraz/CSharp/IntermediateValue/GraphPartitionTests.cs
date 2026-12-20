@@ -1,4 +1,4 @@
-using Taraz.CSharp;
+using Taraz.CSharp.Projections;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
@@ -17,7 +17,7 @@ public sealed class GraphPartitionTests : CSharpRuleTest<IntermediateValueRule> 
                 UndirectedGraph<int, SUndirectedEdge<int>> adjacent = new();
                 _ = adjacent.AddVertexRange(vertices);
                 adjacent.AddEdgeRange(pairs);
-                return AlgorithmExtensions.ConnectedComponents({|TRZ3055:adjacent|}, labels);
+                return AlgorithmExtensions.ConnectedComponents({|TNET0209:adjacent|}, labels);
             }
         }
         """);

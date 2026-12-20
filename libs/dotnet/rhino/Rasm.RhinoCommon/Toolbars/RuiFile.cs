@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.UI;
@@ -89,10 +88,12 @@ public sealed record RuiFile {
     // --- [REGISTRATION]
 
     private sealed class ActiveFile(HostSession owner, FrozenDictionary<(Guid Menu, Guid Item), MenuEntry<Macro>.Item> items) {
-        internal bool Closed { get; set; }
+        private readonly Atom<bool> _closed = Atom(value: false);
+
+        internal Unit SetClosed(bool closed) => ignore(_closed.Swap(_ => closed));
 
         internal Unit Update(RuiUpdateUi ui)
-            => !Closed && items.TryGetValue((ui.MenuId, ui.MenuItemId), out MenuEntry<Macro>.Item? item)
+            => !_closed.Value && items.TryGetValue((ui.MenuId, ui.MenuItemId), out MenuEntry<Macro>.Item? item)
                 ? owner.Run(CommandMenu.ActiveDocument.Bind(item.Run.Read), item.Run.Presentation.Name).Match(
                     Succ: state => ignore((ui.Text = item.Run.Presentation.Text, ui.Enabled = state.Enabled, state.Marked.Iter(held => item.Mark.Apply(ui, held)))),
                     Fail: _ => ignore((ui.Enabled = false, item.Run.Marked.Iter(_ => item.Mark.Apply(ui, false)))))
@@ -111,17 +112,28 @@ public sealed record RuiFile {
                     .Bind(static entry => entry.Items)
                     .Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome)
                     .Strict()
-            from unique in IO.lift(Conversions.Unique(items, static item => (item.Menu, item.Id)))
+            from unique in IO.lift(toSeq(items.GroupBy(static item => (item.Menu, item.Id))).Traverse(batch => {
+                MenuEntry<Macro>.Item first = batch.First();
+                return batch.Skip(1).All(first.Equals)
+                    ? (Fin<MenuEntry<Macro>.Item>)first
+                    : Fault.Of(RhinoReason.Repeated, (file, batch.Key.Menu, batch.Key.Id));
+            }).As())
             let active = new ActiveFile(owner, unique.ToFrozenDictionary(static item => (item.Menu, item.Id)))
             from activated in Scopes.Acquired(
                 IO.lift(() => Fault.Unless(s_active.TryAdd(file, active), RhinoReason.Taken, file)),
                 _ => IO.lift(() => ignore(s_active.TryRemove(new System.Collections.Generic.KeyValuePair<Guid, ActiveFile>(file, active)))).OnMainThread)
             from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
                 Fault.Unless(Registered((file, item.Menu, item.Id)), RhinoReason.Declined, item.Id, index)))
-            from synced in RuiFileEvent.For(file).Within(raised => IO.lift(() => ignore(active.Closed = raised is RuiFileEvent.Closed)))
+            from synced in RuiFileEvent.For(file).Within(raised => IO.lift(() => raised switch {
+                RuiFileEvent.Closed => active.SetClosed(closed: true),
+                RuiFileEvent.Opened => active.SetClosed(closed: false),
+                RuiFileEvent.MacroChange => unit,
+            }))
             select unit).Map(unit)).As().OnMainThread.Scoped();
 
     private static bool Registered((Guid File, Guid Menu, Guid Item) key)
-        => s_registered.Contains(key) || RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, static (_, ui) =>
-            ignore(s_active.TryGetValue(ui.FileId, out ActiveFile? file) ? file.Update(ui) : ignore(ui.Enabled = false))) && s_registered.Add(key);
+        => s_registered.Contains(key)
+            || (RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, static (_, ui) =>
+                ignore(s_active.TryGetValue(ui.FileId, out ActiveFile? file) ? file.Update(ui) : ignore(ui.Enabled = false)))
+                && s_registered.Add(key));
 }

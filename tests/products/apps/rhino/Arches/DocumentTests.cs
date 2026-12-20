@@ -1,8 +1,9 @@
-using Arches.Arcades;
-using Arches.Masonry;
-using Arches.Placement;
-using Arches.Profiles;
+using Arches.Modeling;
+using Arches.Modeling.Masonry;
+using Arches.Modeling.Placement;
+using Arches.Modeling.Profiles;
 using Arches.Viewport;
+using Arches.Viewport.Controls;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -44,13 +45,13 @@ public sealed class DocumentTests(Fixtures fixtures) {
     public async Task ThickeningAReopenedArcadeKeepsThePierAndScalesTheKeystonesOfBothBays() {
         string path = await fixtures.PathAsync("Arcade.3dm");
         using LineCurve guide = new(new Point3d(-5d, 0d, 0d), new Point3d(20d, 0d, 0d));
-        ArchRow row = new(2) { Pier = Some(5d), Rail = ArchRail.Of(guide).ThrowIfFail() };
+        Arcade row = new(2) { Pier = Some(5d), Rail = ArcadeRail.Of(guide).ThrowIfFail() };
         Arch arch = (Springings.Semicircle with {
             Ring = Some(new ArchRing(1d, 2d) { Count = 5, Keystone = true, KeyWidth = 2d, Projection = 0.5, Corner = ArcCorner.Round }),
         }).Rowed(row).ThrowIfFail();
         Assert.True(guide.Translate(Vector3d.YAxis));
         Guid id = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in Arch.Definition.Add(doc, arch)
+            from added in ArchObjects.Definition.Add(doc, arch)
             from saved in RhinoHost.Write(doc, path)
             select added));
 
@@ -58,14 +59,14 @@ public sealed class DocumentTests(Fixtures fixtures) {
         File3dmObject item = Assert.IsType<File3dmObject>(file.Objects.FindId(id));
         Brep original = Assert.IsType<Brep>(item.Geometry);
         Assert.Equal(6.5, original.GetBoundingBox(accurate: true).Max.Y, ModelGrid.Model.Absolute);
-        Assert.True(original.AttachedDictionary.TryGetDictionary(Arch.Definition.Codec.Name, out ArchivableDictionary stored));
-        Arch opened = Assert.IsType<Envelope<Arch, ArchivableDictionary>.Decoded>(Arch.Definition.Codec.FromDictionary(stored).ThrowIfFail()).Value;
+        Assert.True(original.AttachedDictionary.TryGetDictionary(ArchObjects.Definition.Codec.Name, out ArchivableDictionary stored));
+        Arch opened = Assert.IsType<Envelope<Arch, ArchivableDictionary>.Decoded>(ArchObjects.Definition.Codec.FromDictionary(stored).ThrowIfFail()).Value;
         Assert.Equal(ArcCorner.Round, opened.Ring.ToFin().ThrowIfFail().Corner);
         Arch refitted = opened.Rowed(opened.Row with { Bays = 3 }).ThrowIfFail();
         RhinoHost.PointsClose(new(0d, 0d, 0d), refitted.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(20d, 0d, 0d), refitted.Stood[^1].Span.End, ModelGrid.Model.Absolute);
         ArchState changed = ArchParameters.Ring.Written(new ArchState(opened, [], 1d), 2d).ThrowIfFail();
-        using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, changed.Arch));
+        using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, changed.Arch));
         Brep thickened = Assert.IsType<Brep>(geometry);
         using Shapes<Brep> blocks = new(toSeq(thickened.GetConnectedComponents()));
         Assert.Equal(10, blocks.Values.Count);
@@ -79,22 +80,22 @@ public sealed class DocumentTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ALineArcadeKeepsItsOwnerAndEachRemainingBayWhenThePierChanges() {
-        Arch row = Springings.Semicircle.Rowed(new ArchRow(3) { Pier = Some(2d) }).ThrowIfFail();
+        Arch row = Springings.Semicircle.Rowed(new Arcade(3) { Pier = Some(2d) }).ThrowIfFail();
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from id in Arch.Definition.Add(doc, row)
+            from id in ArchObjects.Definition.Add(doc, row)
             let owner = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)
-            let originals = Arch.Definition.ObjectIds(owner).ToFrozenSet()
-            from saved in IO.lift(Arch.Definition.State(owner))
+            let originals = ArchObjects.Definition.ObjectIds(owner).ToFrozenSet()
+            from saved in IO.lift(ArchObjects.Definition.State(owner))
             from initial in IO.lift(() => {
                 Assert.Equal(3, originals.Count);
                 Assert.Equal(row, saved);
                 Assert.All(originals, bay => Assert.IsType<Curve>(doc.Objects.FindId(bay)?.Geometry, exactMatch: false));
             })
-            from edited in Arch.Definition.Edit(doc, owner, state => state.Rowed(state.Row with { Pier = Some(4d) }))
+            from edited in ArchObjects.Definition.Edit(doc, owner, state => state.Rowed(state.Row with { Pier = Some(4d) }))
             let current = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)
-            from changed in IO.lift(Arch.Definition.State(current))
+            from changed in IO.lift(ArchObjects.Definition.State(current))
             from checkedRow in IO.lift(() => {
-                Seq<Guid> bays = Arch.Definition.ObjectIds(current);
+                Seq<Guid> bays = ArchObjects.Definition.ObjectIds(current);
                 Assert.True(originals.SetEquals(bays));
                 Assert.Equal(4d, changed.Pier);
                 BoundingBox[] bounds = [.. bays.Select(bay => Assert.IsType<Curve>(doc.Objects.FindId(bay)?.Geometry, exactMatch: false)
@@ -113,8 +114,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             from pairSpan in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
             let pair = new Arch(ArchShape.First(ArchType.Semicircular), pairSpan)
-            from original in Arch.Definition.Add(doc, pair)
-            from copy in Arch.Definition.Add(doc, pair)
+            from original in ArchObjects.Definition.Add(doc, pair)
+            from copy in ArchObjects.Definition.Add(doc, pair)
             from selected in Calls.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
             from opening in store.Now
@@ -136,7 +137,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             from span in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(6d * metre, 0d, 0d), Vector3d.ZAxis))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span)
-            from id in Arch.Definition.Add(doc, arch)
+            from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
             from opening in store.Now
@@ -169,8 +170,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from circularSpan in IO.lift(ArchSpan.Validated(new Point3d(6d * metre, 0d, 0d), new Point3d(11d * metre, 0d, 0d), Vector3d.ZAxis))
             let gothic = new Arch(ArchShape.First(ArchType.Drop), gothicSpan)
             let circular = new Arch(ArchShape.First(ArchType.Segmental), circularSpan)
-            from first in Arch.Definition.Add(doc, gothic)
-            from second in Arch.Definition.Add(doc, circular)
+            from first in ArchObjects.Definition.Add(doc, gothic)
+            from second in ArchObjects.Definition.Add(doc, circular)
             from picked in Calls.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
             let format = RhinoQuantities.Of(doc)
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(first)), format))
@@ -195,8 +196,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Equal(5d * double.Sqrt(3d) / 6d * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
             })
             from redone in UndoRecords.Redo(doc)
-            from restoredFirst in IO.lift(Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false)))
-            from restoredSecond in IO.lift(Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(second), exactMatch: false)))
+            from restoredFirst in IO.lift(ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false)))
+            from restoredSecond in IO.lift(ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(second), exactMatch: false)))
             from replayed in IO.lift(() => {
                 Assert.Equal(ArchType.Equilateral, restoredFirst.Shape.Type);
                 Assert.Equal(ArchType.Semicircular, restoredSecond.Shape.Type);

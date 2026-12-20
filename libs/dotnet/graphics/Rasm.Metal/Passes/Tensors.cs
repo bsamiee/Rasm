@@ -1,9 +1,9 @@
 using Foundation;
+using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
-using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -15,24 +15,23 @@ internal static class Tensors {
         // --- [ENCODING]
 
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
-            => (from executable in IO.lift(() => scope.Encoder.Graphs.Cached(pass).Map(scope.Stream.Resources.Hold))
-                from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
-                from inputs in Data(bound.Feeds)
-                from outputs in Data(bound.Targets)
-                from encoded in IO.lift(() => {
-                    using NSAutoreleasePool pool = new();
-                    CommandStream stream = scope.Stream.Settled();
-                    stream.Spent(executable.Value.WorkUnits);
-                    MPSGraphTensorData[] results = executable.Value.Compiled.Encode(stream, [.. inputs], [.. outputs], executionDescriptor: null);
-                    toSeq(results)
-                        .Filter(result => !outputs.Exists(output => output.Handle == result.Handle)).Iter(static result => result.Dispose());
-                })
-                select unit).Bracket();
+            => from executable in IO.lift(() => scope.Encoder.Graphs.Cached(pass).Map(scope.Stream.Resources.Hold))
+               from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
+               from encoded in IO.lift(() => {
+                   using NSAutoreleasePool pool = new();
+                   CommandStream stream = scope.Stream.Settled();
+                   stream.Spent(executable.Value.WorkUnits);
+                   CommandResources resources = stream.Resources;
+                   MPSGraphTensorData[] inputs = [.. bound.Feeds.Map(image =>
+                       resources.Hold(MPSGraphTensorData.Create(resources.Hold(new MPSImage(image.Texture, image.FeatureChannels)))))];
+                   MPSGraphTensorData[] results = executable.Value.Compiled.Encode(stream, inputs, resultsArray: null, executionDescriptor: null);
+                   IMTLCommandBuffer tail = stream.RootCommandBuffer;
+                   toSeq(results).Iter(result => ignore(resources.Hold(result)));
+                   bound.Targets.AsIterable().Iter((target, index) => resources.Hold(results[index].MPSNDArray).ExportData(tail, [target], default));
+                   stream.CommitAndContinue();
+               })
+               select encoded;
     }
-
-    private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images)
-        => images.MapM(static image => use(() => new MPSImage(image.Texture, image.FeatureChannels))
-            .Bind(static view => use(() => MPSGraphTensorData.Create(view))));
 
     extension(MPSGraphTensor) {
         public static MPSGraphTensor operator +(MPSGraphTensor x, MPSGraphTensor y) => x.Operation.Graph.Addition(x, y, name: null);

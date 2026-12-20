@@ -10,15 +10,16 @@ namespace Taraz;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class TemplateRows {
-    private static readonly CSharpParseOptions s_options = new(LanguageVersion.Preview);
+    private static readonly ImmutableArray<SyntaxTree> s_trees = ParseResources();
 
-    private static readonly ImmutableArray<SyntaxTree> s_trees = [
-        CSharpSyntaxTree.ParseText("global using System;", s_options, cancellationToken: CancellationToken.None),
-        .. typeof(TemplateRows).Assembly.GetManifestResourceNames()
-            .Where(static name => name.EndsWith(".cs", StringComparison.Ordinal))
-            .OrderBy(static name => name, StringComparer.Ordinal)
-            .Select(static name => CSharpSyntaxTree.ParseText(Read(name), s_options, name, cancellationToken: CancellationToken.None)),
-    ];
+    private static ImmutableArray<SyntaxTree> ParseResources() {
+        CSharpParseOptions options = new(LanguageVersion.Preview);
+        return [
+            CSharpSyntaxTree.ParseText($"global using {typeof(Delegate).Namespace};", options, cancellationToken: CancellationToken.None),
+            .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => string.Equals(Path.GetExtension(name), ".cs", StringComparison.Ordinal))
+                .OrderBy(static name => name, StringComparer.Ordinal).Select(name => CSharpSyntaxTree.ParseText(Read(name), options, name, cancellationToken: CancellationToken.None)),
+        ];
+    }
 
     internal static Compilation Compile(CompilationStart host, CancellationToken token) {
         Compilation rows = host.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees);
@@ -30,13 +31,15 @@ internal static class TemplateRows {
     internal static IEnumerable<BoundTemplate> Bind(CompilationStart host, CancellationToken token) {
         Compilation compilation = Compile(host, token);
         INamedTypeSymbol? ruleAttribute = compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.RuleAttribute");
+        INamedTypeSymbol? rowType = compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.Template");
         return from type in CallGraph.Types(compilation.Assembly.GlobalNamespace)
                from method in type.GetMembers().OfType<IMethodSymbol>()
                let rule = FindAttribute(method, ruleAttribute)?.ConstructorArguments is [{ Value: string id }] ? host.Descriptor(id) : null
                where rule is not null
                from reference in method.DeclaringSyntaxReferences
                let body = compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(reference.GetSyntax(token), token)
-               from row in body.Descendants(static part => part is not IObjectCreationOperation).OfType<IObjectCreationOperation>()
+               from row in body.Descendants(part => part is not IObjectCreationOperation creation || !IsSame(creation.Type, rowType)).OfType<IObjectCreationOperation>()
+               where IsSame(row.Type, rowType)
                let inputs = CallGraph.Inputs(row)
                where inputs.Length > 1
                let output = Lambda(inputs[0])

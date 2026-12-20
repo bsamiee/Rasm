@@ -32,13 +32,22 @@ static_assert(sizeof(Glitch_corruption) == 136U && alignof(Glitch_corruption) ==
 template <typename Read>
 inline auto glitch_block(const metal_scatter_parameters blocks, const float2 point, const Read read, const float2 footprint = float2(0.0F)) -> float4 {
     const float2 half_pixel = footprint * 0.5F;
+    const bool integrate = metal::any(footprint > 0.0F);
     const auto reach = [&](const float size, const float, const Scatter_lattice) { return size + metal::max(half_pixel.x, half_pixel.y); };
-    return scatter_fold(blocks, point, reach, 0.0F, read, float4(0.0F), [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice) {
+    const float4 found = scatter_fold(blocks, point, reach, 0.0F, read, float4(0.0F), [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice) {
         const float2 overlap = metal::min(offset + half_pixel, element.size) - metal::max(offset - half_pixel, -element.size);
         const float2 covered = safe_div(metal::max(overlap, 0.0F), footprint, float2(metal::abs(offset) <= element.size));
-        const float share = covered.x * covered.y * element.share * element.gain;
-        return share > 0.0F && (held.z == 0.0F || element.magnitude > held.w) ? float4(element.draw.xy, share, element.magnitude) : held;
+        const float coverage = metal::saturate(covered.x * covered.y * element.share);
+        const float share = coverage * element.gain;
+        const auto layered = [&] {
+            const float3 signal = metal::fma(held.xyz, float3(1.0F - coverage), float3(element.draw.xy, 1.0F) * share);
+            return float4(signal, metal::max(held.w, element.magnitude));
+        };
+        const bool strongest = held.z == 0.0F || element.magnitude > held.w;
+        const float4 selected = share > 0.0F && strongest ? float4(element.draw.xy, share, element.magnitude) : held;
+        return integrate && share > 0.0F ? layered() : selected;
     });
+    return integrate && found.z > 0.0F ? float4(found.xy / found.z, found.zw) : found;
 }
 
 inline auto glitch_block(const metal_scatter_parameters blocks, const float aspect, const float2 point, const float2 extent) -> float4 {
@@ -53,9 +62,8 @@ inline auto glitch_offsets_at(const float2 point, const float2 extent, const Gli
         return float2(parameters.shift) * (2.0F * block.xy - 1.0F) * block.z;
     };
     const bool tears = parameters.tear != 0.0F && parameters.tear_period > 0.0F;
-    const float2 frame = tears || parameters.jitter != 0.0F
-                             ? metal::simd_broadcast_first(metal::simd_is_first() ? unit_draws(int4(0), branch(seeded(parameters.blocks.seed), 3U)).xy : float2(0.0F))
-                             : float2(0.0F);
+    const float2 frame =
+        tears || parameters.jitter != 0.0F ? metal::simd_broadcast_first(metal::simd_is_first() ? unit_draws(int4(0), branch(seeded(parameters.blocks.seed), 3U)).xy : float2(0.0F)) : float2(0.0F);
     const auto torn = [&] {
         const float period = parameters.tear_period;
         const float phase = metal::fract(coordinate_remainder(point.y, period) / period + frame.x);

@@ -65,7 +65,7 @@ internal static class DarkroomInterface {
         RowHeight = Some<Func<int, Metric>>(static span => new Metric.Points(span is 1 ? 55f : 92f)),
     };
 
-    internal static Operation<DarkroomState> Find { get; } = Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Search"),
+    internal static Rasm.Skia.Interfaces.Operation<DarkroomState> Find { get; } = Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Search"),
         static room => DarkroomPanel.Interface.Show(room.Document, expand: true).Bind(static shown => shown.Session.Show(static session => {
             SessionLayout look = session.Layout with { Tool = Picture };
             return session with {
@@ -138,11 +138,11 @@ internal static class DarkroomInterface {
 
     // --- [PANEL]
 
-    private static View Panel(SessionView session, Tool<DarkroomState> page, Option<View> tabs, TextField search, Form<DarkroomState> form) {
+    private static View Panel(SessionView session, Tool<DarkroomState> page, Option<View> tabs, Option<TextField> search, Form<DarkroomState> form) {
         SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(session.Stage.Bounds.Size);
         CultureInfo culture = form.State.Format.Culture;
         bool look = page.Key == Picture;
-        bool finding = search.Value.Value.IsSome;
+        bool finding = search.Exists(static entry => entry.Value.Value.IsSome);
         Option<Angle> accent = form.State.Targets.Head.Bind(static room => room.Picture.Accent)
             .Filter(_ => !form.State.Held.Exists(static key => key.Within(LightPoint.Warmth.Key)
                 || key.Within(LightPoint.Kelvin.Key) || key.Within(LightPoint.Tint.Key)));
@@ -160,9 +160,9 @@ internal static class DarkroomInterface {
         View rail = new View.Flex(PhysicalAxis.Vertical, [
             .. header,
             .. header.IsEmpty ? [] : Seq(Rule(PhysicalAxis.Horizontal)),
-            .. field ? Seq(SearchEntry(culture, search, form.State)) : [],
+            .. search.Filter(_ => field).Map(entry => SearchEntry(culture, entry, form.State)).ToSeq(),
         ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
-        View body = form.State.Targets.Head.Map(room => page.Key switch {
+        View body = form.State.Targets.Head.Map(room => ViewportStyleEditor.Body(room, layout, form).IfNone(() => page.Key switch {
             var key when key == Views => QueuePlanning.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
             _ when room.RenderingPreview => RenderPanel(room, form.State, look ? new Form<DarkroomState>(form.State, new Group<DarkroomState>(RenderRows.Rendering(room, culture))) {
@@ -170,12 +170,12 @@ internal static class DarkroomInterface {
             } : form),
             _ when !look => RenderPanel(room, form.State, new View.Flex(PhysicalAxis.Vertical,
                 room.Picture.Frame.IsSome ? form : EmptyPicture(room, form.State, look: false),
-                new SceneLightPanel(room, form.State).Drawn()) { Gap = Gap.Group }),
+                new SceneLightPanel(room, form).Drawn()) { Gap = Gap.Group }),
             _ when finding && room.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when room.Picture.Frame.IsNone => RenderPanel(room, form.State, EmptyPicture(room, form.State, look: true)),
             _ when layers => new EffectLayers(room, form).Grown(),
             _ => GradePanel.Of(room, form, axis),
-        }).IfNone(static () => new View.Layers());
+        })).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body with { Key = page.Key }) {
             Gap = Gap.Group,
             Style = new(StyleRole.Panel) { Tint = accent, Rules = accent.IsSome ? s_tintedDock : StyleSheet.Empty },
@@ -227,7 +227,7 @@ internal static class DarkroomInterface {
 
     private static View RenderPanel(DarkroomState room, Snapshot<DarkroomState> state, View content) {
         CultureInfo culture = state.Format.Culture;
-        Option<Operation<DarkroomState>> next = Conversions.Present(room.Run.InProgress || room.CanRender, RenderRows.Primary(room, culture));
+        Option<Rasm.Skia.Interfaces.Operation<DarkroomState>> next = Conversions.Present(room.Run.InProgress || room.CanRender, RenderRows.Primary(room, culture));
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. next.Map(operation => {
@@ -328,6 +328,7 @@ internal static class DarkroomInterface {
 public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPanel>(document), IDefined<HostView.Panel> {
     internal static RhinoInterface<DarkroomState> Interface { get; } =
         new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Mounted) {
+            Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Layers),
             Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, ModelRequirements = WidgetNeeds.Keys,
             Observe = static (doc, shown) => Scopes.Released(OutputProof.Cancel(doc)) >> DeliveryReading.Observe(doc, shown),
         };

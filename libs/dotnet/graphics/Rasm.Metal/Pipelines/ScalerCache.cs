@@ -300,7 +300,7 @@ internal static class Upscaling {
                 ignore(scope.Stream.Resources.Lent(read.Add(written)));
                 try {
                     configure();
-                    System.Array.ForEach(inputs, static input => input.Bind(input.Texture.Match<IMTLTexture?>(Some: identity, None: static () => null)));
+                    System.Array.ForEach(inputs, static input => input.Bind(input.Texture.ValueUnsafe()));
                     output.Bind(written);
                     encode(scope.Stream.RootCommandBuffer);
                     return temporal ? Submitted() : unit;

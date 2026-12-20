@@ -57,49 +57,46 @@ public static class Commits {
             => (from docSerial in IO.lift(() => doc.RuntimeSerialNumber)
                 from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
                 from outcome in IO.liftVAsync(() => edit.RunAsync(scope)).Try().runFin.As()
-                from live in Live(docSerial)
-                from committed in live.Match(
-                    Some: open => Finish(open, docSerial, serial, outcome),
-                    None: () => IO.lift(outcome.Map(static value => new Committed<T>(value, new Recording.Empty()))))
+                from committed in IO.lift(() => Finish(docSerial, serial, outcome)).OnMainThread
                 select committed).Uninterrupted;
 
-        static IO<Committed<T>> Finish(RhinoDoc open, uint docSerial, uint serial, Fin<T> outcome) {
-            IO<Unit> end = (open.CurrentUndoRecordSerialNumber == serial
-                    ? IO.lift(() => Fault.Unless(open.EndUndoRecord(serial), RhinoReason.Declined, serial)).OnMainThread
-                    : unitIO)
-                .MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))));
-            IO<int> position = IO.lift(() => System.Array.FindIndex(open.GetUndoRecords(), record => record.SerialNumber == serial)).OnMainThread;
-            return end >> position.Bind(Complete);
+        static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome)
+            => RhinoDoc.FromRuntimeSerialNumber(document) is { IsClosing: false } open
+                ? Complete(open, serial, outcome)
+                : outcome.Map(static value => new Committed<T>(value, new Recording.Empty()));
 
-            IO<Committed<T>> Complete(int index)
-                => outcome.Match(
-                    Succ: value => IO.pure(new Committed<T>(value, index >= 0 ? new Recording.Own(serial) : new Recording.Empty())),
-                    Fail: error => Rollback(docSerial, serial, index)
-                        .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Committed<T>>(error));
+        static Fin<Committed<T>> Complete(RhinoDoc open, uint serial, Fin<T> outcome) {
+            Fin<Unit> ended = Try.lift<Unit>(() => Fault.Unless(
+                open.CurrentUndoRecordSerialNumber != serial || open.EndUndoRecord(serial), RhinoReason.Declined, serial)).Run();
+            return ended.MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
+                .Bind(_ => outcome.Match<Fin<Committed<T>>>(
+                    Succ: value => new Committed<T>(value,
+                        !open.IsClosing && open.GetUndoRecords().Any(record => record.SerialNumber == serial) ? new Recording.Own(serial) : new Recording.Empty()),
+                    Fail: Rejected));
+
+            Fin<Committed<T>> Rejected(Error original)
+                => Try.lift<Unit>(() => Rollback(open, serial)).Run()
+                    .MapFail(failure => Error.Many(Seq(original, failure)))
+                    .Bind(_ => Fin.Fail<Committed<T>>(original));
         }
     }
 
-    private static IO<Unit> Rollback(uint docSerial, uint serial, int position)
-        => position switch {
-            < 0 => unitIO,
-            _ => Live(docSerial).Bind(live => live.Match(
-                Some: open => (
-                    from expected in IO.lift(() => open.GetUndoRecords() is var records && records.Length > position && records[position].SerialNumber == serial
-                        ? Fin.Succ(toSeq(records.Take(position + 1)).Map(static record => record.SerialNumber).Strict())
-                        : Fault.Of(RhinoReason.Mismatched, serial, position))
-                    from step in UndoRecords.UndoTo(open, serial)
-                    from matched in IO.lift(Fault.Unless(step.Completed == expected.Count, RhinoReason.Mismatched, (serial, step.Completed, expected.Count)))
-                    from stillLive in Live(docSerial)
-                    from cleared in stillLive.Match(
-                        Some: active => IO.lift(() => toSeq(active.GetRedoRecords()).Map(static record => record.SerialNumber).Strict() switch {
-                            { IsEmpty: true } => unitIO,
-                            var redos when redos == expected.Rev() => IO.lift(active.ClearRedoRecords),
-                            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, serial, position)),
-                        }).Flatten(),
-                        None: static () => unitIO)
-                    select unit).OnMainThread,
-                None: static () => unitIO)),
-        };
+    private static Fin<Unit> Rollback(RhinoDoc doc, uint serial) {
+        return doc is { IsClosing: false, UndoActive: false, RedoActive: false, CurrentUndoRecordSerialNumber: 0u }
+            && doc.GetUndoRecords() is [{ SerialNumber: var head }, ..] && head == serial
+            ? Reverted()
+            : unit;
+
+        Fin<Unit> Reverted() {
+            uint document = doc.RuntimeSerialNumber;
+            bool redoEmpty = doc.GetRedoRecords().Length is 0;
+            return Fault.Unless(doc.Undo(), RhinoReason.Declined, serial).Map(_ =>
+                Optional(RhinoDoc.FromRuntimeSerialNumber(document))
+                    .Filter(open => redoEmpty && !open.IsClosing && open.CurrentUndoRecordSerialNumber is 0u
+                        && open.GetRedoRecords() is [{ SerialNumber: var redo }] && redo == serial)
+                    .Iter(static open => open.ClearRedoRecords()));
+        }
+    }
 
     // --- [REDRAW]
 

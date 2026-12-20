@@ -123,7 +123,7 @@ public sealed class RenderBody {
         Seq<NamedValue> original = toSeq(properties).Strict();
         return _owner.Run(_definition.Engine.Decals.Traverse(decals => decals.Edit(original)).As())
             .IfFail(Option<Seq<NamedValue>>.None)
-            .Match(Some: static edited => (true, edited.ToList()), None: () => (false, original.ToList()));
+            .Match<(bool, List<NamedValue>)>(Some: static edited => (true, [.. edited]), None: () => (false, [.. original]));
     }
 
     public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Engine.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));

@@ -1,5 +1,4 @@
 #import <Metal/Metal.h>
-#include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
 
 #include <algorithm>
@@ -11,10 +10,10 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "metal/compute.hpp"
@@ -62,7 +61,7 @@ constexpr Transfer_gamma_parameters default_gamma{.transfer = {.inverted = 0U}, 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std::expected<id<MTLTexture>, Compute_error> {
-    const float inverse = 1.0F / static_cast<float>(std::max(1U, size - 1U));
+    const float inverse = 1.0F / static_cast<float>(std::max(2U, size) - 1U);
     const auto entries = std::views::indices(size * size * size) | std::views::transform([size, inverse](std::uint32_t at) {
         const auto level = [size, inverse](std::uint32_t axis) { return static_cast<float>(axis % size) * inverse; };
         return std::array{std::pow(level(at), 0.95F), level(at / size) * 1.02F, std::pow(level(at / (size * size)), 1.05F), 1.0F};
@@ -73,12 +72,13 @@ auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std:
 auto grade_chain(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return stitched_of(harness,
         extent_of(state),
-        std::array{step("unpremultiply"), step("primary", default_primary), step("gamut_compression", default_gamut), step("aces_fitted"), step("transfer_gamma", default_gamma), step("premultiply")});
+        std::array{step("unpremultiply"), step("primary", default_primary), step("gamut_compression", default_gamut), step("aces_fitted"), step("transfer_gamma", default_gamma), step("premultiply")},
+        {.alpha = metal_pixel_alpha_premultiplied});
 }
 
 auto grading(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const auto row_of = [](std::size_t knots, float gain, auto value, std::span<const std::array<float, 4>> prefix = {}) static {
-        const auto header = std::views::single(std::array{static_cast<float>(knots), gain, 0.0F, 0.0F});
+        const std::array<std::array<float, 4>, 1> header{{{static_cast<float>(knots), gain, 0.0F, 0.0F}}};
         const auto offset = prefix.size() + header.size();
         const auto points = std::views::indices(std::bit_ceil(offset + knots) - offset) | std::views::transform([&](std::size_t at) {
             const float knot = static_cast<float>(std::min(at, knots - 1U)) / static_cast<float>(knots - 1U);
@@ -175,11 +175,17 @@ auto cube_of(const Compute_harness& harness, const benchmark::State& state, Lut_
 
 auto composite_of(const Compute_harness& harness, const benchmark::State& state, Composited_parameters composition) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
+    const auto storage = harness.device().supports32BitFloatFiltering ? Sample_storage::float32 : Sample_storage::float16;
+    const auto matte_of = [&] -> std::expected<std::optional<id<MTLTexture>>, Compute_error> {
+        return composition.masks == 0U
+                   ? std::expected<std::optional<id<MTLTexture>>, Compute_error>{std::in_place}
+                   : image_of(harness, extent, 3U, Content::natural, metal_pixel_alpha_premultiplied, storage).transform([](id<MTLTexture> matte) static { return std::optional{matte}; });
+    };
     return lift(
-        [&](id<MTLTexture> layer, id<MTLTexture> matte, id<MTLBuffer> origin) {
+        [&](id<MTLTexture> layer, const std::optional<id<MTLTexture>>& matte, id<MTLBuffer> origin, id<MTLTexture> output) {
             const auto masks = std::views::indices(composition.masks) | std::views::transform([&](std::uint32_t at) {
                 return record_bytes(Mask_parameters{
-                    .matte = table_handle(matte),
+                    .matte = table_handle(*matte),
                     .operation = at == 0U ? mask_operation_code_multiply : mask_operation_code_add,
                     .inverted = at % 2U,
                     .key = mask_key_code_luminance,
@@ -188,24 +194,19 @@ auto composite_of(const Compute_harness& harness, const benchmark::State& state,
                 });
             });
             const auto record = std::views::concat(std::as_bytes(std::span{&composition, 1U}), masks | std::views::join) | std::ranges::to<std::vector>();
+            const auto reads = matte ? std::vector<id<MTLAllocation>>{*matte} : std::vector<id<MTLAllocation>>{};
+            const auto matte_bytes = storage == Sample_storage::float32 ? texel_bytes : half_texel_bytes;
             return harness.upload(record).and_then([&](id<MTLBuffer> settings) {
-                return filter_of(harness,
-                    extent,
-                    {.entry = "composited",
-                        .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
-                        .textures = {{.index = 2, .texture = layer}},
-                        .indirect_resources = composition.masks > 0U ? std::vector<id<MTLAllocation>>{matte} : std::vector<id<MTLAllocation>>{}},
-                    {.reads = 2UZ + composition.masks});
+                return sampled_workload(
+                    harness, extent, output, extent.pixels() * (2U * texel_bytes + composition.masks * matte_bytes), {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> backdrop) {
+                        return kernel({.entry = "composited", .indirect_resources = reads}, extent, output, {backdrop, layer}, {settings, origin});
+                    });
             });
         },
-        image_of(harness, extent, 2U),
-        image_of(harness, extent, 3U),
-        harness.upload(std::views::single(metal_grid_origin{})));
-}
-
-template <typename Build>
-[[gnu::aligned(128)]] auto color_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Build build) -> void {
-    run_workload(state, context, [&](const Compute_harness& harness) { return build(harness, state); });
+        image_of(harness, extent, 2U, Content::natural, metal_pixel_alpha_premultiplied),
+        matte_of(),
+        harness.upload(std::views::single(metal_grid_origin{})),
+        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
 }
@@ -213,20 +214,17 @@ template <typename Build>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    const auto add = [&]<typename Build>(std::string name, Build build, const auto&... axes) {
-        sized(*benchmark::RegisterBenchmark(std::move(name), color_case<Build>, context, std::move(build)), resolutions, axes...);
-    };
     const auto composite = [](Blending_mode_code mode, Pixel_alpha_composition_mode_code alpha = pixel_alpha_composition_mode_code_src_over, std::uint32_t masks = 0U) static {
         return std::bind_back(composite_of, Composited_parameters{.mode = mode, .opacity = 0.78F, .alpha = alpha, .masks = masks});
     };
     constexpr Parameter lattice{.name = "lattice", .values = lattice_sizes};
-    add("imaging/color/grade_chain", grade_chain);
-    add("imaging/color/grading", grading);
-    add("imaging/color/cube/trilinear", std::bind_back(cube_of, lut_interpolation_code_trilinear), lattice);
-    add("imaging/color/cube/tetrahedral", std::bind_back(cube_of, lut_interpolation_code_tetrahedral), lattice);
-    add("imaging/color/composited/normal", composite(blending_mode_code_normal));
-    add("imaging/color/composited/hue", composite(blending_mode_code_hue));
-    add("imaging/color/composited/masked", composite(blending_mode_code_overlay, pixel_alpha_composition_mode_code_plus, 2U));
+    register_workload(context, "imaging/color/grade_chain", grade_chain);
+    register_workload(context, "imaging/color/grading", grading);
+    register_workload(context, "imaging/color/cube/trilinear", std::bind_back(cube_of, lut_interpolation_code_trilinear), lattice);
+    register_workload(context, "imaging/color/cube/tetrahedral", std::bind_back(cube_of, lut_interpolation_code_tetrahedral), lattice);
+    register_workload(context, "imaging/color/composited/normal", composite(blending_mode_code_normal));
+    register_workload(context, "imaging/color/composited/hue", composite(blending_mode_code_hue));
+    register_workload(context, "imaging/color/composited/masked", composite(blending_mode_code_overlay, pixel_alpha_composition_mode_code_plus, 2U));
 }
 
 }

@@ -27,7 +27,7 @@ public sealed class SurfaceFitTests {
         => ModelGrid.Frame.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (frame, u, v) => {
             PointGrid grid = PointGrid.Validated([frame.Origin, frame.PointAt(0, 3), frame.PointAt(8, 0), frame.PointAt(8, 3, 5)], 2).ThrowIfFail();
 
-            using Surface patch = await RhinoHost.RunAsync(new SurfaceFit.Corners().Run(ModelGrid.Model, grid).Bind(static made => made.Only));
+            using Surface patch = await RhinoHost.RunAsync(new SurfaceFit.Corners().Single(ModelGrid.Model, grid));
 
             Point3d point = patch.PointAt(patch.Domain(0).ParameterAt(u), patch.Domain(1).ParameterAt(v));
             RhinoHost.PointsClose(frame.PointAt(8d * u, 3d * v, 5d * u * v), point, ModelGrid.Model.Absolute);

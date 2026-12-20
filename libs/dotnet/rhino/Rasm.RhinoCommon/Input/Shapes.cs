@@ -144,10 +144,15 @@ public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Optio
             .Map(static answer => Acquired(answer.Status, answer.Shape, shape => (shape, Conversions.Present(answer.Deformable, (answer.Degree, answer.Count)))));
 
     private unsafe Fin<rhino_shape_answer> WithRadial(RhinoDoc doc, string prompt) {
-        Point3d first, second, third;
+        Point3d first;
+        Point3d second;
+        Point3d third;
         double size;
-        int degree, count;
-        bool allow, deformable, linetype;
+        int degree;
+        int count;
+        bool allow;
+        bool deformable;
+        bool linetype;
         string? radius = NativeShape.Text(RadiusPrompt);
         fixed (char* text = radius) {
             return Acquire(doc, prompt, new rhino_radial_request {
@@ -258,7 +263,10 @@ public sealed record CircleRequest : RadialRequest<Circle> {
 
     private protected override unsafe Fin<rhino_shape_answer> Acquire(RhinoDoc doc, string prompt, rhino_radial_request radial) {
         Plane plane;
-        bool diameterMode, size, vertical, verticalOption;
+        bool diameterMode;
+        bool size;
+        bool vertical;
+        bool verticalOption;
         string? second = NativeShape.Text(SecondPrompt);
         string? third = NativeShape.Text(ThirdPrompt);
         string? diameter = NativeShape.Text(DiameterPrompt);

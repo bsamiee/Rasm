@@ -9,7 +9,9 @@ namespace Taraz;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record ResultFamily(ImmutableArray<ISymbol> Members, ImmutableArray<object?> Values, ImmutableArray<ISymbol> Refusing, ImmutableArray<ISymbol> Guards = default) {
+internal sealed record ResultFamily(
+    ImmutableArray<ISymbol> Members, ImmutableArray<object?> Values, ImmutableArray<ISymbol> Refusing, ImmutableArray<ISymbol> Guards = default,
+    ImmutableArray<ISymbol> CachedProperties = default) {
     internal string ValueText
         => string.Join(" or ", Values.Select(static value => value switch {
             null => "null",
@@ -49,8 +51,16 @@ internal sealed class TestSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> PositiveGuards { get; } = host.Members("O:System.ArgumentOutOfRangeException.ThrowIfNegativeOrZero");
 
-    internal ImmutableArray<ISymbol> Elements { get; } = host.Members(
-        "O:System.Linq.Enumerable.First", "O:System.Linq.Enumerable.Last", "O:System.Linq.Enumerable.Single", "O:System.Linq.Enumerable.ElementAt");
+    internal ImmutableArray<IMethodSymbol> Elements { get; } = GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.First), nameof(Enumerable.Last), nameof(Enumerable.Single))
+        .RemoveAll(static method => method.Parameters.Length is not 1);
+
+    internal ImmutableArray<IMethodSymbol> PositionalElements { get; } = GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.ElementAt));
+
+    internal INamedTypeSymbol? EmptyException { get; } = host.Type(typeof(InvalidOperationException));
+
+    internal INamedTypeSymbol? PositionException { get; } = host.Type(typeof(ArgumentOutOfRangeException));
+
+    internal INamedTypeSymbol? ArrayIndexException { get; } = host.Type(typeof(IndexOutOfRangeException));
 
     internal ImmutableArray<ISymbol> Positions { get; } = host.Members(
         "O:System.String.Substring", "O:System.String.Remove", "O:System.String.Insert", "O:System.MemoryExtensions.AsSpan", "O:System.MemoryExtensions.AsMemory",
@@ -161,7 +171,7 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
                 SpecialType.System_Byte => new((double)unchecked((byte)(int)number)),
                 SpecialType.System_UInt16 => new((double)unchecked((ushort)(int)number)),
                 SpecialType.System_UInt32 => new((double)unchecked((uint)(int)number)),
-                SpecialType.System_UInt64 => new(unchecked((ulong)(int)number)),
+                SpecialType.System_UInt64 => new((double)unchecked((ulong)(int)number)),
                 SpecialType.System_UIntPtr => default,
                 _ => value,
             },
@@ -261,7 +271,8 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
             => IsOneOf(target, family.Refusing) || value switch {
                 null => parameter is { NullableAnnotation: NullableAnnotation.NotAnnotated, Type.IsReferenceType: true }
                     && FindAttribute(parameter, tests.AllowNull) is null && FindAttribute(parameter, tests.NotNull) is null,
-                Array => parameter.Ordinal is 0 && IsOneOf(target, tests.Elements),
+                Array => parameter.Ordinal is 0 && ((IsOneOf(target, tests.Elements) && !HandlesException(operand, tests.EmptyException))
+                    || (IsOneOf(target, tests.PositionalElements) && !HandlesException(operand, tests.PositionException))),
                 < 0d => parameter.Type.SpecialType is SpecialType.System_Int32 && tests.TakesPosition(target),
                 _ => false,
             };
@@ -269,7 +280,8 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
             IMemberReferenceOperation { Instance: var instance, Member.ContainingType.IsExtension: false } member when value is null && instance == operand => member,
             IInvocationOperation { Instance: var instance, TargetMethod.ContainingType.IsExtension: false } call when value is null && instance == operand => call,
             IForEachLoopOperation { Collection: var collection } when value is null && collection == operand => operand,
-            IArrayElementReferenceOperation element when element.ArrayReference == operand && value is null or Array => element,
+            IArrayElementReferenceOperation element when element.ArrayReference == operand
+                && (value is null || (value is Array && !HandlesException(element, tests.ArrayIndexException))) => element,
             IArrayElementReferenceOperation element when element.ArrayReference != operand && value is < 0d => element,
             IArrayCreationOperation { DimensionSizes: var sizes } array when value is < 0d && sizes.Contains(operand) => array,
             IConversionOperation { OperatorMethod: { Parameters: [var parameter] } method } conversion when Refuses(parameter, method) => conversion,
@@ -282,11 +294,22 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
         ImmutableArray<IOperation> readDefinitions = flow.Definitions(read);
         bool singleOrigin = flow.ReachingDefinitions(read) is [var result] && result.Syntax == operation.Syntax;
         ImmutableArray<IOperation> operands = family.Guards.IsDefaultOrEmpty ? [] : CallGraph.Inputs(operation);
+        bool RepeatsCachedRead(IOperation tested)
+            => value is null && operation is IPropertyReferenceOperation { Instance: { } receiver, Property: var property, Arguments.IsEmpty: true }
+            && !family.CachedProperties.IsDefaultOrEmpty && IsOneOf(property, family.CachedProperties)
+            && flow.ReachingDefinitions(tested) is [IPropertyReferenceOperation { Instance: { } earlier, Arguments.IsEmpty: true } guard]
+            && SymbolEqualityComparer.Default.Equals(guard.Property, property)
+            && flow.ReachingDefinitions(earlier) is [var original] && flow.ReachingDefinitions(receiver) is [var current]
+            && (original is IParameterReferenceOperation or IInstanceReferenceOperation
+                ? IsSameValue(original, current)
+                : original.Syntax == current.Syntax && (!flow.Reaches(guard, current, static _ => false)
+                    || !flow.Reaches(current, operation, step => step.Syntax == guard.Syntax)));
+
         bool IsResult(IOperation tested)
             => SkipConversions(tested) is var stripped
             && ((IsSameValue(stripped, read) && flow.Definitions(stripped).SequenceEqual(readDefinitions))
                 || (singleOrigin && flow.ReachingDefinitions(tested) is [var source] && source.Syntax == operation.Syntax)
-                || (operation is IPropertyReferenceOperation && (flow.SameOrigin(tested, operation, static _ => true) || OperationShape.Equivalent(stripped, operation))));
+                || RepeatsCachedRead(tested));
         bool Confirms(IOperation condition, bool outcome)
             => outcome && !operands.IsEmpty && SkipConversions(condition) is IInvocationOperation test && IsOneOf(test.TargetMethod, family.Guards)
                 && CallGraph.Inputs(test) is var arguments && operands.Length == arguments.Length

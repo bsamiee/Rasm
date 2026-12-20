@@ -45,7 +45,7 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
         => this switch {
             Convex =>
                 (from geometry in subject.Collection(conditions.Tolerances)
-                 from result in Shapes.Captured(() => (Hull: PolylineCurve.CreateConvexHull2d(
+                 from result in Scopes.Captured(() => (Hull: PolylineCurve.CreateConvexHull2d(
                      [.. geometry.Coordinates.Select(static at => new Point2d(at.X, at.Y))], out int[] vertices), Vertices: vertices), static result => [result.Hull])
                  from hull in Calls.Of(() => result.Hull)
                  from placed in Calls.Accepted(() => hull.Transform(Transform.PlaneToPlane(Plane.WorldXY, subject.Plane)))

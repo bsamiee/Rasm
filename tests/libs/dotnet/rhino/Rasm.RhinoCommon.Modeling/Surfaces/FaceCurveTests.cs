@@ -49,7 +49,7 @@ public sealed class FaceCurveTests {
             Interval domain = new(2, 10);
             using LineCurve space = new(frame.PointAt(-2, 1), frame.PointAt(10, 5)) { Domain = domain };
             FaceCurve.Pullback pullback = new(space) { Domain = Some(new Interval(domain.T0 + start, domain.T0 + end)) };
-            using Curve uv = await RhinoHost.RunAsync(pullback.Run(ModelGrid.Model, surface).Bind(static made => made.Only));
+            using Curve uv = await RhinoHost.RunAsync(pullback.Single(ModelGrid.Model, surface));
             RhinoHost.PointsClose(new Point3d(-2d + 12d * start / domain.Length, 1d + 4d * start / domain.Length, 0d), uv.PointAtStart, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(-2d + 12d * end / domain.Length, 1d + 4d * end / domain.Length, 0d), uv.PointAtEnd, ModelGrid.Model.Absolute);
         }, iter: 12);

@@ -11,6 +11,7 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Pipelines;
+using TinyEXR;
 
 namespace Rasm.Metal.Passes;
 
@@ -50,27 +51,28 @@ internal sealed class PassGraph {
         return digest;
     }
 
-    internal Fin<UInt128> Digest(PixelPass pass)
-        => _digests.TryGetValue(pass, out UInt128 known)
+    internal Fin<UInt128> Digest(PixelPass root) {
+        return _digests.TryGetValue(root, out UInt128 known)
             ? known
-            : Monad.recur(
-                new Walk([(pass, false)], ImmutableHashSet.Create<PixelPass>(ReferenceEqualityComparer.Instance)),
-                walk => Advanced(walk, pass)).As();
+            : Monad.recur<Fin, Walk, UInt128>(
+                new([(root, false)], ImmutableHashSet.Create<PixelPass>(ReferenceEqualityComparer.Instance)), Advance).As();
 
-    private Fin<Next<Walk, UInt128>> Advanced(Walk walk, PixelPass root)
-        => walk.Stack switch {
-            [] => Next.Done<Walk, UInt128>(_digests[root]),
-            [(var held, true), ..] => Digested(held).Map(_ => Next.Loop<Walk, UInt128>(walk with { Stack = walk.Stack.Tail })),
-            [(var held, false), ..] when walk.Seen.Contains(held) || _digests.ContainsKey(held)
-                => Next.Loop<Walk, UInt128>(walk with { Stack = walk.Stack.Tail }),
-            [(var held, false), ..] => Next.Loop<Walk, UInt128>(walk with {
-                Stack = Optical(held).Match(Some: static convolved => Seq(convolved.Input), None: () => StructuralHash.Inputs(held))
-                    .Map(static input => (Pass: input, Expanded: false)) + (Pass: held, Expanded: true).Cons(walk.Stack.Tail),
-                Seen = walk.Seen.Add(held),
-            }),
-        };
-
-    private Fin<UInt128> Digested(PixelPass pass) => _digests.TryGetValue(pass, out UInt128 known) ? known : Lowering(pass).Map(digest => _digests[pass] = digest);
+        Fin<Next<Walk, UInt128>> Advance(Walk walk)
+            => walk.Stack switch {
+                [] => Next.Done<Walk, UInt128>(_digests[root]),
+                [(var pass, var expanded), ..] when _digests.ContainsKey(pass) || (!expanded && walk.Seen.Contains(pass))
+                    => Next.Loop<Walk, UInt128>(walk with { Stack = walk.Stack.Tail }),
+                [(var pass, true), ..] => Lowering(pass).Map(digest => {
+                    _digests[pass] = digest;
+                    return Next.Loop<Walk, UInt128>(walk with { Stack = walk.Stack.Tail });
+                }),
+                [(var pass, false), ..] => Next.Loop<Walk, UInt128>(walk with {
+                    Stack = Optical(pass).Match(Some: static convolved => Seq(convolved.Input), None: () => StructuralHash.Inputs(pass))
+                        .Map(static input => (Pass: input, Expanded: false)) + (Pass: pass, Expanded: true).Cons(walk.Stack.Tail),
+                    Seen = walk.Seen.Add(pass),
+                }),
+            };
+    }
 
     private sealed record Walk(Seq<(PixelPass Pass, bool Expanded)> Stack, ImmutableHashSet<PixelPass> Seen);
 
@@ -191,10 +193,12 @@ internal sealed class PassGraph {
 
     // --- [LOWERING]
 
-    private static Seq<KernelDispatch> Straight(Seq<KernelDispatch> steps) => PixelKernels.Unpremultiply.Cons(steps).Add(PixelKernels.Premultiply);
+    private static Seq<KernelDispatch> Straight(PixelPass input, Seq<KernelDispatch> steps)
+        => !steps.IsEmpty && input.Content.Code() is metal_pixel_alpha.premultiplied
+            ? PixelKernels.Unpremultiply.Cons(steps).Add(PixelKernels.Premultiply)
+            : steps;
 
-    private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input)
-        => ColorKernels.Encode(transform, input) switch { [] => [], var steps => Straight(steps) };
+    private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input) => Straight(input, ColorKernels.Encode(transform, input));
 
     private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, PixelPass input, Option<(Seq<KernelDispatch> Into, Seq<KernelDispatch> Back)> resampling)
         => new(
@@ -206,15 +210,6 @@ internal sealed class PassGraph {
             }).Called(KernelPrograms.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
             [input]) {
             Coded = jpeg.Coded.Map(coded => (coded, resampling)),
-        };
-
-    private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
-
-    private static Measurement Compared(Measurement measurement)
-        => measurement switch {
-            Measurement.Comparison comparison => comparison with { Reference = Unpremultiplied(comparison.Reference) },
-            Measurement.Reach reach => reach with { Reference = Unpremultiplied(reach.Reference) },
-            _ => measurement,
         };
 
     private Fin<UInt128> Lowering(PixelPass pass)
@@ -254,19 +249,10 @@ internal sealed class PassGraph {
                 None: () => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
                     scope.Image(pass.Spread).Bind(spread => Fourier.Convolved(scope, source, spread, pass, destination))))),
             PixelPass.Composited composited => Lower(composited, new Work.Kernel(PixelKernels.Composited(composited), [composited.Backdrop, composited.Layer])),
-            PixelPass.Measured { Measurement: Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity } } measured =>
-                Digest(new PixelPass.Measured(
-                new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with {
-                    Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() },
-                }))),
-            PixelPass.Measured { Measurement: Measurement.Tones or Measurement.Clipping or Measurement.Scope { Kind: Scope.Histogram } } measured =>
-                Lower(measured, Statistics.Plan(measured.Input, measured.Measurement)),
-            PixelPass.Measured measured => Lower(measured, Statistics.Plan(Unpremultiplied(measured.Input), Compared(measured.Measurement))),
+            PixelPass.Measured measured => Lower(measured, Statistics.Plan(measured)),
             PixelPass.Quantized owner => owner.Scheme switch {
-                QuantizationScheme.Uniform uniform => Lower(owner, uniform.Method.Pattern.Match<Work>(
-                    Left: _ => new Work.FusedChain(owner.Input, Straight([QuantizationKernels.Uniform(uniform)])),
-                    Right: _ => new Work.Kernel(QuantizationKernels.Uniform(uniform), [owner.Input]))),
-                QuantizationScheme.Posterized posterized => Lower(owner, new Work.FusedChain(owner.Input, Straight([QuantizationKernels.Posterized(posterized)]))),
+                QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),
+                QuantizationScheme.Posterized posterized => Lower(owner, new Work.FusedChain(owner.Input, Straight(owner.Input, [QuantizationKernels.Posterized(posterized)]))),
                 QuantizationScheme.Palette palette => Lower(owner, Work.Transform(owner.Input, (Palette: palette, Dither: QuantizationKernels.Palette(palette)),
                     static (scope, state, source, destination) => CoreImageRendering.Palettized(scope, state.Palette, state.Dither, source, destination))),
                 QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Digest(owner.Input),
@@ -286,6 +272,11 @@ internal sealed class PassGraph {
                 static (pass, _) => pass.Extent, stable: upscaled.Method is UpscaleMethod.Spatial)),
             PixelPass.Kernel kernel => Lower(kernel, KernelPrograms.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) }),
         };
+
+    private static Work Uniform(PixelPass input, QuantizationScheme.Uniform uniform) {
+        KernelDispatch dispatch = QuantizationKernels.Uniform(uniform);
+        return dispatch.GroupLimit.IsSome ? new Work.Kernel(dispatch, [input]) : new Work.FusedChain(input, Straight(input, [dispatch]));
+    }
 
     private Fin<UInt128> Sampled(PixelPass.Generated pass, Func<Matrix3x2, ProceduralField> field, int spacing = 1, double period = 1d) {
         PixelExtent extent = pass.Extent;

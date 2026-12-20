@@ -145,7 +145,8 @@ typedef enum __attribute__((flag_enum)) rhino_drag_flags : uint32_t {
     rhino_drag_flags_scrub = 1U << 11U,
     rhino_drag_flags_grid_snap = 1U << 12U,
     rhino_drag_flags_ruler_snap = 1U << 13U,
-    rhino_drag_flags_free_ruler = 1U << 14U
+    rhino_drag_flags_free_ruler = 1U << 14U,
+    rhino_drag_flags_portable = 1U << 15U
 } rhino_drag_flags;
 
 typedef enum rhino_snap_curve_extent : uint32_t { rhino_snap_curve_extent_segment, rhino_snap_curve_extent_infinite, rhino_snap_curve_extent_ray } rhino_snap_curve_extent;
@@ -232,7 +233,8 @@ typedef enum rhino_primitive_kind : uint32_t {
     rhino_primitive_kind_object,
     rhino_primitive_kind_field,
     rhino_primitive_kind_burst,
-    rhino_primitive_kind_inset
+    rhino_primitive_kind_inset,
+    rhino_primitive_kind_aperture
 } rhino_primitive_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_label_flags : uint32_t { rhino_label_flags_none = 0U, rhino_label_flags_leads = 1U << 0U } rhino_label_flags;
@@ -263,7 +265,8 @@ typedef enum __attribute__((flag_enum)) rhino_part_flags : uint32_t {
     rhino_part_flags_none = 0U,
     rhino_part_flags_disabled = 1U << 0U,
     rhino_part_flags_menu = 1U << 1U,
-    rhino_part_flags_transverse = 1U << 2U
+    rhino_part_flags_transverse = 1U << 2U,
+    rhino_part_flags_output = 1U << 3U
 } rhino_part_flags;
 
 typedef enum __attribute__((flag_enum)) rhino_presence_flags : uint32_t {
@@ -306,7 +309,8 @@ typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_geometries,
     rhino_display_pool_inset_layers,
     rhino_display_pool_inset_geometry,
-    rhino_display_pool_dashes
+    rhino_display_pool_dashes,
+    rhino_display_pool_rail_maps
 } rhino_display_pool;
 
 typedef enum rhino_display_event_kind : uint32_t {
@@ -321,7 +325,13 @@ typedef enum rhino_display_event_kind : uint32_t {
     rhino_display_event_kind_grips_deleted,
     rhino_display_event_kind_scrub,
     rhino_display_event_kind_hovered,
-    rhino_display_event_kind_adopted
+    rhino_display_event_kind_adopted,
+    rhino_display_event_kind_grip_replacement_finished,
+    rhino_display_event_kind_resolving,
+    rhino_display_event_kind_acquired,
+    rhino_display_event_kind_field_opened,
+    rhino_display_event_kind_field_closed,
+    rhino_display_event_kind_focused
 } rhino_display_event_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -408,6 +418,13 @@ typedef struct rhino_format {
 
 // --- [MOTIONS]
 
+typedef struct rhino_rail_map {
+    rhino_scale_curve curve;
+    rhino_interval domain;
+    rhino_scalar from;
+    rhino_scalar to;
+} rhino_rail_map;
+
 typedef struct rhino_rail {
     rhino_scale_curve curve;
     rhino_scalar from;
@@ -417,6 +434,7 @@ typedef struct rhino_rail {
     int32_t degree;
     rhino_rail_flags flags;
     rhino_path_flags path_flags;
+    rhino_range mappings;
 } rhino_rail;
 
 typedef struct rhino_motion {
@@ -652,6 +670,11 @@ typedef enum rhino_geometry_display : uint32_t {
 
 typedef enum rhino_preview_lighting : uint32_t { rhino_preview_lighting_automatic, rhino_preview_lighting_shaded, rhino_preview_lighting_unlit } rhino_preview_lighting;
 
+typedef enum __attribute__((flag_enum)) rhino_geometry_primitive_flags : uint32_t {
+    rhino_geometry_primitive_flags_none = 0U,
+    rhino_geometry_primitive_flags_pattern = 1U << 0U
+} rhino_geometry_primitive_flags;
+
 typedef struct rhino_geometry_primitive {
     rhino_range texture;
     uint32_t geometry;
@@ -659,6 +682,8 @@ typedef struct rhino_geometry_primitive {
     rhino_preview_lighting lighting;
     float gloss;
     double feature_angle;
+    rhino_geometry_primitive_flags flags;
+    uint32_t reserved;
 } rhino_geometry_primitive;
 
 typedef struct rhino_sector {
@@ -773,9 +798,6 @@ typedef struct rhino_inset {
 } rhino_inset;
 
 typedef union rhino_primitive_data {
-    rhino_field field;
-    rhino_burst burst;
-    rhino_inset inset;
     rhino_geometry_primitive geometry;
     rhino_place point;
     rhino_sector sector;
@@ -785,6 +807,10 @@ typedef union rhino_primitive_data {
     rhino_label label;
     rhino_image image;
     rhino_uuid object;
+    rhino_field field;
+    rhino_burst burst;
+    rhino_inset inset;
+    uint64_t aperture;
 } rhino_primitive_data;
 
 typedef struct rhino_primitive {
@@ -832,7 +858,7 @@ typedef struct rhino_span {
 } rhino_span;
 
 typedef struct rhino_display_list {
-    rhino_span pools[rhino_display_pool_dashes + 1];
+    rhino_span pools[rhino_display_pool_rail_maps + 1];
     double scale;
     rhino_range singular;
     rhino_range plural;
@@ -860,6 +886,65 @@ typedef struct rhino_refused_row {
     uint32_t row;
 } rhino_refused_row;
 
+typedef struct rhino_grip_replacement {
+    uint64_t request;
+    uint32_t source_serial;
+    uint32_t replacement_serial;
+    rhino_object installed;
+    rhino_status status;
+} rhino_grip_replacement;
+
+typedef enum __attribute__((flag_enum)) rhino_display_pointer_flags : uint32_t {
+    rhino_display_pointer_flags_none = 0U,
+    rhino_display_pointer_flags_device = 1U << 0U,
+    rhino_display_pointer_flags_dpi = 1U << 1U,
+    rhino_display_pointer_flags_world = 1U << 2U,
+    rhino_display_pointer_flags_ray = 1U << 3U,
+    rhino_display_pointer_flags_source = 1U << 4U,
+    rhino_display_pointer_flags_snap = 1U << 5U,
+    rhino_display_pointer_flags_pressure = 1U << 6U
+} rhino_display_pointer_flags;
+
+typedef enum rhino_display_snap_source : uint32_t {
+    rhino_display_snap_source_geometry,
+    rhino_display_snap_source_added_point,
+    rhino_display_snap_source_construction_point,
+    rhino_display_snap_source_inference
+} rhino_display_snap_source;
+
+typedef struct rhino_display_pointer {
+    rhino_uuid viewport;
+    rhino_vector2d device;
+    double dpi;
+    rhino_point world;
+    rhino_line ray;
+    rhino_vector2d source;
+    rhino_point snap;
+    double pressure;
+    uint32_t viewport_serial;
+    uint32_t snap_mode;
+    rhino_display_snap_source snap_source;
+    rhino_display_pointer_flags flags;
+} rhino_display_pointer;
+
+typedef struct rhino_display_contact {
+    uint64_t hold;
+    uint64_t initiating_part;
+    uint64_t editing_part;
+    uint64_t captured_definition;
+    uint64_t definition;
+    rhino_display_pointer origin;
+    rhino_display_pointer sampled;
+    uint32_t part;
+    uint32_t reserved;
+} rhino_display_contact;
+
+#ifdef __cplusplus
+#define RHINO_EVENT_DEFAULT {}
+#else
+#define RHINO_EVENT_DEFAULT
+#endif
+
 typedef struct rhino_display_event {
     const double* _Nullable values;
     rhino_text text;
@@ -875,15 +960,60 @@ typedef struct rhino_display_event {
     const uint32_t* _Nullable parts;
     size_t part_count;
     double* _Nullable scrubbed;
+    rhino_uuid viewport RHINO_EVENT_DEFAULT;
+    const rhino_grip_replacement* _Nullable grip_replacement RHINO_EVENT_DEFAULT;
+    uint64_t definition RHINO_EVENT_DEFAULT;
+    const double* _Nullable requested RHINO_EVENT_DEFAULT;
+    double* _Nullable resolved RHINO_EVENT_DEFAULT;
+    const rhino_display_contact* _Nullable contact RHINO_EVENT_DEFAULT;
 } rhino_display_event;
 
-#pragma clang diagnostic pop
-
 typedef struct rhino_display_callbacks {
-    rhino_status (*on)(void* context, const rhino_display_event* event);
-    void (*released)(void* context);
-    void* context;
+    rhino_status (*on)(void* _Nullable context, const rhino_display_event* event);
+    void (*_Nullable released)(void* _Nullable context) RHINO_EVENT_DEFAULT;
+    void* _Nullable context RHINO_EVENT_DEFAULT;
+    rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t part, uint32_t primitive, uint32_t fill, void* pipeline) RHINO_EVENT_DEFAULT;
 } rhino_display_callbacks;
+
+#undef RHINO_EVENT_DEFAULT
+
+typedef enum __attribute__((flag_enum)) rhino_display_presentation_flags : uint32_t {
+    rhino_display_presentation_flags_none = 0U,
+    rhino_display_presentation_flags_attached = 1U << 0U,
+    rhino_display_presentation_flags_live = 1U << 1U,
+    rhino_display_presentation_flags_staged = 1U << 2U
+} rhino_display_presentation_flags;
+
+typedef struct rhino_display_presentation {
+    uint64_t definition;
+    uint32_t viewport_serial;
+    rhino_display_presentation_flags flags;
+} rhino_display_presentation;
+
+typedef enum __attribute__((flag_enum)) rhino_display_aperture_flags : uint32_t {
+    rhino_display_aperture_flags_none = 0U,
+    rhino_display_aperture_flags_world = 1U << 0U,
+    rhino_display_aperture_flags_depth = 1U << 1U
+} rhino_display_aperture_flags;
+
+typedef struct rhino_display_aperture_vertex {
+    rhino_vector2d device;
+    rhino_vector2d source;
+    rhino_point world;
+    double depth;
+    double reciprocal_w;
+} rhino_display_aperture_vertex;
+
+typedef struct rhino_display_aperture {
+    uint64_t part_id;
+    rhino_range vertices;
+    uint32_t part;
+    uint32_t primitive;
+    rhino_display_aperture_flags flags;
+    uint32_t reserved;
+} rhino_display_aperture;
+
+#pragma clang diagnostic pop
 
 #pragma clang assume_nonnull end
 

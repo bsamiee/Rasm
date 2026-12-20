@@ -84,7 +84,7 @@ public static class Registrations {
 
     public static Registration Analysis<T>() where T : VisualAnalysisMode, new() => new Registration.Direct(static _ => Calls.Of(static () => VisualAnalysisMode.Register(typeof(T))).Map(unit));
 
-    public static Registration UserData<T>() where T : UserData
+    public static Registration CustomUserData<T>() where T : UserData
         => new Registration.Direct(static plugIn =>
             typeof(T).Assembly == plugIn.Assembly && typeof(T).IsVisible && !typeof(T).IsAbstract
                 ? unitIO
@@ -94,7 +94,7 @@ public static class Registrations {
                    from registered in unless(prior.Contains(id),
                        IO.lift(() => {
                            RegisterNative(owner: null, name, typeof(T).GUID, id);
-                           Rhino.DocObjects.Custom.UserData.RegisterType(typeof(T));
+                           UserData.RegisterType(typeof(T));
                        }) | @catch(error => s_userData.Exchange(held => held.Remove(id)).Bind(_ => IO.fail<Unit>(error)))).As()
                    select unit).Uninterrupted.OnMainThread);
 

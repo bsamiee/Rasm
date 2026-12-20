@@ -36,7 +36,7 @@ public abstract partial class SqlInterpreter {
 
     // --- [QUEUES]
 
-    protected internal override Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Session(SqlAccess.Write, (db, at) =>
             from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
@@ -53,11 +53,7 @@ public abstract partial class SqlInterpreter {
             select outcome,
             Some(IsolationLevel.ReadCommitted));
 
-    protected internal override Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
-        Option<string> partition)
-        => Lease(queue, worker, lease, count, partition, None);
-
-    protected internal override Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
         Option<string> partition, Option<int> maxActive)
         => Session(
             SqlAccess.Write,
@@ -97,10 +93,7 @@ public abstract partial class SqlInterpreter {
                     row.VisibleAt))).Strict(),
             Some(IsolationLevel.ReadCommitted));
 
-    protected internal override Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => ApplyLease(queue, id, token, action).Map(static stage => stage.Map(static read => read.Map(static transition => transition.Outcome)));
-
-    protected internal override Fin<IO<IO<LeaseTransition>>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
         => Session(SqlAccess.Write, (db, at) =>
             from updated in IO.liftVAsync(env => Advanced(
                     Items(db, queue).Where(Matches(id, token)).Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at),
@@ -118,15 +111,19 @@ public abstract partial class SqlInterpreter {
                     row.Status is WorkStatus.Leased ? Some(row.VisibleAt) : None),
                 ([], true) => new LeaseTransition(LeaseOutcome.Cancelled, None),
                 _ => new LeaseTransition(LeaseOutcome.Lost, None),
-            })
-            .Map(static stage => stage | @catch(StorageReason.Contended.IsCauseOf, static _ => IO.pure(IO.pure(new LeaseTransition(LeaseOutcome.Busy, None)))));
+            },
+            Some(IsolationLevel.ReadCommitted))
+            .Map(plan => AmbientScope.IsSome ? plan : Execution.Direct(plan.Run()
+                    | @catch(static error => StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
+                        static _ => IO.pure(new LeaseTransition(LeaseOutcome.Busy, None))),
+                static transition => transition.Outcome is LeaseOutcome.Applied or LeaseOutcome.Cancelled ? transition : null));
 
-    protected internal override Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action)
+    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action)
         => Session(SqlAccess.Write, (db, at) => IO
             .liftAsync(env => Released(Items(db, queue).Where(row => row.Id == id), action, at).UpdateAsync(env.Token))
             .Map(static count => count > 0));
 
-    protected internal override Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, WorkFilter where)
+    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
         => Session(SqlAccess.Read, (db, at) => IO
             .liftAsync(env => Filtered(db, queue, at, where).ToArrayAsync(env.Token))
             .Map(static rows => toSeq(rows).Map(static row => new WorkItem<EncodedBytes, EncodedBytes>(
@@ -144,7 +141,7 @@ public abstract partial class SqlInterpreter {
                 row.UpdatedAt,
                 Optional(row.Detail))).Strict()));
 
-    protected internal override Fin<IO<IO<Seq<WorkSummary>>>> InspectSummary(string queue, WorkFilter where)
+    protected internal override Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
         => Session(SqlAccess.Read, (db, at) => IO
             .liftAsync(env => Filtered(db, queue, at, where)
                 .Select(static row => new {
@@ -232,20 +229,16 @@ public abstract partial class SqlInterpreter {
             .ThenBy(static row => row.Id);
 
     private static IQueryable<WorkRow> Filtered(DataConnection db, string queue, Instant at, WorkFilter where, [CallerMemberName] string operation = "") {
-        IQueryable<WorkRow> rows = Items(db, queue, operation);
-        rows = where.Id.Fold(rows, static (current, id) => current.Where(row => row.Id == id));
-        rows = where.Partition.Fold(rows, static (current, partition) => current.Where(row => row.Partition == partition));
-        rows = where.Status.Fold(rows, static (current, status) => current.Where(row => row.Status == status));
-        if (!where.Statuses.IsEmpty) {
-            WorkStatus[] statuses = [.. where.Statuses.Distinct()];
-            rows = rows.Where(row => Enumerable.Contains(statuses, row.Status));
-        }
-
-        rows = where.StaleAfter.Map(span => at - span).Fold(rows, static (current, silent) => current.Where(row => row.HeartbeatAt <= silent));
-        rows = where.After.Fold(rows, static (current, after) => current.Where(row => row.Id > after));
-        rows = where.UpdatedSince.Fold(rows, static (current, since) => current.Where(row => row.UpdatedAt >= since));
-        IQueryable<WorkRow> ordered = rows.OrderBy(static row => row.Id);
-        return where.Limit.Fold(ordered, static (current, count) => current.Take(count));
+        WorkStatus[] statuses = [.. where.Statuses.Distinct()];
+        IQueryable<WorkRow> source = Items(db, queue, operation);
+        IQueryable<WorkRow> rows = statuses.Length is 0 ? source : source.Where(row => Enumerable.Contains(statuses, row.Status));
+        IQueryable<WorkRow> identified = where.Id.Fold(rows, static (current, id) => current.Where(row => row.Id == id));
+        IQueryable<WorkRow> partitioned = where.Partition.Fold(identified, static (current, partition) => current.Where(row => row.Partition == partition));
+        IQueryable<WorkRow> stated = where.Status.Fold(partitioned, static (current, status) => current.Where(row => row.Status == status));
+        IQueryable<WorkRow> stale = where.StaleAfter.Map(span => at - span).Fold(stated, static (current, silent) => current.Where(row => row.HeartbeatAt <= silent));
+        IQueryable<WorkRow> after = where.After.Fold(stale, static (current, cursor) => current.Where(row => row.Id > cursor));
+        IQueryable<WorkRow> updated = where.UpdatedSince.Fold(after, static (current, since) => current.Where(row => row.UpdatedAt >= since));
+        return where.Limit.Fold<IQueryable<WorkRow>>(updated.OrderBy(static row => row.Id), static (current, count) => current.Take(count));
     }
 
     private IO<WorkRow> Queued(DataConnection db, Instant at, WorkRow row) {
@@ -287,12 +280,12 @@ public abstract partial class SqlInterpreter {
 
     private static IUpdatable<WorkRow> Advanced(IQueryable<WorkRow> held, LeaseAction action, Instant at)
         => action switch {
-            LeaseAction.Renew { Extension: var extension } => Moved(held, WorkStatus.Leased, at).Set(static row => row.VisibleAt, at + extension),
+            LeaseAction.Renew { Extension: var extension } => Extended(Moved(held, WorkStatus.Leased, at), at + extension),
             LeaseAction.Checkpoint { State: var state, Extension: var extension } => extension.Fold(
                 Moved(held, WorkStatus.Leased, at)
                     .Set(static row => row.Checkpoint, state.Bytes.ToArray())
                     .Set(static row => row.CheckpointCodec, state.Kind),
-                (update, span) => update.Set(static row => row.VisibleAt, at + span)),
+                (update, span) => Extended(update, at + span)),
             LeaseAction.Finish { Outcome: WorkOutcome.Complete } => Moved(held, WorkStatus.Completed, at),
             LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay, Detail: var detail } } => Moved(held, WorkStatus.Ready, at)
                 .Set(static row => row.VisibleAt, at + delay)
@@ -300,6 +293,9 @@ public abstract partial class SqlInterpreter {
             LeaseAction.Finish { Outcome: WorkOutcome.DeadLetter { Detail: var detail } } => Moved(held, WorkStatus.DeadLettered, at).Set(static row => row.Detail, detail),
             LeaseAction.Finish { Outcome: WorkOutcome.Cancel } => Moved(held, WorkStatus.Cancelled, at),
         };
+
+    private static IUpdatable<WorkRow> Extended(IUpdatable<WorkRow> item, Instant expiry)
+        => item.Set(static row => row.VisibleAt, row => row.VisibleAt > expiry ? row.VisibleAt : expiry);
 
     private static IUpdatable<WorkRow> Released(IQueryable<WorkRow> item, ReleaseAction action, Instant at)
         => action switch {

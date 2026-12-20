@@ -11,8 +11,8 @@ public sealed class DiscardedValueTests : CSharpRuleTest<DiscardedValueRule> {
         using LanguageExt;
 
         internal static class Sequences {
-            internal static IO<string> Lifted(IO<string> next) => {|TRZ1029:IO.pure(1)|} >> next;
-            internal static IO<string> Mapped(IO<int> first, IO<string> next) => {|TRZ1029:first.Map(static value => value + 1)|} >> next;
+            internal static IO<string> Lifted(IO<string> next) => {|TNET0815:IO.pure(1)|} >> next;
+            internal static IO<string> Mapped(IO<int> first, IO<string> next) => {|TNET0815:first.Map(static value => value + 1)|} >> next;
         }
         """,
             """

@@ -50,7 +50,10 @@ public sealed class RustFs : IAsyncLifetime {
         using AmazonS3Client client = CreateClient();
         string bucket = $"suite-{Guid.NewGuid():N}";
         _ = await client.PutBucketAsync(new PutBucketRequest { BucketName = bucket }, token);
-        return new S3Address(Endpoint, bucket, client.Config.AuthenticationRegion, Some<AWSCredentials>(_credentials));
+        return new S3Address(Endpoint, bucket, client.Config.AuthenticationRegion, Some<AWSCredentials>(_credentials)) {
+            Conditions = Some(S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CompleteAbsent
+                | S3Conditions.CompleteMatching | S3Conditions.ReadMatching | S3Conditions.DeleteMatching),
+        };
     }
 
     public async ValueTask InitializeAsync() => await _server.StartAsync(TestContext.Current.CancellationToken);

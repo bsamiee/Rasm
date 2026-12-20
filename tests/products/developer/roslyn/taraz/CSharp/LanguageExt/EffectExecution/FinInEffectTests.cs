@@ -1,3 +1,4 @@
+using Taraz.CSharp;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
@@ -12,8 +13,8 @@ public sealed class FinInEffectTests : CSharpRuleTest<FinInEffectRule> {
         using LanguageExt.Common;
 
         internal static class Loaded {
-            internal static IO<Fin<int>> {|TRZ1019:Load|}(Fin<int> value) => IO.pure(value);
-            internal static IO<Either<Error, int>> {|TRZ1019:Read|}(Either<Error, int> value) => IO.pure(value);
+            internal static IO<Fin<int>> {|TNET0812:Load|}(Fin<int> value) => IO.pure(value);
+            internal static IO<Either<Error, int>> {|TNET0812:Read|}(Either<Error, int> value) => IO.pure(value);
             internal static IO<Either<string, int>> Decode(Either<string, int> value) => IO.pure(value);
             internal static IO<Option<int>> Find(Option<int> value) => IO.pure(value);
         }
@@ -34,7 +35,7 @@ public sealed class FinInEffectTests : CSharpRuleTest<FinInEffectRule> {
             using LanguageExt;
 
             internal static partial class Parser {
-                internal static partial IO<Fin<int>> {|TRZ1019:Decode|}(IO<Fin<int>> {|TRZ1019:input|});
+                internal static partial IO<Fin<int>> {|TNET0812:Decode|}(IO<Fin<int>> {|TNET0812:input|});
             }
             """),
             }, },

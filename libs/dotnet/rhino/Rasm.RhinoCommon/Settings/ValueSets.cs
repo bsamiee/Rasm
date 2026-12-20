@@ -76,11 +76,10 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     internal Fin<ValueSet> Shared() {
         FrozenDictionary<string, int> counts = Targets.CountBy(static row => row.Owner, StringComparer.Ordinal).ToFrozenDictionary(StringComparer.Ordinal);
         return toSeq(Entries.AsIterable().GroupBy(static entry => entry.Key.Field, static entry => entry.Value))
-            .Traverse(group => {
-                string first = group.First();
-                return group.Count() == counts[group.Key.Owner] && group.All(value => StringComparer.Ordinal.Equals(value, first))
-                    ? Fin.Succ((group.Key, first))
-                    : Fault.Of(RhinoReason.Mismatched, group.Key);
+            .Traverse(group => toSeq(group).Strict() switch {
+                [var first, ..] values when values.Count == counts[group.Key.Owner] && values.ForAll(value => StringComparer.Ordinal.Equals(value, first))
+                    => Fin.Succ((group.Key, first)),
+                _ => Fault.Of(RhinoReason.Mismatched, group.Key),
             }).As()
             .Map(static rows => new ValueSet(toHashMap(rows)));
     }

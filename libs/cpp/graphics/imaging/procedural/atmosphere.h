@@ -54,4 +54,3 @@ static_assert(sizeof(Fog_layer) == 296U && alignof(Fog_layer) == 8U);
 static_assert(__builtin_offsetof(Fog_layer, density) == 0U && __builtin_offsetof(Fog_layer, lens) == 16U);
 static_assert(__builtin_offsetof(Fog_layer, variation) == 256U && __builtin_offsetof(Fog_layer, falloff) == 260U);
 static_assert(sizeof(Starfield_layer) == 496U && alignof(Starfield_layer) == 8U);
-

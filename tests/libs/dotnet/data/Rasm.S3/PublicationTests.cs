@@ -39,12 +39,13 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
             VersionId = Assert.Single(history.Versions, version => version is { IsLatest: true, IsDeleteMarker: true }
                 && string.Equals(version.Key, key, StringComparison.Ordinal)).VersionId,
         }, token)));
+        _ = await raw.DeleteObjectAsync(address.Bucket, $"work/{stage:N}.completion.json", token);
         _ = await raw.DeleteObjectAsync(address.Bucket, "first", token);
         await using Store recovery = await address.Open(IO.pure(Instant.FromUnixTimeSeconds(0))).RunAsync(token);
         _ = await Expect.FailReasonAsync(recovery.Run(batch.Discard()), StorageReason.PreconditionFailed);
         StageManifest recovered = Assert.Single(await recovery.Run(StagedSet.Recover("work", NodaTime.Duration.Zero,
             Some<Precondition>(new Precondition.Absent()))).RunAsync(token));
-        StageState.Committed committed = Assert.IsType<StageState.Committed>(recovered.State);
+        StageState.Published committed = Assert.IsType<StageState.Published>(recovered.State);
         Assert.Equal(stage, recovered.StageId);
         Assert.Equal(["second", "first"], committed.Receipts.Select(static receipt => receipt.Key));
         Assert.Equal(published.ETag, Assert.Single(committed.Receipts[0].Revision.ToSeq()).To());
@@ -55,8 +56,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         using StreamReader reader = new(first.ResponseStream);
         Assert.Equal("B", await reader.ReadToEndAsync(token));
         Assert.Equal(published.VersionId, (await raw.GetObjectMetadataAsync(address.Bucket, "second", token)).VersionId);
-        Assert.Equal(["first", "second"], (await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token))
-            .S3Objects.Select(static item => item.Key), StringComparer.Ordinal);
+        Assert.Equal(["first", "second"], (await recovery.Run(Blob.List()).RunAsync(token)).Select(static item => item.Key), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -136,8 +136,8 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
             : Task.FromResult(new UploadPartResponse()));
 
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
-        WriteOutcome<FileReceipt> outcome = await store.Run(Blob.Write(new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
-            new BlobSource.File(FilePath.From(file).ThrowIfFail()))).RunAsync(token);
+        WriteOutcome<FileReceipt> outcome = await store.Run(S3Address.ResumeUpload(upload.UploadId, new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
+            new BlobSource.File(FilePath.From(file).ThrowIfFail()), new BlobHeaders())).RunAsync(token);
         using GetObjectResponse saved = await raw.GetObjectAsync(address.Bucket, key, token);
         Assert.Equal(digest, await SHA256.HashDataAsync(saved.ResponseStream, token));
         Assert.Equal(saved.ETag, Assert.Single(outcome.Value.Revision.ToSeq()).To());

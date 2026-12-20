@@ -3,6 +3,8 @@ using SuperLinq;
 
 namespace Rasm.Storage.Remote;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 [TypeShape(InferClosedTypePolymorphism = true)]
 internal closed record FilterExpression {
     internal sealed record All(Seq<FilterExpression> Terms) : FilterExpression;
@@ -28,7 +30,13 @@ internal closed record FilterExpression {
 
     internal Fin<Unit> Validate(RemoteLimits limits)
         => SuperEnumerable.TraverseDepthFirst((Node: this, Depth: 1), state => state.Node.Children.Map(child => (Node: child, Depth: state.Depth + 1)))
-            .Select((row, index) => Refusal(limits, index, row.Depth, row.Node))
+            .Select((row, index) => (row.Node, index >= limits.MaxFilterNodes, row.Depth > limits.MaxFilterDepth) switch {
+                (_, true, _) => Some<Error>(Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterNodes), limits.MaxFilterNodes))),
+                (_, _, true) => Some<Error>(Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterDepth), row.Depth, limits.MaxFilterDepth))),
+                (In { Values.Count: var count }, _, _) when count > limits.MaxInValues
+                    => Some<Error>(Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxInValues), Count: count, limits.MaxInValues))),
+                (All or Any or Not or Compare or In or IsNull, _, _) => None,
+            })
             .FirstOrDefault(static fault => fault.IsSome)
             .Match<Fin<Unit>>(Some: static fault => fault, None: static () => unit);
 
@@ -40,16 +48,7 @@ internal closed record FilterExpression {
             Compare or In or IsNull => [],
         };
 
-    private static Option<Error> Refusal(RemoteLimits limits, int index, int depth, FilterExpression expression)
-        => (index >= limits.MaxFilterNodes, depth > limits.MaxFilterDepth) switch {
-            (true, _) => Some<Error>(Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterNodes), limits.MaxFilterNodes))),
-            (false, true) => Some<Error>(Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterDepth), Depth: depth, limits.MaxFilterDepth))),
-            (false, false) => expression switch {
-                In { Values: var values } when values.Count > limits.MaxInValues
-                    => Some<Error>(Fault.Of(StorageReason.Invalid, (Limit: nameof(RemoteLimits.MaxInValues), values.Count, limits.MaxInValues))),
-                All or Any or Not or Compare or In or IsNull => None,
-            },
-        };
+    internal static Fin<Option<Filter<T>>> Bind<T>(Option<FilterExpression> where) where T : class => where.Traverse(static filter => filter.Bind<T>()).As();
 
     internal Fin<Filter<T>> Bind<T>() where T : class
         => this switch {

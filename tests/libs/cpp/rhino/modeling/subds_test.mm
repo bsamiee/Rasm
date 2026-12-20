@@ -3,15 +3,14 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstdint>
-#include <memory>
 #include <ranges>
 #include <set>
 #include <vector>
 
 #include "catch2/string_makers.hpp"
+#include "geometry.hpp"
 #include "rhino/library_session.hpp"
 #include "rhino/modeling/subds.h"
 #include "rhino/values/arguments.hpp"
@@ -20,39 +19,41 @@
 
 TEST_CASE("A creased SubD box preserves its face identities through patch conversion and editing", "[modeling][subd]") {
     const ON_BoundingBox box{ON_3dPoint::Origin, ON_3dPoint{2.0, 3.0, 5.0}};
-    const std::array corners{box.Corner(0, 0, 0), box.Corner(1, 0, 0), box.Corner(1, 1, 0), box.Corner(0, 1, 0), box.Corner(0, 0, 1), box.Corner(1, 0, 1), box.Corner(1, 1, 1), box.Corner(0, 1, 1)};
+    const auto corners = test::box_corners(box);
     ON_SubD subd;
     REQUIRE(ON_SubD::CreateSubDBox(corners.data(), ON_SubDEdgeTag::Crease, 1U, 1U, 1U, &subd) != nullptr);
     SECTION("Every planar side has a NURBS patch with a matching face address") {
         ON_SimpleArray<int> addresses;
-        ON_SimpleArray<ON_Geometry*> surfaces;
-        const auto status = rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), &addresses, &surfaces);
-        const std::vector<std::unique_ptr<ON_Geometry>> owned(surfaces.begin(), surfaces.end());
-        REQUIRE(status == rhino_status_done);
+        test::Geometry_batch<ON_Geometry> surfaces;
+        REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), &addresses, &surfaces.pieces) == rhino_status_done);
         constexpr auto stride = 2U + ON_SubDComponentRegionIndex::IndexCapacity;
-        REQUIRE(owned.size() >= 6U);
-        REQUIRE(addresses.UnsignedCount() == stride * owned.size());
+        REQUIRE(surfaces.pieces.UnsignedCount() >= subd.FaceCount());
+        REQUIRE(addresses.UnsignedCount() == stride * surfaces.pieces.UnsignedCount());
         const auto faces = addresses | std::views::stride(stride) | std::ranges::to<std::set>();
-        CHECK(faces.size() == 6U);
+        CHECK(faces.size() == subd.FaceCount());
         std::ranges::for_each(faces, [&subd](int id) {
             CAPTURE(id);
-            CHECK(subd.FaceFromId(static_cast<unsigned>(id)) != nullptr);
+            CHECK(subd.FaceFromId(std::bit_cast<unsigned>(id)) != nullptr);
         });
-        std::ranges::for_each(owned, [](const auto& surface) static {
-            const auto* nurbs = ON_NurbsSurface::Cast(surface.get());
+        std::ranges::for_each(surfaces.pieces, [](const ON_Geometry* surface) static {
+            const auto* nurbs = ON_NurbsSurface::Cast(surface);
             REQUIRE(nurbs != nullptr);
             CHECK(nurbs->IsValid());
         });
     }
     SECTION("A midpoint split reports only the new vertex and edge and preserves selection") {
         const auto selected = GENERATE(false, true) ? ON_SubDComponentPtr::Create(subd.FirstFace()) : ON_SubDComponentPtr::Create(subd.FirstVertex());
+        const auto selected_id = selected.ComponentIndex();
         ON_SimpleArray<ON_SubDComponentPtr> existing;
         subd.GetMarkedComponents(false, 0, true, true, true, existing);
         const auto original = existing | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
-        auto faces = existing | std::views::transform([](ON_SubDComponentPtr component) static { return rhino::values::borrowed(component.Face()); }) | std::views::join;
-        std::ranges::for_each(faces, [](const ON_SubDFace& face) static {
-            REQUIRE(face.SubdivisionPoint().IsValid());
-            REQUIRE(face.SavedSubdivisionPoint().IsValid());
+        auto faces = original
+                     | std::views::filter([](ON_COMPONENT_INDEX id) static { return id.m_type == ON_COMPONENT_INDEX::subd_face; })
+                     | std::views::transform([&subd](ON_COMPONENT_INDEX id) { return rhino::values::borrowed(subd.FaceFromComponentIndex(id)); });
+        std::ranges::for_each(faces, [](const auto& face) static {
+            REQUIRE(face);
+            REQUIRE(face->SubdivisionPoint().IsValid());
+            REQUIRE(face->SavedSubdivisionPoint().IsValid());
         });
         selected.SetMark();
         const auto edge = ON_SubDComponentPtr::Create(subd.FirstEdge());
@@ -67,12 +68,12 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         std::vector<ON_COMPONENT_INDEX> added;
         constexpr auto component = [](rhino_component_index row) static noexcept { return std::bit_cast<ON_COMPONENT_INDEX>(row); };
         REQUIRE(rhino_subd_edit_apply(&subd, &edit, test::collecting_rows<rhino_component_index, component>(added)) == rhino_status_done);
-        CHECK(std::ranges::none_of(faces, [](const ON_SubDFace& face) static { return face.SavedSubdivisionPoint().IsValid(); }));
+        CHECK(std::ranges::all_of(faces, [](const auto& face) static { return face && !face->SavedSubdivisionPoint().IsValid(); }));
         REQUIRE(added.size() == 2U);
         CHECK(std::ranges::none_of(added, [&](ON_COMPONENT_INDEX id) { return std::ranges::contains(original, id); }));
         ON_SimpleArray<ON_SubDComponentPtr> marked;
         REQUIRE(subd.GetMarkedComponents(true, 0, true, true, true, marked) == 1U);
-        CHECK(marked[0].ComponentIndex() == selected.ComponentIndex());
+        CHECK(marked[0].ComponentIndex() == selected_id);
         CHECK(subd.VertexCount() == vertices + 1U);
         CHECK(subd.EdgeCount() == edges + 1U);
         const auto vertex = std::ranges::find_if(added, [&](ON_COMPONENT_INDEX id) { return subd.VertexFromComponentIndex(id) != nullptr; });

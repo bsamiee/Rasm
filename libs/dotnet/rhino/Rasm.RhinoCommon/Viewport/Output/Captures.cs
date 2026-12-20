@@ -55,7 +55,7 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
         => DisplayModes.Preview(owner, definition, draft => Read(doc, read, draft, mask));
 
     public IO<Seq<T>> Read<T>(RhinoDoc doc, IterableNE<Option<FrameMask>> passes, Func<Option<FrameMask>, PixelView, T> read)
-        => Projected(doc, (viewport, projection) => toSeq(passes).MapM(pass =>
+        => Projected(doc, (viewport, projection) => passes.MapM(pass =>
             IO.lift(() => Captured(doc, viewport, projection, held => read(pass, held), draft: null, pass))));
 
     private IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
@@ -78,7 +78,7 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
 
 public static class Captures {
 
-    internal static unsafe Fin<T> Pixels<T>(object source, Func<PixelView, T> read, NativeEntry<rhino_rows> capture, params ReadOnlySpan<object?> held)
+    internal static Fin<T> Pixels<T>(object source, Func<PixelView, T> read, NativeEntry<rhino_rows> capture, params ReadOnlySpan<object?> held)
         => Native.Rows<rhino_pixels, Fin<T>>(source, pixels => PixelView.Read(pixels, read), capture, held)
             .Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, source))).Bind(identity);
 
@@ -117,13 +117,13 @@ public static class Captures {
         => output switch {
             CaptureOutput.Pdf pdf => IO.pure((FileExtension.Create(".pdf"), Seq(Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
                 from file in Calls.Of(static () => FilePdf.Create()).OnMainThread
-                from added in toSeq(pdf.Pages).IterM(page => page.Added(doc, file, pdf).OnMainThread)
+                from added in pdf.Pages.IterM(page => page.Added(doc, file, pdf).OnMainThread)
                 from written in IO.lift(() => file.Write(stream)).OnMainThread
                 select written)))),
             CaptureOutput.Svg svg => Paged(doc, svg.Pages).Map(pages => (FileExtension.Create(".svg"),
                 pages.Map(page => Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
                     page.Decorated(svg.Text).Bind(settings => Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread).Bind(xml => IO.lift(() => xml.Save(stream))))))),
-            CaptureOutput.Pictures pictures => toSeq(pictures.Sources).MapM(source => source.Shots(doc)).Map(shots => (pictures.Extension, shots.Flatten().Map(shot =>
+            CaptureOutput.Pictures pictures => pictures.Sources.MapM(source => source.Shots(doc)).Map(shots => (pictures.Extension, shots.Flatten().Map(shot =>
                 Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream => shot.Bind(taken => pictures.Encode(taken.Bitmap, taken.Density, stream)))))),
             CaptureOutput.Video video => IO.pure((video.Extension,
                 Seq(Right<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(staged => video.Source.Recorded(doc, staged, video.Settings))))),
@@ -152,7 +152,7 @@ public static class Captures {
             Left: encode => FilePublication.Write(path, encode, mode, durability),
             Right: write => FilePublication.WritePath(path, write, mode, durability, Some(extension)));
 
-    private static IO<Seq<PrintedPage>> Paged(RhinoDoc doc, IterableNE<PageSource> pages) => toSeq(pages).MapM(page => page.Pages(doc)).Map(static planned => planned.Flatten());
+    private static IO<Seq<PrintedPage>> Paged(RhinoDoc doc, IterableNE<PageSource> pages) => pages.MapM(page => page.Pages(doc)).Map(static planned => planned.Flatten());
 
     // --- [SCOPES]
 

@@ -46,22 +46,29 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void LogTargetSelectsTypedDestinationWithoutAllocatingAFileWhenStderrIsChosen() {
-        using ConfigurationManager fileSettings = new() { ["LOG_TARGET"] = "file" };
-        using ConfigurationManager stderrSettings = new() { ["LOG_TARGET"] = "stderr" };
+    public async Task LogTargetSelectsTypedDestinationWithoutAllocatingAFileWhenStderrIsChosen() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        using ConfigurationManager settings = new() { ["OUTPUT_DIR"] = folder.FullName, ["LOG_TARGET"] = " FILE ", ["LOG_FILES"] = "2", ["LOG_ARCHIVE_DAYS"] = "30" };
 
-        _ = Assert.IsType<LogDestination.File>(LogSettings.Read(fileSettings, "plot", ["Plot"]).Destination);
-        _ = Assert.IsType<LogDestination.StandardError>(LogSettings.Read(stderrSettings, "plot", ["Plot"]).Destination);
+        LogDestination.File file = Assert.IsType<LogDestination.File>(LogSettings.Read(settings, "plot", ["Plot"]).Destination);
+        settings["LOG_TARGET"] = "stderr";
+        using ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"]));
+        _ = factory.CreateLogger("Plot");
+
+        Assert.Equal((Path.Join(folder.FullName, "log", "plot.log"), 2, 30), (file.Path, file.MaxArchiveFiles, file.MaxArchiveDays));
+        _ = Assert.IsType<LogDestination.StandardError>(LogSettings.Read(settings, "plot", ["Plot"]).Destination);
+        Assert.Empty(folder.EnumerateFileSystemInfos());
     }
 
     [Fact]
     public async Task ReloadingAFaultyFilterRetainsValidRulesAndReportsOnlyNewRefusals() {
+        const string Name = "plot";
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         using ConfigurationManager settings = new() {
             ["OUTPUT_DIR"] = folder.FullName,
             ["LOG_FILTER"] = "invalid, Plot.Work=off",
         };
-        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"]))) {
+        using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, Name, static input => LogSettings.Read(input, Name, ["Plot"])))) {
             ILogger logger = factory.CreateLogger("Plot.Work");
             Saved(logger, 1);
             settings["LOG_FILTER"] = "invalid, Plot.Work=info, Plot=unknown";
@@ -70,7 +77,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
             Saved(logger, 2);
         }
 
-        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot.log"), TestContext.Current.CancellationToken);
+        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{Name}.log"), TestContext.Current.CancellationToken);
         JsonElement[] attributes = [.. lines.Select(static line => JsonElement.Parse(line).GetProperty("attributes"))];
         Assert.Equal(["invalid", "Plot=unknown"],
             attributes.Where(static row => row.TryGetProperty("variable", out _)).Select(static row => row.GetProperty("value").GetString()), StringComparer.Ordinal);

@@ -91,6 +91,8 @@ public closed partial record Stem : IConvertible<string> {
         };
 }
 
+public sealed record OutputAddress(FolderPath Folder, NamePart Stem);
+
 public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mode = FileWriteMode.CreateNew) {
     public Seq<NamePart> Scope { get; init; }
 
@@ -108,12 +110,22 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
                 .As(),
         };
 
-    public IO<(FolderPath Folder, Seq<(OutputName Name, FilePath Path)> Files)> Plan(RhinoDoc doc, Seq<OutputName> names)
+    public IO<OutputAddress> Address(RhinoDoc doc)
         => from location in IO.lift(() => (Path: Conversions.Present(doc.Path), Title: Conversions.Present(doc.Name))).OnMainThread
            from document in IO.lift(location.Path.Traverse(static path => FilePath.From(path)).As())
-           from place in IO.lift((Folder.Of(document), Stem.Of(document, location.Title)).Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
-           from planned in OutputName.Plan(place.Folder, place.Stem, names, Convention, Mode)
+           from place in IO.lift((Folder.Of(document), Stem.Of(document, location.Title)).Apply(static (folder, stem) => new OutputAddress(folder, stem)).As())
+           select place;
+
+    public IO<(FolderPath Folder, Seq<(OutputName Name, FilePath Path)> Files)> Plan(RhinoDoc doc, Seq<OutputName> names)
+        => from place in Address(doc)
+           from planned in Plan(place, names)
            select (place.Folder, planned);
+
+    public IO<Seq<(OutputName Name, FilePath Path)>> Plan(OutputAddress address, Seq<OutputName> names)
+        => OutputName.Plan(address.Folder, address.Stem, names, Convention, Mode);
+
+    public IO<T> Reserve<T>(OutputAddress address, NamePart purpose, Seq<OutputName> names, Func<Seq<(OutputName Name, FilePath Path)>, IO<T>> publish)
+        => FilePublication.Serialized(address.Folder, purpose, Plan(address, names).Bind(publish));
 
     public static IO<Unit> EnsureFolder(FolderPath folder)
         => Archives.OffThread(IO.lift(() => ignore(Directory.CreateDirectory(folder)))

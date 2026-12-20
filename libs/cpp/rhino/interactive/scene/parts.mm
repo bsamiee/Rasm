@@ -1,3 +1,5 @@
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -147,7 +149,7 @@ auto with_refreshes(Rows rows, const Programs& programs, std::span<const Part_re
         const auto& primitive = rows.primitives[index];
         const auto& read = primitives[index];
         const auto ruler = as<rhino_ruler>(primitive);
-        const bool build = !is_shape<rhino_uuid, rhino_field>(primitive);
+        const bool build = !is_shape<rhino_uuid, rhino_field, Aperture_marker>(primitive);
         const bool varying = build && read.varies;
         const auto chosen = [index](bool included) { return included ? std::optional{index} : std::nullopt; };
         rows.defined.primitives.append_range(chosen(build));
@@ -170,27 +172,117 @@ constexpr auto words_of(const Row& row) noexcept {
 }
 
 auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part) -> std::uint64_t {
-    const auto folded = [](std::uint64_t digest, std::ranges::input_range auto&& words) static { return std::ranges::fold_left(words, digest, mixed); };
-    std::uint64_t digest = folded(folded(std::to_underlying(part.frame_kind), words_of(part.frame)), words_of(part.viewport));
-    const auto geometry = [&](std::uint32_t index) { return mixed(digest, std::hash<Geometry::variant>{}(rows.geometries[index])); };
-    const auto rail = [&](const rhino_rail& track) {
-        digest = folded(digest, words_of(track));
-        digest = track.places.count == 0U ? geometry(track.geometry) : digest;
+    std::uint64_t digest = std::to_underlying(part.frame_kind);
+    const values::Overloaded word{
+        [](double value) static { return std::bit_cast<std::uint64_t>(value); },
+        [](float value) static -> std::uint64_t { return std::bit_cast<std::uint32_t>(value); },
+        [](auto value) static { return static_cast<std::uint64_t>(value); }
     };
-    const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) {
-                               digest = mixed(mixed(digest, std::bit_cast<std::uint64_t>(scalar.constant)), programs.reads.at(std::bit_cast<std::uint64_t>(scalar.program)).digest);
-                           }};
+    const auto add = [&](auto... values) { digest = std::ranges::fold_left(std::array{word(values)...}, digest, mixed); };
+    const auto form = [&](const auto& row) { digest = std::ranges::fold_left(words_of(row), digest, mixed); };
+    const auto geometry = [&](std::uint32_t index) { add(rows.geometries[index].content()); };
+    const auto rail = [&](const rhino_rail& track) {
+        add(track.degree, track.flags, track.path_flags, track.curve.kind, track.curve.parameter, track.places.count, track.mappings.count);
+        std::ranges::for_each(slice(rows.rail_maps, track.mappings), [&](const rhino_rail_map& map) { add(map.curve.kind, map.curve.parameter, map.domain.t0, map.domain.t1); });
+        if (track.places.count == 0U) {
+            geometry(track.geometry);
+        }
+    };
+    const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { add(scalar.constant, programs.reads.at(std::bit_cast<std::uint64_t>(scalar.program)).digest); }};
+    const auto text = [&](rhino_range range) { add(text_of(rows, range).DataCRC(0U)); };
+    const auto label_runs = [&](rhino_range range) {
+        std::ranges::for_each(slice(rows.readout_runs, range), [&](const rhino_readout_run& run) {
+            add(run.kind, run.field.count);
+            text(run.text);
+        });
+    };
+    const auto placements = [&](rhino_range range) {
+        std::ranges::for_each(slice(rows.label_places, range), [&](const rhino_label_place& place) { add(place.offset.x, place.offset.y, place.cost, place.horizontal, place.vertical); });
+    };
+    const auto sources = [&](rhino_range objects, rhino_range detached) {
+        std::ranges::for_each(slice(rows.objects, objects), form);
+        std::ranges::for_each(slice(rows.inset_geometry, detached), geometry);
+    };
+    const values::Overloaded shape_of{
+        [&](const rhino_geometry_primitive& shape) {
+            add(shape.display, shape.flags, shape.lighting, shape.gloss, shape.feature_angle);
+            geometry(shape.geometry);
+            text(shape.texture);
+        },
+        [](const values::One_of<rhino_place, Aperture_marker> auto&) static {},
+        [&](const rhino_sector& shape) {
+            form(shape.plane);
+            add(shape.start_arrow, shape.end_arrow);
+        },
+        [&](const rhino_path& shape) { add(shape.degree, shape.start_arrow, shape.end_arrow, shape.flags, shape.places.count, shape.samples.count); },
+        [&](const rhino_ruler& shape) {
+            form(shape.plane);
+            form(shape.across);
+            add(shape.flags,
+                shape.spacing,
+                shape.tick_spacing,
+                shape.major,
+                shape.medium,
+                shape.minor,
+                shape.reach,
+                shape.length,
+                shape.strength,
+                shape.minor_width,
+                shape.major_reach,
+                shape.minor_reach);
+            rail(rows.rails[shape.rail]);
+            std::ranges::for_each(slice(rows.graduations, shape.graduations), [&](const rhino_graduation& stop) { add(stop.step, stop.marks.count); });
+        },
+        [&](const values::One_of<rhino_shape, rhino_uuid> auto& shape) { form(shape); },
+        [&](const rhino_label& shape) {
+            add(shape.flags, shape.priority, shape.most);
+            placements(shape.places);
+            label_runs(shape.readout);
+            std::ranges::for_each(slice(rows.rails, shape.rail), rail);
+        },
+        [&](const rhino_image& shape) { add(shape.image.pool, shape.image.index, shape.image.generation); },
+        [&](const rhino_field& shape) {
+            form(shape.plane);
+            add(shape.left, shape.bottom, shape.right, shape.top, std::bit_cast<std::uintptr_t>(shape.program));
+        },
+        [&](const rhino_burst& shape) { add(shape.seed, shape.span, shape.count); },
+        [&](const rhino_inset& shape) {
+            add(shape.flags, shape.filter, shape.sample.x, shape.sample.y, std::bit_cast<std::uintptr_t>(shape.texture), shape.image.pool, shape.image.index, shape.image.generation);
+            form(shape.viewport);
+            form(shape.mode);
+            placements(shape.places);
+            if (shape.clip != 0U) {
+                geometry(shape.clip - 1U);
+            }
+            sources(shape.objects, shape.geometry);
+            std::ranges::for_each(slice(rows.inset_layers, shape.layers), [&](const rhino_inset_layer& layer) {
+                form(layer.mode);
+                add(layer.ink.argb);
+                sources(layer.objects, layer.geometry);
+            });
+        }
+    };
+    form(part.frame);
+    form(part.viewport);
     const auto motions = slice(rows.motions, part.motions);
     walk(part.origin, part.repeat, part.repeat_offset, part.repeat_rotation, motions);
     std::ranges::for_each(motions, [&](const rhino_motion& motion) {
-        digest = folded(digest, words_of(motion));
-        std::ranges::for_each(slice(rows.rails, rides(motion) ? rhino_range{.first = motion.rail, .count = 1U} : rhino_range{}), rail);
+        form(motion.plane);
+        add(motion.kind, motion.axes, motion.flags, motion.components.count);
+        std::ranges::for_each(indices_of(motion.components), [&](std::uint32_t index) {
+            const auto id = rows.components[index].id;
+            add(id != 0U, id == 0U ? index : id);
+        });
+        const auto track = values::borrowed(rides(motion) ? &rows.rails[motion.rail] : nullptr);
+        std::ranges::for_each(track, rail);
     });
     std::ranges::for_each(slice(rows.primitives, part.primitives), [&](const Primitive& primitive) {
-        digest = primitive.shape.visit([&](const auto& shape) { return folded(mixed(digest, primitive.shape.index()), words_of(shape)); });
-        digest = as<rhino_geometry_primitive>(primitive).transform([&](const rhino_geometry_primitive& shape) { return geometry(shape.geometry); }).value_or(digest);
-        std::ranges::for_each(as<rhino_ruler>(primitive), [&](const rhino_ruler& ruler) { rail(rows.rails[ruler.rail]); });
-        std::ranges::for_each(as<rhino_label>(primitive), [&](const rhino_label& label) { std::ranges::for_each(slice(rows.rails, label.rail), rail); });
+        add(primitive.shape.index(), primitive.hatch_pitch, primitive.hatch_angle);
+        primitive.shape.visit(shape_of);
+        std::ranges::for_each(slice(rows.gradients, primitive.fill), [&](const rhino_gradient& gradient) {
+            add(gradient.type, gradient.stops.count);
+            std::ranges::for_each(slice(rows.stops, gradient.stops), [&](const rhino_stop& stop) { add(stop.color.argb); });
+        });
         walk(primitive);
     });
     return digest;
@@ -213,7 +305,8 @@ auto facts_of(const Rows& rows, const Programs& programs, std::uint32_t index, s
         .locked = locked,
         .responsive = input.kind != rhino_input_kind_passive || part.step.count != 0U || part.scroll.count != 0U || part.tooltip.count != 0U || part.secondary.count != 0U
     };
-    std::ranges::for_each(indices_of(part.primitives), [&](std::uint32_t at) {
+    const auto drawn = [&](std::uint32_t at) { return !is_shape<Aperture_marker>(rows.primitives[at]); };
+    std::ranges::for_each(indices_of(part.primitives) | std::views::filter(drawn), [&](std::uint32_t at) {
         const auto& primitive = rows.primitives[at];
         const bool point = is_shape<rhino_place>(primitive);
         (point ? facts.points : facts.strokes).push_back(at);
@@ -232,11 +325,17 @@ auto order_parts(Rows rows, const Programs& programs) -> std::expected<Rows, Ref
         .and_then([&] { return order_of(parts); })
         .transform([&](std::vector<std::uint32_t> order) {
             auto reads = reads_of(rows, parts, primitives, order);
-            rows.facts = std::views::zip_transform([&rows, &programs](std::uint32_t index, std::vector<std::uint32_t> read) { return facts_of(rows, programs, index, std::move(read)); },
-                             indices_of(rows.parts),
-                             reads | std::views::as_rvalue)
-                         | std::ranges::to<std::vector>();
-            std::ranges::for_each(indices_of(rows.parts), [&rows](std::uint32_t part) { rows.facts[rows.parts[part].group].members.push_back(part); });
+            rows.facts =
+                std::views::zip_transform(
+                    [&](std::uint32_t index, std::vector<std::uint32_t> read) { return facts_of(rows, programs, index, std::move(read)); }, indices_of(rows.parts), reads | std::views::as_rvalue)
+                | std::ranges::to<std::vector>();
+            std::optional<std::uint32_t> menu;
+            std::ranges::for_each(indices_of(rows.parts), [&](std::uint32_t part) {
+                const auto& row = rows.parts[part];
+                rows.facts[row.group].members.push_back(part);
+                menu = menu_backdrop(row) ? std::optional{part} : magic_enum::enum_flags_test(row.flags, rhino_part_flags_menu) ? menu : std::nullopt;
+                rows.facts[part].menu = menu;
+            });
             return with_refreshes(std::move(rows), programs, parts, primitives, std::move(order));
         });
 }

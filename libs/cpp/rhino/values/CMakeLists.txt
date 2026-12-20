@@ -53,7 +53,7 @@ target_sources(
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES arguments.hpp boundary.hpp callbacks.hpp enumerations.hpp geometry.hpp host.hpp registrations.hpp
 )
 target_link_libraries(rasm-rhino-values PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
-target_frameworks(rasm-rhino-values PRIVATE Foundation CoreFoundation)
+target_frameworks(rasm-rhino-values PRIVATE Accelerate CoreFoundation Foundation)
 foreach(header IN LISTS rhino_sdk_cpp_PRECOMPILE_HEADERS)
     target_precompile_headers(rasm-rhino-values PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
 endforeach()

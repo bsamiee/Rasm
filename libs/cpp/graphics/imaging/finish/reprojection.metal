@@ -39,8 +39,11 @@ inline auto metric_depth(const metal::texture2d<float> texture, const float disc
     };
     const auto light_at = [&](const uint index) -> shader_relight_source {
         const float4 emission = lights.read(uint2(1U, index));
-        const float2 shape = lights.read(uint2(2U, index)).xy;
-        return {.location = lights.read(uint2(0U, index)), .radiance = emission.xyz, .angular_radius = emission.w, .shadow_distance = shape.x, .rim = shape.y};
+        const auto light = [&] {
+            const float2 shape = lights.read(uint2(2U, index)).xy;
+            return shader_relight_source{.location = lights.read(uint2(0U, index)), .radiance = emission.xyz, .angular_radius = emission.w, .shadow_distance = shape.x, .rim = shape.y};
+        };
+        return metal::any(emission.rgb > 0.0F) ? light() : shader_relight_source{};
     };
     output.write(reprojection::relight(original, metric_depth(depth, record.discontinuity), Metric_camera::from(record.camera), record, id, normal_at, albedo_at, light_at), id);
 }
@@ -58,7 +61,7 @@ inline auto metric_depth(const metal::texture2d<float> texture, const float disc
             const Projected hit = prior.project(size, current.point(size, at, center));
             return present(hit.point, prior.covers(hit.depth));
         };
-        return field.covers(center) ? surface() : distant(record.previous, current.ray(size, at)).point;
+        return field.covers(center) ? surface() : prior.project_direction(current.ray(size, at));
     };
     output.write(shading::flow_camera_velocity(field, record.blur, id, projected), id);
 }

@@ -1,23 +1,19 @@
+using Rasm.Imaging.Pixels;
+using SkiaSharp;
 using System.Globalization;
 using Darkroom.Interface.Filmstrips;
 using Darkroom.Interface.Picture;
 using Darkroom.Looks;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Grade;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
 using Rasm.Skia;
 using Rasm.Storage.Digests;
-using Rasm.Storage;
 
 namespace Darkroom.Interface.Grading;
 
@@ -31,12 +27,11 @@ internal static class EffectGallery {
         },
     ];
 
-
     public static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Tried(EffectChain stack, EffectKind kind) => Trial(stack, kind.First);
 
     private static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Trial(EffectChain stack, Effect effect)
         => stack.TryInsert(effect, Enumerable.InfiniteSequence(0, 1)
-            .Select(at => ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(effect.Kind.Id).Integer(at)).Id));
+            .Select(at => ContentKeys.Of(nameof(EffectEdit.Insert), hash => ContentKeys.Integer(ContentKeys.Id(hash, effect.Kind.Id), at)).Id));
 
     internal static Seq<EffectKind> Available(EffectChain stack)
         => stack.Effects.Exists(static effect => effect is Effect<ImageFormation>)
@@ -82,13 +77,11 @@ internal static class EffectGallery {
         => LookStorage.Edit(room.Document, edit, DarkroomWords.Undo(edit, room.Looks, culture));
 
     private static IO<Unit> Add(DarkroomState room, Effect effect)
-        => from added in Commits.Commit(room.Document, DarkroomWords.Write("Undo.Effect.Added", ("name", effect.Kind.Name)),
+        => Commits.Commit(room.Document, DarkroomWords.Write(LocalText.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),
                from stack in EffectList.State<DarkroomEffect, EffectChain>(room.Document)
                from trial in IO.lift(Trial(stack, effect))
                from saved in StackEffect.Write<DarkroomEffect>(room.Document, trial.Stack)
-               select trial.Edit.Effect.Id, echo: true)
-           from revealed in DarkroomState.Write(room.Document, view => view with { Open = view.Open.Add(added.Value) })
-           select revealed;
+               select trial.Edit.Effect.Id, echo: true).Bind(added => DarkroomState.Write(room.Document, view => view with { Open = view.Open.Add(added.Value) }));
 
     private static IO<Unit> CloseSearch(DarkroomState room, Bound<string> query)
         => query.Write(EditPhase.Cancel, "") >> DarkroomState.Write(room.Document, static view => view with { Preview = None });

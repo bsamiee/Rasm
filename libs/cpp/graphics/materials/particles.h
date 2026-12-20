@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,8 +29,8 @@ struct Aggregate_particle {
     static auto aspect(const float2 draw) -> float2 { return metal::mix(float2(0.58F, 0.43F), float2(1.0F, 0.93F), draw); }
 
     static auto radius(const float2 sizes, const float fraction) -> float {
-        const float2 cubes = sizes * sizes * sizes;
-        return metal::powr(metal::mix(cubes.x, cubes.y, fraction), 1.0F / 3.0F);
+        const float ratio = sizes.x / sizes.y;
+        return sizes.y * metal::powr(metal::mix(ratio * ratio * ratio, 1.0F, fraction), 1.0F / 3.0F);
     }
 
     static auto volume(const float2 radii, const float angularity) -> float {
@@ -95,11 +95,12 @@ struct Aggregate_particle {
             return fold(0U, 4U, 1U, fold(0U, 3U, 1U, bounds, slab), bevel);
         };
         const auto ellipsoid = [&] {
-            const float inverse = 1.0F / metal::length_squared(ray);
-            const float middle = -metal::dot(point, ray) * inverse;
-            const float3 closest = metal::fma(ray, middle, point);
-            const float half_chord = metal::sqrt(metal::max(0.0F, (1.0F - metal::length_squared(closest)) * inverse));
-            return Interval{middle + float2(-half_chord, half_chord), closest - half_chord * ray, closest + half_chord * ray};
+            const float length = metal::precise::length(ray);
+            const float3 axis = safe_div(ray, float3(length));
+            const float middle = -metal::dot(point, axis);
+            const float3 closest = metal::fma(axis, middle, point);
+            const float half_chord = metal::sqrt(metal::max(0.0F, 1.0F - metal::length_squared(closest)));
+            return Interval{safe_div(middle + float2(-half_chord, half_chord), float2(length)), closest - half_chord * axis, closest + half_chord * axis};
         };
         return crushed ? polyhedron() : ellipsoid();
     }

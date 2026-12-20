@@ -42,41 +42,30 @@ auto combined(const Mask_operation_code operation, const float base, const float
 
 auto masked_opacity(const device uchar* const first, const uint count, const float4 backdrop, const float2 uv) -> float {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+
     struct Mask_stack {
         float coverage;
         const device uchar* record;
     };
-    const auto applied = [&](const uint, const Mask_stack held) {
-        const Mask_parameters mask = parameters_of<Mask_parameters>(held.record);
+
+    const auto keyed_at = [&](const Mask_parameters mask) {
         const float level = keyed(mask, metal::is_null_texture(mask.matte) ? backdrop : mask.matte.sample(linear, uv));
-        const float key = mask.inverted != 0U ? 1.0F - level : level;
-        return Mask_stack{combined(mask.operation, held.coverage, key), next_record(held.record)};
+        return mask.inverted != 0U ? 1.0F - level : level;
     };
     const auto masked = [&] {
-        const float seed = float(parameters_of<Mask_parameters>(first).operation != mask_operation_code_add);
-        return fold(0U, count, 1U, Mask_stack{seed, first}, applied).coverage;
+        const Mask_parameters mask = parameters_of<Mask_parameters>(first);
+        const float seed = combined(mask.operation, float(mask.operation != mask_operation_code_add), keyed_at(mask));
+        return fold(1U, count, 1U, Mask_stack{seed, next_record(first)}, [&](const uint, const Mask_stack held) {
+            const Mask_parameters next = parameters_of<Mask_parameters>(held.record);
+            return Mask_stack{combined(next.operation, held.coverage, keyed_at(next)), next_record(held.record)};
+        }).coverage;
     };
     return count != 0U ? masked() : 1.0F;
 }
 
 auto preserves_emission(const Pixel_alpha_composition_mode_code alpha) -> bool {
-    switch (alpha) {
-    case pixel_alpha_composition_mode_code_src:
-    case pixel_alpha_composition_mode_code_dest:
-    case pixel_alpha_composition_mode_code_dest_in:
-    case pixel_alpha_composition_mode_code_dest_out:
-    case pixel_alpha_composition_mode_code_plus:
-        return true;
-    case pixel_alpha_composition_mode_code_src_over:
-    case pixel_alpha_composition_mode_code_src_atop:
-    case pixel_alpha_composition_mode_code_src_in:
-    case pixel_alpha_composition_mode_code_src_out:
-    case pixel_alpha_composition_mode_code_dest_atop:
-    case pixel_alpha_composition_mode_code_dest_over:
-    case pixel_alpha_composition_mode_code_clear:
-    case pixel_alpha_composition_mode_code_xor:
-        return false;
-    }
+    return alpha == pixel_alpha_composition_mode_code_src || alpha == pixel_alpha_composition_mode_code_plus || alpha == pixel_alpha_composition_mode_code_dest
+           || alpha == pixel_alpha_composition_mode_code_dest_in || alpha == pixel_alpha_composition_mode_code_dest_out;
 }
 
 }
@@ -97,19 +86,15 @@ auto preserves_emission(const Pixel_alpha_composition_mode_code alpha) -> bool {
     const float4 backdrop_color = under.a > 0.0F || keep_emission ? under : float4(0.0F);
     const float4 layer_color = over.a > 0.0F || keep_emission ? over : float4(0.0F);
     const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(backdrop));
-    const float opacity = parameters.opacity > 0.0F && metal::any(layer_color != 0.0F)
-        ? parameters.opacity * masked_opacity(step_after<Composited_parameters>(steps), parameters.masks, under, uv) : 0.0F;
+    const float opacity =
+        parameters.opacity != 0.0F && metal::any(layer_color != 0.0F) ? parameters.opacity * masked_opacity(step_after<Composited_parameters>(steps), parameters.masks, under, uv) : 0.0F;
     const auto composed = [&] {
         const bool dissolve = parameters.mode == blending_mode_code_dissolve;
-        const float source_alpha = opacity > 0.0F ? opacity * layer_color.a : 0.0F;
+        const float source_alpha = opacity != 0.0F ? opacity * layer_color.a : 0.0F;
         const bool kept = dissolve && source_alpha > 0.0F && unit_draws(int4(int2(position), 0, 0), 0U).x < source_alpha;
         const float2 factors = porter_duff_factors(parameters.alpha, dissolve ? float(kept) : source_alpha, backdrop_color.a);
-        const auto source = [&] {
-            const bool overlap = backdrop_color.a > 0.0F && layer_color.a > 0.0F && parameters.mode != blending_mode_code_normal;
-            return dissolve ? float4(layer_color.rgb / layer_color.a, 1.0F)
-                : opacity * float4(overlap ? blend_source(backdrop_color, layer_color, parameters.mode) : layer_color.rgb, layer_color.a);
-        };
-        const float4 contribution = factors.x != 0.0F && (dissolve ? kept : opacity > 0.0F) ? factors.x * source() : float4(0.0F);
+        const auto source = [&] { return dissolve ? float4(unpremultiply(layer_color).rgb, 1.0F) : float4(opacity * blend_source(backdrop_color, layer_color, parameters.mode), source_alpha); };
+        const float4 contribution = factors.x != 0.0F && (dissolve ? kept : opacity != 0.0F) ? factors.x * source() : float4(0.0F);
         const float4 total = contribution + (factors.y != 0.0F ? factors.y * backdrop_color : float4(0.0F));
         return float4(total.rgb, metal::min(total.a, 1.0F));
     };

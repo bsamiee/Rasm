@@ -18,6 +18,7 @@ struct Liquid_metal {
         constexpr float2 frequency(1.0F, 2.0F);
         const float2 amplitude = 1.0F / frequency;
         const float2 share = amplitude / (amplitude.x + amplitude.y);
+        const float2 dispersion = frequency * metal::sqrt(frequency);
         const float time = field.finish.time * record.speed;
         const float limit = metal::min(record.displacement, record.flow_scale / math_tau);
         const auto cell = [&](const Surface_location site) {
@@ -40,7 +41,9 @@ struct Liquid_metal {
                 const float2 p = site.point.xy / record.flow_scale;
                 const float visibility = detail_weight(planar_width(site) / record.flow_scale);
                 const float4 current = visibility > 0.0F ? visibility * gradient_noise_slope(float3(p - axes[0] * time, time), field.finish.seed) : float4(0.0F);
-                const float2 phase = frequency * (p * axes - metal::sqrt(frequency) * time) + current.w;
+                const float2 position = p * axes;
+                const float2 phase =
+                    float2(period_product(frequency.x, position.x) - period_product(dispersion.x, time), period_product(frequency.y, position.y) - period_product(dispersion.y, time)) + current.w;
                 const float2 a = (frequency.x * axes[0] + current.xy) / record.flow_scale;
                 const float2 b = (frequency.y * axes[1] + current.xy) / record.flow_scale;
                 const float2 u = site.differential(float3(a, 0.0F));

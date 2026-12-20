@@ -34,8 +34,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         using CGImage? baseImage = source.CreateImage((int)source.GetPrimaryImageIndex(), new CGImageOptions());
         Assert.NotNull(baseImage);
         using CIImage standard = new(baseImage);
-        using NSNumber enabled = NSNumber.FromBoolean(value: true);
-        using NSMutableDictionary expand = new() { [ColorPixels.ExpandToHdr.Value.ThrowIfFail()] = enabled };
+        using NSMutableDictionary expand = new() { [ColorPixels.ExpandToHdr.Value.ThrowIfFail()] = NSNumber.FromBoolean(value: true) };
         using CIImage? expanded = CIImage.FromUrl(address, expand);
         Assert.NotNull(expanded);
 
@@ -129,7 +128,7 @@ public sealed class GainMapReader : IDisposable {
             ?? throw new InvalidOperationException(nameof(CIContext.CreateCGImage));
     }
 
-    internal unsafe Vector4 Sample(CIImage image, int x, int y) {
+    internal Vector4 Sample(CIImage image, int x, int y) {
         Vector4 pixel = default;
         int format = CIFormat.Rgbaf.GetConstant() ?? throw new InvalidOperationException(nameof(CIFormat.Rgbaf));
         _context.RenderToBitmap(image, (nint)(&pixel), sizeof(Vector4), new CGRect(x, y, 1, 1), format, _linear);

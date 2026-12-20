@@ -16,11 +16,6 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         ("Tree", ["GetITree", "GetSingularTreeValue"], []),
     ];
 
-    private static readonly ImmutableArray<(string Name, ImmutableArray<string> Levels)> s_variations = [
-        ("None", []), ("ItemsAndTwigs", ["Item", "Twig"]), ("ItemsAndTrees", ["Item", "Tree"]),
-        ("TwigsAndTrees", ["Twig", "Tree"]), ("ItemsAndTwigsAndTrees", ["Item", "Twig", "Tree"]),
-    ];
-
     internal INamedTypeSymbol? Component { get; } = host.Type("T:Grasshopper2.Components.Component");
 
     internal INamedTypeSymbol? DataAccess { get; } = host.Type("T:Grasshopper2.Components.IDataAccess");
@@ -43,9 +38,22 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
 
     // --- [THREADS]
 
-    internal ImmutableArray<ISymbol> Processes { get; } = host.Members("O:Grasshopper2.Components.Component.Process");
+    internal ImmutableArray<ISymbol> Processes { get; } = host.Members("M:Grasshopper2.Components.Component.Process(Grasshopper2.Components.IDataAccess)");
 
-    internal ImmutableArray<ISymbol> Hooks { get; } = host.Members("O:Grasshopper2.Components.Component.BeforeProcess", "O:Grasshopper2.Components.Component.PreProcess");
+    internal IMethodSymbol? BatchProcess { get; } = host.Members(
+        "M:Grasshopper2.Components.Component.Process(Grasshopper2.Components.IDataAccess[],System.Threading.CancellationToken)").OfType<IMethodSymbol>().FirstOrDefault();
+
+    internal ImmutableArray<ISymbol> Compute { get; } = host.Members(
+        "M:Grasshopper2.Components.Component.ComputeInternal(Grasshopper2.Doc.Solution,Grasshopper2.Doc.CallStack)");
+
+    internal ImmutableArray<ISymbol> Iterations { get; } = host.Members("P:Grasshopper2.Components.IDataAccess.Iterations");
+
+    internal ImmutableArray<ISymbol> Hooks { get; } = host.Members(
+        "M:Grasshopper2.Components.Component.BeforeProcess(Grasshopper2.Doc.Solution)", "M:Grasshopper2.Components.Component.PreProcess(Grasshopper2.Doc.Solution)");
+
+    internal ImmutableArray<ISymbol> OutputHooks { get; } = host.Members(
+        "M:Grasshopper2.Components.Component.PostProcess(Grasshopper2.Doc.Solution,Grasshopper2.Doc.FleetingCustomData)",
+        "M:Grasshopper2.Components.Component.PostProcessTree(Grasshopper2.Data.ITree,System.Int32,Grasshopper2.Doc.Solution)");
 
     internal ImmutableArray<ISymbol> Threading { get; } = host.Members("P:Grasshopper2.Components.Component.Threading");
 
@@ -106,9 +114,11 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         "P:Grasshopper2.Parameters.IParameter.AccessVariability", "P:Grasshopper2.Parameters.AbstractParameter.AccessVariability");
 
     internal ImmutableDictionary<object, ImmutableArray<ISymbol>> Variations
-        => field ??= (from row in s_variations
-                      from value in host.Members($"F:Grasshopper2.Parameters.AccessVariability.{row.Name}").OfType<IFieldSymbol>().Select(static member => member.ConstantValue).OfType<object>()
-                      select (Value: value, Accesses: host.Members([.. row.Levels.Select(static name => $"F:Grasshopper2.Parameters.Access.{name}")])))
+        => field ??= (from variant in host.Type("T:Grasshopper2.Parameters.AccessVariability")?.GetMembers().OfType<IFieldSymbol>() ?? []
+                      where variant.ConstantValue is not null
+                      let levels = variant.Name.Split(["And"], StringSplitOptions.None)
+                      select (Value: variant.ConstantValue, Accesses: ImmutableArray.CreateRange<ISymbol>(
+                          Accesses.Select(static row => row.Access).Where(access => levels.Contains($"{access.Name}s", StringComparer.Ordinal)))))
             .ToImmutableDictionary(static row => row.Value, static row => row.Accesses);
 
     internal ImmutableArray<ISymbol> TreeProperties(params ImmutableArray<string> names)

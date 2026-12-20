@@ -237,7 +237,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     }
 
     [Fact]
-    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select(order: [(s_id, SortOrder.Ascending)]));
+    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select(new RowQuery<Sample>(Order: [new(s_id, SortOrder.Ascending)])));
 
     [Fact]
     public Task AQueryPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush()

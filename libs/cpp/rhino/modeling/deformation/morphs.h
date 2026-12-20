@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 
@@ -27,7 +28,12 @@ typedef enum rhino_morph_kind : uint32_t {
 
 typedef enum rhino_stretch_reach_kind : uint32_t { rhino_stretch_reach_kind_point, rhino_stretch_reach_kind_length } rhino_stretch_reach_kind;
 
-typedef enum rhino_morph_subject_kind : uint32_t { rhino_morph_subject_kind_points, rhino_morph_subject_kind_planes, rhino_morph_subject_kind_geometries } rhino_morph_subject_kind;
+typedef enum rhino_morph_subject_kind : uint32_t {
+    rhino_morph_subject_kind_points,
+    rhino_morph_subject_kind_planes,
+    rhino_morph_subject_kind_geometries,
+    rhino_morph_subject_kind_vectors
+} rhino_morph_subject_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -114,10 +120,16 @@ typedef struct rhino_morph_settings {
     uint8_t reserved[6];
 } rhino_morph_settings;
 
+typedef struct rhino_morph_vector {
+    rhino_point tail;
+    rhino_vector direction;
+} rhino_morph_vector;
+
 typedef union rhino_morph_subject_data {
     rhino_point* _Nullable points;
     rhino_plane* _Nullable planes;
     void* _Nullable const* _Nullable geometries;
+    rhino_morph_vector* _Nullable vectors;
 } rhino_morph_subject_data;
 
 typedef struct rhino_morph_subjects {
@@ -134,6 +146,9 @@ typedef struct rhino_morph_subjects {
 [[gnu::nothrow]] void rhino_morph_destroy(void* _Nullable morph);
 
 [[gnu::nothrow]] rhino_status rhino_morph_apply(const void* morph, rhino_morph_settings settings, const rhino_morph_subjects* subjects, size_t* _Nullable refused);
+
+[[gnu::nothrow]] rhino_status rhino_morph_apply_copies(
+    const void* morph, rhino_morph_settings settings, const void* _Nullable const* _Nullable geometries, size_t count, rhino_owned_rows copies, size_t* _Nullable refused);
 
 #pragma clang assume_nonnull end
 

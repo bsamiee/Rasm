@@ -70,14 +70,25 @@ static_assert(__builtin_offsetof(Halftone_plates, ink_gamma) == 132U && __builti
 
 // --- [MOSAIC] --------------------------------------------------------------------------
 
-static inline auto tiled_color(const float4 source, const float4 mean, const float4 grout_color, const float distance, const float2 normal, const Mosaic_finish finish) -> float4 {
-    const float beyond = distance - 0.5F * finish.grout;
+static inline auto mosaic_finish_reach(const Mosaic_finish finish) -> float { return 0.5F * finish.grout + metal::max(finish.bevel, finish.grout > 0.0F ? 0.5F : 0.0F); }
+
+static inline auto cell_seam(const float2 local, const float2 period) -> float3 {
+    const float2 edge = (0.5F - metal::abs(local)) * period;
+    return edge.x < edge.y ? float3(edge.x, metal::sign(local.x), 0.0F) : float3(edge.y, 0.0F, metal::sign(local.y));
+}
+
+template <typename Grout>
+static inline auto tiled_color(const float4 source, const float4 mean, const Grout grout, const float3 edge, const Mosaic_finish finish) -> float4 {
+    const float beyond = edge.x - 0.5F * finish.grout;
     const float mortar = finish.grout > 0.0F ? field_coverage(beyond, 1.0F) : 0.0F;
     const float rim = finish.bevel > 0.0F ? 1.0F - metal::smoothstep(0.0F, finish.bevel, beyond) : 0.0F;
-    const float exposure = (1.0F - mortar) * rim * metal::dot(normal, float2(finish.light));
+    const float exposure = (1.0F - mortar) * rim * metal::dot(edge.yz, float2(finish.light));
     const float3 tile = unpremultiply(mean).rgb * metal::exp2(exposure);
-    const float3 result = metal::mix(tile, grout_color.rgb, mortar * grout_color.a);
-    return source.a == 0.0F ? source : premultiply_translucent(float4(result, source.a));
+    const auto joint = [&] {
+        const float4 pigment = grout();
+        return metal::mix(tile, pigment.rgb, mortar * pigment.a);
+    };
+    return premultiply_translucent(float4(mortar > 0.0F ? joint() : tile, source.a));
 }
 
 // --- [SCREENS] -------------------------------------------------------------------------
@@ -92,7 +103,7 @@ static inline auto halftone_applied(const float3 color, const float2 local, cons
         const float tone = level > 0.0F && level < 1.0F && plates.ink_gamma != 1.0F ? metal::fast::powr(level, plates.ink_gamma) : level;
         return metal::saturate(metal::fma(4.0F * plates.dot_gain, tone * (1.0F - tone), tone));
     };
-    const float black = respond(neutral);
+    const float black = process ? metal::min(respond(neutral), plates.ink_limit) : respond(neutral);
     const auto screened = [&](const float tone, const metal_packed_float3x2 screen) {
         const auto additional = [&] {
             const metal_packed_float3x2 rotated{{screen.rows[1], packed_float2(-float2(screen.rows[0])), screen.rows[2]}};

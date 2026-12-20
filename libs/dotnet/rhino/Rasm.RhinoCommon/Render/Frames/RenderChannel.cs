@@ -1,6 +1,7 @@
-using System.Buffers;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -20,13 +21,14 @@ public closed record RenderChannel {
     // --- [IDENTITY]
 
     internal static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
-
     public static Seq<Standard> Standards { get; } = toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
         .Filter(static channel => channel is not RenderWindow.StandardChannels.None).Map(static channel => new Standard(channel)).Strict();
 
     internal Seq<Guid> ComponentIds => this is Custom ? [Id] : Components.Map(RenderWindow.ChannelId);
 
     internal Seq<Guid> Ids => Components.Count > 1 ? Id.Cons(ComponentIds) : ComponentIds;
+
+    internal bool CoveredBy(HashSet<Guid> ids) => ids.Contains(Id) || (ComponentIds is { IsEmpty: false } parts && parts.ForAll(ids.Contains));
 
     public Guid Id
         => this switch {
@@ -62,8 +64,8 @@ public closed record RenderChannel {
 
     // --- [SAMPLES]
 
-    internal static Fin<Memory2D<float>> Exact(RenderWindow.Channel channel, Rectangle region)
-        => from inside in Inside(region, channel.Width, channel.Height)
+    public static unsafe Fin<Memory2D<float>> Exact(RenderWindow.Channel channel, Rectangle region)
+        => from inside in RenderRegion.Within(new Size(channel.Width, channel.Height), region)
            let bytes = channel.PixelSize()
            from order in bytes switch {
                sizeof(float) => Fin.Succ(ComponentOrders.Irrelevant),
@@ -71,25 +73,42 @@ public closed record RenderChannel {
                4 * sizeof(float) => ComponentOrders.RGBA,
                var size => Fault.Of(RhinoReason.Unsupported, (channel.Id, size)),
            }
-           from fits in Bounded(region, bytes, channel.Id)
-           from read in Try.lift(() => Read(channel, region, bytes / sizeof(float), order)).Run()
+           from read in Native.Available
+               ? Block<float>(channel, region, bytes, None, block => Received(Borrowed(channel), block), channel)
+               : Bounded(region, bytes, channel.Id).Bind(_ => Try.lift(() => Read(channel, region, bytes / sizeof(float), order)).Run())
            select read;
 
     internal static unsafe Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
         => Block<float>(channel, region, channel.PixelBytes, None, pixels => Received(source, pixels), channel);
 
-    internal static unsafe Fin<Unit> Read(Standard channel, rhino_channel_source source, Rectangle region, Span<float> target)
-        => Filled<float>(target, region, channel.PixelBytes, block => Received(source, block)).ToFin(channel, unit);
+    internal static unsafe PixelFrame Read(Standard channel, rhino_channel_source source, Rectangle region, PixelContent content, PixelExtent extent) {
+        int bytes = channel.PixelBytes;
+        int lanes = bytes / sizeof(float);
+        int count = region.Width * region.Height;
+        using MemoryOwner<float>? packed = lanes is 4 ? null : MemoryOwner<float>.Allocate(count * lanes);
+        return new PixelFrame(default, extent, extent, content, packed is null ? Fill : target => {
+            Fill(packed.Span);
+            Span2D<float> samples = packed.Span.AsSpan2D(count, lanes);
+            Span2D<float> rgba = target.AsSpan2D(count, 4);
+            samples.GetColumn(0).CopyTo(rgba.GetColumn(0));
+            samples.GetColumn(lanes is 1 ? 0 : 1).CopyTo(rgba.GetColumn(1));
+            samples.GetColumn(lanes - 1).CopyTo(rgba.GetColumn(2));
+            rgba.GetColumn(3).Fill(1f);
+        });
 
-    internal static Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
-        => from inside in Inside(region, channel.Width, channel.Height)
+        void Fill(Span<float> samples) => ignore(Filled<float>(samples.AsSpan2D(region.Height, region.Width * lanes), region, bytes,
+            block => Received(source, block)).ToFin(channel, unit).ThrowIfFail());
+    }
+
+    public static unsafe Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
+        => from inside in RenderRegion.Within(new Size(channel.Width, channel.Height), region)
            let bytes = channel.PixelSize()
            from lanes in Fault.Unless(
                pixels.Height == region.Height && (long)pixels.Width * sizeof(float) == (long)region.Width * bytes,
                RhinoReason.Mismatched, (channel.Id, region, pixels.Width, pixels.Height))
-           from written in bytes switch {
+           from written in Native.Available ? Native.Value<Unit>(channel, _ => Filled(pixels.Span, region, bytes, block => Sent(Borrowed(channel), block)), channel) : bytes switch {
                sizeof(float) => Try.lift(() => SetScalar(channel, region, pixels)).Run(),
-               4 * sizeof(float) => Try.lift(() => SetRgba(channel, region, Flat(pixels))).Run(),
+               4 * sizeof(float) => Try.lift(() => SetRgba(channel, region, pixels.Span)).Run(),
                _ => Fault.Of(RhinoReason.Unsupported, (channel.Id, bytes)),
            }
            select unit;
@@ -116,14 +135,14 @@ public closed record RenderChannel {
         => from bounds in Bounded(region, channel.PixelBytes, channel)
            from matches in Fault.Unless(pixels.Height == region.Height && (long)pixels.Width * sizeof(T) == bounds.Stride,
                RhinoReason.Mismatched, (channel, region, pixels.Width, pixels.Height))
-           from written in Native.Value<Unit>(channel, _ => Filled(Flat(pixels).Span, region, channel.PixelBytes, block => Sent(source, block)))
+           from written in Native.Value<Unit>(channel, _ => Filled(pixels.Span, region, channel.PixelBytes, block => Sent(source, block)))
            select unit;
 
     internal static Fin<Memory2D<byte>> Blank(Custom channel, Rectangle region)
         => Bounded(region, channel.PixelSize, channel)
             .Map(bounds => new Memory2D<byte>(new byte[(int)bounds.Bytes], region.Height, (int)bounds.Stride));
 
-    internal static unsafe Fin<Memory2D<T>> Block<T>(
+    internal static Fin<Memory2D<T>> Block<T>(
         object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<T>> seed, NativeEntry<rhino_pixels> fill, object held) where T : unmanaged
         => from bounds in Bounded(region, pixelBytes, subject)
            let width = (int)(bounds.Stride / sizeof(T))
@@ -131,16 +150,11 @@ public closed record RenderChannel {
            let data = GC.AllocateUninitializedArray<T>((int)(bounds.Bytes / sizeof(T)))
            from filled in Native.Value<Unit>(subject, _ => {
                seed.Iter(source => source.Span.CopyTo(data));
-               return Filled<T>(data, region, pixelBytes, fill);
+               return Filled<T>(data.AsSpan2D(region.Height, width), region, pixelBytes, fill);
            }, held)
            select new Memory2D<T>(data, region.Height, width);
 
     // --- [KERNELS]
-
-    private static Fin<Unit> Inside(Rectangle region, int width, int height)
-        => Fault.Unless(
-            RenderRegion.Fits(region, new Size(width, height)),
-            RhinoReason.OutOfRange, (region, width, height));
 
     private static Fin<(long Stride, long Bytes)> Bounded(Rectangle region, int pixelBytes, object subject) {
         long stride = (long)region.Width * pixelBytes;
@@ -155,36 +169,37 @@ public closed record RenderChannel {
         return new Memory2D<float>(samples, region.Height, region.Width * lanes);
     }
 
-    private static Unit SetScalar(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels) {
-        toSeq(Enumerable.Range(0, region.Height)).Iter(row =>
-            toSeq(Enumerable.Range(0, region.Width)).Iter(column => channel.SetValue(region.X + column, region.Y + row, pixels.Span[row, column])));
+    private static Unit SetScalar(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
+        => toSeq(Range(0, region.Height)).Iter(row => toSeq(Range(0, region.Width)).Iter(column => channel.SetValue(region.X + column, region.Y + row, pixels.Span[row, column])));
+
+    private static Unit SetRgba(RenderWindow.Channel channel, Rectangle region, ReadOnlySpan2D<float> pixels) {
+        const int Bytes = 4 * sizeof(float);
+        nuint pitch = Pitch(pixels);
+        ReadOnlySpan2D<float> samples = pitch <= int.MaxValue && pitch % Bytes is 0 ? pixels : pixels.ToArray();
+        Size resolution = new(checked((int)(Pitch(samples) / Bytes)), samples.Height);
+        fixed (float* first = samples) channel.SetValues(region, resolution, new PixelBuffer((nint)first));
         return unit;
     }
 
-    private static unsafe Unit SetRgba(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory<float> pixels) {
-        using MemoryHandle pinned = pixels.Pin();
-        channel.SetValues(region, region.Size, new PixelBuffer((nint)pinned.Pointer));
-        return unit;
-    }
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern nint ConstPointer(RenderWindow.Channel channel);
 
-    private static ReadOnlyMemory<T> Flat<T>(ReadOnlyMemory2D<T> pixels) => pixels.TryGetMemory(out ReadOnlyMemory<T> flat) ? flat : Copied(pixels);
-
-    private static T[] Copied<T>(ReadOnlyMemory2D<T> pixels) {
-        T[] copied = GC.AllocateUninitializedArray<T>(checked((int)pixels.Length));
-        pixels.Span.CopyTo(copied);
-        return copied;
-    }
+    private static unsafe rhino_channel_source Borrowed(RenderWindow.Channel channel) => new() { kind = rhino_channel_source_kind.channel, source = (void*)ConstPointer(channel) };
 
     private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => HostNative.rhino_channel_read(&source, pixels);
 
     private static unsafe rhino_status Sent(rhino_channel_source source, rhino_pixels* pixels) => HostNative.rhino_channel_write(&source, pixels);
 
-    private static unsafe rhino_status Filled<T>(ReadOnlySpan<T> data, Rectangle region, int pixelBytes, NativeEntry<rhino_pixels> fill) where T : unmanaged {
+    private static nuint Pitch<T>(ReadOnlySpan2D<T> data) where T : unmanaged
+        => data.Height is 1 ? (nuint)data.Width * (nuint)sizeof(T) : (nuint)Unsafe.ByteOffset(ref data.DangerousGetReference(), ref data.DangerousGetReferenceAt(1, 0));
+
+    private static unsafe rhino_status Filled<T>(ReadOnlySpan2D<T> data, Rectangle region, int pixelBytes, NativeEntry<rhino_pixels> fill) where T : unmanaged {
+        nuint pitch = Pitch(data);
         fixed (T* first = data) {
             rhino_pixels pixels = new() {
                 data = first,
-                length = (nuint)data.Length * (nuint)sizeof(T),
-                stride = (nuint)region.Width * (nuint)pixelBytes,
+                length = checked(pitch * (nuint)(data.Height - 1) + (nuint)data.Width * (nuint)sizeof(T)),
+                stride = pitch,
                 region = region,
                 pixel_size = (uint)pixelBytes,
                 bottom_up = false,
@@ -194,18 +209,20 @@ public closed record RenderChannel {
     }
 
     private static Memory2D<float> Woven(Seq<Memory2D<float>> planes, int width, int height, int channels) {
-        (Memory2D<float> Plane, int Count, int Lane)[] lanes = [.. planes.Bind(plane =>
-            toSeq(Enumerable.Range(0, plane.Width / width)).Map(lane => (plane, plane.Width / width, lane)))];
+        (Memory2D<float> Plane, int Count, int Lane)[] lanes = [.. from plane in planes
+                                                               let count = plane.Width / width
+                                                               from lane in toSeq(Range(0, count))
+                                                               select (plane, count, lane)];
+        Action<int, Span2D<float>> alpha = channels is 4
+            ? (row, target) => CopiedLane(row, width, target, 3, lanes[3])
+            : static (_, target) => target.GetColumn(3).Fill(1f);
         Memory2D<float> pixels = new(GC.AllocateUninitializedArray<float>(4 * width * height), height, 4 * width);
         _ = Parallel.For(0, height, row => {
             Span2D<float> target = pixels.Span.GetRowSpan(row).AsSpan2D(width, 4);
             CopiedLane(row, width, target, 0, lanes[0]);
             CopiedLane(row, width, target, 1, lanes[channels is 1 ? 0 : 1]);
             CopiedLane(row, width, target, 2, lanes[channels is 1 ? 0 : 2]);
-            switch (channels) {
-                case 4: CopiedLane(row, width, target, 3, lanes[3]); break;
-                default: target.GetColumn(3).Fill(1f); break;
-            }
+            alpha(row, target);
         });
         return pixels;
     }
@@ -220,31 +237,25 @@ public closed record ChannelRequest {
 
     // --- [REQUESTS]
 
-    private static Seq<RenderChannel> Filled { get; } = [RenderChannel.Rgba, GuideRole.Depth.Channel, GuideRole.ObjectId.Channel, GuideRole.MaterialId.Channel];
-
-    private static Seq<RenderWindow.StandardChannels> OnRequest { get; } =
-        Seq(RenderWindow.StandardChannels.NormalXYZ, RenderWindow.StandardChannels.AlbedoRGB)
-            .Bind(static channel => channel.Cons(new RenderChannel.Standard(channel).Components)).Strict();
-
     public Seq<Guid> Requested
         => this switch {
-            Automatic => Filled.Map(static channel => channel.Id),
+            Automatic => [RenderChannel.Rgba.Id, GuideRole.Depth.Channel.Id, GuideRole.ObjectId.Channel.Id, GuideRole.MaterialId.Channel.Id],
             Listed { Channels: var ids } => ids,
         };
 
-    internal int PixelBytes => RenderChannel.Rgba.Id.Cons(Requested).Map(RenderWindow.StandardChannelForGuid)
-        .Bind(static channel => new RenderChannel.Standard(channel).Components).Distinct().Sum(static channel => new RenderChannel.Standard(channel).PixelBytes);
+    private Seq<RenderChannel.Standard> Standards => Requested.Map(static id => new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id)));
 
-    public bool Fills(RenderChannel channel)
-        => (this, channel) switch {
-            (Automatic, RenderChannel.Standard { Channel: var standard }) => !OnRequest.Exists(held => held == standard),
-            (Automatic, RenderChannel.Custom) => false,
-            (Listed { Channels: var ids }, RenderChannel.Standard or RenderChannel.Custom) => ids.Exists(id => id == channel.Id),
-        };
+    internal int PixelBytes => RenderChannel.Rgba.Cons(Standards).Bind(static channel => channel.Components)
+        .Distinct().Sum(static channel => new RenderChannel.Standard(channel).PixelBytes);
+
+    private HashSet<Guid> Coverage => toHashSet(Requested + Standards.Bind(static standard => standard.ComponentIds));
+
+    public bool Fills(RenderChannel channel) => channel.CoveredBy(Coverage);
 
     public static IO<ChannelRequest> Read(RenderSettingsSource source)
-        => RenderSettingsSource.Read(source, static settings =>
-            use(Calls.Of(() => settings.RenderChannels)).Map(Decoded).Bracket());
+        => RenderSettingsSource.Read(source, Read);
+
+    internal static IO<ChannelRequest> Read(RenderSettings settings) => use(Calls.Of(() => settings.RenderChannels)).Map(Decoded).Bracket();
 
     public static IO<Unit> Write(RenderSettingsSource source, ChannelRequest request)
         => RenderSettingsSource.Edit(source, RenderSettingsSource.Part(static settings => settings.RenderChannels, request.Steps));
@@ -254,12 +265,12 @@ public closed record ChannelRequest {
 
     public static Step<RenderSettings> Including(params Seq<RenderChannel> channels)
         => RenderSettingsSource.Part(static settings => settings.RenderChannels, Step.Then<RenderChannels>(held =>
-            IO.lift(() => Decoded(held).Added(channels)).Bind(next => next.Match(
-                Some: request => EditStage.InPlace<RenderChannels>().Apply(held, request.Steps),
-                None: () => IO.pure(held)))));
+            EditStage.InPlace<RenderChannels>().Apply(held, Decoded(held).Added(channels).Map(static request => request.Steps).IfNone([]))));
 
-    private Option<ChannelRequest> Added(Seq<RenderChannel> channels)
-        => channels.ForAll(Fills) ? None : Some<ChannelRequest>(new Listed((Requested + channels.Map(static channel => channel.Id)).Distinct()));
+    private Option<ChannelRequest> Added(Seq<RenderChannel> channels) {
+        HashSet<Guid> available = Coverage;
+        return channels.ForAll(channel => channel.CoveredBy(available)) ? None : Some<ChannelRequest>(new Listed((Requested + channels.Map(static channel => channel.Id)).Distinct()));
+    }
 
     private static ChannelRequest Decoded(RenderChannels channels)
         => channels.Mode switch {
@@ -267,19 +278,18 @@ public closed record ChannelRequest {
             RenderChannels.Modes.Automatic => new Automatic(),
         };
 
-    private Seq<Step<RenderChannels>> Steps
-        => this switch {
-            Automatic => [
-                Step.Set<RenderChannels, RenderChannels.Modes>(static channels => channels.Mode, static (channels, mode) => channels.Mode = mode, RenderChannels.Modes.Automatic),
-            ],
-            Listed { Channels: var ids } => [
-                Step.Set<RenderChannels, Seq<Guid>>(static channels => toSeq(channels.CustomList), static (channels, listed) => channels.CustomList = [.. listed], ids),
-                Step.Set<RenderChannels, RenderChannels.Modes>(static channels => channels.Mode, static (channels, mode) => channels.Mode = mode, RenderChannels.Modes.Custom),
-            ],
-        };
+    private Seq<Step<RenderChannels>> Steps => this switch {
+        Automatic => [Mode(RenderChannels.Modes.Automatic)],
+        Listed { Channels: var ids } => [Step.Set<RenderChannels, Seq<Guid>>(static held => toSeq(held.CustomList), static (held, value) => held.CustomList = [.. value], ids),
+            Mode(RenderChannels.Modes.Custom)],
+    };
+
+    private static Step<RenderChannels> Mode(RenderChannels.Modes mode) => Step.Set<RenderChannels, RenderChannels.Modes>(static held => held.Mode, static (held, value) => held.Mode = value, mode);
 }
 
 public sealed record FrameChannels(Seq<Guid> Requested, HashSet<Guid> Available, Option<Guid> Shown) {
+    public static FrameChannels Of(Seq<Guid> channels, Option<Guid> shown = default) => new(channels, toHashSet(channels), shown);
+
     public bool Holds(RenderChannel channel) => Available.Contains(channel.Id);
 }
 

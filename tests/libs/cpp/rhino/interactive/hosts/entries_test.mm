@@ -4,18 +4,22 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <memory>
 #include <utility>
 
 #include "rhino/interactive/gestures/solvers.hpp"
+#include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/top_view.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::hosts {
 
@@ -28,37 +32,64 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
     const auto percent = GENERATE(0, 37, 100);
     CAPTURE(limits.t0, limits.t1, factor, suffix.count, whole, percent);
     ON::Begin();
+    CRhinoViewport view;
+    constexpr test::Top_view projection{.port = {200, 200}, .pixels_per_unit = 10.0, .eye = 20.0, .depth = {1.0, 40.0}};
+    REQUIRE(projection.bind(view));
+    const auto document = view.DocumentRuntimeSerialNumber();
+    const auto contact = gestures::pointer_contact(view);
+    constexpr scene::Clock::time_point at{};
+    constexpr std::uint32_t part = 0U;
+    constexpr std::uint32_t column = 0U;
     const double initial = std::lerp(limits.t0, limits.t1, 0.375);
-    auto rows = std::make_shared<scene::Rows>();
-    rows->strings = {{scene::key_of({}), ON_wString{}}, {scene::key_of(unit), ON_wString{L"%"}}};
-    rows->formats = {{.factor = factor, .items = {}, .pieces = {}, .suffix = suffix, .unset = {}, .digits = 2, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}}};
-    rows->values = {initial};
-    auto& component = rows->components.emplace_back();
+
+    scene::Rows rows{};
+    rows.scale = 1.0;
+    rows.strings = {{scene::key_of({}), ON_wString{}}, {scene::key_of(unit), ON_wString{L"%"}}};
+    rows.formats = {{.factor = factor, .items = {}, .pieces = {}, .suffix = suffix, .unset = {}, .digits = 2, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}}};
+    rows.values = {initial};
+    rows.styles.emplace_back();
+    rows.parts.emplace_back().frame = values::plane_record(ON_Plane::World_xy);
+    auto& component = rows.components.emplace_back();
     component.range = limits;
     component.whole = whole;
-    std::pair<unsigned, rhino_display_event_kind> events{};
+    auto prepared = scene::prepare_list_parts(std::move(rows));
+    REQUIRE(prepared.has_value());
+
+    unsigned cancellations{};
     const rhino_display_callbacks callbacks{
         .on =
             [](void* context, const rhino_display_event* event) static noexcept {
-                auto& [count, kind] = *static_cast<decltype(events)*>(context);
-                ++count;
-                kind = event->kind;
+                *static_cast<unsigned*>(context) += static_cast<unsigned>(event->kind == rhino_display_event_kind_canceled);
                 return rhino_status_done;
             },
         .released = [](void*) static noexcept {},
-        .context = &events
+        .context = &cancellations
     };
-    const auto list = std::make_shared<scene::List>(values::Registration{callbacks}, std::weak_ptr<scene::Scene>{}, rhino_handle{}, std::move(rows));
-    list->values = {{.current = initial}};
-    {
-        auto held = gestures::press(list, std::array{0U}, CRhinoDoc::NullRuntimeSerialNumber);
-        REQUIRE(held.has_value());
-        Entry entry{{}, {}, *std::move(held), {}};
-        entry.SetText(std::format(L"{}%", percent).c_str());
-        entry.OnTextChanged();
-        CHECK_THAT(list->values.front().current, Catch::Matchers::WithinAbs(std::lerp(expected.t0, expected.t1, percent / 100.0), ON_ZERO_TOLERANCE));
-    }
-    CHECK(events == std::pair{1U, rhino_display_event_kind_canceled});
+    constexpr unsigned list_pool = 1U + viewport::Displays::pool_count;
+    const auto state = std::make_shared<scene::Scene>(std::make_shared<viewport::Displays>(1U), list_pool, list_pool + 1U);
+    const auto list = std::make_shared<scene::List>(values::Registration{callbacks}, state, rhino_handle{}, std::make_shared<const scene::Rows>());
+    const auto installed = state->lists.add([&](rhino_handle key) {
+        list->handle = key;
+        return list;
+    });
+    REQUIRE(installed.has_value());
+    scene::define(*list, *std::move(prepared), at);
+    const auto overlay = std::make_shared<Overlay>(state, std::weak_ptr<const Overlays>{}, Binding{.owner = {}, .document = document, .viewport = contact.viewport_serial}, at);
+    const auto attachment = state->hosts.add([&](rhino_handle key) { return std::make_unique<Attachment>(list, overlay, key); });
+    REQUIRE(attachment.has_value());
+    const auto target = overlay->part_of(Part{.list = list->handle, .part = part});
+    const auto authority = gestures::acquire(list, part, document, at, contact);
+    auto held = gestures::press(list, std::array{column}, document, part, authority);
+    REQUIRE((held && target));
+
+    const auto entry = std::make_shared<Entry>(overlay, *target, *std::move(held), scene::Field{.component = column, .format = 0U, .box = {}}, contact, std::shared_ptr<Pointer_drag>{});
+    overlay->entry = entry;
+    const auto text = std::format(L"{}%", percent);
+    entry->SetText(text.c_str());
+    entry->OnTextChanged();
+    CHECK_THAT(list->values.front().current, Catch::Matchers::WithinAbs(std::lerp(expected.t0, expected.t1, percent / 100.0), ON_ZERO_TOLERANCE));
+    entry->OnEditCanceled();
+    CHECK(cancellations == 1U);
     CHECK_THAT(list->values.front().current, Catch::Matchers::WithinAbs(initial, 0.0));
 }
 

@@ -1,12 +1,15 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Rasm.Skia.Rendering;
 using SkiaSharp;
 using Svg;
 using Svg.Skia;
 
 namespace Rasm.Skia.Media;
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 [ComplexValueObject]
 [ValidationError<Fault<SkiaReason>>]
@@ -25,7 +28,7 @@ public sealed partial class IconSet {
     public static Fin<IconSet> Validated(float grid, float stem) => TryCreate(grid, stem, out IconSet? made, out Fault<SkiaReason>? fault) ? made : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float grid, ref float stem)
-        => validationError = float.IsFinite(grid) && grid > 0f && float.IsFinite(stem) && stem >= 0f
+        => validationError = grid is > 0f and < float.PositiveInfinity && stem is >= 0f and < float.PositiveInfinity
             ? null : Fault.Of(SkiaReason.Range, (grid, stem));
 }
 
@@ -48,7 +51,7 @@ public closed record Icon {
     }
 
     private static Option<SKData> Read(Assembly assembly, string resource)
-        => Optional(assembly.GetManifestResourceStream(resource)).Map(static stream => stream.Using(static held => SKData.Create(held)));
+        => Optional(assembly.GetManifestResourceStream(resource)).Bind(static stream => stream.Using(static held => Optional(SKData.Create(held))));
 
     // --- [CASES]
 
@@ -65,20 +68,25 @@ public closed record Icon {
 
         internal bool AnimatedIn(SKColorF background) => MayAnimate(Shown(Shaded(background)));
 
-        internal static bool IsLottie(SKData data) => data.AsSpan().TrimStart(" \t\r\n\uFEFF"u8) is [(byte)'{', ..];
+        internal static bool IsLottie(SKData data) {
+            ReadOnlySpan<byte> bytes = data.AsSpan();
+            ReadOnlySpan<byte> preamble = Encoding.UTF8.Preamble;
+            return (bytes.StartsWith(preamble) ? bytes[preamble.Length..] : bytes).TrimStart(" \t\r\n"u8) is [(byte)'{', ..];
+        }
 
         private static bool MayAnimate(SKData data)
-            => s_animated.GetValue(data, static held => new(() => IsLottie(held) || Try.lift(() => {
-                using Stream stream = held.AsStream();
-                using SvgAnimationController animation = new(SvgDocument.Open<SvgDocument>(stream), DateTimeOffset.UnixEpoch);
-                return animation.HasAnimations;
-            }).Run().IfFail(alternative: false))).Value;
+            => s_animated.GetValue(data, static held => new(() => IsLottie(held)
+                || Try.lift(() => {
+                    using Stream stream = held.AsStream();
+                    using SvgAnimationController animation = new(SvgDocument.Open<SvgDocument>(stream), DateTimeOffset.UnixEpoch);
+                    return animation.HasAnimations;
+                }).Run().IfFail(alternative: false))).Value;
 
         public bool Equals([NotNullWhen(true)] Art? other)
             => ReferenceEquals(this, other) || (other is not null && string.Equals(Key, other.Key, StringComparison.Ordinal) && Tinted == other.Tinted && Classes == other.Classes
-                && Same(Light, other.Light) && (from one in Dark from shade in other.Dark select Same(one, shade)).IfNone(Dark.IsNone && other.Dark.IsNone));
+                && Same(Light, other.Light) && Dark.Match(Some: one => other.Dark.Exists(shade => Same(one, shade)), None: () => other.Dark.IsNone));
 
-        public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(Key), Dark.IsSome, Tinted);
+        public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(Key), Dark.IsSome, Tinted, Classes.Count);
 
         internal bool Shaded(SKColorF under) => Dark.IsSome && under.ToUnicolour().RelativeLuminance < s_crossover;
 

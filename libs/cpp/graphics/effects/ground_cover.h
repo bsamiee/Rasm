@@ -5,7 +5,7 @@
 
 #include <metal_stdlib>
 #else
-#include <simd/matrix_types.h>
+#include <simd/types.h>
 #include <simd/vector_types.h>
 #include <stdint.h>
 #endif

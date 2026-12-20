@@ -1,7 +1,3 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSTextField.h>
@@ -33,6 +29,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -105,7 +102,6 @@ struct Profile {
     auto operator=(Profile&&) -> Profile& = delete;
 
     ~Profile() {
-        [original removeObjectForKey:domain];
         [suite removePersistentDomainForName:domain];
         CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
         [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
@@ -116,14 +112,14 @@ struct Profile {
 
 auto make_window() -> NSWindow* { return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES]; }
 
-auto begin_legacy_sheet(NSApplication* app, NSWindow* sheet, NSWindow* parent, id delegate, SEL completion, std::optional<const char&> context) -> void {
-    std::bit_cast<void (*)(NSApplication*, SEL, NSWindow*, NSWindow*, id, SEL, const void*)> (&objc_msgSend)(
-        app, @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:), sheet, parent, delegate, completion, context ? std::addressof(*context) : nullptr);
+auto begin_legacy_sheet(NSApplication* app, NSWindow* sheet, NSWindow* parent, id delegate, SEL completion, std::optional<char&> context) -> void {
+    std::bit_cast<void (*)(NSApplication*, SEL, NSWindow*, NSWindow*, id, SEL, void*)> (&objc_msgSend)(
+        app, @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:), sheet, parent, delegate, completion, context ? &*context : nullptr);
 }
 
-auto begin_legacy_sheet(NSAlert* alert, NSWindow* parent, id delegate, SEL completion, std::optional<const char&> context) -> void {
-    std::bit_cast<void (*)(NSAlert*, SEL, NSWindow*, id, SEL, const void*)> (&objc_msgSend)(
-        alert, @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:), parent, delegate, completion, context ? std::addressof(*context) : nullptr);
+auto begin_legacy_sheet(NSAlert* alert, NSWindow* parent, id delegate, SEL completion, std::optional<char&> context) -> void {
+    std::bit_cast<void (*)(NSAlert*, SEL, NSWindow*, id, SEL, void*)> (&objc_msgSend)(
+        alert, @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:), parent, delegate, completion, context ? &*context : nullptr);
 }
 
 auto drain_main_queue() -> bool {
@@ -143,20 +139,22 @@ auto drain_main_queue() -> bool {
 TEST_CASE("Malformed profile arguments leave the first installation available", "[host]") {
     @autoreleasepool {
         const Profile profile;
+        const Profile original;
         const auto domain = (__bridge CFStringRef)profile.domain;
-        const auto original_value = (__bridge CFStringRef)profile.directory;
-        const auto isolated_value = (__bridge CFStringRef)profile.alerts;
-        CFPreferencesSetAppValue(domain, original_value, kCFPreferencesCurrentApplication);
+        const auto foreign = (__bridge CFStringRef)original.domain;
+        CFPreferencesSetAppValue(CFSTR("value"), (__bridge CFStringRef)original.directory, foreign);
+        NSObject* const process_value = CFBridgingRelease(CFPreferencesCopyAppValue(domain, kCFPreferencesCurrentApplication));
         const std::array<const char*, 3> malformed{nullptr, "", "\xC3\x28"};
         std::ranges::for_each(malformed, [&](const char* invalid) {
             CHECK_FALSE(background_install(invalid, profile.alerts.UTF8String));
             CHECK_FALSE(background_install(profile.domain.UTF8String, invalid));
         });
         CHECK(NSUserDefaults.standardUserDefaults == profile.original);
-        CHECK([profile.directory isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(domain, kCFPreferencesCurrentApplication))]);
+        NSObject* const still_process = CFBridgingRelease(CFPreferencesCopyAppValue(domain, kCFPreferencesCurrentApplication));
+        CHECK((still_process == process_value || [still_process isEqual:process_value]));
+        CHECK([original.directory isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("value"), foreign))]);
         CHECK(CFBridgingRelease(CFPreferencesCopyAppValue(domain, domain)) == nil);
-        CFPreferencesSetAppValue(domain, nullptr, kCFPreferencesCurrentApplication);
-        CFPreferencesSetAppValue(domain, isolated_value, domain);
+        CFPreferencesSetAppValue(domain, (__bridge CFStringRef)profile.alerts, domain);
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         CHECK([profile.alerts isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(domain, kCFPreferencesCurrentApplication))]);
     }
@@ -496,7 +494,8 @@ TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "
 
         std::latch enabled{1};
         std::latch observed{1};
-        const std::jthread worker{[&] {
+        const std::jthread worker{[&](std::stop_token stop) {
+            const std::stop_callback release{stop, [&observed] noexcept { observed.count_down(); }};
             background_license_progress_set(1);
             enabled.count_down();
             observed.wait();
@@ -504,7 +503,6 @@ TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "
         }};
         enabled.wait();
         CHECK([app _orderFrontModalWindow:window relativeToWindow:nil] == app);
-        observed.count_down();
         CHECK([profile.log() containsString:window.title]);
     }
 }

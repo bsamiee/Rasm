@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using Taraz.CSharp.Semantics;
 
 namespace Taraz.CSharp.LanguageExt;
 
@@ -68,8 +69,11 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     internal ImmutableArray<ISymbol> Lifts { get; } = Resolve(host, prelude, "O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
 
-    internal ImmutableArray<ISymbol> Transactions { get; } = Resolve(host, prelude,
-        "O:LanguageExt.Prelude.atomic", "O:LanguageExt.Prelude.atomicIO", "O:LanguageExt.Prelude.snapshot", "O:LanguageExt.Prelude.serial");
+    private readonly ImmutableArray<ISymbol> _transactionCalls = Resolve(host, prelude,
+        "O:LanguageExt.Prelude.atomic", "O:LanguageExt.Prelude.snapshot", "O:LanguageExt.Prelude.serial");
+
+    private readonly ImmutableArray<ISymbol> _transactionEffects = Resolve(host, prelude,
+        "O:LanguageExt.Prelude.atomicIO", "O:LanguageExt.Prelude.snapshotIO", "O:LanguageExt.Prelude.serialIO");
 
     internal ImmutableArray<ISymbol> Runs { get; } = Resolve(host, prelude,
         "O:LanguageExt.IO`1.Run", "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.Run", "O:LanguageExt.IOExtensions.RunAsync",
@@ -89,7 +93,15 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     internal ImmutableArray<ISymbol> Fallbacks { get; } = Resolve(host, prelude, "O:LanguageExt.Option`1.IfNone");
 
-    internal ImmutableArray<ISymbol> Nones { get; } = Resolve(host, prelude, "F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
+    private readonly ImmutableArray<ISymbol> _nones = Resolve(host, prelude, "F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
+
+    private readonly INamedTypeSymbol? _fail = Type(host, prelude, "T:LanguageExt.Fail`1");
+
+    internal ImmutableArray<ISymbol> Guards { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.guard", "O:LanguageExt.Prelude.guardnot");
+
+    internal ImmutableArray<ISymbol> Failures { get; } = Resolve(host, prelude,
+        "O:LanguageExt.Fin.Fail", "O:LanguageExt.Try.Fail", "O:LanguageExt.Either.Left", "O:LanguageExt.Validation.Fail",
+        "O:LanguageExt.Prelude.Left", "O:LanguageExt.Prelude.FinFail", "O:LanguageExt.Prelude.Fail");
 
     internal ImmutableArray<ISymbol> Somes { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.Some");
 
@@ -125,6 +137,40 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     // --- [OPERATIONS]
 
+    internal bool IsTransactionCallback(IArgumentOperation argument)
+        => argument is { Parameter.Type.TypeKind: TypeKind.Delegate, Parent: IInvocationOperation transaction }
+        && (IsOneOf(transaction.TargetMethod, _transactionCalls) || IsOneOf(transaction.TargetMethod, _transactionEffects));
+
+    internal bool IsDeferredCallback(IArgumentOperation argument)
+        => argument is { Parameter.Type.TypeKind: TypeKind.Delegate, Parent: IInvocationOperation call }
+        && (IsOneOf(call.TargetMethod, Lifts) || IsOneOf(call.TargetMethod, _transactionEffects));
+
+    internal bool EvaluatesHere(IOperation value)
+        => !IsEffect(value.Type)
+        || (value is IInvocationOperation call && IsOneOf(call.TargetMethod, _transactionCalls))
+        || ((ExplicitParent(value) is IArgumentOperation argument ? argument.Parent : ExplicitParent(value)) is IInvocationOperation runner
+            && IsOneOf(runner.TargetMethod, Runs) && Receiver(runner) is { } input && SkipConversions(input).Syntax == value.Syntax);
+
+    internal bool IsNone(IOperation operation)
+        => SkipConversions(operation) switch {
+            IDefaultValueOperation { Type: var type } => IsSame(type, Option),
+            IMemberReferenceOperation { Member: var member } => IsOneOf(member, _nones),
+            IConversionOperation { Operand: var operand, OperatorMethod.ContainingType: var owner } when IsSame(owner, Option) => IsNone(operand),
+            _ => false,
+        };
+
+    internal bool IsRefusal(IOperation operation)
+        => IsNone(operation) || SkipConversions(operation) switch {
+            IInvocationOperation { TargetMethod: var method } => IsOneOf(method, Failures),
+            IObjectCreationOperation { Type: INamedTypeSymbol { Name: "Fail" or "Left", ContainingType: { } owner } } => IsResult(owner),
+            IConversionOperation { OperatorMethod: { } method } => IsFailureConversion(method),
+            _ => false,
+        };
+
+    internal bool IsFailureConversion(IMethodSymbol method)
+        => method.OriginalDefinition is { ContainingType: { } target, Parameters: [{ Type: var input }] } && IsResult(target)
+        && (IsSame(input, _fail) || IsFailure(input) || (target.TypeParameters is [var left, _] && IsSame(left, input)));
+
     internal bool IsUnwrap(IMethodSymbol method)
         => (method.ContainingType?.ExtensionParameter, OriginalDeclaration(method)) switch {
             ( { Type: var receiver }, _) => (method.OriginalDefinition, receiver, 0),
@@ -154,13 +200,13 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
             { Syntax: IdentifierNameSyntax name, SemanticModel: { } model }
                 when model.GetSymbolInfo(name, token).Symbol is IRangeVariableSymbol { DeclaringSyntaxReferences: [var declaration] }
                 => declaration.GetSyntax(token) switch {
-                    FromClauseSyntax { Expression: var source } => SourceOperations.Expression(model, source, token),
-                    LetClauseSyntax { Expression: var value } => SourceOperations.Expression(model, value, token),
+                    FromClauseSyntax { Expression: var source } => DeclaredOperations.Expression(model, source, token),
+                    LetClauseSyntax { Expression: var value } => DeclaredOperations.Expression(model, value, token),
                     _ => null,
                 },
             IParameterReferenceOperation { IsImplicit: false, Parameter: { } parameter }
                 when FirstAncestor<IAnonymousFunctionOperation>(read, function => IsSame(function.Symbol, parameter.ContainingSymbol)) is { Symbol.Parameters.Length: 1 } step
-                && SourceOperations.DelegateArgument(step) is { Parameter: { } continuation, Parent: IInvocationOperation call }
+                && DeclaredOperations.DelegateArgument(step) is { Parameter: { } continuation, Parent: IInvocationOperation call }
                 && (call.Instance is not null || continuation.Ordinal > 0) && InAssemblyOf(call.TargetMethod, Prelude) => Receiver(call),
             _ => null,
         };

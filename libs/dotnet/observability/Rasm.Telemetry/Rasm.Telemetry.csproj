@@ -42,4 +42,8 @@
         <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
         <PackageReference Include="Microsoft.Extensions.Telemetry" />
     </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+    </ItemGroup>
 </Project>

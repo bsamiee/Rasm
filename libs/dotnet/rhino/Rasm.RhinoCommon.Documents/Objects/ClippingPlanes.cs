@@ -167,8 +167,30 @@ public static unsafe class ClippingPlanes {
             select styled.Bind(identity).Strict()).OnMainThread;
 
     private static IO<Seq<(RhinoObject Owner, Seq<Brep> Fills)>> Filled(RhinoDoc doc, Seq<ClippingPlaneObject> planes, bool unclipped) {
-        return CandidateObjects(doc, planes, unclipped).Bind(objects => objects.MapM(Fill))
-            .Map(static rows => rows.Filter(static row => !row.Fills.IsEmpty).Strict()).OnMainThread;
+        return planes.IsEmpty ? IO.pure(Seq<(RhinoObject, Seq<Brep>)>()) : IO.lift(() => {
+            ObjectEnumeratorSettings settings = new() { NormalObjects = true, LockedObjects = true, ReferenceObjects = true };
+            return Conversions.Rows(doc.Objects.GetObjectList(settings)).Filter(Candidate).Strict();
+        }).Bind(objects => objects.MapM(Fill)).Map(static rows => rows.Filter(static row => !row.Fills.IsEmpty).Strict()).OnMainThread;
+
+        bool Candidate(RhinoObject owner) {
+            if (owner is ClippingPlaneObject)
+                return false;
+
+            BoundingBox bounds = unclipped ? BoundingBox.Unset : owner.Geometry.GetBoundingBox(accurate: false);
+            Seq<Point3d> corners = bounds.IsValid ? Conversions.Rows(bounds.GetCorners()) : [];
+            return planes.Exists(plane => {
+                ClippingPlaneSurface clipper = plane.ClippingPlaneGeometry;
+                if (clipper.ParticipationListsEnabled && !plane.ObjectParticipates(owner.Id))
+                    return false;
+
+                (double lower, double upper) = corners.Map(clipper.Plane.DistanceTo).Fold(
+                    (Lower: double.PositiveInfinity, Upper: double.NegativeInfinity),
+                    static (span, distance) => (double.Min(span.Lower, distance), double.Max(span.Upper, distance)));
+                return corners.IsEmpty || Intersects(0d) || (clipper.PlaneDepthEnabled && (Intersects(clipper.PlaneDepth) || Intersects(-clipper.PlaneDepth)));
+
+                bool Intersects(double offset) => lower <= offset + RhinoMath.SqrtEpsilon && upper >= offset - RhinoMath.SqrtEpsilon;
+            });
+        }
 
         IO<(RhinoObject Owner, Seq<Brep> Fills)> Fill(RhinoObject owner)
             => Scopes.Acquired(Calls.Many(() => RhinoObject.GetFillSurfaces(owner, planes, unclipped) ?? [], minimum: 0)).Map(fills => (owner, fills));
@@ -184,7 +206,7 @@ public static unsafe class ClippingPlanes {
             BoundingBox cut = fill.GetBoundingBox(clipper.Plane);
             double offset = 0.5d * (cut.Min.Z + cut.Max.Z);
             return cut.IsValid && cut.Max.Z - cut.Min.Z <= tolerance && (double.Abs(offset) <= tolerance
-                || clipper.PlaneDepthEnabled && double.Abs(double.Abs(offset) - clipper.PlaneDepth) <= tolerance);
+                || (clipper.PlaneDepthEnabled && double.Abs(double.Abs(offset) - clipper.PlaneDepth) <= tolerance));
         }
     }
 
@@ -193,29 +215,6 @@ public static unsafe class ClippingPlanes {
             ClippingPlaneObject plane => Fin.Succ(plane),
             _ => Fault.Of(RhinoReason.Mismatched, (held.Id, held.ObjectType), index),
         })));
-
-    private static IO<Seq<RhinoObject>> CandidateObjects(RhinoDoc doc, Seq<ClippingPlaneObject> typed, bool unclippedFills)
-        => IO.lift(() => {
-            if (typed.IsEmpty) return Seq<RhinoObject>();
-            bool everything = typed.Exists(static plane => !plane.ClippingPlaneGeometry.ParticipationListsEnabled);
-            Seq<Plane> equations = typed.Map(static plane => plane.ClippingPlaneGeometry.Plane).Strict();
-            return Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                NormalObjects = true,
-                LockedObjects = true,
-                ReferenceObjects = true,
-            }))
-                .Filter(held => held is not ClippingPlaneObject
-                    && (everything || typed.Exists(plane => plane.ObjectParticipates(held.Id)))
-                    && (unclippedFills || held.Geometry.GetBoundingBox(accurate: false) is not { IsValid: true } box || (
-                        Conversions.Rows(box.GetCorners()) is var corners
-                        && (corners.IsEmpty || equations.Exists(plane => {
-                            (double lower, double upper) = corners.Map(plane.DistanceTo).Fold(
-                                (Lower: double.PositiveInfinity, Upper: double.NegativeInfinity),
-                                static (span, distance) => (Math.Min(span.Lower, distance), Math.Max(span.Upper, distance)));
-                            return lower <= RhinoMath.SqrtEpsilon && upper >= -RhinoMath.SqrtEpsilon;
-                        })))))
-                .Strict();
-        });
 
     // --- [FACTS]
 

@@ -52,6 +52,11 @@ public sealed class WireGraph {
 
     public Seq<Guid> Sinks => toSeq(Graph.Vertices.Where(vertex => Graph.IsOutEdgesEmpty(vertex))).Strict();
 
+    public static Option<(IParameter Source, IParameter Target)> Endpoints(Document document, WireEnds wire)
+        => from source in Optional(document.Objects.FindParameter(wire.Source))
+           from target in Optional(document.Objects.FindParameter(wire.Target))
+           select (source, target);
+
     public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair)
         => Optional(document.Objects.Find(pair.Target)).ToSeq()
             .Bind(static target => target.Cons(target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow).Map<IDocumentObject>(static pin => pin) : []))

@@ -12,29 +12,23 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : GeometryBase {
-    public override Step<T> Stepped(Conditions conditions)
-        => Step.Then<T>(copy => copy switch {
-            Surface surface and not Extrusion when !Morph.PreserveStructure =>
-                (from brep in Scopes.Acquired(Calls.Of(surface.ToBrep))
-                 from moved in Moved(conditions, brep)
-                 from face in Scopes.Transfer(Calls.Of(moved.Faces[0].DuplicateSurface), static surface => IO.lift(Conversions.Cast<T>(surface, surface.ObjectType)))
-                 select face).Bracket(),
-            Curve curve and not NurbsCurve when !Morph.PreserveStructure =>
-                Scopes.Transfer(Calls.Of(curve.ToNurbsCurve), nurbs => Moved(conditions, nurbs).Bind(moved => IO.lift(Conversions.Cast<T>(moved, moved.ObjectType)))),
-            _ => Scopes.Retained(copy, Step.Deformable<T>().Run(copy)).Bind(staged => Moved(conditions, staged)).BracketFail(),
-        });
+    public override IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => Morph.Copies(conditions, subjects);
 
-    private IO<TStaged> Moved<TStaged>(Conditions conditions, TStaged staged) where TStaged : GeometryBase
-        => from morphable in IO.lift(() => Fault.Unless(SpaceMorph.IsMorphable(staged), RhinoReason.Mismatched, staged.ObjectType))
-           from applied in Morph.Applied(conditions, [staged])
-           from valid in IO.lift(() => staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log)))
-           select valid;
+    public override Step<T> Stepped(Conditions conditions)
+        => Step.Then<T>(copy => Morph.Prepare(conditions).Bind(prepared => prepared.Edited(copy)).Bracket());
+
+    internal override IO<Step<T>> Prepared(Conditions conditions) => Morph.Prepare(conditions).Map(static prepared => prepared.Stepped<T>());
 }
 
 public sealed record Transformed<T>(Transform By) : GeometryEdit<T> where T : GeometryBase {
     public override Step<T> Stepped(Conditions conditions) => Step.Transformed<T>(By);
+}
 
-    public static Fin<(Transformed<T> Edit, Conditions Conditions)> BetweenUnits(Conditions conditions, LengthUnit source, LengthUnit target)
+public static class Transformed {
+    public static IO<Shapes<T>> Copies<T>(Seq<T> subjects, params Seq<Transform> transforms) where T : GeometryBase
+        => Recipe<T>.Copies(subjects, transforms.Map(static transform => Seq(Step.Transformed<T>(transform))));
+
+    public static Fin<(Transformed<T> Edit, Conditions Conditions)> BetweenUnits<T>(Conditions conditions, LengthUnit source, LengthUnit target) where T : GeometryBase
         => from known in Fault.Unless(!LengthUnit.IsUnset(in source) && !LengthUnit.IsUnset(in target), RhinoReason.Invalid, (source, target))
            from compatible in Fault.Unless(LengthUnit.IsNone(in source) == LengthUnit.IsNone(in target), RhinoReason.Mismatched, (source, target))
            let factor = LengthUnit.Scale(in source, in target)
@@ -111,8 +105,7 @@ public static class DeformedObjects {
             var geometry => IO.pure(geometry),
         }
            let kept = morph with { PreserveStructure = morph.PreserveStructure && source is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
-           from shapes in new Deformed<GeometryBase>(kept).Run(conditions, staged)
-           from geometry in Scopes.Acquired(shapes.Only)
+           from geometry in Scopes.Acquired(new Deformed<GeometryBase>(kept).Single(conditions, staged))
            select geometry;
 
     private static Fin<RhinoObject> Editable(RhinoDoc doc, Guid id, Option<uint> serial = default)

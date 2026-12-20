@@ -28,7 +28,7 @@ public sealed record MountedPane(Key Pane, PanePlane Plane, SKRect Frame, SKRect
     public bool Captured { get; init; }
 }
 
-public sealed partial record Mount {
+public sealed record Mount {
 
     // --- [STATE]
 
@@ -41,7 +41,7 @@ public sealed partial record Mount {
     internal Pointers Pointers { get; init; } = Pointers.Idle;
     internal Keyboard Keys { get; init; } = Keyboard.Idle;
     private Timers Timers { get; init; } = Timers.Idle;
-    private Dispatch Dispatch { get; init; } = Dispatch.Empty;
+    internal Dispatch Dispatch { get; init; } = Dispatch.Empty;
     private HashSet<Seq<Key>> Busy { get; init; }
 
     // --- [DERIVED]
@@ -57,7 +57,9 @@ public sealed partial record Mount {
     public Option<Key> Focused => Keys.Focused.Map(static path => (Key)new Key.Path(path));
 
     internal Seq<IO<Unit>> Released => Keys.Entering.Map(static session => session.Cancelled).ToSeq()
-        + Begun.Unheld(Laid.Map).Cancel().Dispatch.Effects + Keys.Recording.Map(static recording => recording.Track.Cancelled()).IfNone([]);
+        + Begun.Unheld(Laid.Map).Cancel().Dispatch.Effects
+        + Keys.Recording.Map(static recording => recording.Track.Cancelled()).IfNone([])
+        + Pointers.Leaving(Laid);
 
     public Option<Key> Hovered => Pointers.Hover.Head.Map(static path => (Key)new Key.Path(path));
 
@@ -66,7 +68,7 @@ public sealed partial record Mount {
     internal Option<Seq<Key>> HelpTarget
         => Pointers.Capture.IsSome ? None : (Keys.Focus.Filter(focus => focus.Traversed && Stage.Activity == Activity.Active)
             .Map(static focus => focus.Node).ToSeq() + Pointers.Hover.Head.ToSeq())
-            .Find(path => path.Head.Exists(pane => !Laid.Map.Inert(pane)) && Pointers.Helped(Laid.Map, path).IsSome);
+            .Find(path => path.Head.Exists(pane => !Laid.Map.Inert(pane)) && Pointers.Helped(Laid, path).IsSome);
 
     private HashSet<LiveState> Live(StageLayout laid) => Active(laid).Union(Within(laid));
 
@@ -82,7 +84,8 @@ public sealed partial record Mount {
 
     public (Mount Next, Dispatch Dispatch) Receive(Key pane, InputEvent input, NodaTime.Duration now) {
         NodaTime.Duration at = NodaTime.Duration.Max(now, Laid.LastTick);
-        return Completed(Begun.Dispatched(pane, input, at), at);
+        KeyModifiers modifiers = Theme.Host.Modifiers.Normalize(input.Modifiers);
+        return Completed(Begun.Dispatched(pane, modifiers == input.Modifiers ? input : input with { Modifiers = modifiers }, at), at);
     }
 
     public (Mount Next, Dispatch Dispatch) Measured(Stage stage, SolvedTheme theme, NodaTime.Duration now) {
@@ -100,7 +103,7 @@ public sealed partial record Mount {
                 },
             };
             Mount settled = Stage.Activity == Activity.Active && stage.Activity != Activity.Active
-                ? (staged with { Keys = Keys with { Pending = None, Entering = None } }).Cancel().Unheld(staged.Laid.Map)
+                ? staged.EndInput(unfocused: false)
                 : staged;
             return Completed(settled.Arranged(now, Stage.Bounds.Size != stage.Bounds.Size).IfFail(settled), now);
         }
@@ -129,18 +132,19 @@ public sealed partial record Mount {
         now = NodaTime.Duration.Max(now, Laid.LastTick);
         Mount opened = routed.Opening(this, now);
         Mount revealed = Reveal(opened);
-        Mount listed = revealed.Arranging(revealed.Laid.Listing(Laid, revealed.Live, revealed.Pointers.Hover.Head));
+        Mount listed = revealed.Arranging(revealed.Laid.Listing(Laid, revealed.Live, revealed.Pointers.Hover.Head, now));
         Mount measured = ReferenceEquals(listed.Laid, revealed.Laid) ? listed : Reveal(listed);
         Mount sampled = measured with { Laid = measured.Laid.Sampled(now) };
-        Mount layered = (sampled.Routed(sampled.Pointers.Pruned(sampled.Laid.Map)) with { Keys = sampled.Keys.Pruned(sampled.Laid.Map, Laid.Map) }).Layering(this);
-        (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed;
-        Pointers pointers = layered.Pointers.Hovering(layered.Laid, Laid, Pointers).Nearing(layered.Laid, Laid, Pointers, keys.Focused);
+        Mount layered = (sampled with { Keys = sampled.Keys.Pruned(sampled.Laid.Map, Laid.Map) }).Layering(this);
+        (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed(layered.Laid.Map);
+        Mount owned = layered.Routed(layered.Pointers.Pruned(layered.Laid.Map, keys.Entering));
+        Pointers pointers = owned.Pointers.Hovering(owned.Laid, Laid, Pointers).Nearing(owned.Laid, Laid, Pointers, keys.Focused);
         Seq<IO<Unit>> discarded = Keys.Entering.Filter(old => !keys.Entering.Exists(next => next.Field == old.Field))
             .Map(static session => session.Cancelled).ToSeq();
-        Mount tracked = (layered with {
+        Mount tracked = (owned with {
             Keys = keys,
             Pointers = pointers,
-            Dispatch = layered.Dispatch with { Effects = discarded + layered.Dispatch.Effects },
+            Dispatch = owned.Dispatch with { Effects = discarded + owned.Dispatch.Effects },
         }).WithEffects(effects);
         Option<Seq<Key>> anchor = tracked.HelpTarget;
         Pointers tipped = pointers with {
@@ -170,9 +174,9 @@ public sealed partial record Mount {
         HitMap was = prior.Laid.Map;
         Seq<OpenedView> triggered = map.Triggers;
         HashMap<Seq<Key>, Option<SKPoint>> kept = Laid.Openings.Open.Filter((path, _) => triggered.Exists(held => held.Anchor == path
-            && (held.Delay.IsNone || Laid.Openings.Over(map, held, Pointers.Pointer)
+            && (held.Delay.IsNone || !Laid.Openings.Hovered.Contains(path) || Laid.Openings.Over(map, held, Pointers.Pointer)
                 || (!held.Acts.IsEmpty && Keys.Focused.Exists(focus => held.Holds(focus) || focus.StartsWith(held.Anchor))))));
-        Mount opened = this with { Laid = Laid with { Openings = Laid.Openings with { Open = kept } } };
+        Mount opened = this with { Laid = Laid with { Openings = Laid.Openings.Kept(kept) } };
         return (kept != prior.Laid.Openings.Open
                 || Pointers.Help.Map(static help => help.Node) != prior.Pointers.Help.Map(static help => help.Node)
                 || Pointers.Rejected(map) != prior.Pointers.Rejected(was)
@@ -190,7 +194,8 @@ public sealed partial record Mount {
         Seq<OpenedView> layers = Laid.Openings.Layers(map);
         HashSet<Seq<Key>> was = toHashSet(prior.Laid.Openings.Layers(prior.Laid.Map).Map(static held => held.Anchor));
         HashSet<Seq<Key>> now = toHashSet(layers.Map(static held => held.Anchor));
-        Seq<OpenedView> opened = layers.Filter(held => !was.Contains(held.Anchor) && (held.Delay.IsNone || !Laid.Openings.Over(map, held, Pointers.Pointer)));
+        Seq<OpenedView> opened = layers.Filter(held => !Laid.Openings.Hovered.Contains(held.Anchor)
+            && (!was.Contains(held.Anchor) || prior.Laid.Openings.Hovered.Contains(held.Anchor)));
         Seq<Seq<Key>> closed = toSeq(was).Filter(path => !now.Contains(path));
         Option<OpenedView> opening = opened.Filter(held => !Keys.Focused.Exists(held.Holds)).Last;
         Option<Focus> entered = opening.Bind(Laid.Order.Entered).Map(static path => new Focus(path));
@@ -217,7 +222,7 @@ public sealed partial record Mount {
         Option<Seq<Key>> hovered = Pointers.Hover.Head;
         Seq<Seq<Key>> changed = toSeq(was.Union(prior.Within(prior.Laid)).SymmetricExcept(active.Union(Within(Laid)))).Map(static state => state.Path)
             + (hovered == prior.Pointers.Hover.Head ? [] : Seq(hovered, prior.Pointers.Hover.Head).Somes());
-        Mount relaid = Arranging(Laid.Relaid(changed.Choose(static path => path.Head).Distinct(), Live, hovered));
+        Mount relaid = Arranging(Laid.Relaid(changed.Choose(static path => path.Head).Distinct(), Live, hovered, now));
         Mount faded = relaid.Arranging(relaid.Laid.Faded(prior.Laid, was, active, now));
         StageLayout shown = ReferenceEquals(Laid.Map, faded.Laid.Map)
             && Laid.Tweens.Transitions == faded.Laid.Tweens.Transitions
@@ -238,7 +243,7 @@ public sealed partial record Mount {
         Option<Seq<Key>> pressing = Due(Timers.Held);
         Mount ticked = (Arranging(Laid.Ticked(now)) with { Timers = Timers.Elapsed(now), Keys = Keys with { Pending = Keys.Pending.Filter(pending => pending.Due > now) } })
             .WithEffects(expired.Keys.ToSeq().Choose(path => map.Node(path).Bind(static layout => layout.View.Behavior.Expires)).Map(static expiry => expiry.Elapsed));
-        Mount helped = rested.Bind(node => Pointers.Helped(map, node).Map(view => ticked with { Pointers = ticked.Pointers with { Help = Some((node, view)) } })).IfNone(ticked);
+        Mount helped = rested.Bind(node => Pointers.Helped(Laid, node).Map(view => ticked with { Pointers = ticked.Pointers with { Help = Some((node, view)) } })).IfNone(ticked);
         Mount pressed = repeated.Bind(node => map.EnabledPartAt(node).Bind(owner =>
             owner.Part is Part.Press { RepeatAction: { IsSome: true } repeat }
                 ? repeat.Map(action => helped.WithEffects([action(owner.Bounds)]).Handled)
@@ -246,9 +251,7 @@ public sealed partial record Mount {
         Mount shown = pressing.Bind(anchor => map.Triggers.Find(view => view.Anchor == anchor)).Map(view => pressed.Toggled(map, view, None)).Map(static held => held with {
             Pointers = held.Pointers with { Capture = held.Pointers.Part.Map(static part => (PointerCapture)(part with { Opened = true })) | held.Pointers.Capture },
         }).IfNone(pressed);
-        Openings openings = shown.Laid.Openings;
-        HashMap<Seq<Key>, Option<SKPoint>> open = opened.Fold(openings.Open, static (held, path) => held.TryAdd(path, None));
-        return (shown with { Laid = shown.Laid with { Openings = openings with { Open = open } } }).Coasted(now);
+        return (shown with { Laid = shown.Laid with { Openings = shown.Laid.Openings.OpenedByHover(opened) } }).Coasted(now);
 
         Option<Seq<Key>> Due(Option<(Seq<Key> Node, NodaTime.Duration Due)> timer) => timer.Filter(held => held.Due <= now).Map(static held => held.Node);
     }
@@ -258,7 +261,7 @@ public sealed partial record Mount {
     private (Mount Next, Dispatch Dispatch) Emitted(Mount prior, NodaTime.Duration now) {
         HashSet<LiveState> active = Active(Laid);
         Seq<MountedPane> panes = Laid.Mounted(active, Keys.Focus, Pointers, Keys.Entering, now);
-        CursorShape cursor = Pointers.Pointing(Laid, Keys.Modifiers);
+        CursorShape cursor = Pointers.Pointing(Laid);
         FrameSchedule schedule = (Laid.Stage.Activity != Activity.Hidden && Theme.Motion != MotionLevel.None
             && (Laid.HasVisibleMotion || !Laid.Clocks.IsEmpty || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
                 true => new FrameSchedule.Frame(),
@@ -307,7 +310,7 @@ public sealed partial record Mount {
 
     internal Mount Lifting(IO<PaneChange> change) => this with { Dispatch = Dispatch with { Lifted = Dispatch.Lifted.Add(change) } };
 
-    private Mount Arranging((StageLayout Next, Dispatch Dispatch) step) => this with { Laid = step.Next, Dispatch = Dispatch.Combine(step.Dispatch) };
+    internal Mount Arranging((StageLayout Next, Dispatch Dispatch) step) => this with { Laid = step.Next, Dispatch = Dispatch.Combine(step.Dispatch) };
 
     internal Mount Routed((Pointers Next, Seq<IO<Unit>> Effects) step) => (this with { Pointers = step.Next }).WithEffects(step.Effects);
 }

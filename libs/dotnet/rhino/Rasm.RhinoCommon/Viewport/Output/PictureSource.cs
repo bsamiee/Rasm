@@ -23,6 +23,7 @@ public closed record PictureSource {
 
     public sealed record Mode(ViewportSet Set, Guid Id, Option<Size> Pixels = default) : PictureSource {
         public Seq<Step<DisplayPipelineAttributes>> Steps { get; init; }
+        public bool TransparentBackground { get; init; }
     }
 
     public sealed record Posed(ViewportTarget Viewport, Seq<CameraPose> Poses, Option<Size> Pixels = default) : PictureSource;
@@ -36,10 +37,14 @@ public closed record PictureSource {
             Printed { Source: var source } => source.Pages(doc).Map(static pages => pages.Map(static page =>
                 use(page.Settings).Bind(static settings => Captured(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)).OnMainThread, Some(settings.Resolution))))),
             Screen { Set: var set, Capture: var capture } => Views(doc, set, view => Calls.Of(() => capture.CaptureToBitmap(view))),
-            Mode { Set: var set, Id: var id, Pixels: var pixels, Steps: var steps } =>
+            Mode { Set: var set, Id: var id, Pixels: var pixels, Steps: var steps, TransparentBackground: var transparent } =>
                 from description in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(id)).OnMainThread)
                 from edited in EditStage.InPlace<DisplayPipelineAttributes>().Apply(description.DisplayAttributes, steps).OnMainThread
-                from views in Views(doc, set, view => Calls.Of(() => view.CaptureToBitmap(pixels.IfNone(() => view.ActiveViewport.Size), edited)))
+                from views in Views(doc, set, view => Calls.Of(() => {
+                    if (transparent)
+                        edited.FillMode = DisplayPipelineAttributes.FrameBufferFillMode.Transparent;
+                    return view.CaptureToBitmap(pixels.IfNone(() => view.ActiveViewport.Size), edited);
+                }))
                 select views,
             Posed { Viewport: var viewport, Poses: var poses, Pixels: var pixels } =>
                 from row in Viewports.Resolve(doc, viewport)
@@ -92,18 +97,17 @@ public closed record VideoSource {
                 .Ensuring(IO.lift(recorder.Dispose)).OnMainThread);
 
     private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, Drawn drawn)
-        => from frames in use(() => new Frames(staged, settings, drawn.Sampling))
-           from recorded in (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
+        => use(() => new Frames(staged, settings, drawn.Sampling)).Bind(frames =>
+            (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
                        static handler => DisplayPipeline.PostProcessFrameBuffer += handler,
                        static handler => DisplayPipeline.PostProcessFrameBuffer -= handler)
-                   .Choose(args => Conversions.Present(args.Viewport.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
-                from redrawn in IO.lift(row.View.Redraw).OnMainThread
-                from ran in drawn.During(frames.Progress)
-                select ran).Bracket().Ensuring(frames.Finish)
-           select recorded;
+                   .Choose(args => Conversions.Present(args.Viewport?.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
+             from redrawn in IO.lift(row.View.Redraw).OnMainThread
+             from ran in drawn.During(frames.Progress)
+             select ran).Bracket().Ensuring(frames.Finish));
 
     private static IO<Unit> Written(RhinoDoc doc, FilePath staged, VideoSettings settings, IterableNE<PictureSource> sources)
-        => (from shots in toSeq(sources).MapM(source => source.Shots(doc)).Map(static rows => rows.Flatten())
+        => (from shots in sources.MapM(source => source.Shots(doc)).Map(static rows => rows.Flatten())
             from first in IO.lift(Conversions.Required(shots.Head, subject: nameof(Pictures)))
             from opening in first
             let size = VideoSize(settings, opening.Bitmap.Size)

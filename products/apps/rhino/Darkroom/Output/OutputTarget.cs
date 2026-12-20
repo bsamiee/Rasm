@@ -30,6 +30,8 @@ namespace Darkroom.Output;
 
 internal closed partial record OutputTarget {
 
+    public Guid Recipe { get; init; }
+
     // --- [FORMATS]
 
     private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
@@ -149,7 +151,7 @@ internal closed partial record OutputTarget {
         };
 
     public OutputTarget Retyped(OutputTarget kind)
-        => Format() == kind.Format() ? this : AlphaChannel.Fold(kind.WithDepth(BitDepth), static (fitted, alpha) => fitted.WithAlpha(alpha));
+        => Format() == kind.Format() ? this : AlphaChannel.Fold(kind.WithDepth(BitDepth), static (fitted, alpha) => fitted.WithAlpha(alpha)) with { Recipe = Recipe };
 
     internal OutputTarget WithAlpha(bool alpha)
         => this switch {
@@ -180,8 +182,8 @@ internal closed partial record OutputTarget {
     public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default, Option<double> density = default)
         => Encoder(print, stack, density, None).Map(encoded => (encoded with { Parts = parts }).Staged(print.Frame));
 
-    internal Fin<StagedSource> Source(FramePrint print, EffectChain stack, Option<double> density, UnitSystem printUnit)
-        => Encoder(print, stack, density, Some(printUnit)).Map<StagedSource>(encoded => new StagedSource.Writer(stream => encoded.Encode(print.Frame, stream)));
+    internal Fin<BlobSource> Source(FramePrint print, EffectChain stack, Option<double> density, UnitSystem printUnit)
+        => Encoder(print, stack, density, Some(printUnit)).Map<BlobSource>(encoded => new BlobSource.Writer(stream => encoded.Encode(print.Frame, stream)));
 
     private Fin<FrameSave.Encoded> Encoder(FramePrint print, EffectChain stack, Option<double> density, Option<UnitSystem> printUnit)
         => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
@@ -193,7 +195,7 @@ internal closed partial record OutputTarget {
     private IO<Unit> Write(FramePrint print, EffectChain stack, FileMetadata metadata, Stream stream) {
         IO<Unit> Encode(ImageFile file) => file.Write(metadata, stream);
         IO<Unit> Picture(Func<PixelFrame, IO<Unit>> encode) => Rendered(print, stack).Bind(encode);
-        IO<Unit> Rasterized(RasterCodec codec) => Picture(pixels => Encode(new ImageFile.Raster(pixels, AlphaChannel == Some(true), codec)));
+        IO<Unit> Rasterized(RasterCodec codec) => Picture(pixels => Encode(new ImageFile.Raster(pixels, AlphaChannel == Some(value: true), codec)));
         return this switch {
             Exr exr => ExrDocument(print, stack, exr).Bind(Encode),
             Layered layered => TiffDocument(print, stack, layered).Bind(Encode),
@@ -202,7 +204,7 @@ internal closed partial record OutputTarget {
             Bmp => Rasterized(new RasterCodec.Bmp()),
             Targa targa => Rasterized(new RasterCodec.Targa(targa.RunLength)),
             Tiff tiff => Picture(pixels => Encode(new ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha))),
-            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => Encode(new ImageFile.Dng(pixels, metadata.Software.IfNone(string.Empty), None,
+            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => Encode(new ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
                 camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))))),
             GainMap map => Picture(pixels => new GainMapImage(pixels, map.Container, map.Quality).Write(metadata, stream)),
             Heic heic => Picture(pixels => ImageDestination.Write(pixels, UTTypes.Heic,

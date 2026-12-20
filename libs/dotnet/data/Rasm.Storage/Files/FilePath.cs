@@ -83,11 +83,9 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 
     public FilePath With(FileExtension extension) => new(Path.ChangeExtension(_value, extension.To()));
 
-    internal FileStream OpenRead(long offset = 0) => offset > 0 ? new(_value, s_sequential) { Position = offset } : new(_value, s_sequential);
+    internal FileStream OpenRead() => new(_value, s_sequential);
 
     internal FileStream OpenFlushable() => new(_value, s_flushable);
-
-    internal IO<FileStream> Opened() => FilePublication.Answered(this, use(() => OpenRead()));
 
     public static Fin<FilePath> Of(Assembly installed, string relative)
         => installed.Location switch {
@@ -150,7 +148,7 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
 
     internal static FolderPath Of(string path) => new(Path.TrimEndingDirectorySeparator(path));
 
-    internal static Fin<string> Canonical(string path) => Canonical(Path.GetFullPath(path), depth: 0);
+    internal static Fin<string> Canonical(string path) => Canonical(Path.GetFullPath(path), HashSet<string>());
 
     internal static bool IsWithin(string root, string path) {
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -162,17 +160,16 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
                 && (Path.EndsInDirectorySeparator(normalizedRoot) || normalizedPath[normalizedRoot.Length] == Path.DirectorySeparatorChar));
     }
 
-    private static Fin<string> Canonical(string full, int depth) {
-        if (depth > 40)
-            return Fault.Of(StorageReason.AccessDenied, full);
-
+    private static Fin<string> Canonical(string full, HashSet<string> links) {
         string normalized = Path.TrimEndingDirectorySeparator(full);
         return Path.GetDirectoryName(normalized) is { Length: > 0 } parent && !string.Equals(parent, normalized, StringComparison.Ordinal)
-            ? Canonical(parent, depth).Bind(resolvedParent => {
+            ? Canonical(parent, links).Bind(resolvedParent => {
                 string candidate = Path.Join(resolvedParent, Path.GetFileName(normalized));
-                return new FileInfo(candidate).LinkTarget is { } raw
-                    ? Canonical(Path.GetFullPath(raw, resolvedParent), depth + 1)
-                    : candidate;
+                return new FileInfo(candidate).LinkTarget switch {
+                    null => candidate,
+                    _ when links.Contains(candidate) => Fault.Of(StorageReason.AccessDenied, candidate),
+                    var raw => Canonical(Path.GetFullPath(raw, resolvedParent), links.Add(candidate)),
+                };
             })
             : normalized;
     }

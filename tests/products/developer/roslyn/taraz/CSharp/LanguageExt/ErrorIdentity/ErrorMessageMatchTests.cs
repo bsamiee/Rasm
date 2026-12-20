@@ -32,7 +32,7 @@ public sealed class ErrorMessageMatchTests : CSharpRuleTest<ErrorMessageMatchRul
 
             internal static bool Appended(Exception error, string text, int repeats) {
                 while (repeats-- > 0) text = $"{text}: {error.Message}";
-                return {|TRZ1017:text.Contains("timeout", StringComparison.Ordinal)|};
+                return {|TNET0810:text.Contains("timeout", StringComparison.Ordinal)|};
             }
 
             internal static bool Equal(Error error, string input) => input.EndsWith("retry", StringComparison.Ordinal);
@@ -50,7 +50,7 @@ public sealed class ErrorMessageMatchTests : CSharpRuleTest<ErrorMessageMatchRul
             }
         }
         """,
-            Diagnostic("TRZ1017").WithLocation(0).WithArguments("error", "an `is` pattern on the exception type or the code its type declares"),
-            Diagnostic("TRZ1017").WithLocation(1).WithArguments("failure", "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"),
-            Diagnostic("TRZ1017").WithLocation(2).WithArguments("error", "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"));
+            Diagnostic("TNET0810").WithLocation(0).WithArguments("error", "an `is` pattern on the exception type or the code its type declares"),
+            Diagnostic("TNET0810").WithLocation(1).WithArguments("failure", "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"),
+            Diagnostic("TNET0810").WithLocation(2).WithArguments("error", "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"));
 }

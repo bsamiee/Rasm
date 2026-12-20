@@ -44,19 +44,16 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
     // --- [STATE]
 
     private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity: 256) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
-    private readonly CancellationTokenSource _stopping = new();
-    private readonly Task _drain;
+    private readonly Atom<bool> _closed = Atom(value: false);
 
     public CommandWindowLoggerProvider() {
-        CancellationToken stopping = _stopping.Token;
-        IO<Unit> pump = (from environment in IO.env
-                         from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, stopping))
-                         from drained in IO.liftVAsync(_ => Source.lift(_lines)
-                             .ReduceIO(unit, static (_, line) => IO.lift(() => RhinoApp.WriteLine(line)).OnMainThread.Map(static _ => Reduced.Continue(unit)))
-                             .RunAsync(linked.Token))
-                         select drained).Bracket()
+        IO<Unit> pump = IO.env.Bind(environment => IO.liftVAsync(_ => Source.lift(_lines)
+                .ReduceIO(unit, (_, line) => _closed.Value
+                    ? Reduced.DoneIO(unit)
+                    : IO.lift(() => RhinoApp.WriteLine(line)).OnMainThread.Map(static _ => Reduced.Continue(unit)))
+                .RunAsync(environment.Token)))
             | @catch(static error => error.IsCancellation, static _ => unitIO);
-        _drain = Session.StartAsync(pump, nameof(CommandWindowLoggerProvider));
+        _ = Session.StartAsync(pump, nameof(CommandWindowLoggerProvider));
     }
 
     // --- [LOGGERS]
@@ -66,13 +63,8 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
     // --- [RELEASE]
 
     public void Dispose() {
-        if (_lines.Writer.TryComplete())
-            _ = StopAsync();
-    }
-
-    private async Task StopAsync() {
-        using (_stopping)
-            await Task.WhenAll(_stopping.CancelAsync(), _drain).ConfigureAwait(false);
+        _ = _closed.Swap(static _ => true);
+        _ = _lines.Writer.TryComplete();
     }
 }
 
@@ -128,7 +120,7 @@ internal static class Telemetry {
            from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
                .ConfigureResource(target => target.AddAttributes(resource.Attributes))
                .WithTracing(tracing => tracing.AddSource(sources))
-               .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? [Exporters.Otlp] : [])
+               .UseExporters(configuration, RhinoApp.IsInternetAccessAllowed ? [Exporters.OtlpExporter] : [])
                .Services
                .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(sources))
                .AddSingleton<IConfiguration>(configuration)

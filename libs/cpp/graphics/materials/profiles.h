@@ -7,39 +7,35 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto box_sinc(const float2 turns) -> float2 { return safe_div(metal::sinpi(turns), M_PI_F * turns, float2(1.0F)); }
+static inline auto box_sinc(const float2 turns) -> float2 { return safe_div(M_1_PI_F * metal::sinpi(turns), turns, float2(1.0F)); }
 
-static inline auto detail_sinc(const float2 turns) -> float2 {
-    const float2 limited = metal::min(turns, 0.5F);
-    return (1.0F - metal::smoothstep(float2(0.25F), float2(0.5F), limited)) * box_sinc(limited);
-}
+static inline auto phase_detail(const float2 turns) -> float2 { return 1.0F - metal::smoothstep(float2(0.25F), float2(0.5F), metal::abs(turns)); }
 
-template <typename T>
-static inline auto periodic_band(const T phase, const T span, const T fraction) -> T {
-#pragma METAL fp math_mode(safe)
-    const T offset = phase - metal::rint(phase);
-    const T cycles = metal::floor(span);
-    const T tail = metal::fract(span);
-    const T residual = offset + metal::fract(0.5F * cycles);
-    const T distance = metal::abs(residual - metal::rint(residual));
-    const T width = 0.5F * fraction;
-    const auto overlap = [&](const T separation) { return metal::clamp((width - separation) + 0.5F * tail, T(0.0F), metal::min(fraction, tail)); };
-    const T area = metal::fma(cycles, fraction, overlap(distance) + overlap(1.0F - distance));
-    return metal::saturate(safe_div(area, span, T(metal::fract(offset + width) < fraction)));
-}
+static inline auto detail_sinc(const float2 turns) -> float2 { return phase_detail(turns) * box_sinc(metal::min(metal::abs(turns), 0.5F)); }
 
-static inline auto harmonic(const Surface_location at, const float phase, const float3 frequency) -> float2 {
-    const float2 window = detail_sinc(metal::abs(at.differential(frequency)));
-    const float response = window.x * window.y;
-    return float2(response * metal::cospi(2.0F * phase), response);
-}
+struct Phase_window {
+    float wide;
+    float narrow;
+
+    explicit Phase_window(const float2 steps, const float minimum = 0.0F)
+        : wide(metal::max3(metal::abs(steps.x), metal::abs(steps.y), minimum)), narrow(metal::min(metal::abs(steps.x), metal::abs(steps.y))) {}
+
+    auto reach() const -> float2 { return 0.5F * wide + float2(0.5F, -0.5F) * narrow; }
+
+    template <typename Primitive>
+    auto average(const float center, const Primitive primitive) const {
+        const float2 limit = reach();
+        const auto difference = [&](const float side) { return primitive(center + side * limit.x, false) - primitive(center + side * limit.y, false); };
+        return narrow <= metal::sqrt(FLT_EPSILON) * wide ? (primitive(center + 0.5F * wide, true) - primitive(center - 0.5F * wide, true)) / wide
+                                                         : (difference(1.0F) + difference(-1.0F)) / (wide * narrow);
+    }
+};
 
 struct Band_profile {
     float radius;
 
-    static auto primitive(const float t, const float lead = 1.0F, const bool twice = false) -> float4 {
+    static auto primitive(const float x, const bool twice = false) -> float4 {
         constexpr float4 total(2.0F, 16.0F / 15.0F, 0.0F, 256.0F / 105.0F);
-        const float x = t + lead;
         const float s = metal::min(x, 2.0F - x);
         const float q = s * s;
         const float area = s * q * (4.0F / 3.0F - s + q / 5.0F);
@@ -54,26 +50,18 @@ struct Band_profile {
         const float center = periodic ? phase - metal::rint(phase) : phase;
         const float distance = metal::abs(center);
         const float2 width = metal::abs(steps);
-        const float wide = metal::max3(width.x, width.y, FLT_EPSILON * radius);
-        const float narrow = metal::min(width.x, width.y);
-        const float2 reach = 0.5F * float2(wide + narrow, wide - narrow);
+        const Phase_window filter(steps, FLT_EPSILON * radius);
+        const float reach = filter.reach().x;
         const auto integrated = [&] {
-            const bool strip = narrow <= metal::sqrt(FLT_EPSILON) * wide;
-            const float edge = radius - distance;
-            const float gap = 0.5F - radius;
-            const float4 mean = radius * primitive(2.0F, 0.0F);
-            const auto integral = [&](const float at) {
-                const float mirrored = periodic ? metal::max(at, -at - 2.0F * gap) : at;
-                const float periods = periodic ? metal::floor(mirrored + gap) : 0.0F;
-                const float side = periodic ? metal::sign(at + gap) : 1.0F;
-                const float offset = mirrored - periods;
-                const float4 local = radius * primitive(metal::clamp(offset / radius, 0.0F, 2.0F), 0.0F, !strip);
-                const float covered = metal::fdim(offset, 2.0F * radius) + periods * (offset + gap + 0.5F * periods);
-                return strip ? (local + periods * mean) * float4(side, side, 1.0F, side)
-                             : (radius * (local + float4(0.0F, 0.0F, periods * mean.y, 0.0F)) + covered * mean) * float4(1.0F, 1.0F, side, 1.0F);
+            const float4 mean = radius * primitive(2.0F);
+            const float4 drift = (0.5F - radius) * mean + float4(0.0F, 0.0F, radius * mean.y, 0.0F);
+            const auto integral = [&](const float at, const bool strip) {
+                const float offset = periodic ? at - metal::floor(at + (0.5F - radius)) : at;
+                const float4 local = radius * primitive(metal::clamp(offset / radius, 0.0F, 2.0F), !strip);
+                const float4 twice = radius * local + metal::fdim(offset, 2.0F * radius) * mean;
+                return strip ? (periodic ? local - offset * mean : local) : periodic ? twice - offset * (0.5F * offset * mean + drift) : twice;
             };
-            const auto difference = [&](const float side) { return integral(edge + side * reach.x) - integral(edge + side * reach.y); };
-            const float4 moments = strip ? (integral(edge + 0.5F * wide) - integral(edge - 0.5F * wide)) / wide : (difference(1.0F) + difference(-1.0F)) / (wide * narrow);
+            const float4 moments = filter.average(radius - distance, integral) + (periodic ? mean : float4(0.0F));
             return float4(metal::saturate(moments.xy), center > 0.0F ? -moments.z : moments.z, metal::max(moments.w, 0.0F));
         };
         const auto interior = [&] {
@@ -88,17 +76,15 @@ struct Band_profile {
             const float slope = q * h * h + (1.0F + q * (15.0F * q - 12.0F)) * m2 + (15.0F * q - 2.0F) * m4 + m6;
             return float4(1.0F, h * h + (6.0F * q - 2.0F) * m2 + m4, -4.0F * t * (h - 3.0F * m2), 16.0F * slope);
         };
-        const bool outside = distance - reach.x >= radius && (!periodic || distance + reach.x <= 1.0F - radius);
-        return radius <= 0.0F || outside ? float4(0.0F) : distance + reach.x < radius ? interior() : integrated();
+        const bool outside = distance - reach >= radius && (!periodic || distance + reach <= 1.0F - radius);
+        return radius <= 0.0F || outside ? float4(0.0F) : distance + reach < radius ? interior() : integrated();
     }
 
     auto isolated(const float distance, const float2 steps) const -> float4 { return (*this)(distance, steps, false); }
 };
 
 static inline auto box_positive(const float z, const float2 steps) -> float3 {
-    const float2 widths = metal::abs(steps);
-    const float wide = metal::max(widths.x, widths.y);
-    const float narrow = metal::min(widths.x, widths.y);
+    const auto [wide, narrow] = Phase_window(steps);
     const float edge = metal::abs(z);
     const float strip = metal::fdim(0.5F * wide, edge);
     const float cap = metal::max((0.5F * wide - edge) + 0.5F * narrow, 0.0F);
@@ -109,35 +95,54 @@ static inline auto box_positive(const float z, const float2 steps) -> float3 {
     return z >= 0.0F ? full + float3(-1.0F, 1.0F, -1.0F) * tail : tail;
 }
 
-static inline auto box_window(const float2 steps) -> float {
-    const float2 sinc = box_sinc(steps);
-    return sinc.x * sinc.y;
+static inline auto linear_band(const float distance, const float2 steps, const float2 radius) -> float4 {
+#pragma METAL fp math_mode(safe)
+    const float side = metal::select(1.0F, -1.0F, distance < 0.0F && metal::any(steps != 0.0F));
+    const auto at = [&](const float edge) { return box_positive(edge - side * distance, steps).xy; };
+    const float2 outer = at(radius.x);
+    const float2 opposite = at(-radius.x);
+    const float2 right = outer - at(radius.y);
+    const float2 left = at(-radius.y) - opposite;
+    const float coverage = metal::saturate(outer.x - opposite.x);
+    return float4(coverage, metal::clamp(right.y - left.y, 0.0F, coverage * (radius.x - radius.y)), side * (left.x - right.x), left.x + right.x);
+}
+
+static inline auto box_loss(const float2 steps) -> float {
+    const float2 radians = M_PI_F * steps;
+    const float2 q = radians * radians;
+    const auto series = [&] {
+        const float2 z = metal::min(q, 0.25F);
+        return z * (1.0F / 6.0F - z * (1.0F / 120.0F - z * (1.0F / 5040.0F - z / 362880.0F)));
+    };
+    const bool2 small = q < 0.25F;
+    const float2 loss = metal::all(small) ? series() : metal::select(1.0F - box_sinc(steps), series(), small);
+    return metal::fma(-loss.x, loss.y, loss.x + loss.y);
 }
 
 struct Wave_moments {
     float height;
     float slope;
     float variance;
-    float response;
+    float loss = 1.0F;
 
-    static auto sampled(const float phase, const float2 steps) -> Wave_moments {
+    auto response() const -> float { return 1.0F - loss; }
+
+    static auto sampled(const float phase, const float2 steps, const float visible = 1.0F) -> Wave_moments {
         const float angle = 2.0F * metal::fract(phase);
-        const float transfer = box_window(steps);
         const float sine = metal::sinpi(angle);
-        const float second = box_window(2.0F * steps);
-        const float variance = metal::fma(second - transfer * transfer, sine * sine, 0.5F * (1.0F - second));
-        return {transfer * metal::cospi(angle), -transfer * sine, metal::max(variance, 0.0F), transfer};
+        const float cosine = metal::cospi(angle);
+        const float attenuation = metal::fma(visible, box_loss(steps), 1.0F - visible);
+        const float second = 0.5F * metal::fma(visible, box_loss(2.0F * steps), 1.0F - visible);
+        const float spread = metal::max(metal::fma(attenuation, 2.0F - attenuation, -second), 0.0F);
+        const float transfer = 1.0F - attenuation;
+        return {transfer * cosine, -transfer * sine, spread * sine * sine + second * cosine * cosine, attenuation};
     }
 
     static auto turned(const float phase, const float2 steps) -> Wave_moments {
-        const auto wrapped = [](const auto turns) { return turns - metal::rint(turns); };
-        const float x = wrapped(phase);
-        const float2 width = metal::abs(steps);
-        const float wide = metal::max(width.x, width.y);
-        const float narrow = metal::min(width.x, width.y);
-        const float2 reach = 0.5F * float2(wide + narrow, wide - narrow);
+        const float x = phase - metal::rint(phase);
+        const Phase_window filter(steps);
         const auto sampled = [&] {
-            const float spread = metal::dot(width, width) / 12.0F;
+            const float spread = metal::length_squared(steps) / 12.0F;
             const float edge = metal::abs(x) - 0.5F;
             const float3 spill = box_positive(edge, steps);
             const float mean_slope = 16.0F * metal::copysign(1.0F, x) * (metal::abs(x) - spill.x);
@@ -145,31 +150,27 @@ struct Wave_moments {
             return float3(8.0F * (x * x + spread - 2.0F * spill.y) - 1.0F, mean_slope, slope_variance);
         };
         const auto integrated = [&] {
-            const auto strip = [&] {
-                const float2 t = wrapped(x + 0.5F * float2(wide, -wide));
-                const float2 q = t * t;
-                const float2 h = (8.0F / 3.0F) * t * (q - 0.25F);
-                return float2(h.x - h.y, 8.0F * (q.x - q.y)) / wide;
+            const auto primitive = [](const float position, const bool strip) {
+                const float t = position - metal::rint(position);
+                const float q = t * t;
+                const float mean = (8.0F / 3.0F) * t * (q - 0.25F);
+                return strip ? float2(mean, 8.0F * q) : float2((2.0F / 3.0F) * q * (q - 0.5F), mean);
             };
-            const auto area = [&] {
-                const float4 t = wrapped(x + float4(reach, -reach.yx));
-                const float4 q = t * t;
-                const float4 signs(1.0F, -1.0F, -1.0F, 1.0F);
-                return float2((2.0F / 3.0F) * metal::dot(signs, q * (q - 0.5F)), (8.0F / 3.0F) * metal::dot(signs, t * (q - 0.25F))) / (wide * narrow);
-            };
-            const float2 profile = (narrow <= metal::sqrt(FLT_EPSILON) * wide ? strip() : area()) - float2(1.0F / 3.0F, 0.0F);
+            const float2 profile = filter.average(x, primitive) - float2(1.0F / 3.0F, 0.0F);
             return float3(profile, 32.0F * (profile.x + 1.0F) - profile.y * profile.y);
         };
-        const float3 profile = reach.x <= 0.5F ? sampled() : integrated();
-        return {metal::clamp(profile.x, -1.0F, 1.0F), profile.y / math_tau, metal::max(profile.z, 0.0F) / (math_tau * math_tau), box_window(steps)};
+        const float3 profile = filter.reach().x <= 0.5F ? sampled() : integrated();
+        return {metal::clamp(profile.x, -1.0F, 1.0F), profile.y / math_tau, metal::max(profile.z, 0.0F) / (math_tau * math_tau), box_loss(steps)};
     }
 };
 
 static inline auto sine_covariance(const float2 phase, const float2 first, const float2 second, const Wave_moments a, const Wave_moments b) -> float {
     const float2 angle = 2.0F * (metal::fract(phase.x) + float2(-1.0F, 1.0F) * metal::fract(phase.y));
-    const float cross_moment = 0.5F * metal::dot(metal::cospi(angle), float2(box_window(first - second), -box_window(first + second)));
+    const float loss = metal::fma(-a.loss, b.loss, a.loss + b.loss);
+    const float2 residual = loss - float2(box_loss(first - second), box_loss(first + second));
+    const float covariance = 0.5F * metal::dot(metal::cospi(angle) * float2(1.0F, -1.0F), residual);
     const float bound = metal::sqrt(a.variance * b.variance);
-    return metal::clamp(cross_moment - a.slope * b.slope, -bound, bound);
+    return metal::clamp(covariance, -bound, bound);
 }
 
 static inline auto slope_moment(const float2 a, const float2 b) -> float3 { return float3(metal::dot(a, b), a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }

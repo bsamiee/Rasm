@@ -11,6 +11,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <vector>
 
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
@@ -23,6 +24,8 @@ namespace rhino::interactive::scene {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto valid_number(double value) -> std::optional<double> { return ON_IsValid(value) ? std::optional{value} : std::nullopt; }
 
 auto framed(const ON_Plane& plane) -> ON_Xform { return ON_Xform{plane.origin, plane.xaxis, plane.yaxis, plane.zaxis}; }
 
@@ -96,13 +99,15 @@ auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {
     const ON_3dPoint placed = xform * ON_3dPoint::Origin;
     const bool faces = part.frame_kind == rhino_frame_kind_facing;
     const bool sizes = faces || part.frame_kind == rhino_frame_kind_sized;
-    double pixels = 0.0;
-    const double point = view.viewport && view.viewport->GetWorldToScreenScale(placed, &pixels) && pixels > 0.0 ? reader.evaluation().dpi / pixels : 0.0;
+    const auto point = view.viewport.and_then([&](const ON_Viewport& viewport) -> std::optional<double> {
+        double pixels{};
+        return viewport.GetWorldToScreenScale(placed, &pixels) && std::isnormal(pixels) && pixels > 0.0 ? std::optional{reader.evaluation().dpi / pixels} : std::nullopt;
+    });
     const auto facing = [&] {
         return view.viewport.transform([&placed](const ON_Viewport& viewport) { return ON_Xform{placed, viewport.CameraX(), viewport.CameraY(), viewport.CameraZ()}; })
             .value_or(ON_Xform::TranslationTransformation(placed - ON_3dPoint::Origin));
     };
-    const ON_Xform sized = sizes ? (faces ? facing() : xform) * ON_Xform::DiagonalTransformation(point) : xform;
+    const ON_Xform sized = sizes ? (faces ? facing() : xform) * ON_Xform::DiagonalTransformation(point.value_or(0.0)) : xform;
     return {
         .xform = xform,
         .sized = sized,
@@ -110,8 +115,8 @@ auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {
         .origin = placed,
         .offset = place_of(reader, part.repeat_offset) - ON_3dPoint::Origin,
         .rotation = evaluate(reader, part.repeat_rotation),
-        .point = point,
-        .ahead = !sizes || !view.viewport || !view.viewport->IsPerspectiveProjection() || (view.projection.camera * placed).z < 0.0
+        .point = point.value_or(0.0),
+        .ahead = !sizes || !view.viewport || (point && (!view.viewport->IsPerspectiveProjection() || (view.projection.camera * placed).z < 0.0))
     };
 }
 
@@ -122,6 +127,34 @@ auto Part_frame::placed(std::uint32_t copy) const -> ON_Xform {
 }
 
 // --- [MOTIONS]
+
+auto Rail_map::fraction_of(double station) const -> std::optional<double> {
+    const auto domain = input.reach();
+    const auto fraction = domain.NormalizedParameterAt(input.warped(station));
+    return std::isnormal(domain.Length()) && std::isnormal(output.Length()) && ON_IsValid(fraction) ? valid_number(output.ParameterAt(fraction)) : std::nullopt;
+}
+
+auto Rail_map::station_at(double fraction) const -> std::optional<double> {
+    return std::isnormal(output.Length()) ? input.value_at(output.NormalizedParameterAt(fraction)).and_then(valid_number) : std::nullopt;
+}
+
+auto Track::fraction_of(double station) const -> std::optional<double> {
+    return std::ranges::fold_left(maps, valid_number(station), [](std::optional<double> value, const Rail_map& map) static {
+        return value.and_then(std::bind_front(&Rail_map::fraction_of, std::cref(map)));
+    }).and_then([this](double mapped) { return valid_number(scale.fraction_of(mapped)); });
+}
+
+auto Track::station_at(double fraction) const -> std::optional<double> {
+    return std::ranges::fold_left(maps | std::views::reverse, scale.value_at(fraction).and_then(valid_number), [](std::optional<double> value, const Rail_map& map) static {
+        return value.and_then(std::bind_front(&Rail_map::station_at, std::cref(map)));
+    });
+}
+
+auto station_maps(const Reader& reader, const rhino_rail& rail) -> std::vector<Rail_map> {
+    return slice(reader.rows().rail_maps, rail.mappings) | std::views::transform([&](const rhino_rail_map& map) {
+        return Rail_map{.input = {.range = ON_Interval{map.domain.t0, map.domain.t1}, .curve = map.curve}, .output = ON_Interval{evaluate(reader, map.from), evaluate(reader, map.to)}};
+    }) | std::ranges::to<std::vector>();
+}
 
 auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double value) -> double {
     const std::span<const rhino_scalar> spans = slice(reader.rows().scalars, motion.spans);

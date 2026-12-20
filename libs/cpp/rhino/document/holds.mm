@@ -9,6 +9,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -17,6 +18,7 @@
 #include "rhino/events/watchers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
+#include "rhino/values/callbacks.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
@@ -26,104 +28,141 @@ namespace rhino::document {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Holds::Hold {
+    class [[clang::capability("mutex"), clang::reentrant_capability]] Document_lock {
+    public:
+        [[clang::acquire_capability]] auto lock() -> void { held_.lock(); }
+
+        [[clang::release_capability]] auto unlock() noexcept -> void { held_.unlock(); }
+
+    private:
+        std::recursive_mutex held_;
+    };
+
+    struct History_pauses {
+        values::Unfair_lock lock{};
+        ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<Hold>> documents{};
+    };
+
+    static auto pauses() -> History_pauses& {
+        [[clang::no_destroy]] static History_pauses active;
+        return active;
+    }
+
+    struct Registration {
+        events::Close_listener listener{};
+        std::variant<std::monostate, ON_UUID, bool> saved{};
+    };
+
+    struct State {
+        const std::uint32_t document;
+        Document_lock gate{};
+        std::optional<Registration> registration{std::in_place};
+
+        auto with_document(std::invocable<CRhinoDoc&> auto use) {
+            const std::scoped_lock guard{gate};
+            return values::require(registration.has_value(), values::Rhino_error::missing).and_then([this] { return live_document(document); }).and_then(std::move(use));
+        }
+
+        auto end(bool closing) noexcept -> void {
+            values::contain([&] {
+                const std::scoped_lock guard{gate};
+                std::ranges::for_each(std::exchange(registration, std::nullopt), [&](const Registration& retired) {
+                    const auto live = values::borrowed(closing ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(document));
+                    auto current = live | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
+                    retired.saved.visit(values::Overloaded{
+                        [](std::monostate) static {},
+                        [&](ON_UUID id) { std::ranges::for_each(current, [id](CRhinoDoc& doc) { doc.Properties().SnapshotsDeleteTemporarySave(id); }); },
+                        [&](bool next) {
+                            auto& active = pauses();
+                            active.lock.run([&] { active.documents.erase(document); });
+                            std::ranges::for_each(current, [next](CRhinoDoc& doc) {
+                                std::ranges::for_each(values::borrowed(RhinoHistoryManager(&doc)), [next](CRhinoHistoryManager& history) {
+                                    history.PopRecordSetting();
+                                    history.SetRecordNextCommand(next);
+                                });
+                            });
+                        }
+                    });
+                });
+            });
+        }
+    };
+
 public:
-    explicit Hold(std::uint32_t document) noexcept
-        : document_{document} {}
+    explicit Hold(std::uint32_t document)
+        : state_{std::make_shared<State>(document)} {}
 
     Hold(const Hold&) = delete;
     auto operator=(const Hold&) -> Hold& = delete;
 
-    ~Hold() noexcept {
-        values::contain([this] { end(document_.and_then([](std::uint32_t serial) static { return values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)); })); });
-    }
+    ~Hold() noexcept { state_->end(false); }
 
-    static auto live_document(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error> {
-        return document_at(serial).and_then([](CRhinoDoc& doc) static { return values::require(!doc.IsClosing(), values::Rhino_error::missing).transform([&doc] { return std::ref(doc); }); });
-    }
-
-    static auto snapshot(CRhinoDoc& doc) -> std::expected<std::shared_ptr<Hold>, values::Rhino_error> {
-        return open(doc, [&doc](const std::shared_ptr<Hold>& hold) {
-            return values::filled(ON_nil_uuid, values::Rhino_error::declined, [&doc](ON_UUID& id) {
-                return doc.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id);
-            }).transform([&hold](ON_UUID id) { hold->saved_ = id; });
-        });
-    }
-
-    static auto pause(CRhinoDoc& doc) -> std::expected<std::shared_ptr<Hold>, values::Rhino_error> {
-        const auto serial = doc.RuntimeSerialNumber();
-        auto& pauses = registry();
-        const auto found = pauses.find(serial);
-        auto current = found == pauses.end() ? nullptr : found->second.lock();
-        return current ? std::expected<std::shared_ptr<Hold>, values::Rhino_error>{std::move(current)} : open(doc, [&doc, serial](const std::shared_ptr<Hold>& hold) {
-            return values::present(RhinoHistoryManager(&doc), values::Rhino_error::missing).and_then([&hold, serial](CRhinoHistoryManager& history) {
-                const bool next_command = history.RecordNextCommand();
-                const auto depth = history.RecordSettingStackCount();
-                history.PushRecordSetting();
-                return values::require(history.RecordSettingStackCount() > depth, values::Rhino_error::out_of_memory).transform([&] {
-                    hold->saved_ = next_command;
-                    registry().insert_or_assign(serial, hold);
-                    history.EnableHistoryRecording(false);
-                    history.SetRecordNextCommand(false);
-                });
+    auto restore() const -> std::expected<void, values::Rhino_error> {
+        return state_->with_document([this](CRhinoDoc& doc) {
+            const auto snapshot = state_->registration->saved.visit(values::Overloaded{
+                [](ON_UUID id) static { return std::optional{id}; },
+                [](auto) static -> std::optional<ON_UUID> { return std::nullopt; }
+            });
+            return values::present(snapshot, values::Rhino_error::mismatched).and_then([&doc](ON_UUID id) {
+                return values::require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined);
             });
         });
     }
 
-    auto restore() const -> std::expected<void, values::Rhino_error> {
-        return saved_.visit(values::Overloaded{
-            [this](ON_UUID id) {
-                return values::present(document_, values::Rhino_error::missing).and_then(live_document).and_then([id](CRhinoDoc& doc) {
-                    return values::require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined);
-                });
-            },
-            [](bool) static -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
+    static auto snapshot(std::uint32_t document) -> std::expected<std::shared_ptr<Hold>, values::Rhino_error> {
+        return open(document, [](CRhinoDoc& doc, const std::shared_ptr<Hold>& hold) static {
+            return values::filled(ON_nil_uuid, values::Rhino_error::declined, [&doc](ON_UUID& id) {
+                return doc.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id);
+            }).transform([&hold](ON_UUID id) { std::ranges::for_each(hold->state_->registration, [id](Registration& record) { record.saved = id; }); });
         });
+    }
+
+    static auto pause(std::uint32_t document) -> std::expected<std::shared_ptr<Hold>, values::Rhino_error> {
+        auto& active = pauses();
+        auto current = active.lock.run([&] noexcept {
+            const auto found = active.documents.find(document);
+            return found == active.documents.end() ? nullptr : found->second.lock();
+        });
+        return current ? current->state_->with_document([&](CRhinoDoc&) { return std::expected<std::shared_ptr<Hold>, values::Rhino_error>{std::move(current)}; })
+                       : open(document, [&](CRhinoDoc& doc, const std::shared_ptr<Hold>& hold) {
+                             return values::present(RhinoHistoryManager(&doc), values::Rhino_error::missing).and_then([&](CRhinoHistoryManager& history) {
+                                 const bool next = history.RecordNextCommand();
+                                 const auto depth = history.RecordSettingStackCount();
+                                 history.PushRecordSetting();
+                                 return values::require(history.RecordSettingStackCount() > depth, values::Rhino_error::out_of_memory).transform([&] {
+                                     hold->state_->registration->saved = next;
+                                     active.lock.run([&] { active.documents.insert_or_assign(document, hold); });
+                                     history.EnableHistoryRecording(false);
+                                 });
+                             });
+                         });
     }
 
 private:
-    static auto registry() -> ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<Hold>>& {
-        [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<Hold>> pauses;
-        return pauses;
+    static auto live_document(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error> {
+        return document_at(serial).and_then([](CRhinoDoc& doc) static { return values::present(doc.IsClosing() ? nullptr : &doc, values::Rhino_error::missing); });
     }
 
-    static auto open(CRhinoDoc& doc, std::invocable<const std::shared_ptr<Hold>&> auto acquire) -> std::expected<std::shared_ptr<Hold>, values::Rhino_error> {
-        auto hold = std::make_shared<Hold>(doc.RuntimeSerialNumber());
+    static auto open(std::uint32_t document, std::invocable<CRhinoDoc&, const std::shared_ptr<Hold>&> auto acquire) -> std::expected<std::shared_ptr<Hold>, values::Rhino_error> {
+        auto hold = std::make_shared<Hold>(document);
+        auto& state = *hold->state_;
         return events::on_close_document(
-            [weak = std::weak_ptr{hold}](CRhinoDoc& closing) {
+            [weak = std::weak_ptr{hold->state_}](CRhinoDoc&) {
                 const auto active = weak.lock();
-                std::ranges::for_each(values::borrowed(active.get()), [&closing](Hold& held) { held.end(closing); });
+                std::ranges::for_each(values::borrowed(active.get()), [](State& held) static { held.end(true); });
             },
-            hold->document_)
+            document)
             .and_then([&](events::Close_listener listener) {
-                hold->listener_ = std::move(listener);
-                return std::invoke(acquire, hold);
-            })
-            .and_then([&hold] { return values::require(hold->document_.has_value(), values::Rhino_error::missing).transform([&hold] { return std::move(hold); }); });
-    }
-
-    auto end(std::optional<CRhinoDoc&> doc) -> void {
-        std::ranges::for_each(std::exchange(document_, std::nullopt), [&](std::uint32_t serial) {
-            saved_.visit(values::Overloaded{
-                [&](const ON_UUID& id) {
-                    auto writable = doc | std::views::filter([&id](const CRhinoDoc& live) { return !live.IsClosing() && !ON_UuidIsNil(id); });
-                    std::ranges::for_each(writable, [&id](CRhinoDoc& live) { live.Properties().SnapshotsDeleteTemporarySave(id); });
-                },
-                [&](bool next_command) {
-                    registry().erase(serial);
-                    const auto history = doc.and_then([](CRhinoDoc& live) static { return values::borrowed(RhinoHistoryManager(&live)); });
-                    std::ranges::for_each(history, [next_command](CRhinoHistoryManager& manager) {
-                        manager.PopRecordSetting();
-                        manager.SetRecordNextCommand(next_command);
+                return state.with_document([&](CRhinoDoc& doc) {
+                    state.registration->listener = std::move(listener);
+                    return std::invoke(acquire, doc, hold).and_then([&] {
+                        return values::require(state.registration.has_value(), values::Rhino_error::missing).transform([&] { return std::move(hold); });
                     });
-                }
+                });
             });
-            listener_.reset();
-        });
     }
 
-    events::Close_listener listener_{};
-    std::optional<std::uint32_t> document_;
-    std::variant<ON_UUID, bool> saved_{ON_nil_uuid};
+    const std::shared_ptr<State> state_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -136,16 +175,32 @@ auto object_at(const rhino_object& object) -> std::expected<std::reference_wrapp
     return values::require_main_thread().and_then([&object] { return values::object_of(object); });
 }
 
-auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
-    return values::require_main_thread()
-        .and_then([&id] { return values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); })
-        .and_then([document](CRhinoViewport& found) {
-            return values::require(found.DocumentRuntimeSerialNumber() == document, values::Rhino_error::mismatched).transform([&found] { return std::ref(found); });
-        });
+auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+    const auto wanted = std::bit_cast<ON_UUID>(id);
+    const auto* const local = document.ViewportFromId(wanted);
+    const auto resolve = [&] {
+        const auto global = values::borrowed<const CRhinoViewport>(CRhinoViewport::FromViewportId(wanted));
+        const auto detail = [&] {
+            CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
+            objects.SetObjectFilter(ON::detail_object);
+            auto views = values::objects_in(objects) | std::views::transform([](const CRhinoObject& object) static {
+                return values::borrowed(CRhinoDetailViewObject::Cast(&object)).transform([](const CRhinoDetailViewObject& row) static -> const CRhinoViewport& { return row.Viewport(); });
+            }) | std::views::join;
+            const auto found = std::ranges::find(views, wanted, &CRhinoViewport::ViewportId);
+            return values::borrowed(found == views.end() ? nullptr : &*found);
+        };
+        return values::present(
+            global && global->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber() ? global : detail(), global ? values::Rhino_error::mismatched : values::Rhino_error::missing);
+    };
+    return local != nullptr && local->ViewportId() == wanted ? values::present(local, values::Rhino_error::missing) : resolve();
+}
+
+auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+    return document_at(document).and_then(std::bind_back(viewport_in, std::cref(id)));
 }
 
 auto Holds::hold_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
-    return Hold::live_document(document).and_then([this](CRhinoDoc& doc) { return holds_.add([&doc] { return Hold::snapshot(doc); }); });
+    return Hold::snapshot(document).and_then([this](std::shared_ptr<Hold> held) { return holds_.emplace(std::move(held)); });
 }
 
 auto Holds::restore_snapshot_hold(rhino_handle handle) -> std::expected<void, values::Rhino_error> {
@@ -153,11 +208,11 @@ auto Holds::restore_snapshot_hold(rhino_handle handle) -> std::expected<void, va
 }
 
 auto Holds::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
-    return Hold::live_document(document).and_then([this](CRhinoDoc& doc) { return holds_.add([&doc] { return Hold::pause(doc); }); });
+    return Hold::pause(document).and_then([this](std::shared_ptr<Hold> held) { return holds_.emplace(std::move(held)); });
 }
 
 auto Holds::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return values::require_main_thread().and_then([this, handle] { return holds_.remove(handle); });
+    return values::all(values::require_main_thread().and_then([this, handle] { return holds_.take(handle); }));
 }
 
 }

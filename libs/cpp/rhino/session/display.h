@@ -53,6 +53,22 @@ extern "C" {
 
 [[gnu::nothrow]] rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, rhino_bounding_box* bounds);
 
+[[gnu::nothrow]] rhino_status rhino_display_list_view_bounds_read(rhino_session* session, rhino_handle handle, rhino_uuid viewport, rhino_bounding_box* bounds);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_view_presentation_read(rhino_session* session, rhino_handle handle, rhino_uuid viewport, rhino_display_presentation* presentation);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_interrupt(rhino_session* session, rhino_handle handle, uint64_t hold);
+
+[[gnu::nothrow]] rhino_status rhino_display_list_apertures_set(rhino_session* session,
+    rhino_handle handle,
+    uint64_t definition,
+    void* pipeline,
+    rhino_pipeline_stage_flags stage,
+    const rhino_display_aperture* _Nullable rows,
+    size_t row_count,
+    const rhino_display_aperture_vertex* _Nullable vertices,
+    size_t vertex_count);
+
 [[gnu::nothrow]] rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, void* pipeline);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document);

@@ -1,3 +1,4 @@
+#include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -24,6 +25,7 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/top_view.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::hosts {
 
@@ -54,10 +56,30 @@ auto choices(CRhinoViewport& viewport, double current, bool press_enabled) -> st
     return grips_at(viewport, grips, {.components = {{}}, .values = {current}});
 }
 
-auto attach(const std::shared_ptr<scene::List>& list, Binding binding = {}) -> std::shared_ptr<Overlay> {
-    auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, binding, since);
-    REQUIRE(overlay->attach(list).has_value());
-    return overlay;
+struct Attached_overlay {
+    std::shared_ptr<scene::Scene> scene;
+    std::shared_ptr<Overlay> overlay;
+    rhino_handle host;
+};
+
+auto attach(const std::shared_ptr<scene::List>& list, Binding binding = {}) -> Attached_overlay {
+    const auto state = std::make_shared<scene::Scene>(std::make_shared<viewport::Displays>(1U), 1U + viewport::Displays::pool_count, 2U + viewport::Displays::pool_count);
+    const auto installed = state->lists.add([&](rhino_handle key) {
+        list->state = state;
+        list->handle = key;
+        return list;
+    });
+    REQUIRE(installed.has_value());
+    const auto overlay = std::make_shared<Overlay>(state, std::weak_ptr<const Overlays>{}, binding, since);
+    const auto detached = [&] {
+        overlay->canvas = std::make_shared<Canvas>(overlay);
+        return true;
+    };
+    const bool mounted = binding.document == CRhinoDoc::NullRuntimeSerialNumber ? detached() : overlay->mount().has_value();
+    REQUIRE(mounted);
+    const auto host = state->hosts.add([&](rhino_handle key) { return std::make_unique<Attachment>(list, overlay, key); });
+    REQUIRE(host.has_value());
+    return {.scene = state, .overlay = overlay, .host = *host};
 }
 
 }
@@ -68,17 +90,30 @@ TEST_CASE("Releasing one of two attachments keeps the focused list and its press
     ON::Begin();
     CRhinoViewport viewport;
     const auto list = choices(viewport, 1.0, false);
-    const auto overlay = attach(list);
-    REQUIRE(overlay->attach(list).has_value());
+    const auto [state, overlay, first] = attach(list);
+    const auto second = state->hosts.add([&](rhino_handle key) { return std::make_unique<Attachment>(list, overlay, key); });
+    REQUIRE(second.has_value());
     const Part chosen{.list = list->handle, .part = 1U};
+    const auto held = overlay->part_of(chosen);
+    REQUIRE(held.has_value());
+    const auto reference = held->reference();
     list->interaction.pressed = scene::Press{.part = chosen.part, .faulted = false};
-    overlay->gesture = Pressing{.part = chosen, .defined = list->defined, .viewport = viewport.RuntimeSerialNumber(), .down = {}};
-    overlay->focus = chosen;
-    overlay->detach(list->handle, since);
-    CHECK(overlay->focus == chosen);
+    const auto contact = gestures::pointer_contact(viewport);
+    const auto authority = gestures::acquire(list, chosen.part, viewport.DocumentRuntimeSerialNumber(), since, contact);
+    overlay->gesture = Pressing{
+        .list = list,
+        .authority = authority,
+        .target = reference,
+        .down = {.point = ON_3dPoint::UnsetPoint, .at = since},
+        .viewport = viewport.RuntimeSerialNumber(),
+        .position = {.viewport = viewport.RuntimeSerialNumber(), .at = {}, .device = {}}
+    };
+    overlay->focus = reference;
+    REQUIRE(scene::release(*state, first).has_value());
+    CHECK(overlay->focused() == chosen);
     CHECK(list->interaction.pressed.has_value());
     CHECK_THAT(stops_of(*overlay, ON_nil_uuid), Catch::Matchers::RangeEquals({chosen}));
-    overlay->detach(list->handle, since);
+    REQUIRE(scene::release(*state, *second).has_value());
     CHECK_FALSE(overlay->focus);
     CHECK_FALSE(list->interaction.pressed);
     CHECK(stops_of(*overlay, ON_nil_uuid).empty());
@@ -92,7 +127,7 @@ TEST_CASE("Tab stops offer the chosen choice, else the first enabled one, and ev
     CRhinoViewport viewport;
     const auto list = choices(viewport, current, press_enabled);
     std::ranges::for_each(locked, [&list](std::uint32_t part) { list->marked[part].locked = true; });
-    const auto overlay = attach(list);
+    const auto [state, overlay, host] = attach(list);
     const auto matches = [handle = list->handle](Part stop, std::uint32_t part) { return stop == Part{.list = handle, .part = part}; };
     CHECK_THAT(stops_of(*overlay, ON_nil_uuid), Catch::Matchers::RangeEquals(expected, matches));
 }
@@ -104,6 +139,8 @@ TEST_CASE("Entry positions count only editable fields on accepted labels and fol
     rhino_component locked{};
     locked.flags = rhino_component_flags_locked;
     const auto list = grips_at(viewport, grips, {.components = {{}, locked, {}}});
+    auto& displayed = list->evaluations.emplace_back(std::move(list->measurements.back()));
+    displayed.published = std::make_shared<const scene::List_snapshot>(list->snapshot());
     const auto layout = list->evaluation(viewport.RuntimeSerialNumber());
     REQUIRE(layout.has_value());
     const ON_BoundingBox box{ON_3dPoint{8.0, 12.0, 0.0}, ON_3dPoint{16.0, 20.0, 0.0}};
@@ -114,32 +151,34 @@ TEST_CASE("Entry positions count only editable fields on accepted labels and fol
         scene::Candidate{.anchor = {.fields = {{.component = 2U, .format = 0U, .box = box}}}, .verdict = scene::Verdict::accepted}
     };
     layout->candidates.assign_range(labels | std::views::as_rvalue);
-    const auto overlay = attach(list, {.owner = {}, .document = CRhinoDoc::NullRuntimeSerialNumber, .viewport = layout->viewport});
+    layout->labeled = scene::Label_key{.refreshes = layout->refreshes, .model = ON_Xform::IdentityTransformation};
+    const auto [state, overlay, host] = attach(list, {.owner = {}, .document = CRhinoDoc::NullRuntimeSerialNumber, .viewport = layout->viewport});
     const Part part{.list = list->handle, .part = 0U};
-    const auto first = overlay->field_at(part, 1U);
-    REQUIRE(first.has_value());
-    CHECK(first->field.component == 2U);
-    CHECK(first->field.box.Min() == ON_3dPoint{8.0, 12.0, 0.0});
+    const auto positions = [&] { return overlay->fields(part); };
+    const auto first = positions();
+    REQUIRE(first.size() >= 2U);
+    CHECK(first[1].component == 2U);
+    CHECK(first[1].box.Min() == box.Min());
     layout->dpi = 2.0;
-    const auto scaled = overlay->field_at(part, 1U);
-    REQUIRE(scaled.has_value());
-    CHECK(scaled->field.box.Max() == ON_3dPoint{8.0, 10.0, 0.0});
-    CHECK_FALSE(overlay->field_at(part, 2U));
+    const auto scaled = positions();
+    REQUIRE(scaled.size() == 2U);
+    const auto half = ON_Xform::DiagonalTransformation(0.5);
+    CHECK(scaled[1].box.Max() == half * box.Max());
     layout->candidates.back().verdict = scene::Verdict::refused;
-    CHECK_FALSE(overlay->field_at(part, 1U));
+    CHECK(std::ranges::distance(overlay->fields(part)) == 1);
     scene::Rows empty{};
     empty.scale = 1.0;
     auto removed = scene::prepare_list_parts(std::move(empty));
     REQUIRE(removed.has_value());
     scene::define(*list, std::move(*removed), since);
-    CHECK_FALSE(overlay->field_at(part, 0U));
+    CHECK(positions().empty());
 }
 
 TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns navigation keys without claiming text entry", "[rhino][overlay]") {
     REQUIRE(ready());
     CRhinoViewport viewport;
     const auto list = grips_at(viewport, std::array{test::Placed_primitive{.input = test::Placed_primitive::command(rhino_input_kind_press)}});
-    const auto overlay = attach(list, {.owner = ON_CreateId(), .document = serial(), .viewport = 0U});
+    const auto [state, overlay, host] = attach(list, {.owner = ON_CreateId(), .document = serial(), .viewport = 0U});
     take_focus(*overlay, *document(), {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, since);
     REQUIRE(overlay->canvas->HasKeyboardFocus());
     auto flags = rhino_input_state_flags_none;
@@ -160,7 +199,18 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
         return test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, depth}, .input = test::Placed_primitive::command(rhino_input_kind_press), .secondary = {.first = 0U, .count = offers ? 1U : 0U}};
     };
     const auto list = grips_at(viewport, std::array{grip(8.0, secondary), grip(2.0, !secondary)});
-    const auto overlay = attach(list);
+    CRhinoDisplayPipeline pipeline{viewport};
+    CDisplayPipelineAttributes display;
+    auto* const previous = viewport.AttachPipeline(&pipeline);
+    auto* const attributes = std::exchange(pipeline.m_pDisplayAttrs, &display);
+    const auto restore = boost::scope::make_scope_exit([&] noexcept {
+        pipeline.m_pDisplayAttrs = attributes;
+        viewport.AttachPipeline(previous);
+    });
+    pipeline.VP() = viewport.VP();
+    pipeline.SetDpiScale(1.0F);
+    std::ranges::for_each(scene::prepare_frame(*list, pipeline, since), [&](scene::Evaluation& ready) { scene::publish(*list, ready); });
+    const auto [state, overlay, host] = attach(list);
     const auto over = [&](CRhinoMouseCallback::mouse_button button) { return overlay->canvas->IsMouseOver({top.port[0] / 2, top.port[1] / 2, button, &viewport}); };
     REQUIRE(over(CRhinoMouseCallback::left_mouse_button));
     CHECK(over(CRhinoMouseCallback::right_mouse_button) == secondary);

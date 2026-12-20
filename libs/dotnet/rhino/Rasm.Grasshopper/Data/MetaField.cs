@@ -20,16 +20,16 @@ public sealed record MetaField<T>(MetaName Name) where T : notnull {
     internal Fin<Option<object>> DecodeEntry(MetaData? meta, Type type)
         => meta?[Name]?.IntendedData switch {
             null => Fin.Succ<Option<object>>(None),
-            IPear pear when type != typeof(object) && type.IsInstanceOfType(pear) => Fin.Succ(Some<object>(pear)),
+            IPear pear when type != typeof(object) && type.IsInstanceOfType(pear) => Some<object>(pear),
             IPear { Item: var value } => Decoded(value, type),
             var held => Decoded(held, type),
         };
 
     private Fin<Option<object>> Decoded(object value, Type type)
         => value switch {
-            byte[] bytes when type.IsInstanceOfType(bytes) => Fin.Succ(Some<object>(bytes.ToArray())),
-            _ when type.IsInstanceOfType(value) => Fin.Succ(Some(value)),
-            double number when type == typeof(float) && number.Equals((double)(float)number) => Fin.Succ(Some<object>((float)number)),
+            byte[] bytes when type.IsInstanceOfType(bytes) => Some<object>(bytes.ToArray()),
+            _ when type.IsInstanceOfType(value) => Some(value),
+            double number when type == typeof(float) && number.Equals((double)(float)number) => Some<object>((float)number),
             _ => HostValues.Paired(type).Filter(pair => pair.Host.IsInstanceOfType(value)).Match<Fin<Option<object>>>(
                 Some: pair => pair.Decoded(value).Map(static held => Some(held)),
                 None: () => Fault.Of(RhinoReason.Mismatched, (Name, Actual: value.GetType(), Expected: type))),
@@ -40,8 +40,8 @@ public sealed record MetaField<T>(MetaName Name) where T : notnull {
 
     internal Fin<MetaValue> Encoded(T value)
         => (value switch {
-            byte[] bytes => Fin.Succ<object>(bytes.ToArray()),
-            _ => HostValues.Paired(value.GetType()).Match(Some: pair => pair.Encoded(value), None: () => Fin.Succ<object>(value)),
+            byte[] bytes => bytes.ToArray(),
+            _ => HostValues.Paired(value.GetType()).Match(Some: pair => pair.Encoded(value), None: () => value),
         }).Bind(Entry);
 
     private Fin<MetaValue> Entry(object held)
@@ -64,7 +64,7 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
                .Map(value => (field.Field.Name, Value: value))).As()
            let additions = edits.Choose(static row => row.Value.Map(value => (row.Name, value))).ToArray()
            let remaining = Kept.Remove([.. edits.Filter(static row => row.Value.IsNone).Map(static row => row.Name)]) ?? MetaData.Empty
-           select Garden.Pear(Value, additions.Length == 0 ? remaining : remaining.Merge(new MetaData(additions), MergeBehaviour.Overwrite));
+           select Garden.Pear(Value, additions.Length is 0 ? remaining : remaining.Merge(new MetaData(additions), MergeBehaviour.Overwrite));
 }
 
 public static class Tagged {

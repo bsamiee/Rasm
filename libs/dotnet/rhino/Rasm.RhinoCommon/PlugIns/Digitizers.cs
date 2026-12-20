@@ -39,14 +39,15 @@ public sealed class DigitizerBody {
     public double PointTolerance => _definition.PointTolerance;
 
     public bool EnableDigitizer(bool enable)
-        => _owner.Run((Scopes.Clear(_device) >> (enable ? Scopes.Replace(_device, Enabled) : unitIO)).Scoped().OnMainThread,
+        => _owner.Run((enable
+            ? IO.lift((
+                    Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance),
+                    Conversions.Known(DigitizerUnitSystem).Bind(static units => Fault.Unless(units is not UnitSystem.Unset, RhinoReason.Invalid, units)))
+                .Apply(static (_, _) => unit).As())
+              >> Scopes.Clear(_device)
+              >> Scopes.Replace(_device, Scopes.Acquired(_definition.Enable(sample => sample.Send(_host)), static disable => disable).Map(unit))
+            : Scopes.Clear(_device)).Scoped().OnMainThread,
             $"{nameof(DigitizerPlugIn)}.{nameof(EnableDigitizer)}").IsSucc;
-
-    private IO<Unit> Enabled
-        => from tolerance in IO.lift(Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance))
-           from units in IO.lift(Conversions.Known(DigitizerUnitSystem).Bind(static units => Fault.Unless(units is not UnitSystem.Unset, RhinoReason.Invalid, units)))
-           from device in Scopes.Acquired(_definition.Enable(sample => sample.Send(_host)), static disable => disable)
-           select unit;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

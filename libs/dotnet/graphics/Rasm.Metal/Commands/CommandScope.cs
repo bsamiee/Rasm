@@ -136,7 +136,7 @@ internal sealed class CommandScope {
     // --- [NODES]
 
     internal IO<MPSImage> Encoded(Seq<Node> nodes, PixelPass root)
-        => toSeq(nodes.Index()).MapM(entry => Encoded(entry.Item, entry.Index)).Bind(_ => Image(root));
+        => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index).Map(static _ => unit)).Bind(_ => Image(root));
 
     internal Error Abandon(Error error) {
         Volatile.Write(ref _abandoned, 1);
@@ -154,13 +154,13 @@ internal sealed class CommandScope {
 
     internal Fin<Unit> Finished(IMTLTexture root) {
         CommandStream stream = Stream.Settled();
-        return stream.Output(root, _frame, Encoder.Pipelines, (done, outcome) => {
+        return stream.Output(root, _frame, Encoder.Pipelines, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
-            (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((done.GpuStartTime, done.KernelStartTime));
-            double gpu = double.Max(done.GpuEndTime - gpuStart, 0d);
-            double schedule = double.Max(done.KernelEndTime - scheduleStart, 0d);
+            (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
+            double gpu = double.Max(timing.GpuEnd - gpuStart, 0d);
+            double schedule = double.Max(timing.ScheduleEnd - scheduleStart, 0d);
             PassEncoder.RecordMetrics(gpu, schedule, outcome.IsSucc, _operation);
             _ = active?.SetTag("metal.device", Encoder.Device.Name).SetTag("metal.stages", _stages).SetTag("metal.gpu.duration_s", gpu)
                 .SetTag("metal.schedule.duration_s", schedule);
@@ -179,16 +179,14 @@ internal sealed class CommandScope {
             Work.Data data => Uploaded(node, data.Source).Bind(Wrap),
             Work.Cached cached => Wrap(cached.Texture),
             Work.FusedChain chain => Transform(node, chain.Source, Fin.Succ, (source, destination) => Stitched(chain.Steps, source, destination)),
-            Work.Kernel kernel => Encoded(node, kernel),
+            Work.Kernel kernel =>
+                from textures in kernel.Textures.MapM(Image)
+                from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => IO.lift(textures[0].Dimensions))
+                from image in Produced(node, new TensorImage(extent, 4), destination =>
+                    kernel.Tables.MapM(Table).Bind(tables => EncodeKernel(kernel, extent, destination, textures + tables)).Bracket())
+                select image,
             Work.Render render => render.Encode(this, node),
         };
-
-    private IO<MPSImage> Encoded(Node node, Work.Kernel kernel)
-        => from textures in kernel.Textures.MapM(Image)
-           from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => IO.lift(textures[0].Dimensions))
-           from image in Produced(node, new TensorImage(extent, 4), destination =>
-               kernel.Tables.MapM(Table).Bind(tables => EncodeKernel(kernel, extent, destination, textures + tables)).Bracket())
-           select image;
 
     internal IO<MPSImage> Produced(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
         => node.Key.Match(
@@ -207,18 +205,15 @@ internal sealed class CommandScope {
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
         _encoded[digest] = image;
-        Signal(stage);
-        return image;
-    }
-
-    private void Signal(int stage)
-        => Optional(_signal).Iter(shared => {
+        Optional(_signal).Iter(shared => {
             ulong value = (ulong)(stage + 1);
             double fraction = (double)value / _stages;
             shared.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) =>
                 _progress.Filter(_ => Volatile.Read(ref _abandoned) is 0).Iter(reporter => reporter.Report(fraction)));
             Stream.Settled().EncodeSignal(shared, value);
         });
+        return image;
+    }
 
     // --- [READ_COUNTS]
 

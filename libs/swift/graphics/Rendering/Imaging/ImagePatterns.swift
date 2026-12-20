@@ -1,4 +1,5 @@
 public import Color
+internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
@@ -150,9 +151,15 @@ public enum ImageMosaic: Sendable {
 
     private static func siteTiled(from source: any MTLTexture, to target: any MTLTexture, grout: SIMD4<Float>, settings: MosaicSites) throws(RenderingError) -> [Pass] {
         try Self.requireFinish(settings.finish)
-        let gridWidth = Int((Float(source.width) / settings.pitch).rounded(.up)) + 4
-        let gridHeight = Int((Float(source.height) / settings.pitch).rounded(.up)) + 4
-        let siteMeans = try ImageGPU.surface(source, width: gridWidth, height: gridHeight)
+        let voronoi = settings.cells.voronoi
+        let jitter = Double(voronoi.randomness)
+        let exponent = Double(voronoi.exponent)
+        let axis = 0.5 * (1 + jitter)
+        let support = exponent < 1 ? 2 * axis + 2 : Double.infinity
+        let reach = jitter == 0 ? 0.5 : min(axis * exp2(1 / exponent), support)
+        let padding = 2 * (Int((reach + jitter).rounded(.up)) + 1)
+        func slots(_ pixels: Int) -> Int { Int((1 / (settings.pitch / Float(pixels))).rounded(.up)) + padding }
+        let siteMeans = try ImageGPU.surface(source, width: slots(source.width), height: slots(source.height))
         let fine = try settings.pitch > 4 ? Self.means(for: source, cell: SIMD2(repeating: settings.pitch / 4)) : nil
         let joint = try ImageGPU.table([grout], on: target.device)
         let prepass = fine.map { [ImageGPU.kernel("cell_means", into: $0, reading: [source])] } ?? []

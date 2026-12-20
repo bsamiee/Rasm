@@ -25,16 +25,15 @@ public sealed class RemoteCatalog {
 
     public static RemoteCatalog Empty { get; } = new(HashMap<string, Entry>(), RemoteLimits.Default);
 
-    public RemoteCatalog WithType<T>(StoreCodec<T> codec) where T : class => new(_entries.AddOrUpdate(Named<T>(), new Entry<T>(codec)), _limits);
+    public RemoteCatalog WithType<T>(StoreCodec<T> codec) where T : class => WithType(typeof(T).FullName ?? typeof(T).Name, codec);
+
+    public RemoteCatalog WithType<T>(string name, StoreCodec<T> codec) where T : class
+        => new(_entries.Filter(static (_, entry) => entry is not Entry<T>).AddOrUpdate(name, new Entry<T>(codec)), _limits);
 
     public Fin<RemoteCatalog> WithLimits(RemoteLimits limits) => limits.Validated().Map(valid => new RemoteCatalog(_entries, valid));
 
-    private static string Named<T>() => typeof(T).FullName ?? typeof(T).Name;
-
-    internal Option<(string Name, StoreCodec<T> Codec)> Registration<T>() where T : class {
-        string name = Named<T>();
-        return _entries.Find(name).Bind(entry => entry is Entry<T> typed ? Some((Name: name, typed.Codec)) : None);
-    }
+    internal Option<(string Name, StoreCodec<T> Codec)> Registration<T>() where T : class
+        => toSeq(_entries.AsIterable()).Choose(static row => row.Value is Entry<T> typed ? Some((Name: row.Key, typed.Codec)) : None).Head;
 
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
         => Frame.Read(input, _limits)
@@ -70,7 +69,7 @@ public sealed class RemoteCatalog {
                     .Bind(values => new Frame.Ran(values).Written(output, sending)),
                 Frame.Open { Stream: StreamRequest.ReadBlob read } => target.Run(Blob.Read(
                         read.Key, (meta, content) => Ack(new Reply.Blobs([meta])).Streamed(output, sending,
-                            () => Frame.Pump(content, output, sending).Map(static pumped => pumped.Open)), read.Read))
+                            () => Frame.Pump(content, output, sending).Map(static pumped => pumped.Open)), read.Read, read.Revision))
                     .Bind(found => found.Match(Some: IO.pure, None: () => Ack(new Reply.Blobs([])).Written(output, sending))),
                 Frame.Open { Stream: StreamRequest.WriteBlob { RequireTerminator: false } write } => IO.fail<bool>(
                     Fault.Of(StorageReason.Unsupported, (Stream: nameof(StreamRequest.WriteBlob), Feature: nameof(WireFeatures.UploadTerminator), write.Target))),
@@ -79,6 +78,8 @@ public sealed class RemoteCatalog {
                         new BlobSource.Writer(destination => Frame.ReceiveUpload(input, destination, _limits)),
                         Some(write.Headers), write.When))
                     .Bind(outcome => Ack(new Reply.File(outcome)).Written(output, sending)),
+                Frame.Open { Stream: StreamRequest.ScanBlobs scan } => Ack(new Reply.Void()).Streamed(output, sending,
+                    () => target.Run(Blob.Scan(scan.Page, blob => Ack(new Reply.Blobs([blob])).Written(output, sending))).Map(static _ => true)),
                 Frame.Open { Stream: StreamRequest.Watch watch } => target.Run(ChangeNotice.Watch(watch.Channel, watch.Prefix))
                     .Bind(source => Notices(source, output, sending)),
                 Frame.Open { Stream: StreamRequest.Follow follow } => target.Run(ChangeNotice.Follow(follow.Subscriber, follow.Channels))
@@ -106,12 +107,11 @@ public sealed class RemoteCatalog {
 
     private static Operation<Reply> Lift(Fin<Operation<Reply>> planned) => planned.IfFail(static error => new Operation<Reply>(Replay.Idempotent, (_, _, _) => error));
 
-    private Operation<Reply> Registered(IRegisteredCommand command)
-        => Lift(_entries.Find(command.Type).ToFin(Fault.Of(StorageReason.Unsupported, (Command: command.GetType(), command.Type))).Map(entry => entry.Plan(command)));
-
     private Operation<Reply> Planned(Command command)
         => command switch {
-            IRegisteredCommand registered => Registered(registered),
+            IRegisteredCommand registered => Lift(Optional(registered.Type).Bind(_entries.Find)
+                .ToFin(Fault.Of(StorageReason.Unsupported, (Command: registered.GetType(), registered.Type)))
+                .Map(entry => entry.Plan(registered))),
             Command.GetDocument get => Document.Get(get.Collection, get.Key).Map<Reply>(static doc => new Reply.Document(doc)),
             Command.PutDocument put => Document.Put(put.Collection, put.Key, put.Content, put.When, put.Version)
                 .Map<Reply>(static revision => new Reply.Revised(revision)),
@@ -149,10 +149,17 @@ public sealed class RemoteCatalog {
             Command.SealStage seal => Operation.Write(Replay.Idempotent, target => target.SealStage(seal.StageId, seal.Prefix, seal.Digest))
                 .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
             Command.CommitStage commit => Operation.Write(Replay.Idempotent, target => target.CommitStage(commit.StageId, commit.Prefix, commit.When))
+                .Map<Reply>(static manifest => new Reply.Manifests([Legacy(manifest)])),
+            Command.PreparePublication prepare => StagedSet.Prepare(prepare.StageId, prepare.Prefix, prepare.Entries, Some(prepare.Pointer))
                 .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
+            Command.CommitPublication commit => Operation.Write(Replay.Idempotent, target => target.CommitStage(commit.StageId, commit.Prefix, commit.When))
+                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
+            Command.LookupStage lookup => StagedSet.Lookup(lookup.StageId, lookup.Prefix).Map<Reply>(static found => new Reply.Manifests(found.ToSeq())),
             Command.DiscardStage discard => Operation.Write(Replay.Idempotent, target => target.DiscardStage(discard.StageId, discard.Prefix))
                 .Map<Reply>(static _ => new Reply.Void()),
             Command.RecoverStages recover => StagedSet.Recover(recover.Prefix, recover.StaleAfter, recover.When, recover.Stage)
+                .Map<Reply>(static manifests => new Reply.Manifests(manifests.Map(Legacy))),
+            Command.RecoverPublications recover => StagedSet.Recover(recover.Prefix, recover.StaleAfter, recover.When, recover.Stage)
                 .Map<Reply>(static manifests => new Reply.Manifests(manifests)),
             Command.EvictKey evict => Cache.Evict(evict.Region, evict.Key).Map<Reply>(static _ => new Reply.Void()),
             Command.RemoveCacheKey remove => !Enum.IsDefined(remove.Mode)
@@ -167,6 +174,11 @@ public sealed class RemoteCatalog {
             Command.Publish publish => ChangeNotice.Publish(publish.Channel, publish.Message).Map<Reply>(static count => new Reply.Count(count)),
         };
 
+    private static StageManifest Legacy(StageManifest manifest)
+        => manifest.State is StageState.Published published
+            ? manifest with { State = new StageState.Committed(published.Receipts) { Condition = published.Condition }, Pointer = None }
+            : manifest;
+
     private abstract record Entry {
         internal abstract Operation<Reply> Plan(IRegisteredCommand command);
     }
@@ -175,21 +187,21 @@ public sealed class RemoteCatalog {
         internal override Operation<Reply> Plan(IRegisteredCommand command)
             => command switch {
                 Command.SelectRows select => Lift((
-                        Filter(select.Where),
+                        FilterExpression.Bind<T>(select.Where),
                         select.Order.Traverse(Order).As())
-                    .Apply((bound, ordered) => Encoded(Tables.Select(bound, ordered, select.Limit)))
+                    .Apply((bound, ordered) => Encoded(Tables.Select(new RowQuery<T>(bound, ordered, Limit: select.Limit))))
                     .As()),
                 Command.SelectRowsSeek select => Lift((
-                        Filter(select.Where),
+                        FilterExpression.Bind<T>(select.Where),
                         select.Order.Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, item.Nulls))).As(),
                         select.After.Traverse(static cursor => cursor
                             .Traverse(static item => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Value)))
                             .As()
                             .Map(static values => new RowCursor<T>(values.Strict()))).As())
-                    .Apply((bound, ordered, after) => Encoded(Tables.Select(ordered, bound, after, select.Limit)))
+                    .Apply((bound, ordered, after) => Encoded(Tables.Select(new RowQuery<T>(bound, ordered, after, select.Limit))))
                     .As()),
-                Command.CountRows count => Lift(Filter(count.Where).Map(static bound => Tables.Count(bound).Map(Count))),
-                Command.ExistsRows exists => Lift(Filter(exists.Where).Map(static bound => Tables.Exists(bound).Map<Reply>(static any => new Reply.Flag(any)))),
+                Command.CountRows count => Lift(FilterExpression.Bind<T>(count.Where).Map(static bound => Tables.Count(bound).Map(Count))),
+                Command.ExistsRows exists => Lift(FilterExpression.Bind<T>(exists.Where).Map(static bound => Tables.Exists(bound).Map<Reply>(static any => new Reply.Flag(any)))),
                 Command.WriteRows write => Lift(write.Rows.Traverse(Codec.Decode).As().Map(decoded => Tables.Write(write.Mode, decoded).Map(Count))),
                 Command.UpdateRows update => Lift((update.Where.Bind<T>(), update.Updates.Traverse(Field).As())
                     .Apply(static (bound, fields) => Tables.Update(bound, fields).Map(Count)).As()),
@@ -198,7 +210,7 @@ public sealed class RemoteCatalog {
                     .Map(decoded => Events.Append(append.Stream, decoded, append.When, append.Tags).Map<Reply>(static receipt => new Reply.Receipt(receipt)))),
                 Command.ReadEvents read => Events.Read<T>(read.Stream, read.Tags, read.FromSequence, read.Limit)
                     .MapFin(events => events.Traverse(recorded => Reply.Convert(recorded, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Events(encoded))),
-                Command.QueryIndex query => Lift(Filter(query.Filter).Map(bound => SearchIndex.Query(query.Mode, query.Limit, bound)
+                Command.QueryIndex query => Lift(FilterExpression.Bind<T>(query.Filter).Map(bound => SearchIndex.Query(query.Mode, query.Limit, bound)
                     .MapFin(hits => hits.Traverse(hit => Reply.Convert(hit, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Hits(encoded))))),
                 Command.RebuildIndex => SearchIndex.Rebuild<T>().Map<Reply>(static _ => new Reply.Void()),
                 _ => Lift(Fault.Of(StorageReason.Unsupported, command.GetType())),
@@ -206,9 +218,7 @@ public sealed class RemoteCatalog {
 
         private Operation<Reply> Encoded(Operation<Seq<T>> rows) => rows.MapFin(items => items.Traverse(Codec.Encode).As().Map<Reply>(static payloads => new Reply.Encoded(payloads)));
 
-        private static Fin<Option<Filter<T>>> Filter(Option<FilterExpression> where) => where.Traverse(static filter => filter.Bind<T>()).As();
-
-        private static Fin<(ColumnRef<T> Column, SortOrder Order)> Order((string Column, SortOrder Order) item) => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Order));
+        private static Fin<RowSort<T>> Order((string Column, SortOrder Order) item) => ColumnRef<T>.Named(item.Column).Map(column => new RowSort<T>(column, item.Order, NullOrder.ProviderDefault));
 
         private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item) => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
 

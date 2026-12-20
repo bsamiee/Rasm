@@ -1,8 +1,6 @@
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reflection;
-using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Parameters;
 using static Grasshopper2.Prose;
@@ -25,16 +23,16 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
     private Seq<(Type Owner, string Member)> Path { get; init; }
     private Seq<Type> Open { get; init; }
 
-    internal static Slot Parameter(ParameterInfo parameter, ParameterInfo? source) {
+    internal static Slot Parameter(IParameterShape parameter, ParameterInfo? source) {
         Option<string> name = Conversions.Present(source?.Name) || Conversions.Present(parameter.Name);
         return new(
             name.Map(static held => new Name(held)),
             name.Map(static held => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(StateShape.Worded(held))),
             (Optional(parameter.HasDefaultValue ? parameter.DefaultValue : null) || Optional(source is { HasDefaultValue: true } ? source.DefaultValue : null))
-                .Filter(parameter.ParameterType.IsInstanceOfType),
-            Optional(parameter.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()
+                .Filter(parameter.ParameterType.Type.IsInstanceOfType),
+            Optional(parameter.AttributeProvider.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>(inherit: true)
                 ?? source?.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()).Map(static held => held.Description)) {
-            Range = RangeOf(parameter.GetCustomAttribute<RangeAttribute>() ?? source?.GetCustomAttribute<RangeAttribute>()),
+            Range = RangeOf(parameter.AttributeProvider.GetCustomAttribute<RangeAttribute>(inherit: true) ?? source?.GetCustomAttribute<RangeAttribute>()),
         };
     }
 
@@ -78,7 +76,6 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
         Name key = Named(typeof(T));
         return new() {
             Key = key,
-            Origin = key,
             Nomen = new Nomen(
                 Title.IfNone(() => Naming.Format<T>(access is Access.Item ? GrammarNumber.Singular : GrammarNumber.Plural, GrammarArticle.None, GrammarCasing.Upper)),
                 Help.IfNone(() => Naming.Format<T>(GrammarNumber.Singular, GrammarArticle.None, GrammarCasing.Upper))),
@@ -87,16 +84,7 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             Requirement = requirement,
             Wire = wire,
             Default = fallback,
-            Initial = Fallback.Bind(held => (access, held) switch {
-                (_, Tree<T> tree) => Some(tree),
-                (Access.Item, Pear<T> pear) => Some(Garden.TreeFromPears([pear])),
-                (Access.Item, Option<T> option) when wire.CanInitialize => option.Map(static value => Garden.TreeFromList([value])),
-                (Access.Twig, Twig<T> twig) => Some(Garden.TreeFromTwigs<T>([twig])),
-                (Access.Twig, IEnumerable<T> items) => Some(Garden.TreeFromList(items)),
-                (Access.Twig, IEnumerable<Option<T>> items) => Some(Garden.TreeFromPears(items.Select(static item => item.Map(Pear<T>.Create).ValueUnsafe()))),
-                (Access.Tree, IEnumerable<Seq<T>> branches) => Some(Garden.TreeFromTwigs(branches.Select(static branch => Garden.TwigFromList(branch)))),
-                _ => None,
-            }),
+            Initial = Fallback.Filter(value => wire.CanInitialize || value is not Option<T>).Bind(held => Wire<T>.Carried(access, held)),
             Hint = Range.Bind(range => Port.Bounds(range.Low, range.High, fallback)),
             MemberPaths = Path.IsEmpty ? [] : [Path],
         };
@@ -121,13 +109,10 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
     internal static Access AccessOf<T>(Type container) where T : notnull
         => container == typeof(Tree<T>) ? Access.Tree : container == typeof(Twig<T>) ? Access.Twig : Access.Item;
 
-    internal static Option<Wire> Wired<T>(Side side) where T : notnull
-        => TypeDefinition.Declared<T>().IsSome || Wire.IsStandard(typeof(T)) ? Some<Wire>(new Wire<T>()) : HostValues.For(side, typeof(T));
-
     internal Wire<T> Selected<T>() where T : notnull {
         Seq<Preset<T>> presets = DerivedDefaults<T>.Presets;
         Seq<T> choices = presets.Map(static preset => preset.Value).Strict();
-        return new Wire<int> { Presets = presets.Map(static (preset, index) => new Preset<int>(preset.Name, preset.Info, index)).Strict() }.Map(
+        return Wire.Choices(presets.Map(static preset => (preset.Name, preset.Info))).Map(
             index => Conversions.Within(index, choices.Count).Map(_ => choices[index]),
             value => Conversions.Present(choices.IndexOf(value)).ToFin(Fault.Of(RhinoReason.Missing, (Named(typeof(T)), value)))) with { Presets = presets };
     }
@@ -140,7 +125,7 @@ internal sealed class Alternatives(StateShape.Cases cases) {
             ? names : cases.Variants.Map(static variant => variant.Shape.Type.FullName ?? variant.Shape.Type.Name).Strict();
     private readonly HashMap<int, object> _instances = toHashMap(cases.Instances.Choose(instance => cases.Unmarshal(instance).Map(row => (row.Index, instance))));
 
-    internal Wire<int> Chooser => new() { Presets = cases.Variants.Map((variant, index) => new Preset<int>(_names[index], variant.Name, index)).Strict() };
+    internal Wire<int> Chooser => Wire.Choices(cases.Variants.Map((variant, index) => (_names[index], variant.Name)));
 
     internal Slot Under(Slot slot, int index) => slot.Under(cases.Type, _names[index]);
 

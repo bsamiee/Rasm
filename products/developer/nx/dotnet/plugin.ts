@@ -139,6 +139,11 @@ const plugin = Plugin({
                                 const closure = references.reach([node]);
                                 const releases = Array.flatMapNullishOr(unreleased.reach([node]), Struct.get('releases'));
                                 const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
+                                const nativeAssets = Array.dedupe(closure.flatMap(Struct.get('nativeAssets')));
+                                const nativeInputs = Array.match(nativeAssets, {
+                                    onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>,
+                                    onNonEmpty: (assets) => [{ dependentTasksOutputFiles: assets.length === 1 ? escapeGlob(assets[0]) : `{${assets.map((asset) => escapeGlob(asset).replaceAll(',', '[,]')).join(',')}}`, transitive: true }],
+                                });
                                 const build = node.publishable ? 'publish' : 'build';
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;
@@ -166,7 +171,7 @@ const plugin = Plugin({
                                     weight: buildWeight,
                                     ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, buildProjectReferences: false, ...command(mode) })),
                                     cache: true,
-                                    inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput),
+                                    inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput, ...nativeInputs),
                                 });
                                 const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
                                 const restorer = Array.head(node.solutions).pipe(Option.map((solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name)));

@@ -28,117 +28,75 @@ public sealed record ExportPlan(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Exporters {
-
-    // --- [SIGNALS]
-
-    public static (string Name, Action<TracerProviderBuilder> Traces, Action<MeterProviderBuilder> Metrics, Action<LoggerProviderBuilder> Logs) Otlp { get; } = (
-        "otlp", static tracing => tracing.AddOtlpExporter(), static metrics => metrics.AddOtlpExporter(), static logging => logging.AddOtlpExporter());
-
-    public static SignalExporter OtlpExporter { get; } = new(Otlp.Name, Otlp.Traces, Otlp.Metrics, Otlp.Logs);
+    public static SignalExporter OtlpExporter { get; } = new("otlp",
+        Some<Action<TracerProviderBuilder>>(static tracing => tracing.AddOtlpExporter()),
+        Some<Action<MeterProviderBuilder>>(static metrics => metrics.AddOtlpExporter()),
+        Some<Action<LoggerProviderBuilder>>(static logging => logging.AddOtlpExporter()));
 
     public static ExportPlan Plan(IConfiguration configuration, params ReadOnlySpan<SignalExporter> exporters) {
-        const string Disabled = "OTEL_SDK_DISABLED";
-        (bool disabled, Option<SettingRejection> disableRejection) = configuration[Disabled] switch {
-            null => (false, None),
-            var text when string.IsNullOrWhiteSpace(text) => (false, None),
-            var text when bool.TryParse(text, out bool flag) => (flag, None),
-            var text => (false, Some(new SettingRejection(Disabled, text, "true, false"))),
+        (Option<bool> disable, Option<SettingRejection> disabledError) = SettingRejection.Decode(configuration, "OTEL_SDK_DISABLED", "true, false",
+            static text => string.IsNullOrWhiteSpace(text) ? false : parseBool(text));
+        bool disabled = disable.IfNone(noneValue: false);
+        (Seq<TextMapPropagator> propagators, Seq<SettingRejection> propagationRejections) =
+            Select(configuration, "OTEL_PROPAGATORS", static () => ProcessEnvironment.PropagatorCatalog);
+        Option<TextMapPropagator> propagator = propagators switch {
+            [] => None,
+            [var single] => Some(single),
+            var multiple => Some<TextMapPropagator>(new CompositeTextMapPropagator(multiple)),
         };
-        ExportPlan plan = new(disabled, None, [], [], [], disableRejection.ToSeq());
-        return disabled ? plan : Configured(plan, configuration, [.. exporters]);
-    }
+        Seq<SettingRejection> rejections = disabledError.ToSeq() + propagationRejections;
+        if (disabled)
+            return new(disabled, propagator, [], [], [], rejections.Strict());
 
-    private static ExportPlan Configured(ExportPlan plan, IConfiguration configuration, Seq<SignalExporter> exporters) {
-        (Seq<Option<TextMapPropagator>> propagators, Seq<SettingRejection> rejected) = Select(configuration, "OTEL_PROPAGATORS", Propagation);
-        Option<TextMapPropagator> propagator = propagators.IsEmpty
-            ? None
-            : propagators.Somes() switch {
-                [var single] => Some(single),
-                var many => Some<TextMapPropagator>(new CompositeTextMapPropagator(many)),
-            };
-        (Seq<Action<TracerProviderBuilder>> traces, Seq<SettingRejection> traceRejections) =
-            Signals(configuration, "OTEL_TRACES_EXPORTER", exporters.Map(static item => (item.Name, item.Traces)));
-        (Seq<Action<MeterProviderBuilder>> metrics, Seq<SettingRejection> metricRejections) =
-            Signals(configuration, "OTEL_METRICS_EXPORTER", exporters.Map(static item => (item.Name, item.Metrics)));
-        (Seq<Action<LoggerProviderBuilder>> logs, Seq<SettingRejection> logRejections) =
-            Signals(configuration, "OTEL_LOGS_EXPORTER", exporters.Map(static item => (item.Name, item.Logs)));
-        return plan with {
-            Propagator = propagator,
-            Traces = traces,
-            Metrics = metrics,
-            Logs = logs,
-            Rejections = (plan.Rejections + rejected + traceRejections + metricRejections + logRejections).Strict(),
-        };
+        Seq<SignalExporter> available = [.. exporters];
+        (Seq<Action<TracerProviderBuilder>> traces, Seq<SettingRejection> traceRejections) = Read("OTEL_TRACES_EXPORTER", static item => item.Traces);
+        (Seq<Action<MeterProviderBuilder>> metrics, Seq<SettingRejection> metricRejections) = Read("OTEL_METRICS_EXPORTER", static item => item.Metrics);
+        (Seq<Action<LoggerProviderBuilder>> logs, Seq<SettingRejection> logRejections) = Read("OTEL_LOGS_EXPORTER", static item => item.Logs);
+        return new(disabled, propagator, traces, metrics, logs, (rejections + traceRejections + metricRejections + logRejections).Strict());
+
+        (Seq<Action<T>> Chosen, Seq<SettingRejection> Rejected) Read<T>(string setting, Func<SignalExporter, Option<Action<T>>> registration) {
+            (Seq<Option<Action<T>>> selected, Seq<SettingRejection> rejected) = Select(configuration, setting,
+                () => HashMap<EqStringOrdinalIgnoreCase, string, Option<Action<T>>>()
+                    .AddOrUpdateRange(available.Choose(exporter => registration(exporter).Map(apply => (exporter.Name, Some(apply)))))
+                    .AddOrUpdate("none", None));
+            return (selected.Exists(static exporter => exporter.IsNone) ? [] : selected.Somes().Strict(), rejected);
+        }
     }
 
     extension(IOpenTelemetryBuilder builder) {
-        public IOpenTelemetryBuilder UseConfiguredExporters(
-            IConfiguration configuration,
-            params ReadOnlySpan<(string Name, Action<TracerProviderBuilder>? Traces, Action<MeterProviderBuilder>? Metrics, Action<LoggerProviderBuilder>? Logs)> exporters)
-            => builder.Apply(Plan(configuration, System.Array.ConvertAll(exporters.ToArray(), static exporter =>
-                new SignalExporter(exporter.Name, Optional(exporter.Traces), Optional(exporter.Metrics), Optional(exporter.Logs)))));
-
         public IOpenTelemetryBuilder UseExporters(IConfiguration configuration, params ReadOnlySpan<SignalExporter> exporters)
             => builder.Apply(Plan(configuration, exporters));
 
         public IOpenTelemetryBuilder Apply(ExportPlan plan) {
             IServiceCollection services = builder.Services;
             _ = plan.Rejections.Iter(rejection => services.AddSingleton(rejection));
-            _ = plan.Propagator.Filter(_ => !plan.Disabled).Iter(propagator => {
-                _ = services.AddSingleton(propagator)
-                    .AddSingleton(_ => ProcessEnvironment.UsePropagator(propagator))
-                    .ConfigureOpenTelemetryTracerProvider(static (provider, _) => ignore(provider.GetRequiredService<PropagatorScope>()));
-            });
-            _ = plan.Disabled || plan.Traces.IsEmpty
-                ? ignore(builder.WithTracing(static provider => provider.SetSampler(new AlwaysOffSampler())))
-                : ignore(services.AddLogging(static logging => logging.AddTraceBasedSampler()));
-            return plan switch {
-                { Disabled: true } => builder,
-                { Traces: [var trace], Metrics: [var metric], Logs: [var log] } when (trace, metric, log) == (Otlp.Traces, Otlp.Metrics, Otlp.Logs) => builder.UseOtlpExporter(),
-                _ => ConfigureProviders(builder, plan),
-            };
+            _ = plan.Propagator.Iter(propagator => ProcessEnvironment.RegisterPropagator(services, propagator));
+            if (plan.Disabled)
+                return builder.WithTracing(static tracing => tracing.SetSampler(new AlwaysOffSampler()));
+
+            _ = plan.Traces.Head.Iter(_ => services.AddLogging(static logging => logging.AddTraceBasedSampler()));
+
+            if (plan is { Traces: [var trace], Metrics: [var metric], Logs: [var log] }
+                && (Some(trace), Some(metric), Some(log)) == (OtlpExporter.Traces, OtlpExporter.Metrics, OtlpExporter.Logs))
+                return builder.UseOtlpExporter();
+
+            _ = plan.Propagator.Filter(_ => plan.Traces.IsEmpty).Iter(_ => builder.WithTracing());
+            _ = plan.Traces.Iter(configure => builder.WithTracing(configure));
+            _ = plan.Metrics.Iter(configure => builder.WithMetrics(configure));
+            _ = plan.Logs.Iter(configure => builder.WithLogging(configure));
+            return builder;
         }
     }
 
-    private static IOpenTelemetryBuilder ConfigureProviders(IOpenTelemetryBuilder builder, ExportPlan plan) {
-        _ = plan.Traces.Iter(build => builder.WithTracing(build));
-        _ = plan.Metrics.Iter(build => builder.WithMetrics(build));
-        _ = plan.Logs.Iter(build => builder.WithLogging(build));
-        return builder;
-    }
-
-    // --- [PLANNING]
-
-    private static (Seq<Action<T>> Chosen, Seq<SettingRejection> Rejected) Signals<T>(
-        IConfiguration configuration, string variable, Seq<(string Name, Option<Action<T>> Configure)> candidates) {
-        (Seq<Option<Action<T>>> chosen, Seq<SettingRejection> rejected) = Select(
-            configuration,
-            variable,
-            HashMap<EqStringOrdinalIgnoreCase, string, Option<Action<T>>>()
-                .AddOrUpdateRange(candidates.Choose(static item => item.Configure.Map(apply => (item.Name, Some(apply)))))
-                .AddOrUpdate(NoExporter, None));
-        return (chosen.Somes().Strict(), rejected);
-    }
-
     private static (Seq<T> Chosen, Seq<SettingRejection> Rejected) Select<T>(
-        IConfiguration configuration, string variable, HashMap<EqStringOrdinalIgnoreCase, string, T> choices) {
-        string accepted = string.Join(", ", Enumerable.Order(choices.Keys, StringComparer.OrdinalIgnoreCase));
-        Seq<(string Name, Option<T> Found)> parsed = Optional(configuration[variable]).ToSeq()
-            .Bind(static text => toSeq(text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase)))
-            .Map(name => (name, choices.Find(name))).Strict();
-        return (
-            parsed.Choose(static item => item.Found).Strict(),
-            parsed.Filter(static item => item.Found.IsNone)
-                .Map(item => new SettingRejection(variable, item.Name, accepted)).Strict());
+        IConfiguration configuration, string variable, Func<HashMap<EqStringOrdinalIgnoreCase, string, T>> available) {
+        if (configuration[variable]?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) is not { Length: > 0 } names)
+            return ([], []);
+
+        HashMap<EqStringOrdinalIgnoreCase, string, T> choices = available();
+        (Seq<(string Name, Option<T> Value)> known, Seq<(string Name, Option<T> Value)> unknown) =
+            toSeq(names.Distinct(StringComparer.OrdinalIgnoreCase)).Map(name => (Name: name, Value: choices.Find(name))).Partition(static item => item.Value.IsSome);
+        string accepted = unknown.IsEmpty ? "" : string.Join(", ", Enumerable.Order(choices.Keys, StringComparer.OrdinalIgnoreCase));
+        return (known.Choose(static item => item.Value).Strict(), unknown.Map(item => new SettingRejection(variable, item.Name, accepted)).Strict());
     }
-
-    // --- [PROPAGATION]
-
-    private const string NoExporter = "none";
-
-    internal static HashMap<EqStringOrdinalIgnoreCase, string, Option<TextMapPropagator>> Propagation { get; } =
-        HashMap<EqStringOrdinalIgnoreCase, string, Option<TextMapPropagator>>(
-            ("tracecontext", Some<TextMapPropagator>(new TraceContextPropagator())),
-            ("baggage", Some<TextMapPropagator>(new BaggagePropagator())),
-            (NoExporter, None));
 }

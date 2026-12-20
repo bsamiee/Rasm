@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.UI;
 
 public static class HostedGroups {
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
-        public Child In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions)
+        public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions)
             => scope => Mount(scope, groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state(scope), actions);
     }
 
@@ -41,7 +41,8 @@ public static class HostedGroups {
            from source in scope.Mode.Over(state)
            from refreshed in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
            from edited in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
-           let tracked = source with { Changed = Source.merge(source.Changed, refreshed.Source), Write = commit => source.Write(commit) >> edited.Post(unit) }
+           let tracked = source.Through(boundary => boundary with { Write = commit => boundary.Write(commit) >> edited.Post(unit) })
+               with { Changed = Source.merge(source.Changed, refreshed.Source) }
            let reset = Reset(groups)
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
            from appearance in host.Appearance

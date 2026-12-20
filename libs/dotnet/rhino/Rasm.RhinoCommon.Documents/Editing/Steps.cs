@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Editing;

@@ -8,10 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly union RecognizedSurface(Plane, Sphere, Cylinder, Cone, Torus, Extrusion) : IDisposable {
-    public void Dispose() {
-        if (this is Extrusion extrusion)
-            extrusion.Dispose();
-    }
+    public void Dispose() => (Value as IDisposable)?.Dispose();
 
     // --- [RECOGNITION]
 
@@ -22,9 +19,10 @@ public readonly union RecognizedSurface(Plane, Sphere, Cylinder, Cone, Torus, Ex
             _ when surface.TryGetFiniteCylinder(out Cylinder cylinder, tolerances.Absolute) => IO.pure(Some<RecognizedSurface>(cylinder)),
             _ when surface.TryGetCone(out Cone cone, tolerances.Absolute) => IO.pure(Some<RecognizedSurface>(cone)),
             _ when surface.TryGetTorus(out Torus torus, tolerances.Absolute) => IO.pure(Some<RecognizedSurface>(torus)),
-            _ => surface.TryGetExtrusion(out Extrusion extrusion, tolerances.Absolute)
-                ? Calls.Of(() => extrusion).Map(static held => Some<RecognizedSurface>(held))
-                : IO.lift(extrusion.Dispose).Map(Option<RecognizedSurface>.None),
+            _ => Calls.Maybe(() => surface.TryGetExtrusion(out Extrusion extrusion, tolerances.Absolute)
+                    ? extrusion
+                    : Calls.Disposed(Seq(extrusion)).Return(default(Extrusion)))
+                .Map(static held => held.Map<RecognizedSurface>(static extrusion => extrusion)),
         }).Flatten());
 
     // --- [SURFACES]
