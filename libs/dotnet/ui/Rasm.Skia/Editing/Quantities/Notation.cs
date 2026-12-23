@@ -15,8 +15,8 @@ namespace Rasm.Skia.Editing.Quantities;
 
 public closed record Notation {
     private static readonly FrozenDictionary<int, UnitInfo> s_spatial = ((QuantityInfo[])[
-        UnitsNet.Length.Info, UnitsNet.Area.Info, UnitsNet.Volume.Info, UnitsNet.AreaMomentOfInertia.Info, UnitsNet.WarpingMomentOfInertia.Info,
-        UnitsNet.ReciprocalLength.Info, UnitsNet.ReciprocalArea.Info,
+        UnitsNet.Length.Info, UnitsNet.Area.Info, Volume.Info, AreaMomentOfInertia.Info, WarpingMomentOfInertia.Info,
+        ReciprocalLength.Info, ReciprocalArea.Info,
     ]).ToFrozenDictionary(static quantity => quantity.BaseDimensions.Length, static quantity => quantity.BaseUnitInfo);
 
     public Seq<UnitKey> Subunits { get; init; }

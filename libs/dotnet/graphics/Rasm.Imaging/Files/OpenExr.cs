@@ -61,7 +61,7 @@ public sealed class ExrSource {
         => Decoded([view]).Map(static frames => frames[0]);
 
     private IO<Seq<PixelFrame>> Decoded(Seq<(int Part, ExrLayout Layout)> views)
-        => IO.liftVAsync<Seq<PixelFrame>>(async environment => {
+        => IO.liftVAsync(async environment => {
             Seq<(int Order, PixelFrame Frame)>[] decoded = await views.AsEnumerable()
                 .Select(static (view, order) => (view.Part, view.Layout, Order: order)).GroupBy(static view => view.Part)
                 .ToAsyncEnumerable()
