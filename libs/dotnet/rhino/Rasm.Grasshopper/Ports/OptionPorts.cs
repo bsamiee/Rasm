@@ -33,9 +33,8 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
             T Make(Seq<Apply<TBuffer>> initialize) {
                 TBuffer buffer = start();
                 try {
-                    foreach (Apply<TBuffer> apply in initialize) {
+                    foreach (Apply<TBuffer> apply in initialize)
                         apply(ref buffer);
-                    }
                     return finish(ref buffer);
                 } finally {
                     release?.Invoke(buffer);

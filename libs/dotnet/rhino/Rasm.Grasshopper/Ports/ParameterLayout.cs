@@ -64,9 +64,9 @@ internal sealed class ParameterLayout {
         => ports.Bind(static port => port.Placement is Placement.Repeated repeat
                 ? toSeq(Enumerable.Range(0, repeat.Minimum)).Map(port.RepeatedItem)
                 : Seq(port))
-            .Iter(port => Created(port).Match(
+            .Iter(port => ignore(Created(port).Match(
                 Succ: parameter => fun(add)(parameter),
-                Fail: error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error))));
+                Fail: error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error)))));
 
     // --- [RESTORATION]
 
@@ -77,7 +77,7 @@ internal sealed class ParameterLayout {
                 Fitted(ports.Parameters, parameters.Inputs, parameters.AddInput, parameters.RemoveInput, parameters.SortInputs, resize),
                 Fitted(ports.Outputs, parameters.Outputs, parameters.AddOutput, parameters.RemoveOutput, parameters.SortOutputs, resize))
             .Traverse(identity).As().Bind(actions => Try.lift(() => actions.Flatten().Iter(static apply => apply())).Run())
-            .Match(Succ: identity, Fail: static error => Session.Failed(error));
+            .IfFail(static error => Session.Failed(error));
     }
 
     private static Fin<Seq<System.Action>> Fitted(Seq<Port> ports, IEnumerable<IParameter> parameters,
@@ -118,14 +118,14 @@ internal sealed class ParameterLayout {
                     .Concat(names[port.Nomen.Name].Where(static row => row.Key == Name.Empty)).FirstOrDefault(Free).Parameter))];
         }
 
-        (LanguageExt.HashSet<Guid> Used, Seq<(Port Port, Option<IParameter> Match)> Rows) plan = ports.Fold(
+        (LanguageExt.HashSet<Guid> used, Seq<(Port Port, Option<IParameter> Match)> matched) = ports.Fold(
             (Used: HashSet<Guid>(), Rows: Seq<(Port Port, Option<IParameter> Match)>()), (state, port) => {
                 Seq<(Port Port, Option<IParameter> Match)> rows = Candidates(port, state.Used);
                 return (rows.Choose(static row => row.Match).Fold(state.Used, static (ids, parameter) => ids.Add(parameter.InstanceId)), state.Rows + rows);
             });
-        return plan.Rows.Filter(row => resize || row.Match.IsSome)
+        return matched.Filter(row => resize || row.Match.IsSome)
             .Traverse(row => row.Match.Match(Some: static parameter => Fin.Succ(parameter), None: () => Created(row.Port).Map<IParameter>(static created => created))
-                .Map(parameter => (row.Port, parameter))).As().Map(rows => (plan.Used, rows));
+                .Map(parameter => (row.Port, parameter))).As().Map(rows => (used, rows));
     }
 
     internal static void Describe(Port port, IParameter parameter, bool created = false) {
@@ -142,7 +142,7 @@ internal sealed class ParameterLayout {
             Placement.Optional option => Modularity(parameter.CustomValues, option),
             _ when ModularList.IsOptional(parameter) => Seq(ShownKey, ModularComponent.__Optional, ModularComponent.__HideByDefault,
                 ModularComponent.__Category, ModularComponent.__Colour, ModularComponent.__Icon).Iter(parameter.CustomValues.Delete),
-            _ => unit,
+            Placement.Wired or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport => unit,
         };
         _ = Optional(parameter as AbstractParameter).Filter(typed => created || typed.Access != access || port.Variability is AccessVariability.None)
             .Iter(typed => typed.OverrideAccess(port.Access, expire: false));
@@ -166,7 +166,7 @@ internal sealed class ParameterLayout {
 
     private static Unit Modularity(KeyedValues values, Placement.Optional option) {
         values.Set(ShownKey, values.Get(ShownKey, !values.Get(ModularComponent.__HideByDefault, option.Hidden)));
-        values.Set(ModularComponent.__Optional, true);
+        values.Set(ModularComponent.__Optional, value: true);
         values.Set(ModularComponent.__HideByDefault, option.Hidden);
         values.Set(ModularComponent.__Category, option.Category);
         values.Set(ModularComponent.__Colour, option.Colour.IfNone(OpenColor.Gray6));
@@ -185,7 +185,7 @@ internal sealed class ParameterLayout {
 
     internal static Unit Remembered(ModularComponent owner) => Seq(owner.ModularInputs, owner.ModularOutputs).Iter(static list => {
         _ = toSeq(list.AllParameters.Index()).Iter(row => ignore(Toggled(list, row.Index,
-            !ModularList.IsOptional(row.Item) || row.Item.CustomValues.Get(ShownKey, list.IsVisible(row.Index)), null)));
+            !ModularList.IsOptional(row.Item) || row.Item.CustomValues.Get(ShownKey, list.IsVisible(row.Index)), undo: null)));
         list.Shown += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: true);
         list.Hidden += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: false);
     });

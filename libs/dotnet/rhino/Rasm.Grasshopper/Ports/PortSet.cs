@@ -132,8 +132,8 @@ public sealed record PortSet {
                     Succ: values => at.Finished(() => {
                         TArgumentState arguments = start();
                         try {
-                            foreach (var pair in values)
-                                pair.Set(ref arguments, pair.Value);
+                            foreach ((Setter<TArgumentState, object?> set, object? value) in values)
+                                set(ref arguments, value);
                             TFunction target = (TFunction)(object)function;
                             Fin<TResult> result = functionShape.IsAsync
                                 ? Session.Run(LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments)).Scoped(Some(at.Environment)))
@@ -148,7 +148,7 @@ public sealed record PortSet {
 
         public override object VisitParameter<TArgumentState, TParameterType>(IParameterShape<TArgumentState, TParameterType> parameterShape, object? state = null) {
             Setter<TArgumentState, TParameterType> set = parameterShape.GetSetter();
-            return new Setter<TArgumentState, object?>((ref TArgumentState arguments, object? value) => set(ref arguments, (TParameterType)value!));
+            return new Setter<TArgumentState, object?>((ref arguments, value) => set(ref arguments, (TParameterType)value!));
         }
     }
 
@@ -224,7 +224,7 @@ public sealed record PortSet {
         Seq<(Port Port, Seq<string> Prefixes)> rows = ports.Map(static port => (port, port.SuppliedCode.Match(
             Some: static code => Seq(code),
             None: () => Shaping.GraphemeBreaks(port.Nomen.Name).Skip(1).Map(end => port.Nomen.Name[..end]).Strict()))).Strict();
-        var counts = rows.Bind(static row => row.Prefixes).CountBy(static text => text.Normalize(), StringComparer.OrdinalIgnoreCase)
+        Dictionary<string, int> counts = rows.Bind(static row => row.Prefixes).CountBy(static text => text.Normalize(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(StringComparer.OrdinalIgnoreCase);
         return rows.Map(row => row.Port.SuppliedCode.IsSome ? row.Port : row.Port with {
             Prefix = row.Prefixes.Find(text => counts[text.Normalize()] is 1) || row.Prefixes.Last,

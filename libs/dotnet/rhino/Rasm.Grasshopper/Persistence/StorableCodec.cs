@@ -109,7 +109,7 @@ internal sealed record StoredJson(string Address, int Version, int Minimum, stri
 
     internal Fin<Envelope<T, JsonNode>> Read<T>(Seq<Func<JsonNode, Fin<JsonNode>>> migrations) where T : notnull
         => Decode<T>(DataField, (node, stored) => StorableCodec.Migrate(Address, node, stored, Version, migrations)
-            .Bind(migrated => DictionaryCodec.Decoded(Address, () => JsonSerializer.Deserialize(migrated, DictionaryCodec.Info<T>()))));
+            .Bind(migrated => DictionaryCodec.Decoded(Address, () => migrated.Deserialize(DictionaryCodec.Info<T>()))));
 
     internal Fin<Option<string>> Modified<T>(Seq<Func<JsonNode, Fin<JsonNode>>> migrations, Func<Option<T>, Fin<Option<T>>> edit) where T : notnull
         => Read<T>(migrations).Bind(current => edit(current.Present)).Bind(next => next.Traverse(Encode).As());

@@ -34,7 +34,7 @@ public static class GripTool {
            let point = new PointRequest {
                Guide = new Guide { Permits = GuidePermits.None },
                Handlers = [
-                   PointHandler.MouseMove((GetPointMouseEventArgs args) => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
+                   PointHandler.MouseMove(args => IO.lift(() => Hit(args.Viewport, args.WindowPoint, document, parameter, scope.Token)
                        .Map(hit => (args.Viewport.Id, args.Viewport.ChangeCounter, hit))).Bind(hit => hovered.SwapIO(_ => hit)).Map(unit)),
                    PointHandler.DynamicDraw(args => IO.lift(() => hovered.Value
                        .Filter(held => held.Viewport == args.Viewport.Id && held.Projection == args.Viewport.ChangeCounter
@@ -45,17 +45,19 @@ public static class GripTool {
            from picked in Monad.recur(unit, _ =>
                from ready in IO.lift(() => Fault.Unless(Visible(document, parameter) && Active(model), RhinoReason.Unavailable, parameter.InstanceId))
                from cleared in hovered.SwapIO(static _ => None)
-               from selected in (Prompt.Of("Choose a grip", new WindowRequest(WindowShape.Point) { Point = point }, pick =>
-                   pick.At.Match(
-                       Left: client => pick.View.Match(
-                           Some: view => Viewports.With(model, view.Viewport, row => IO.lift(() => Hit(row.Viewport, client, document, parameter, scope.Token)
-                               .Bind(hit => Optional(hit.Tag as IGripDrag)).Map(drag => (Viewport: row.Viewport.Id, Drag: drag)))),
-                           None: static () => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None)),
-                       Right: static _ => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None))) with { TransparentCommands = false }).Ask(model)
+               from selected in (Prompt.Of("Choose a grip", new WindowRequest(WindowShape.Point) { Point = point }, pick => Picked(model, document, parameter, pick, scope.Token)) with { TransparentCommands = false }).Ask(model)
                select selected.Match(
                    Some: Next.Done<Unit, (Guid Viewport, IGripDrag Drag)>,
                    None: static () => Next.Loop<Unit, (Guid Viewport, IGripDrag Drag)>(unit))).As()
            select picked;
+
+    private static IO<Option<(Guid Viewport, IGripDrag Drag)>> Picked(RhinoDoc model, Document document, AbstractParameter parameter, WindowPick pick, CancellationToken token)
+        => pick.At.Match(
+            Left: client => pick.View.Match(
+                Some: view => Viewports.With(model, view.Viewport, row => IO.lift(() => Hit(row.Viewport, client, document, parameter, token)
+                    .Bind(hit => Optional(hit.Tag as IGripDrag)).Map(drag => (Viewport: row.Viewport.Id, Drag: drag)))),
+                None: static () => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None)),
+            Right: static _ => IO.pure(Option<(Guid Viewport, IGripDrag Drag)>.None));
 
     private static Option<DragHit> Hit(RhinoViewport viewport, System.Drawing.Point point, Document document, AbstractParameter owner, CancellationToken token)
         => viewport.GetFrustumLine(point.X, point.Y, out Line line)
@@ -68,10 +70,8 @@ public static class GripTool {
             Base = Some(anchor),
             Preview = (preview || request.Preview).Map<Func<PointMove, Widget>>(draw =>
                 sample => sample.View.Viewport == target ? draw(sample) : Widget.Empty),
-        }, pick =>
-            from valid in IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == target), RhinoReason.Mismatched, viewport))
-            from moved in accept(pick.Point).OnMainThread
-            select moved) with { TransparentCommands = false }).Ask(model);
+        }, pick => IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == target), RhinoReason.Mismatched, viewport))
+            .Bind(_ => accept(pick.Point).OnMainThread)) with { TransparentCommands = false }).Ask(model);
     }
 
     private static bool Active(RhinoDoc model) => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == model.RuntimeSerialNumber;
@@ -91,7 +91,7 @@ public static class GripTool {
         System.Drawing.Color active = AppearanceSettings.SelectedObjectColor;
         DisplayPen guide = new() { Color = feedback, Thickness = 2f, PatternLengthInWorldUnits = false };
         guide.SetPattern([5f, 10f]);
-        pipeline.PushDepthTesting(false);
+        pipeline.PushDepthTesting(enable: false);
         try {
             _ = Optional(hit.HintingCurves).Iter(curves => toSeq(curves).Iter(curve => pipeline.DrawCurve(curve, guide)));
             _ = Optional(hit.ActiveCurves).Iter(curves => toSeq(curves).Iter(curve => pipeline.DrawCurve(curve, active, 4)));

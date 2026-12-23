@@ -15,7 +15,7 @@ public sealed record MenuShortcut(Seq<MenuItem> Parents, MenuItem Item) {
     public Keys Shortcut => Item.Shortcut;
     public Option<string> Text => Conversions.Present(Item.Text);
     public Option<string> Key => Parents.Add(Item).Traverse(static member => Conversions.Present(member.Text))
-        .As().Map(static names => string.Join("/", names));
+        .As().Map(static names => string.Join('/', names));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -142,8 +142,8 @@ public static class RibbonTabs {
         => Shortcuts(menu, overrides).Bind(items => ApplyMenuShortcuts(menu, items));
 
     public static IO<int> SetMenuShortcuts(EditorMainMenu menu, HashMap<MenuItem, Keys> overrides)
-        => ShortcutItems(menu).Map(items => items.Filter(entry => overrides.ContainsKey(entry.Item))
-            .Map(entry => entry.Item.Shortcut = overrides[entry.Item]).Strict().Count).OnMainThread;
+        => ShortcutItems(menu).Map(items => items.Choose(entry => overrides.Find(entry.Item)
+            .Map(shortcut => entry.Item.Shortcut = shortcut)).Strict().Count).OnMainThread;
 
     public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, HashMap<MenuItem, Keys> overrides)
         => ShortcutItems(menu).Bind(items => items.Choose(entry => overrides.Find(entry.Item)
@@ -154,9 +154,9 @@ public static class RibbonTabs {
 
     private static IO<HashMap<MenuItem, Keys>> Shortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
         => ShortcutItems(menu).Map(items => {
-            HashMap<string, MenuItem> unique = toHashMap(items.Bind(entry => (entry.Key.ToSeq() + entry.Text.ToSeq()).Distinct()
-                .Map(name => (Name: name, entry.Item))).GroupBy(static entry => entry.Name, StringComparer.Ordinal)
-                .Where(static group => group.Count() == 1).Select(static group => (group.Key, group.Single().Item)));
+            HashMap<string, MenuItem> unique = toHashMap(toSeq(items.Bind(entry => (entry.Key.ToSeq() + entry.Text.ToSeq()).Distinct()
+                .Map(name => (Name: name, entry.Item))).GroupBy(static entry => entry.Name, StringComparer.Ordinal))
+                .Choose(static group => group.Take(2).ToArray() is [var single] ? Some((group.Key, single.Item)) : None));
             return toHashMap(items.Choose(entry => (entry.Key.Filter(name => unique.ContainsKey(name)).Bind(overrides.Find)
                 || entry.Text.Filter(name => unique.ContainsKey(name)).Bind(overrides.Find)).Map(shortcut => (entry.Item, shortcut))));
         }).OnMainThread;

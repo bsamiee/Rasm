@@ -69,7 +69,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                         StateShape.Sequence { Element: var element } => element.Read(new Listed(slot, typeof(T))),
                         StateShape.Mapping map => Pairs(slot, map),
                         StateShape.Record record => Members(slot.Within(typeof(T)), record.Members),
-                        StateShape.Choice => Single<T>(slot, slot.Selected<T>(), Access.Item, static Fin<object?> (held) => held),
+                        StateShape.Choice => Single<T>(slot, Slot.Selected<T>(), Access.Item, static Fin<object?> (held) => held),
                         StateShape.Cases cases => Cases(slot.Within(typeof(T)), cases),
                         StateShape.Value or StateShape.Maybe => Failed(slot.Missing(typeof(T))),
                     }));
@@ -143,7 +143,8 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                 None: () => (optional, StateShape.Of<T>()) switch {
                     (false, StateShape.Sequence sequence) => sequence.Element.Read(new Branches(slot)),
                     (false, StateShape.Record record) => Rows(slot, record.Members),
-                    _ => Failed(slot.Missing(optional ? carrier : typeof(T))),
+                    (_, StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe)
+                        => Failed(slot.Missing(optional ? carrier : typeof(T))),
                 });
     }
 
@@ -232,7 +233,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                         var member => member?.DeclaringType,
                     } ?? property.DeclaringType.Type) == typeof(T) && property.Name is not nameof(Shapes<>.Only))
                     .Choose(property => members.Find(member => member.Key == new Key.Named(property.Name))).Strict(),
-            _ => [],
+            StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         });
         return named with {
             Ports = port.Cons(named.Ports),

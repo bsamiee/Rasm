@@ -113,7 +113,7 @@ public sealed record Wire<T> : Wire where T : notnull {
             : tree.MapPears((_, pear) => Encoded(context, pear), cancellationToken);
 
     public Wire<TValue> ReadAs<TValue>(Func<T, Fin<TValue>> read) where TValue : notnull
-        => Mapped<TValue>((_, value) => read(value), static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)), false) with { CanWrite = false };
+        => Mapped<TValue>((_, value) => read(value), static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)), canInitialize: false) with { CanWrite = false };
 
     public Wire<TValue> Map<TValue>(Func<T, Fin<TValue>> read, Func<TValue, Fin<T>> write) where TValue : notnull
         => Mapped<TValue>((_, value) => read(value), (_, value) => write(value), CanInitialize);
@@ -121,7 +121,7 @@ public sealed record Wire<T> : Wire where T : notnull {
     public Wire<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, Fin<T>> write) where TValue : notnull
         => Mapped<TValue>(
             (context, value) => context.Match(Some: at => read(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))),
-            (context, value) => context.Match(Some: at => write(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))), false);
+            (context, value) => context.Match(Some: at => write(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))), canInitialize: false);
 
     private Wire<TValue> Mapped<TValue>(Func<Option<Solving>, T, Fin<TValue>> read, Func<Option<Solving>, TValue, Fin<T>> write, bool canInitialize) where TValue : notnull
         => new() {

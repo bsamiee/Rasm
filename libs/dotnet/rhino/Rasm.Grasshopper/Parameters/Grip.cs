@@ -108,7 +108,7 @@ internal readonly record struct GripMatch<T>(Point3d Point, double Depth, double
     internal static Option<(TSource Source, GripMatch<T> Match)> Closest<TSource>(Seq<TSource> choices, Func<TSource, Option<GripMatch<T>>> hit)
         => choices.Choose(source => hit(source).Map(match => (Source: source, Match: match)))
             .Fold(Option<(TSource Source, GripMatch<T> Match)>.None, static (held, next) => held.Exists(prior =>
-                prior.Match.Pixels < next.Match.Pixels || prior.Match.Pixels == next.Match.Pixels && prior.Match.Depth <= next.Match.Depth) ? held : Some(next));
+                prior.Match.Pixels < next.Match.Pixels || (prior.Match.Pixels == next.Match.Pixels && prior.Match.Depth <= next.Match.Depth)) ? held : Some(next));
 
     internal static Option<GripMatch<T>> At(DragRay ray, Point3d point, double radius, PointKind kind)
         => from valid in Conversions.Present(point).Filter(_ => ray.Ray.IsValid)

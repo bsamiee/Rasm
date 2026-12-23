@@ -198,12 +198,12 @@ public static class PreferenceEntry {
             Nomen = nomen,
             PathKind = pathKind,
             Choices = choices.IsEmpty ? null : [.. choices],
+            Enabled = enabled.ValueUnsafe(),
+            Unit = unit.ValueUnsafe(),
         };
-        setting.Enabled = enabled.ValueUnsafe();
         setting.Minimum = minimum.IfNone(setting.Minimum);
         setting.Maximum = maximum.IfNone(setting.Maximum);
         setting.Decimals = decimals.IfNone(setting.Decimals);
-        setting.Unit = unit.ValueUnsafe();
         setting.ChoiceSource = choiceSource.Map(source => (Func<Settings.Choice<T>[]>)(() => [.. source()])).ValueUnsafe();
         configure.Iter(apply => apply(setting));
         return setting;

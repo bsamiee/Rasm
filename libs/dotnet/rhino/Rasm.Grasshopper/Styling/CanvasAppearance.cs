@@ -179,14 +179,15 @@ public static class CanvasAppearance {
         private IO<object> Attach(Action<Unit> listener) {
             object token = new();
             return _state.Exchange(current => current.Map(held => (held.Scope, held.Listeners.Add(token, listener))))
-                .Bind(prior => prior.Match(
-                    Some: _ => IO.pure(token),
-                    None: () => IO.lift(Started).Bind(scope => _state.Exchange(current => current.Match(
-                            Some: held => Some((held.Scope, held.Listeners.Add(token, listener))),
-                            None: () => Some((scope, HashMap((token, listener))))))
-                        .Bind(raced => raced.IsSome ? IO.lift(scope.Dispose).Map(_ => token) : IO.pure(token)))))
+                .Bind(prior => prior.IsSome ? IO.pure(token) : IO.lift(Started).Bind(scope => Joined(token, listener, scope)))
                 .OnMainThread;
         }
+
+        private IO<object> Joined(object token, Action<Unit> listener, EnvIO scope)
+            => _state.Exchange(current => current.Match(
+                    Some: held => Some((held.Scope, held.Listeners.Add(token, listener))),
+                    None: () => Some((scope, HashMap((token, listener))))))
+                .Bind(raced => raced.IsSome ? IO.lift(scope.Dispose).Map(_ => token) : IO.pure(token));
 
         private IO<Unit> Detach(object token)
             => _state.Exchange(current => current.Bind(held => {

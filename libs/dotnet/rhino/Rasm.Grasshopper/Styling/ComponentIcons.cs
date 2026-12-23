@@ -61,7 +61,7 @@ public closed record IconTreatment : Monoid<IconTreatment> {
                 Composed(context, context.WithFadingFilter(toward.IfNone(context.Background), float.Clamp(factor, 0f, 1f)).Filter),
             Palette { Value: var palette } => context.WithPalette(palette),
             Filtered { Transform: var transform } => Composed(context, transform),
-            Modifiers { Stack: { IsEmpty: true } } => context,
+            Modifiers { Stack.IsEmpty: true } => context,
             Modifiers { Stack: var stack } => Composed(context, new IconsSkin(context.Palette ?? IconPalette.Fallback, [.. stack]).ColourFilter),
             Sequence { Steps: var steps } => steps.Fold(context, static (current, step) => step.Apply(current)),
         };

@@ -108,7 +108,7 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
     internal static Access AccessOf<T>(Type container) where T : notnull
         => container == typeof(Tree<T>) ? Access.Tree : container == typeof(Twig<T>) ? Access.Twig : Access.Item;
 
-    internal Wire<T> Selected<T>() where T : notnull {
+    internal static Wire<T> Selected<T>() where T : notnull {
         Seq<Preset<T>> presets = DerivedDefaults<T>.Presets;
         return Wire.Choices(presets.Map(static preset => (preset.Name, preset.Info))).Map(
             index => Conversions.Within(index, presets.Count).Map(_ => presets[index].Value),

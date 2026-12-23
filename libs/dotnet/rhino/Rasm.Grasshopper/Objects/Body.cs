@@ -82,7 +82,7 @@ internal sealed class BodyLayout {
 
     private IO<Unit> Release
         => Calls.Each(Seq(Scopes.Clear(_watch),
-            IO.lift(Refaced).Bind(prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit)))).Map(unit);
+            IO.lift(Refaced).Bind(static prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit)))).Map(unit);
 
     private Seq<BodyFace> Refaced() {
         Seq<BodyFace> prior = _faces.IsValueCreated ? _faces.Value : [];
@@ -402,5 +402,5 @@ internal sealed class VariableBodyAttributes : ComponentAttributes, IAttributes,
         _ = _body.Draw(context, skin);
     }
 
-    Cursor? ICursorAwareAttributes.CursorAt(PointF point) => _body.CursorAt(point).Match<Cursor?>(Some: static cursor => cursor, None: static () => null);
+    Cursor? ICursorAwareAttributes.CursorAt(PointF point) => _body.CursorAt(point).ValueUnsafe();
 }

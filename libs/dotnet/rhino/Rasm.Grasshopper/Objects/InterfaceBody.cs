@@ -64,7 +64,7 @@ public static class InterfaceBody {
     ];
 
     public static Body Of<TInput, TOutput>(TimeProvider clock, params Seq<Group<Solved<TInput, TOutput>>> groups) where TInput : notnull where TOutput : notnull
-        => Of(clock, owner => State<TInput, TOutput>(owner), groups);
+        => Of(clock, static owner => State<TInput, TOutput>(owner), groups);
 
     public static Body Of<TInput, TOutput>(TimeProvider clock, Interface<Solved<TInput, TOutput>> declaration) where TInput : notnull where TOutput : notnull
         => Of(clock, declaration, static owner => State<TInput, TOutput>(owner));
@@ -175,18 +175,21 @@ public static class InterfaceBody {
                        from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name),
                        from current in read
                        from next in IO.lift(commit.Change(current.Shown))
-                       from edits in IO.lift(members.Choose(member => {
-                           Option<object> value = member.Held(next.Input);
-                           return value == member.Held(current.Shown.Input) ? None : Some((Key: member.Path, Value: value));
-                       }).Traverse(change => current.Inputs.Find(change.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Key))
-                           .Bind(bound => bound.Assign(change.Value))).As())
-                       select edits.Flatten().Strict())
+                       from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input))
+                       select edits)
                        select unit).OnMainThread) {
             Atomic = true,
             Locked = layout.Map(ports => Bindings(ports, members)).Map(inputs => toHashSet(s_results + members.Filter(member => inputs.Find(member.Path).ForAll(static bound => bound.Locked))
                 .Map(static member => member.Path))).OnMainThread,
         };
     }
+
+    private static Fin<Seq<DocumentEdit>> Assigned(Seq<Field> members, HashMap<Key, Bound> bindings, object held, object next)
+        => members.Choose(member => {
+            Option<object> value = member.Held(next);
+            return value == member.Held(held) ? None : Some((Key: member.Path, Value: value));
+        }).Traverse(change => bindings.Find(change.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Key)).Bind(bound => bound.Assign(change.Value))).As()
+            .Map(static edits => edits.Flatten().Strict());
 
     private sealed record Field(Grasshopper2.Components.Side Side, StateShape Shape, Seq<StateMember> Members, Option<Port> Port, Seq<Field> Children) {
         internal Key Path { get; } = Members.Fold(s_input, static (outer, member) => member.Key.Under(outer));
@@ -205,7 +208,7 @@ public static class InterfaceBody {
                         .Exists(key => string.Equals(key.Label, first.Key.Identifier, StringComparison.OrdinalIgnoreCase))),
             };
             bool expand = match.IsNone && (members.IsEmpty || members.Last.Exists(last => ports.Exists(port => port.MemberPaths.Exists(path =>
-                path.Count > members.Count && path.Take(path.Count - 1).Exists(step => step.Owner == last.Owner && step.Member == last.Key.Identifier)))));
+                path.Count > members.Count && path.Take(path.Count - 1).Exists(step => step.Owner == last.Owner && string.Equals(step.Member, last.Key.Identifier, StringComparison.Ordinal))))));
             return new(side, shape, members, match, expand
                 ? toSeq((shape.Parameters + shape.Stored).DistinctBy(static member => member.Key))
                     .Map(member => Of(member.Shape, ports, side, members.Add(member))).Strict() : []);
@@ -228,8 +231,8 @@ public static class InterfaceBody {
     }
 
     private sealed record Bound(Component Owner, Field Field, Port Port, Seq<Target> Targets) {
-        internal bool Locked => Port.Placement is Placement.Pinned || Port.Placement is not Placement.Panel
-            && (!Port.Wire.CanInitialize || Targets.Exists(static target => target.Locked));
+        internal bool Locked => Port.Placement is Placement.Pinned || (Port.Placement is not Placement.Panel
+            && (!Port.Wire.CanInitialize || Targets.Exists(static target => target.Locked)));
 
         internal Fin<Option<object>> Value
             => (Port.Placement switch {
@@ -257,7 +260,7 @@ public static class InterfaceBody {
                    ? Targets.Filter(static target => target.Data is not null).Strict() : Targets
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,
                    RhinoReason.Mismatched, (Port.Key, targets.Count, data.LeafCount))
-               select targets.Map((target, index) => target.Assign(data, index, held is not (IPear or ITwig or ITree), Field.Compact)).Strict();
+               select targets.Map<DocumentEdit>((target, index) => target.Assign(data, index, held is not (IPear or ITwig or ITree), Field.Compact)).Strict();
     }
 
     private sealed record Target(IParameter Parameter, ITree Tree, Access Mode, Site Site) {
@@ -280,7 +283,7 @@ public static class InterfaceBody {
             _ => Site.Item is not 0 && !Tree.IsCoincidentWith(Site),
         };
 
-        internal DocumentEdit Assign(ITree data, int index, bool preserve, bool compact)
+        internal DocumentEdit.Assign Assign(ITree data, int index, bool preserve, bool compact)
             => new DocumentEdit.Assign(Parameter, Mode switch {
                 Access.Item => Tree.WithPear(Site, index < data.LeafCount ? data.Pears[index] : null, preserve),
                 Access.Twig => Tree.WithBranch(Site.Path, data.PathCount is 0 ? Garden.ITwigEmpty() : data.Twigs[0], preserve, compact),
@@ -345,7 +348,7 @@ public static class InterfaceBody {
         }
 
         public IO<Unit> Apply(Seq<PaneChange> changes)
-            => IO.lift(() => _ledger.Apply(changes, static _ => true)).Bind((HostStep step) => {
+            => IO.lift(() => _ledger.Apply(changes, static _ => true)).Bind(step => {
                 _ledger = step.Next;
                 _pressed = _pressed.Filter(held => _ledger.Owns(held.Ticket));
                 _hovered = _hovered.Filter(_ledger.Owns);
@@ -381,6 +384,7 @@ public static class InterfaceBody {
                     _answer = static _ => IO.pure(value: false);
                 }
             }
+
             return unit;
         }
 
@@ -469,9 +473,8 @@ public static class InterfaceBody {
             => mount.Panes.Filter(pane => mount.Stage.Detached(pane.Region).IsNone).Strict();
 
         private static IO<Unit> Rasterized(RasterSurface raster, Graphics graphics, RectangleF box, Stage stage, Seq<MountedPane> panes)
-            => (from pixels in Scopes.Acquired(Composition.Mounted(stage.Bounds.Size, panes).Image(new SKImageInfo(0, 0), stage.Scale))
-                from drawn in IO.lift(() => raster.Drawn(graphics, pixels, box))
-                select drawn).Bracket();
+            => Scopes.Acquired(Composition.Mounted(stage.Bounds.Size, panes).Image(new SKImageInfo(0, 0), stage.Scale))
+                .Bind(pixels => IO.lift(() => raster.Drawn(graphics, pixels, box))).Bracket();
 
         private Unit Failed(Graphics graphics, Skin skin, Shade shade, RectangleF box, Error error) {
             (_drawn, _order, _error, _dirty) = (HostLedger.Empty, default, Some(error), true);
@@ -503,7 +506,8 @@ public static class InterfaceBody {
                     _ => EtoTransfer.Read(Clipboard.Instance).Map<InputEvent>(transfer => new InputEvent.Pasted(transfer, pasting.Request)))),
                 PaneChange.Browsing browsing => action.Ticket.Iter(ticket => Request(ticket,
                     canvas => new InputEvent.Picked(browsing.Field, RasterPaneHost.Browse(canvas, browsing.Rules, browsing.Current)))),
-                _ => unit,
+                PaneChange.Opened or PaneChange.Moved or PaneChange.Backed or PaneChange.Touchable or PaneChange.Painted or PaneChange.Placed or PaneChange.Spoken
+                    or PaneChange.Pointing or PaneChange.Entering or PaneChange.Focused or PaneChange.Closed => unit,
             };
 
         private Unit Request(PaneTicket ticket, Func<Canvas, Option<InputEvent>> read)

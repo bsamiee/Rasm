@@ -63,7 +63,7 @@ public sealed record PoseComponents<T>(Func<T, Seq<double>> Read, Func<T, Seq<do
 public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : WidgetLink<TState> where TState : notnull where T : notnull {
     private static readonly StateShape s_shape = StateShape.Of<T>();
     private static readonly Scale s_unit = Scale.Percent with { Step = 0d };
-    private static readonly Seq<T> s_booleans = false is T off && true is T on ? [off, on] : [];
+    private static readonly Seq<T> s_booleans = toSeq(new[] { false, true }.OfType<T>()).Strict();
 
     public override Key Key => Property.Key;
 

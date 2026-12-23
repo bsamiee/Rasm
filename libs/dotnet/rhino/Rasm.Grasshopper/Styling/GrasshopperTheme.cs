@@ -26,8 +26,7 @@ public sealed record GrasshopperTheme(string Name) {
     private static readonly ConditionalWeakTable<Canvas, Preference<(Skin? Lit, Skin? Dim)>> s_canvas = [];
     private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = [];
     private static readonly Atom<Seq<GrasshopperTheme>> s_listed = Atom(Seq<GrasshopperTheme>());
-    private static readonly Preference<string> s_selection = GrasshopperPreferences.Setting(Settings.CanvasSkin);
-    private static readonly HostEvent<Unit> SkinSelectionChanged =
+    private static readonly HostEvent<Unit> s_skinSelectionChanged =
         HostEvent.Of<EventArgs>(static handler => Settings.CanvasSkin.Changed += handler, static handler => Settings.CanvasSkin.Changed -= handler).Signal();
     private static readonly Ref<Option<(GrasshopperTheme Theme, IO<Unit> Restore)>> s_applied = Ref(Option<(GrasshopperTheme, IO<Unit>)>.None);
     private static readonly Preference<Option<Guises>> s_preview = Preference.Of(
@@ -48,7 +47,7 @@ public sealed record GrasshopperTheme(string Name) {
 
     public static IO<Skin> CurrentSkin => IO.lift(CurrentCanvasSkin).OnMainThread;
 
-    public static Preference<string> Selection => s_selection;
+    public static Preference<string> Selection { get; } = GrasshopperPreferences.Setting(Settings.CanvasSkin);
 
     public static IO<Seq<GrasshopperTheme>> Listed => s_listed.ValueIO;
 
@@ -69,9 +68,8 @@ public sealed record GrasshopperTheme(string Name) {
             select theme).OnMainThread;
 
     public Fin<SkinDefinition> Definition
-        => from basis in Named(() => Basis.IfNone(static () => SkinDefinition.Default).Duplicate())
-           from result in Layers.FoldM(basis, (skin, layer) => Named(() => layer(skin).Strict()).Bind(edits => SkinEdit.Apply(skin, edits))).As()
-           select result;
+        => Named(() => Basis.IfNone(static () => SkinDefinition.Default).Duplicate())
+            .Bind(basis => Layers.FoldM(basis, (skin, layer) => Named(() => layer(skin).Strict()).Bind(edits => SkinEdit.Apply(skin, edits))).As());
 
     public Fin<(Skin Lit, Skin Dim)> Skins
         => from definition in Definition
@@ -119,7 +117,7 @@ public sealed record GrasshopperTheme(string Name) {
                 s_listed.SwapIO(held => held.Add(this)),
                 _ => s_listed.SwapIO(held => held.Filter(item => !ReferenceEquals(item, this))).Map(unit))
             from released in Scopes.Released(Release(theme => ReferenceEquals(theme, this)))
-            from followed in SkinSelectionChanged.Within(_ => Synchronised, Delivery.Posted)
+            from followed in s_skinSelectionChanged.Within(_ => Synchronised, Delivery.Posted)
             from current in Synchronised
             select unit).OnMainThread;
 
@@ -129,8 +127,8 @@ public sealed record GrasshopperTheme(string Name) {
             active => (active
                 ? Selected
                 : Release(theme => ReferenceEquals(theme, this) || StringComparer.OrdinalIgnoreCase.Equals(theme.Name, Name))
-                    >> WhileCurrent(s_selection.Write(Settings.CanvasSkin.Default))).OnMainThread,
-            Some(SkinSelectionChanged));
+                    >> WhileCurrent(Selection.Write(Settings.CanvasSkin.Default))).OnMainThread,
+            Some(s_skinSelectionChanged));
 
     internal static HostEvent<Unit> AppearanceChanged { get; } = new(nameof(AppearanceChanged),
         deliver => IO.lift(static () => ignore(CurrentCanvasSkin())) >> (
@@ -236,7 +234,7 @@ public sealed record GrasshopperTheme(string Name) {
     private IO<Unit> Selected
         => from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
            from stored in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
-           from undo in s_selection.Swap(Name)
+           from undo in Selection.Swap(Name)
            from applied in Applied(WhileCurrent(undo)).Catch(error => WhileCurrent(undo) >> IO.fail<Unit>(error))
            select unit;
 

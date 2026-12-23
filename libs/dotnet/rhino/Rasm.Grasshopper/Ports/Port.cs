@@ -122,7 +122,7 @@ public sealed record Port<T> : Port where T : notnull {
         => (Placement switch {
             Placement.Pinned { Pin: var pin } => (at?.Pinned<T>(pin) ?? Solving.Pinned<T>(owner, pin)) || Default,
             Placement.Panel => Default.Map(fallback => ObjectValue.Read(owner, Key, fallback)),
-            _ => Default,
+            Placement.Wired or Placement.Optional or Placement.Repeated or Placement.Viewport => Default,
         })
             .ToFin(Fault.Of(RhinoReason.Missing, Key)).Map(static object? (value) => Garden.Pear(value));
 
@@ -135,7 +135,13 @@ public sealed record Port<T> : Port where T : notnull {
     internal override Fin<object?> Read(Solving at)
         => (Placement switch {
             Placement.Panel or Placement.Pinned => Setting(at.Owner, at),
-            Placement.Repeated => Repeated(at),
+            Placement.Repeated => at.Layout.Repeated(Key)
+                .Traverse(index => Wire.Read(at, index, this, Access.Item).Bind(held => held switch {
+                    Pear<T> pear => Fin.Succ<Pear<T>?>(pear),
+                    null => Default.Map(static value => Garden.Pear(value)).ValueUnsafe(),
+                    _ => Fault.Of(RhinoReason.Mismatched, (Key, index)),
+                }))
+                .As().Map(static object? (pears) => Garden.TwigFromPears(pears)),
             Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Bind(index => Wire.Read(at, index, this)),
         }).Bind(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
             (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, Key))
@@ -144,15 +150,6 @@ public sealed record Port<T> : Port where T : notnull {
                 .Map(object? (held) => pear.WithItem(held)),
             (Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport, _) => Fin.Succ(value),
         });
-
-    private Fin<object?> Repeated(Solving at)
-        => at.Layout.Repeated(Key)
-            .Traverse(index => Wire.Read(at, index, this, Access.Item).Bind(held => held switch {
-                Pear<T> pear => Fin.Succ<Pear<T>?>(pear),
-                null => Default.Map(static value => Garden.Pear(value)).ValueUnsafe(),
-                _ => Fault.Of(RhinoReason.Mismatched, (Key, index)),
-            }))
-            .As().Map(static object? (pears) => Garden.TwigFromPears(pears));
 
     private Fin<object?> Checked(Solving at, object? value) {
         Fin<Pear<T>> Apply(Pear<T> pear) => pear.WithItem(Rules.Fold(pear.Item, (held, rule) => rule.Applied(at.Access, held, Nomen.Name)));
@@ -228,11 +225,7 @@ public sealed record Port<T> : Port where T : notnull {
                    slider.StateChanged += (_, offered) => _ = shown.Value == offered
                        ? unit
                        : fun(() => {
-                           T accepted = read().Bind(prior => Domain.Numbered(Some(prior), (double)offered)
-                                   .IfNone(() => Fault.Of(RhinoReason.OutOfRange, offered)))
-                               .Match(
-                                   Succ: next => write(next, gesture.IfNone(Guid.NewGuid)),
-                                   Fail: error => Session.Failed(error).Return(read().IfFail(current)));
+                           T accepted = Accepted(read, write, offered, gesture, current);
                            decimal display = Domain.Number(accepted)
                                .Filter(double.IsFinite)
                                .Map(value => limits.WithValue(decimal.CreateSaturating(value)).Value)
@@ -243,6 +236,12 @@ public sealed record Port<T> : Port where T : notnull {
                    return control;
                })();
     }
+
+    private T Accepted(Func<Fin<T>> read, Func<T, Guid, T> write, decimal offered, Option<Guid> gesture, T current)
+        => read().Bind(prior => Domain.Numbered(Some(prior), (double)offered).IfNone(() => Fault.Of(RhinoReason.OutOfRange, offered)))
+            .Match(
+                Succ: next => write(next, gesture.IfNone(Guid.NewGuid)),
+                Fail: error => Session.Failed(error).Return(read().IfFail(current)));
 
     private Option<BarItem> Typed(Func<Fin<T>> read, Func<T, Func<T, bool>, Fin<T>> write, T current) {
         TypeAssistantServer.FindOrMake(out ITypeAssistant<T> editor);
@@ -261,6 +260,7 @@ public sealed record Port<T> : Port where T : notnull {
                 _ = shown.Swap(_ => value);
                 field.SetText(assistant.Format(value));
             }
+
             field.TextChanged += (_, text) => ignore(Report(
                 from pear in Parse(text)
                 from accepted in Entered(pear.Item)

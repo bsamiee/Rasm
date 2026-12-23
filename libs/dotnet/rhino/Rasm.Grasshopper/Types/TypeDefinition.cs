@@ -78,14 +78,14 @@ public abstract record TypeDefinition(Guid Id) {
 }
 
 public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : notnull {
-    private Option<TextForm<T>>? _text;
+    private Option<TextForm<T>>? SuppliedText { get; init; }
 
     public Option<(string Singular, string Plural, string Article)> Name { get; init; }
     public Option<IIcon> Icon { get; init; } = DerivedDefaults<T>.Icon;
     public Func<Pear<T>, (string Primary, string Secondary)> Description { get; init; } = DerivedDefaults<T>.Described;
     public Option<Func<Pear<T>, IValueDisplay>> Display { get; init; }
     public Func<T, Option<string>> Invalid { get; init; } = static _ => None;
-    public Option<TextForm<T>> Text { get => _text ?? DerivedDefaults<T>.Text(Presets); init => _text = value; }
+    public Option<TextForm<T>> Text { get => SuppliedText ?? DerivedDefaults<T>.Text(Presets); init => SuppliedText = value; }
     public StoredForm<T> Storage { get; init; } = ShapeArchive.Stored<T>();
     public Option<Func<T, T>> Copy { get; init; }
     public Option<Func<T, T, int>> Sort { get; init; } = DerivedDefaults<T>.Sort;

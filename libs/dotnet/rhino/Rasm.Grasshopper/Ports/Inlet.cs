@@ -122,7 +122,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                         StateShape.Sequence { Element: var element } => element.Read(new Collection<T>(slot)),
                         StateShape.Mapping map => Mapped(slot, map),
                         StateShape.Record record => new Members(slot.Within(typeof(T)), record.Stored).Read<T>(),
-                        StateShape.Choice => Item<T>(slot, slot.Selected<T>()),
+                        StateShape.Choice => Item<T>(slot, Slot.Selected<T>()),
                         StateShape.Cases cases => Cases(slot.Within(typeof(T)), cases),
                         StateShape.Value or StateShape.Maybe => Slot.Argument(typeof(T), typeof(Func<>))
                             .Map(options => StateShape.Of(options).Read(new OptionPorts(slot))).IfNone(() => Failed(slot.Missing(typeof(T)))),
@@ -166,7 +166,8 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                     (false, StateShape.Sequence { Element: var inner }) => inner.Read(new Branches(slot, typeof(TCollection), column: false)),
                     (false, StateShape.Maybe { Inner: var inner }) when Slot.Argument(typeof(T), typeof(Option<>)).IsSome => inner.Read(new Collection<TCollection>(slot, optional: true)),
                     (false, StateShape.Record record) when typeof(TCollection) == typeof(Seq<T>) => Rows<T>(slot, record.Stored),
-                    _ => Failed(slot.Missing(typeof(TCollection))),
+                    (_, StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe)
+                        => Failed(slot.Missing(typeof(TCollection))),
                 });
 
         private Inlet Items<T, TItem>(Wire wire, Func<Twig<T>, Seq<TItem>> items) where T : notnull where TItem : notnull

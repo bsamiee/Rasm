@@ -23,20 +23,16 @@ public sealed class GrasshopperLogger(string categoryName) : ILogger {
             string message = string.IsNullOrWhiteSpace(categoryName) ? rendered : $"[{categoryName}] {rendered}";
             ImmutableArray<string>.Builder scopes = ImmutableArray.CreateBuilder<string>();
             _scopes.ForEachScope(static (scope, held) => {
-                if (scope?.ToString() is { Length: > 0 } name) {
+                if (Convert.ToString(scope, CultureInfo.InvariantCulture) is { Length: > 0 } name)
                     held.Add(name);
-                }
             }, scopes);
             ActivityTagsCollection tags = new() { ["gh2.log.category"] = categoryName };
-            if (eventId.Id is not 0) {
+            if (eventId.Id is not 0)
                 tags["gh2.log.event_id"] = eventId.Id;
-            }
-            if (eventId.Name is { Length: > 0 } eventName) {
+            if (eventId.Name is { Length: > 0 } eventName)
                 tags["gh2.log.event_name"] = eventName;
-            }
-            if (scopes.Count > 0) {
+            if (scopes.Count > 0)
                 tags["gh2.log.scopes"] = scopes.ToArray();
-            }
             DiagnosticsLog.Publish(DiagnosticsLog.ToGrasshopperLevel(severity), message, exception, Activity.Current, logger: null, tags);
         });
 }

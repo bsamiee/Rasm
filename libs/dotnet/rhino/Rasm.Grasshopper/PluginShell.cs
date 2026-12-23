@@ -95,7 +95,7 @@ public static class PluginShell {
 
     private static IO<Unit> Opened(GrasshopperDefinition definition)
         => from loaded in definition.Loaded
-           from themes in definition.Themes.MapM(static theme => theme.Install).As()
+           from themes in definition.Themes.MapM(static theme => theme.Install)
            from attached in unless(definition.Editor.IsEmpty && definition.Canvas.IsEmpty, when(Readiness.Attainable(LoadState.Editor), EditorExtension.Opened(editor =>
                EditorExtension.Attach(editor, definition.Editor) >> CanvasExtension.Attach(editor.Canvas, definition.Canvas))).As()).As()
            select unit;
