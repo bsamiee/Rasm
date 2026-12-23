@@ -51,7 +51,6 @@
         "nx.json": ".editorconfig, sgconfig.yml",
         "package.json": "*-lock.json, *-lock.yaml, *.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-workspace.yaml, tsconfig*.json",
         "Package.swift": ".swift-format, Package.resolved",
-        "pnpmfile.mjs": "*.config.ts, dprint.json, jscpd.json",
         "pyproject.toml": "hatch_build.py, uv.lock",
         "README.md": "LICENSE",
         "swiftlint.yml": "metal.cfg",

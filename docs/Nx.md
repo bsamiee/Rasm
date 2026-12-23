@@ -41,11 +41,11 @@ Workspace configuration and operations for Nx plugins.
 
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
-- `.nxignore` names `nx.json`, `.gitignore` and itself, as Nx hashes all three into every task it finds them for
-- Tasks reading one of those files state it with `includeIgnored: true`. Target configuration and named inputs are in each key already
+- Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
 - Use `^` or `{ input, projects }` when the task reads a dependency or an explicit group of projects
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
+- A patched TypeScript tool keys its own installed files and the patch provider. Changing the linter binary alone leaves the compiler key intact
 - `Plugin` adds modules and packages an executor loads to its inputs. Manifest targets take them through `"..."` among their inputs
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached

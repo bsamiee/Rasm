@@ -1,15 +1,15 @@
 {
-    "extends": "./.config/tsconfig.base.json",
+    "extends": "./.config/typescript/base.json",
     "files": [],
     "references": [
-        { "path": "./tsconfig.browser.json" },
-        { "path": "./tsconfig.extendscript.json" },
-        { "path": "./tsconfig.extension.json" },
-        { "path": "./tsconfig.node.json" },
-        { "path": "./tsconfig.page.json" },
-        { "path": "./tsconfig.universal.json" },
-        { "path": "./tsconfig.uxp.json" },
-        { "path": "./tsconfig.vite.json" },
-        { "path": "./tsconfig.workerd.json" }
+        { "path": "./.config/typescript/browser.json" },
+        { "path": "./.config/typescript/extendscript.json" },
+        { "path": "./.config/typescript/extension.json" },
+        { "path": "./.config/typescript/node.json" },
+        { "path": "./.config/typescript/page.json" },
+        { "path": "./.config/typescript/universal.json" },
+        { "path": "./.config/typescript/uxp.json" },
+        { "path": "./.config/typescript/vite.json" },
+        { "path": "./.config/typescript/workerd.json" }
     ]
 }

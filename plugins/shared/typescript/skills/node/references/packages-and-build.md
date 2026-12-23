@@ -8,7 +8,7 @@ Packages run from source in the workspace and from compiled files once published
 - Importers name a module (`@scope/catalog/document`), as a package without a `.` entry evaluates only what it uses
 - `"#/*"` in `imports` resolves files of the package itself
 - `exports` is a closed one-to-one map of public modules, and no internal folder exists to close
-- `pnpmfile`’s `beforePacking` hook rewrites each `.ts` leaf to `./dist/*.js` and sets `repository` from git `origin` and `license` during packing
+- The Nx pack executor rewrites nested `exports` and `imports` in the staged manifest to point to compiled files
 - `access` and `gitChecks` sit in `pnpm-workspace.yaml`, and trusted publishing (`id-token: write`) attaches provenance
 - Packages an exported declaration names are `dependencies` or peers, `@types/*` included, as consumers resolve them from the `.d.ts`
 - Inferred export types can name a package no source imports, which fails with `TS2883` until the manifest lists it or the export states its type
@@ -35,14 +35,14 @@ Packages run from source in the workspace and from compiled files once published
 
 ## [02]-[TSCONFIG]
 
-Workspace roots hold one config per runtime, and packages hold none. Each runtime extends one `tsconfig.base.json` and states its `types`, `lib`, files, and `references`:
+The root solution points to one config per runtime in `.config/typescript`. Each extends `base.json` and states its `types`, `lib`, files, and `references`:
 
 ```json
 {
-    "extends": "./tsconfig.base.json",
+    "extends": "./base.json",
     "compilerOptions": { "types": ["node"] },
-    "include": ["tools", "**/*.node.ts"],
-    "references": [{ "path": "./tsconfig.universal.json" }]
+    "include": ["../../tools", "../../**/*.node.ts"],
+    "references": [{ "path": "./universal.json" }]
 }
 ```
 
@@ -53,7 +53,7 @@ Workspace roots hold one config per runtime, and packages hold none. Each runtim
 - `types` resolve from the folder of their config, so the root manifest holds each package they name
 - `extends` replaces array options such as `types` and `lib`, so a layer states the whole array
 - Published layers extend nothing outside their tarball, as a relative path into the workspace fails with `TS5083` for every consumer
-- `tsconfig.base.json` holds `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `esnext` target and lib
+- `base.json` holds `erasableSyntaxOnly`, `verbatimModuleSyntax`, `composite`, `module: "nodenext"`, and `esnext` target and lib
 - `erasableSyntaxOnly` keeps sources runnable under Node's own type stripping
 - Effect code leaves `isolatedDeclarations` off, as it refuses inferred exports
 - `rewriteRelativeImportExtensions` stays unset, as it rejects `#/` subpath specifiers with `TS2877`

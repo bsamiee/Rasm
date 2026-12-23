@@ -1,0 +1,1 @@
+{ "extends": "./base.json", "compilerOptions": { "types": ["chrome", "vite/client", "web"] }, "include": ["../../libs/typescript/web/extension", "../../products/apps/chrome"], "references": [{ "path": "./browser.json" }, { "path": "./universal.json" }] }

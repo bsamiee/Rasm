@@ -8,9 +8,6 @@
         "url": "git+https://github.com/bsamiee/Rasm.git"
     },
     "type": "module",
-    "imports": {
-        "#/package.json": "./package.json"
-    },
     "scripts": {
         "prepare": "effect-tsgo patch --typescript --oxlint --tsrs"
     },

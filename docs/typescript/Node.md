@@ -14,7 +14,7 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
 - [Pack hook](../TypeScript.md#05-publishing) rewrites workspace source paths to the emitted modules consumers load
 - `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./logs.node` -> `./logs.node.ts`)
-- Folders `tsconfig.node.json` lists whole omit runtime suffixes
+- Folders `.config/typescript/node.json` lists whole omit runtime suffixes
 
 ## [02]-[RUNTIME_PRIMITIVES]
 
@@ -89,7 +89,7 @@ Diagnostics in workspace runs:
 
 ## [06]-[TYPES_PATCH]
 
-`.config/patches/pnpm/` `@types/node` patch (row in `.config/patches/pnpm/patches.yaml`) bridges declarations missing from upstream `@types/node`:
+`.config/patches/pnpm/` `@types/node` patch (row in `pnpm-workspace.yaml`) bridges declarations missing from upstream `@types/node`:
 - `node:ffi`: widens `ArgumentTypeMap['bigint']` to `number | bigint`
 - `node:net`: adds `ListenOptions.fd?: number | undefined` for socket activation
 - `node:zlib`: adds `[Symbol.dispose]()` and `[Symbol.asyncDispose]()` on `ZipFile` for `using` and `Effect.acquireDisposable`

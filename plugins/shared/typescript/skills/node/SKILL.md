@@ -31,6 +31,6 @@ Each need has one source, taken in this order:
 ## [02]-[ENTRY_SEQUENCE]
 
 1. Place Node-only code (`node:*`, V8-only globals, `Buffer`-bound dependencies) of a multi-host package in `<concept>.node.ts`
-2. Declare ESM subpaths in `package.json`, and list files of a new runtime folder in its root `tsconfig.<runtime>.json`
+2. Declare ESM subpaths in `package.json`, and list files of a new runtime folder in `.config/typescript/<runtime>.json`
 3. Compose `@effect/platform-node/*` layers once at the process entry
 4. Set timeout, permission, and source map flags on the process that runs it

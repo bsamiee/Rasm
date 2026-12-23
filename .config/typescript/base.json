@@ -1,8 +1,8 @@
 {
-    "$schema": "../node_modules/@effect/tsgo/schema.json",
+    "$schema": "../../node_modules/@effect/tsgo/schema.json",
     "compilerOptions": {
         "composite": true,
-        "declarationDir": "${configDir}/.cache/.build/tsc",
+        "declarationDir": "../../.cache/.build/tsc",
         "emitDeclarationOnly": true,
         "noErrorTruncation": true,
         "lib": ["esnext"],
@@ -35,6 +35,8 @@
                 "brandedSchemaClasses": ["Class", "TaggedClass", "Error", "TaggedError"],
                 "keyPatterns": [{ "target": "service" }, { "target": "custom" }, { "target": "error", "pattern": "identifier" }, { "target": "taggedClass", "pattern": "identifier" }]
             }
-        ]
-    }
+        ],
+        "rootDir": "../.."
+    },
+    "exclude": ["../../**/*.config.ts", "../../**/*.node.ts", "../../**/codegen.ts", "../../**/dist"]
 }

@@ -10,7 +10,6 @@ import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
-import { Yaml } from 'effect/encoding';
 import { hashFile } from 'nx/src/native';
 import { Supported } from '#/supported';
 import { handle } from '#/worker';
@@ -26,7 +25,6 @@ const GENERATED_SOURCES = '**/*.{ts,tsx,mts,cts,json}';
 const SOLUTION = 'tsconfig.json';
 const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?|,json[5c]?)*\})$/v;
 const STYLESHEETS = '**/*.css';
-const PNPM_HOOKS = ['.pnpmfile.mjs', '.pnpmfile.cjs'];
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,7 +50,6 @@ const KnipPlugins = Schema.Struct({
     ),
 });
 const JscpdJson = Schema.fromJsonString(Schema.Struct({ pattern: Schema.String.pipe(Schema.NullOr, Schema.optionalKey), ignore: Schema.Array(Schema.String).pipe(Schema.optionalKey) }));
-const PnpmWorkspace = Schema.Struct({ pnpmfile: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const decodeKnipPlugins = Schema.decodeUnknownEffect(KnipPlugins);
 const decodeExecutableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
@@ -120,12 +117,6 @@ const plugin = Plugin({
         const generates = (root: string) => Option.isSome(context.generatorAt(root)) || codegen in context.readDeclaredTargets(root);
         const generatesAlone = (root: string) => manifests.get(root)?.os !== undefined;
         const catalogFiles = catalogs?.getCatalogDefinitionFilePaths() ?? [];
-        const packHooks =
-            manager === 'pnpm'
-                ? yield* NxWorkspace.decodeOptionalFile(PnpmWorkspace, NxWorkspace.MANIFESTS[1], { root: workspaceRoot, parse: Yaml.parse }).pipe(Effect.map((stated) => [...Option.toArray(stated).flatMap(({ pnpmfile }) => pnpmfile), ...PNPM_HOOKS].filter((file) => existsSync(join(workspaceRoot, file)))))
-                : [];
-        const packing = Plugin.imports({ workspaceRoot, files: packHooks, follow: true });
-        const packingFiles = [...catalogFiles, ...packing.files.map(relativize).filter(NxWorkspace.isWorkspacePath)];
         const expand = (root: string) =>
             UndefinedOr.map(members.get(root), ({ manifest, names, links }) => ({
                 manifest,
@@ -412,9 +403,10 @@ const plugin = Plugin({
                 });
                 const workspaces = manifests
                     .entries()
-                    .flatMap(([root, { name }]) => (root === '.' || name === undefined ? [] : [{ root, name }]))
+                    .flatMap(([root, { name }]) => (root === '.' || name === undefined ? [] : [root]))
                     .toArray();
-                const declaring = workspaces.flatMap(({ root }) =>
+                const generating = workspaces.filter((root) => !generatesAlone(root) && generates(root)).map(NxWorkspace.projectAt);
+                const declaring = workspaces.flatMap((root) =>
                     sourcesOf.has(root) && memberOf(root)?.publishable === true && Record.keys({ ...manifests.get(root)?.dependencies, ...manifests.get(root)?.devDependencies }).some((name) => !Record.has(manifests.get(root)?.peerDependencies ?? {}, name)) ? [NxWorkspace.projectAt(root)] : [],
                 );
                 const rootManifest = manifests.get('.');
@@ -450,14 +442,13 @@ const plugin = Plugin({
                                         target: {
                                             executor: context.nxExecutor('run'),
                                             options: { commands: [['knip', '--cache', '--cache-location', posix.join(context.cacheRoot, 'knip'), ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at])]] },
-                                            dependsOn: [{ projects: ['tag:npm:*', ...workspaces.flatMap(({ root, name }) => (generatesAlone(root) ? [`!${name}`] : []))], target: codegen }, ...(Array.isReadonlyArrayNonEmpty(declaring) ? [{ projects: declaring, target: targetName('build') }] : [])],
+                                            dependsOn: [...(Array.isReadonlyArrayNonEmpty(generating) ? [{ projects: generating, target: codegen }] : []), ...(Array.isReadonlyArrayNonEmpty(declaring) ? [{ projects: declaring, target: targetName('build') }] : [])],
                                             cache: true,
                                             inputs: [
                                                 '{workspaceRoot}/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}',
                                                 ...extraGlobs,
                                                 ...(posix.matchesGlob(context.options.knipConfig ?? '', SCRIPTS) ? [posix.join('{workspaceRoot}', STYLESHEETS)] : []),
                                                 ...Array.dedupe([...Array.fromNullishOr(context.options.knipConfig), ...catalogFiles, getLockFileName(manager)]).map((at) => NxWorkspace.fileset(at)),
-                                                { fileset: '{workspaceRoot}/nx.json', includeIgnored: true },
                                                 { dependentTasksOutputFiles: GENERATED_SOURCES },
                                                 { externalDependencies: ['knip'] },
                                             ],
@@ -469,32 +460,29 @@ const plugin = Plugin({
                         ),
                 });
                 const own = sourcesOf.has('.') ? typedRows('.') : { rows: [], sources: [], installed: [] };
-                const replacements = yield* Effect.forEach(
-                    Array.fromNullishOr(context.options.supported),
-                    Effect.fnUntraced(function* (source) {
-                        const { version, files } = yield* Supported.replaced(source, [...(memberOf('.')?.names ?? [])], base);
-                        const packageName = posix.join(source.package, 'replacements');
-                        const name = `npm:${packageName}` as const;
-                        return {
-                            node: {
-                                type: 'npm' as const,
-                                name,
-                                data: {
-                                    packageName,
-                                    version,
-                                    hash: hashArray(
-                                        Array.sort(
-                                            Array.flatMapNullishOr(files, ({ file }) => hashFile(file)),
-                                            Order.String,
-                                        ),
-                                    ),
-                                },
-                            },
-                            edges: [{ source: name, target: `npm:${source.package}` }, ...Array.dedupe(files.map(Struct.get('dependency'))).map((tool) => ({ source: `npm:${tool}`, target: name }))].map((edge) => ({ ...edge, type: DependencyType.static }) as const),
-                            installed: files.map(Struct.get('file')),
-                        };
-                    }),
-                );
+                const replacements = yield* Effect.forEach(Array.fromNullishOr(context.options.supported), (source) =>
+                    Effect.map(Supported.replaced(source, [...(memberOf('.')?.names ?? [])], base), ({ version, files }) =>
+                        Record.collect(Array.groupBy(files, Struct.get('dependency')), (tool, entries) => {
+                            const packageName = posix.join(source.package, 'replacements', tool);
+                            const name = `npm:${packageName}` as const;
+                            const installed = entries.map(Struct.get('file'));
+                            const hash = hashArray(
+                                Array.sort(
+                                    Array.flatMapNullishOr(installed, (file) => hashFile(file)),
+                                    Order.String,
+                                ),
+                            );
+                            return {
+                                node: { type: 'npm', name, data: { packageName, version, hash } } as const,
+                                edges: [
+                                    { source: name, target: `npm:${source.package}` },
+                                    { source: `npm:${tool}`, target: name },
+                                ].map((edge) => ({ ...edge, type: DependencyType.static }) as const),
+                                installed,
+                            };
+                        }),
+                    ),
+                ).pipe(Effect.map(Array.flatten));
                 return {
                     projects: {
                         '.': {
@@ -530,7 +518,7 @@ const plugin = Plugin({
                         `*/**/${NxWorkspace.MANIFESTS[0]}`,
                         ...Array.fromNullishOr(context.options.knipConfig),
                         ...Option.toArray(stylelintConfig),
-                        ...workspaces.map(({ root }) => escapeGlob(posix.join(root, 'project.json'))),
+                        ...workspaces.map((root) => escapeGlob(posix.join(root, 'project.json'))),
                         ...own.sources,
                         ...Array.fromNullishOr(context.options.oxlintConfig),
                     ]),
@@ -575,17 +563,18 @@ const plugin = Plugin({
                                   technology: 'npm',
                                   target: {
                                       executor: executor('pack'),
-                                      options: { outputPath: archive },
+                                      options: { outputPath: archive, outDir: context.options.outDir },
                                       dependsOn: ['...', codegen],
                                       cache: true,
                                       inputs: Plugin.joinInputs([
                                           NxWorkspace.fileset(root, '**/*'),
-                                          ...packingFiles.map((at) => NxWorkspace.fileset(at)),
+                                          ...catalogFiles.map((at) => NxWorkspace.fileset(at)),
+                                          { json: NxWorkspace.fileset(NxWorkspace.MANIFESTS[0]), fields: ['license', 'repository'] },
                                           ...(members.get(root)?.versioned ?? []).map((at) => ({ json: NxWorkspace.fileset(at, NxWorkspace.MANIFESTS[0]), fields: ['version'] })),
                                           posix.join('{workspaceRoot}', '[Ll][Ii][Cc][Ee][Nn][CScs][Ee]*'),
                                           { dependentTasksOutputFiles: '**/*' },
                                           { runtime: `${manager} --version` },
-                                          { externalDependencies: [...packing.packages] },
+                                          { externalDependencies: [] },
                                       ]),
                                       outputs: [NxWorkspace.fileset(archive)],
                                       metadata: { description: 'Packs the package tarball', help: Plugin.help(`${manager} pack --help`, '--json') },
@@ -634,7 +623,6 @@ const plugin = Plugin({
                     edges: member?.edges ?? [],
                     sources: Array.dedupe([
                         escapeGlob(file),
-                        ...(publishable ? packingFiles.map(escapeGlob) : []),
                         ...(member?.sources ?? []),
                         ...Option.toArray(typedProject).flatMap(Struct.get('sources')),
                         escapeGlob(cloudflare),
@@ -643,7 +631,7 @@ const plugin = Plugin({
                         escapeGlob(posix.join(root, Generator.file)),
                         ...Option.toArray(harness).flatMap(({ loaded }) => loaded.map(escapeGlob)),
                     ]),
-                    listings: [...[TYPED_SOURCES, MANIFESTS].map((files) => posix.join(escapeGlob(root), files)), ...overrideGlobs, ...Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry))), ...(publishable ? PNPM_HOOKS : [])],
+                    listings: [...[TYPED_SOURCES, MANIFESTS].map((files) => posix.join(escapeGlob(root), files)), ...overrideGlobs, ...Option.toArray(harnessEntry).map((entry) => escapeGlob(posix.join(root, entry)))],
                     installed: Array.dedupe([...Option.toArray(typedProject).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                 };
             }),

@@ -315,7 +315,6 @@ export default defineConfig({
             files: ['**/*.config.ts', '**/codegen.ts', '**/server/main{,.worker}.ts', '**/nx/*/{icons,plugin,sdks,worker-types}.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/browser-provider.ts'],
             rules: { 'import/no-anonymous-default-export': 'off', 'import/no-default-export': 'off' },
         },
-        { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off' } },
         { files: ['**/web/media/view/*.ts'], rules: { 'no-param-reassign': ['error', { props: true, ignorePropertyModificationsFor: ['node'] }] } },
         { files: ['**/premierepro/**/*.ts'], jsPlugins: ['@adobe/eslint-plugin-premierepro'], rules: Object.fromEntries(Object.entries(premierepro.rules).flatMap(([name, rule]) => (rule.meta.docs?.requiresTypeChecking === true ? [] : [[`@adobe/premierepro/${name}`, 'error']]))) },
         {

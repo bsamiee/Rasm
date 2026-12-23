@@ -1,0 +1,34 @@
+{
+    "extends": ["./base.json", "../../libs/typescript/adobe/platform/uxp/tsconfig.base.json"],
+    "include": [
+        "../../libs/typescript/adobe/applications",
+        "../../libs/typescript/adobe/platform/object-model",
+        "../../libs/typescript/adobe/platform/uxp/host.ts",
+        "../../libs/typescript/adobe/platform/uxp/plugin.ts",
+        "../../libs/typescript/adobe/platform/uxp/spectrum.ts",
+        "../../libs/typescript/ai/mcp/protocol",
+        "../../libs/typescript/data/errors",
+        "../../libs/typescript/data/search",
+        "../../libs/typescript/graphics/vector",
+        "../../libs/typescript/macos/automation",
+        "../../libs/typescript/network/http",
+        "../../libs/typescript/network/rpc",
+        "../../libs/typescript/observability",
+        "../../products/apps/adobe",
+        "../../tests/libs/typescript/adobe/applications",
+        "../../tests/libs/typescript/adobe/platform/uxp"
+    ],
+    "exclude": [
+        "../../libs/typescript/adobe/applications/acrobat",
+        "../../products/apps/adobe/atelier",
+        "../../tests/libs/typescript/adobe/applications/acrobat",
+        "../../libs/typescript/graphics/vector/painting/hatch.ts",
+        "../../libs/typescript/observability/telemetry/sdk",
+        "../../**/*.config.ts",
+        "../../**/*.es5.ts",
+        "../../**/*.node.ts",
+        "../../**/codegen.ts",
+        "../../**/dist"
+    ],
+    "references": [{ "path": "./extendscript.json" }, { "path": "./node.json" }, { "path": "./universal.json" }]
+}

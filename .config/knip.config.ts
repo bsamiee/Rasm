@@ -9,7 +9,6 @@ import { NxWorkspace, WorkspaceDependencies } from '@rasm/nx/workspace';
 import { Manifest } from '@rasm/web-extension/manifest';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
-import { Yaml } from 'effect/encoding';
 import type { KnipConfiguration, WorkspaceProjectConfig } from 'knip';
 import { defineConfig } from 'knip/config';
 import ts from 'typescript';
@@ -23,7 +22,6 @@ const SCRIPT = /\.[cm]?ts$/v;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
-const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
 const decodePublished = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String, emitDeclarationOnly: Schema.optionalKey(Schema.Literal(false)) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
@@ -42,15 +40,11 @@ const configuration = Effect.gen(function* () {
 
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = dirname(import.meta.dirname);
-    const [packageFile, pnpmWorkspaceFile] = NxWorkspace.MANIFESTS;
+    const [packageFile] = NxWorkspace.MANIFESTS;
     const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
-    const [nxConfig, { pnpmfile }, paths] = yield* Effect.all(
+    const [nxConfig, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
-            fs.readFileString(join(workspaceRoot, pnpmWorkspaceFile)).pipe(
-                Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
-                Effect.flatMap(decodePnpmWorkspace),
-            ),
             Effect.promise(() =>
                 globWithWorkspaceContext(
                     workspaceRoot,
@@ -166,7 +160,6 @@ const configuration = Effect.gen(function* () {
         },
 
         oxlint: { config: Array.fromNullishOr(oxlintConfig) },
-        ...(pnpmfile !== undefined && { pnpm: { entry: [pnpmfile] } }),
         stylelint: { config: Array.fromNullishOr(stylelintConfig) },
         wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
 

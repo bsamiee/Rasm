@@ -80,16 +80,16 @@ Root configs hold one TypeScript program per runtime, and packages hold none. Vi
 | [INDEX] | [CONFIG]                       | [LISTS]                                                                  |
 | :-----: | :----------------------------- | :----------------------------------------------------------------------- |
 |  [01]   | `tsconfig.json`                | References to every runtime config with `files: []`                      |
-|  [02]   | `.config/tsconfig.base.json`   | Options every runtime extends, with those of the Effect service          |
-|  [03]   | `tsconfig.universal.json`      | Library code for every host, without DOM or Node types                   |
-|  [04]   | `tsconfig.browser.json`        | Library code for web pages                                               |
-|  [05]   | `tsconfig.vite.json`           | Web apps, browser tests and benchmarks Vite compiles                     |
-|  [06]   | `tsconfig.extension.json`      | Chrome extensions                                                        |
-|  [07]   | `tsconfig.workerd.json`        | Cloudflare Workers and their tests                                       |
-|  [08]   | `tsconfig.node.json`           | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
-|  [09]   | `tsconfig.page.json`           | Node code reading page or extension types (Playwright, DOM replacements) |
-|  [10]   | `tsconfig.extendscript.json`   | `*.es5.ts` for ExtendScript                                              |
-|  [11]   | `tsconfig.uxp.json`            | UXP plugins and each shared library they load                            |
+|  [02]   | `.config/typescript/base.json`   | Options every runtime extends, with those of the Effect service          |
+|  [03]   | `.config/typescript/universal.json`      | Library code for every host, without DOM or Node types                   |
+|  [04]   | `.config/typescript/browser.json`        | Library code for web pages                                               |
+|  [05]   | `.config/typescript/vite.json`           | Web apps, browser tests and benchmarks Vite compiles                     |
+|  [06]   | `.config/typescript/extension.json`      | Chrome extensions                                                        |
+|  [07]   | `.config/typescript/workerd.json`        | Cloudflare Workers and their tests                                       |
+|  [08]   | `.config/typescript/node.json`           | Tooling, Node libraries, tests, `*.{node,config}.ts` and `codegen.ts`    |
+|  [09]   | `.config/typescript/page.json`           | Node code reading page or extension types (Playwright, DOM replacements) |
+|  [10]   | `.config/typescript/extendscript.json`   | `*.es5.ts` for ExtendScript                                              |
+|  [11]   | `.config/typescript/uxp.json`            | UXP plugins and each shared library they load                            |
 |  [12]   | `@rasm/uxp/tsconfig.base.json` | Published UXP options, extending nothing outside the tarball             |
 
 Each check compiles the files one project owns under each runtime listing them:
@@ -153,11 +153,11 @@ Each check compiles the files one project owns under each runtime listing them:
 - One compiler process serves every project of a run and parses each file once
 - `build` of a hosted web app writes its Cloudflare Worker and Node server from one client bundle
 - Package `files` allowlists include JavaScript, declarations and any required assets, schemas or executables
-- `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
+- The Nx pack executor rewrites nested `exports` and `imports` in the staged manifest to point to compiled files
 - Declaration and asset paths stay intact
-- `pack` writes one `<name>.tgz`, keyed by the package folder, its dependencies' products, sibling versions, catalogs and the pack hook
+- `pack` writes one `<name>.tgz`, keyed by the package folder, its dependencies' products, sibling versions, catalogs and root package metadata
 - `publint` and releases alone depend on `pack`
-- Pack hook copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
+- The pack executor copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
 - Import `defineConfig` from `vite` for inline configs and presets so TypeScript names `UserConfig` through the local package
