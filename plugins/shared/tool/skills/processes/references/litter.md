@@ -153,8 +153,7 @@ Distinguish a listening relay from a running guest before attributing memory or 
 - Engine VM with no container and no client -> its tool's stop (`limactl stop <name>`, `tart stop <name>`)
 - Desktop VMs the owner works in -> owner apps, a `held` row with their footprint
 - Virtualization guests at PID 1 (`com.apple.Virtualization.VirtualMachine`) -> `sudo -n launchctl procinfo <pid>` names their starter
-- Testcontainers reaches mapped ports at the host of a `tcp://` `DOCKER_HOST`, or at `TESTCONTAINERS_HOST_OVERRIDE` when set
-- `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` names the socket path on the daemon host that helpers mount. Ryuk uses the daemon to remove resources labelled for the session
+- Testcontainers containers, networks, and volumes -> Ryuk removes those labelled for a session once its test process disconnects
 - Continuous VM tasks of a task runner -> shared within one runner process, a second run stopping them
 
 ## [08]-[ENVIRONMENT]

@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
 import { type CustomResourceOptions, getOrganization, getProject, type Input, interpolate, jsonStringify, output, secret, StackReference } from '@pulumi/pulumi';
@@ -25,11 +26,11 @@ const autheliaSecrets = Schema.Struct(Struct.Record(['AUTHELIA_OWNER_PASSWORD_HA
 
 class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<typeof DockerHost.site>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
     static readonly site = Effect.fnUntraced(function* (domain: string) {
-        const { engines, preview } = yield* Inventory.docker;
-        const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(`unix://${preview.socket}`));
-        const { stdout } = yield* run(['docker', '--host', host, 'info', '--format', '{{.Name}}']);
-        const engine = engines.find((name) => name === stdout.trim()) ?? null;
-        return { preview, host, domain, engine, stackName: ['local', ...(engine === null ? [] : [engine]), domain].join('.'), origin: (hostname: string) => new URL(`https://${hostname}:${preview.ports.websecure}`).origin };
+        const { engines, preview, endpoint } = yield* Inventory.docker;
+        const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(endpoint));
+        const { ID, Name } = yield* Effect.flatMap(run(['docker', '--host', host, 'info', '--format', '{{json .}}']), ({ stdout }) => decodeEngine(stdout));
+        const engine = engines.includes(Name) ? Name : null;
+        return { preview, host, domain, engine, stackName: ['local', engine ?? hash('sha256', ID).slice(0, 12), domain].join('.'), origin: (hostname: string) => new URL(`https://${hostname}:${preview.ports.websecure}`).origin };
     });
 
     static readonly #connect = Effect.fnUntraced(function* (site: DockerHost['site'], network: (stackName: string, provider: Provider) => Input<string>) {
@@ -69,15 +70,13 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
         return new Volume(`local-${volume}`, { name: volume }, { provider: this.provider, ...options }).name;
     }
 
-    runContainer(service: string, { tests, envs, ...args }: Omit<ContainerArgs, 'name' | 'networksAdvanced' | 'restart' | 'logDriver' | 'logOpts' | 'wait' | 'healthcheck'> & { readonly tests?: readonly string[] }, options: CustomResourceOptions = {}) {
+    runContainer(service: string, { tests, envs, ...args }: Omit<ContainerArgs, 'name' | 'networksAdvanced' | 'restart' | 'wait' | 'healthcheck'> & { readonly tests?: readonly string[] }, options: CustomResourceOptions = {}) {
         return new Container(
             `local-${service}`,
             {
                 name: service,
                 networksAdvanced: [{ name: this.network }],
                 restart: 'unless-stopped',
-                logDriver: 'journald',
-                logOpts: { tag: '{{.Name}}' },
                 wait: true,
                 waitTimeout: 300,
                 destroyGraceSeconds: 120,
@@ -161,6 +160,7 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeEngine = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct(Struct.Record(['ID', 'Name'], Schema.NonEmptyString))));
 const decodeNetwork = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

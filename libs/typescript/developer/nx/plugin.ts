@@ -591,7 +591,7 @@ const Plugin = Object.assign(
                         const base = Record.isEmptyRecord(alone) ? spread : { ...spread, configurations: { ...spread.configurations, ...alone } };
                         const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
                         const name = row.verb === undefined ? row.name : resolveTargetName(raw, row.verb);
-                        const policy = { ...(row.sampling !== undefined && { sampling: stepped ? Struct.omit(row.sampling, ['flags']) : row.sampling }), ...(row.toolchain !== undefined && { toolchain: row.toolchain }), ...(suite && { suite: resolveTargetName(raw, verb) }) };
+                        const policy = { ...(row.sampling !== undefined && { sampling: stepped ? Struct.omit(row.sampling, ['flags']) : row.sampling }), ...(row.toolchain !== undefined && { toolchain: row.toolchain }) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { name, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
                         return launch && suite && row.sampling !== undefined ? [entry, { ...entry, name: resolveTargetName(raw, 'explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
