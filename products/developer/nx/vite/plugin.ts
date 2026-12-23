@@ -32,7 +32,7 @@ const plugin = Plugin({
     technology: 'vite',
     options: Options,
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, targetName, isProject, input, relativize, resolveOutput, glob, generated, unregistered } = context;
+        const { options, workspaceRoot, exec, targetName, isProject, input, relativize, resolveOutput, glob, unregistered } = context;
         const tsconfigCache: NonNullable<Parameters<typeof Plugin.readTsconfigEmit>[2]> = new Map();
         const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
         return (file: string) => {
@@ -44,7 +44,7 @@ const plugin = Plugin({
                       const tsEmit = Plugin.readTsconfigEmit(workspaceRoot, root, tsconfigCache);
                       const build = targetName('build');
                       const listings = [posix.join(escapeGlob(root), '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}')];
-                      const reads = generated((yield* glob(listings)).flat());
+                      const modules = (yield* glob(listings)).flat();
                       const folders = Array.dedupe(evaluated.written.map(relativize));
                       const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
                       const envInputs = Array.dedupe([...evaluated.env.keys, ...Object.keys(getGraphTimeDotEnvForTask(root, build, undefined, undefined, process.env)).filter((key) => evaluated.env.prefixes.some((prefix) => key.startsWith(prefix)))])
@@ -65,11 +65,12 @@ const plugin = Plugin({
                                 {
                                     verb: 'build',
                                     merge: tsEmit.emitting,
+                                    modules,
                                     target: {
                                         executor: context.nxExecutor('run'),
                                         weight: context.cores,
                                         options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
-                                        dependsOn: [...loaded.dependsOn, ...reads.dependsOn, `^${build}`],
+                                        dependsOn: [...loaded.dependsOn, `^${build}`],
                                         cache: true,
                                         inputs: buildInputs,
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
@@ -81,10 +82,11 @@ const plugin = Plugin({
                                           const address = getServerAddress(evaluated.servers[verb].port, evaluated.servers[verb].host);
                                           return {
                                               verb,
+                                              modules,
                                               target: {
                                                   executor: 'nx:run-commands',
                                                   options: { cwd: root, command: [...words, '--configLoader', 'native', ...flags] },
-                                                  dependsOn: [...loaded.dependsOn, ...reads.dependsOn, ...after],
+                                                  dependsOn: [...loaded.dependsOn, ...after],
                                                   continuous: true,
                                                   readyWhen: evaluated.signals ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (host) => ({ host: `{options.host ?? ${host}}` })) },
                                                   metadata: { help: Plugin.help(`${exec()} ${words.join(' ')} --help`, '--port', '<port>') },
@@ -103,7 +105,7 @@ const plugin = Plugin({
                                   ...Option.match(contained(evaluated.cache), { onNone: () => ({}), onSome: (cache) => ({ clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }) }),
                               },
                           },
-                          sources: Array.dedupe([...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...insideOwner.map(escapeGlob), ...tsEmit.sources, ...reads.sources]),
+                          sources: Array.dedupe([...loaded.sources, ...Option.toArray(contained(evaluated.page)).map(escapeGlob), ...insideOwner.map(escapeGlob), ...tsEmit.sources]),
                           listings,
                           installed: Array.dedupe([...loaded.installed, ...evaluated.env.files, ...outsideOwner, ...tsEmit.installed]),
                           environment: ['NODE_ENV', ...evaluated.env.prefixes.map((prefix) => `${prefix}*`)],

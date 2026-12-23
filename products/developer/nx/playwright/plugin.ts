@@ -31,7 +31,7 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, generated, unregistered, platformInput } = context;
+        const { options, workspaceRoot, exec, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -72,8 +72,7 @@ const plugin = Plugin({
                       const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, files }) => selectable && files.length > 0 && !reached.has(name)) : suites;
                       const vitestAncestors = [home, ...(declaredPackages.includes('vitest') ? NxWorkspace.ancestors(home) : [])];
                       const hasVitest = vitestAncestors.some((dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
-                      const reads = generated(Array.dedupe(suites.flatMap(Struct.get('files'))));
-                      const dependsOn = [...config.dependsOn, ...reads.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
+                      const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI' && name !== 'GITHUB_ACTIONS'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map(
                           (name) => ({ env: name }),
                       );
@@ -105,6 +104,7 @@ const plugin = Plugin({
                           verb,
                           channels: [],
                           merge,
+                          modules: [...files],
                           target: {
                               executor: nxExecutor('run'),
                               weight: resolved.workers,
@@ -140,7 +140,7 @@ const plugin = Plugin({
                                   },
                               },
                           },
-                          sources: Array.dedupe([...config.sources, ...reads.sources]),
+                          sources: config.sources,
                           listings: Array.dedupe([...scanned, ...vitestAncestors.map((dir) => posix.join(escapeGlob(dir), 'vitest.config.{js,mjs,ts,cjs,mts,cts}'))]),
                           installed: config.installed,
                           environment: resolved.environment,

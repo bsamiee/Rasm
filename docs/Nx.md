@@ -36,7 +36,7 @@ Workspace configuration and operations for Nx plugins.
 - Declare external dependencies and hash tool identities such as compiler versions or SDK builds
 - `Plugin` traces loaded executor modules and adds them to inputs
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
-- Vitest, Vite and Playwright targets run `codegen` of each package with a declared output their modules import, directly or through other packages
+- Rows stating `modules` run `codegen` of each package with a declared output those modules import, directly or through other packages. An edit to an imported module repeats this walk and leaves the inferred tool configuration cached
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
