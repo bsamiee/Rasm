@@ -148,12 +148,17 @@ class Workspace {
         return { ...inherited, ...this.#environment, NX_TUI: 'false', FORCE_COLOR: '0', PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter), ...set };
     }
     spawned<O extends SpawnSyncOptions = SpawnSyncOptionsWithBufferEncoding>(file: string, args: readonly string[], options?: O) {
-        const current = TestRunner.getCurrentTest<RunnerTestCase | undefined>();
+        const { result, timeout = 0 } = TestRunner.getCurrentTest<RunnerTestCase | undefined>() ?? {};
         const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
-        const timeout = current === undefined ? Duration.toMillis(FILE_HOOK_TIMEOUT) : Math.max(1, (current.result?.startTime ?? now) + current.timeout - now);
-        const limits = file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, timeout - Duration.toMillis(REPORTING))}ms`, '--process-timeout-worker-stacks'] : [];
+        const reports = file === execPath && url() === undefined;
+        const reserve = reports ? Duration.toMillis(REPORTING) : 0;
+        const elapsed = timeout > 0 ? now - (result?.startTime ?? now) : 0;
+        const left = Option.getOrThrowWith(
+            Option.liftPredicate((timeout > 0 ? timeout : Duration.toMillis(FILE_HOOK_TIMEOUT)) - elapsed - reserve, (span) => span > 0),
+            () => new Cause.TimeoutError(`${basename(file)} would start ${elapsed} ms into a test limited to ${timeout} ms`),
+        );
         const placed = { cwd: this.root };
-        return [file, [...limits, ...args], Object.assign(placed, options, { env: this.environment(options?.env), timeout })] as const;
+        return [file, [...(reports ? [`--process-timeout=${left}ms`, '--process-timeout-worker-stacks'] : []), ...args], Object.assign(placed, options, { env: this.environment(options?.env), timeout: left + reserve })] as const;
     }
 
     // --- [GRAPH]
