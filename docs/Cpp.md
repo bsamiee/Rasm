@@ -96,6 +96,7 @@ Environment variables the flake sets:
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
 - `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools, sysroot, and compiler launchers, adding Rhino SDK, SDK build, and deployment target on macOS
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
+- Windows port builds start from a cleared environment, and triplet `llvm` passes compiler launchers and `SCCACHE_*` paths through untracked
 - `VCPKG_ABI_ENVIRONMENT_ID` includes CMake alongside the compiler and sysroot, since forced system tools report version `0` to vcpkg
 - `CMAKE_<LANG>_COMPILER_LAUNCHER` routes C-family and vcpkg port compiles through sccache without changing `VCPKG_ENV_PASSTHROUGH` ABI hashes
 - Compiler launchers unset under `CI` without a remote sccache backend, and macOS universal builds (`unreal`) cache under `SCCACHE_CACHE_MULTIARCH`
@@ -213,7 +214,7 @@ Presets:
 - Build preset `report` passes Ninja `-k 0`, and one failing unit leaves every other unit's findings in the log
 - Test preset `report` prints output on failure, runs tests on every processor, and fails a run finding no tests
 - Test preset `asan` alone sets `LSAN_OPTIONS` `detect_leaks`, which Apple's ASan aborts under, and `xcode-tsan` inherits test preset `tsan`
-- Package preset `xcode` is the one package preset, and `pack` runs in the `xcode` tree alone
+- Package preset `release` packs portable members on every host, and `xcode` packs every member on macOS, where it is the default
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
 - `tidy-fix` turns findings into warnings. CMake resolves `fixes` relative to each target’s binary directory
 
@@ -254,19 +255,24 @@ Clang tooling:
 `@rasm/nx-cpp` matches `**/CMakePresets.json`, with `CMakeUserPresets.json` beside it, and builds the graph from CMake's File API:
 - `configure` runs `cmake --preset` with a File API query (codemodel, cmakeFiles, toolchains, cache) and records each reply under Nx workspace data
 - Each configure that runs ends with `ninja -t cleandead`, removing every output no rule of the new build file writes
-- Nx reads each preset's File API reply in its binary directory. Its configure record can select a `-B` override
-- Before a package preset has a reply, Nx follows literal `add_subdirectory` calls and gives versioned projects an uncached `pack`
+- Nx reads each preset's File API reply in its binary directory, and a `-B` tree keeps a record of its own
+- Before a package preset limited to one host has a reply, Nx follows literal `add_subdirectory` calls and gives versioned projects an uncached `pack`
+- Overlay ports without a reply are projects where their `platform` matches the host
 - After configure, the File API and generated CPack files determine membership and inputs
 - Projects are `project()` folders with a target and installed overlay ports named by port, and root `rasm` owns tree-wide targets
 - Each visible configure preset holding a project is one Nx configuration, and each visible workflow preset adds one running its own steps
 - Each target defaults to the first configuration holding the project, and `test` to the first with a test preset
 - Preset `condition` on `${hostSystemName}` sets project `metadata.platforms`
 - Link, compile, object, and order dependencies draw edges, and imported port targets draw an edge to their port
-- Task hashes cover presets, CMake inputs the reply lists, triplets, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
+- Task hashes cover presets, CMake inputs the reply lists, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
+- Toolchain files and triplets of every preset enter each hash, so configuring another preset keeps it
+- `check` hashes headers alone of the members a project compiles against
 - Nx groups compatible tasks by tree, preset and arguments. Each group locks its binary directory through configure, build and follow-up steps
+- Builds without follow-up steps report each project once its last Ninja step ends, and Nx caches it then
+- Failed groups give each project the output of its own steps, or the whole output where no failed step is its own
 - Steps without a build or follow-up command always run CMake
-- Configure steps run `cmake --fresh` after a failed run or a change to a preset's lineage, environment, or CMake inputs, toolchain files included
-- Every other configured tree keeps its cache, earlier `-D` arguments included
+- Configure steps run `cmake --fresh` after a failed run or a change to a preset's lineage, environment, or toolchain files
+- Every other change configures in place and keeps the cache, earlier `-D` arguments included
 - On a configured Ninja tree, Ninja updates `build.ninja` before the executor selects targets. A new File API index replaces the earlier target list
 - Graph creation warns with the paths of a stale tree (an input vanished, changed, or newly globbed), installed ports excluded
 
@@ -284,7 +290,7 @@ Executables are classified once from the link graph:
 |  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                    |
 |  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base     |
 |  [08]   | `install`   | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
-|  [09]   | `pack`      | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
+|  [09]   | `pack`      | Packaged member               | `cpack --preset <preset>` to `cpack/` as `TXZ`                                   |
 |  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline` preserves shared package and registry caches           |
 |  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
 
@@ -310,13 +316,14 @@ Run workspace tasks through Nx from the flake shell, as target `configure` write
 
 Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(<member>-tests)` where the member is no target or a feature they read is unselected:
 - Catch2 support supplies string makers and matchers, and test registration links it with Catch2's own `main`
-- Test registration `(<target> [GPU] [TIMEOUT <seconds>])` adds each Catch2 case at test time as `<target>::<case>`, tags as labels
+- Test registration `(<target> [GPU] [TIMEOUT <seconds>] [SPEC <tests>])` adds each Catch2 case at test time as `<target>::<case>`, tags as labels
 - Registered cases that assert nothing fail
-- Test registration runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
+- Test registration runs each Catch2 case as its own CTest process in the suite's source folder, and `SKIP_IS_FAILURE` fails a skipped case
+- Rhino suites run their cases in one process. Tag a case `[isolated]` where it opens a document or can crash the host
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
-- Shader library compilation `(<target> DEFINITION <macro> ...)` writes `<target>.metallib` through `.config/metal.cfg`
+- Shader library compilation writes `<target>.metallib` beside `<target>` through `.config/metal.cfg`
 - `INCLUDE_TARGETS` adds member header roots and compiles their `kernels` file sets when `SOURCES` names no file
-- `<target>` depends on that library and reads its path through `<macro>`
+- Metal fixtures open the library beside their executable, and other targets embed it with `#embed "<target>.metallib"`
 - Metal support builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
 - Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers
 - Fuzz registration takes `(<target> SEEDS <folder> LIBRARIES <harness>... [OPTIONS <flags>...])` and adds a harness's fuzzer and its test
@@ -333,7 +340,9 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - Shared libraries install a CPS package through `install(PACKAGE_INFO)`, and others CMake configs through `install(EXPORT)` under `<project>::`
 - Config packages find `package_dependencies` again and take `SameMinorVersion`, architecture-independent for header-only members
 - Shared libraries export their public headers' C functions alone, read from clang's symbol graph into an export list or version script
-- Shared libraries define `<LIBRARY>_INTERFACE_DIGEST` and a `.digest` sidecar, the first 64 bits of a SHA-256 over sorted header hashes and paths
+- Shared libraries generate `interface_digest.h`, defining `<LIBRARY>_INTERFACE_DIGEST`, and a `.digest` sidecar
+- Digests are the first 64 bits of a SHA-256 over sorted header paths and declarations, so comments and spacing keep it
+- Changed digests rebuild only units including `interface_digest.h`
 - Shared libraries take Mach-O versions from `PROJECT_VERSION`, publish their C standard, and verify each header as C outside lint trees
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
 - Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project
