@@ -308,7 +308,7 @@ export default defineConfig({
         'unicorn/throw-new-error': 'off',
     },
 
-    ignorePatterns: ['tests/benchmarks/typescript/oxlint/fixtures/**'],
+    ignorePatterns: ['libs/typescript/macos/darwin/sdk.ts', 'tests/benchmarks/typescript/oxlint/fixtures/**'],
     overrides: [
         { files: ['**/*.config.ts', '**/server/main{,.worker}.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/browser-provider.ts'], rules: { 'import/no-default-export': 'off' } },
         { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off' } },

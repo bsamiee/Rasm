@@ -4,7 +4,7 @@ import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Func
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
-import { sdk } from '#/sdk/bindings';
+import { sdk } from '#/sdk';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

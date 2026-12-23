@@ -110,6 +110,7 @@ const NxWorkspace = {
     Platform: Schema.Literals(Struct.keys(PLATFORMS) satisfies readonly NodeJS.Platform[]),
     platform: spelled(PLATFORMS),
     architecture: spelled({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
+    platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
     read: (at: string) =>
         FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(
             Effect.asSome,
