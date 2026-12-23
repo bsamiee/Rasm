@@ -303,7 +303,7 @@ Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
 - `hk check` checks C# whitespace, and `dotnet build <file.cs>` compiles a file-based app
-- `nx check <project>` -> builds the project and its dependencies, then checks C# and VB style with `dotnet format style`
+- `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style`. This step reports `IDE0001` and `IDE0002` for redundant qualifiers and inferred type arguments. Compiler builds omit both rules
 - `nx fix <project> -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
 - `nx bench <project>` -> compares benchmarks with the merge base

@@ -129,7 +129,7 @@ internal static class EffectKernels {
             Reprojection.Blur motion => Fault.Unless(motion.Tile is > 0 and <= 4096 && motion.Taps > 0
                     && motion.Shutter is >= 0f and <= 1f && motion.Radius is >= 0f and < float.PositiveInfinity
                     && motion.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, motion)
-                .Bind<Work>(_ => motion is { Shutter: 0f } or { Radius: 0f } or { Taps: 1 }
+                .Bind(_ => motion is { Shutter: 0f } or { Radius: 0f } or { Taps: 1 }
                     ? Kernel(Unary("present_copy"), [motion.Picture])
                     : Moving(motion)),
         };

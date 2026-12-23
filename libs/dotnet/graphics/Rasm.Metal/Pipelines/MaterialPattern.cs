@@ -398,7 +398,7 @@ file static class MaterialMaster {
            };
 
     private static Fin<Seq<(string Name, ExrPlane Plane, ExrChannels Layout)>> Selected(Seq<ExrPlane> planes) {
-        return s_layers.Traverse<Fin, Option<(string Name, ExrPlane Plane, ExrChannels Layout)>>(Select)
+        return s_layers.Traverse(Select)
             .As().Map(static selection => selection.Choose(identity).Strict());
 
         Fin<Option<(string Name, ExrPlane Plane, ExrChannels Layout)>> Select((string Name, ExrChannels Layout, bool Required) layer) {

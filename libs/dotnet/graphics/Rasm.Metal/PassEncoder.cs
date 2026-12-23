@@ -271,7 +271,7 @@ public sealed class PassEncoder : IDisposable {
             select value).Bracket();
 
     public static Fin<TextureLease> Mapped(TextureLease source)
-        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind<TextureLease>(static held =>
+        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind(static held =>
             held.Texture is { Buffer.StorageMode: MTLStorageMode.Shared } ? held
             : use(() => held).Bind(copy => For(copy.Texture.Device).Bind(encoder => encoder.Staged(copy))).Bracket().RunSafe());
 
