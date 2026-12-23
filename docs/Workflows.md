@@ -23,8 +23,10 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 
 - Dispatch from `main` with a version or conventional-commit bump and project filters. Dry runs report the next versions
 - Versioning commits and tags against current `main`. Reruns recover their original commit for publication
-- Chrome extensions publish from Linux. Packages and apps run on macOS when they require Xcode or native CMake and on Linux otherwise
-- Unreal plugins build per engine on the self-hosted Unreal runner
+- Chrome extensions publish from Linux. Chromium installs only when a selected extension captures store media
+- Packages and apps split by runner. A project runs on macOS when one of its tasks needs Xcode, native CMake or an Apple-only project, and on Linux otherwise
+- Runner partitions work at once. When one publishes a dependency of the other, they run in dependency order and stop at the first failure
+- Unreal plugins build per engine on the self-hosted Unreal runner. Failed jobs upload the AutomationTool logs and crashes of their engine
 - Registry jobs use workload identity or release credentials. Signed app and other designated package outputs survive a failed publish attempt
 - Finalize attests uploaded asset digests and publishes drafts after the delivery jobs succeed
 
