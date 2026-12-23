@@ -29,7 +29,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - App images build in one BuildKit container on that engine, whatever builders the caller's machine lists
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver, and apps take CPU and memory limits from `limits` in their hosting config alone
-- Packages reaching a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
+- Packages declaring a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
 - Suites pull images with the machine's registry configuration, in `DOCKER_CONFIG` or `~/.docker`
 - Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik
