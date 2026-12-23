@@ -8,12 +8,16 @@ use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
 use bytes::{Buf as _, BytesMut};
-use dap_types::messages::{self, Message, Response};
+use dap_types::events::{self, Event as _};
+use dap_types::messages::{self, Events, Message, Response};
 use dap_types::requests::{Cancel, Disconnect, Request};
 use dap_types::{CancelArguments, Capabilities, DisconnectArguments, ErrorResponse};
 use futures::StreamExt as _;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use serde::de::DeserializeOwned;
+use serde::de::value::{MapDeserializer, SeqDeserializer};
+use serde::de::{DeserializeOwned, Deserializer, IntoDeserializer, Visitor};
+use serde::{Deserialize, Serialize as _, forward_to_deserialize_any};
+use serde_json::ser::{Formatter, Serializer};
 use serde_json::{Map, Value};
 use tokio::io::AsyncWrite;
 use tokio::sync::{mpsc, oneshot};
@@ -28,6 +32,89 @@ use crate::errors::{DerangError, Fault};
 
 const LENGTH: &str = "Content-Length:";
 const SEPARATOR: &str = "\r\n\r\n";
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Envelope {
+    event: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Signed {
+    body: Payload,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Payload {
+    Integer(i64),
+    Items(Vec<Self>),
+    Fields(BTreeMap<String, Self>),
+    Scalar(Value),
+}
+
+impl IntoDeserializer<'_, serde_json::Error> for Payload {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self { self }
+}
+
+impl<'de> Deserializer<'de> for Payload {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, serde_json::Error>
+    where V: Visitor<'de> {
+        match self {
+            Self::Integer(integer) => visitor.visit_i64(integer),
+            Self::Items(items) => visitor.visit_seq(SeqDeserializer::new(items.into_iter())),
+            Self::Fields(fields) => visitor.visit_map(MapDeserializer::new(fields.into_iter())),
+            Self::Scalar(scalar) => scalar.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_u64<V>(self, visitor: V) -> Result<V::Value, serde_json::Error>
+    where V: Visitor<'de> {
+        match self {
+            Self::Integer(id) => visitor.visit_u64(id.cast_unsigned()),
+            Self::Items(_) | Self::Fields(_) | Self::Scalar(_) => self.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, serde_json::Error>
+    where V: Visitor<'de> {
+        match self {
+            Self::Scalar(scalar) if scalar.is_null() => visitor.visit_none(),
+            Self::Integer(_) | Self::Items(_) | Self::Fields(_) | Self::Scalar(_) => visitor.visit_some(self),
+        }
+    }
+
+    fn deserialize_newtype_struct<V>(self, _name: &'static str, visitor: V) -> Result<V::Value, serde_json::Error>
+    where V: Visitor<'de> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V>(self, name: &'static str, variants: &'static [&'static str], visitor: V) -> Result<V::Value, serde_json::Error>
+    where V: Visitor<'de> {
+        match self {
+            Self::Scalar(scalar) => scalar.deserialize_enum(name, variants, visitor),
+            Self::Integer(_) | Self::Items(_) | Self::Fields(_) => self.deserialize_any(visitor),
+        }
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u128 f32 f64 char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map struct identifier ignored_any
+    }
+}
+
+struct SignedIds;
+
+impl Formatter for SignedIds {
+    fn write_u64<W>(&mut self, writer: &mut W, value: u64) -> io::Result<()>
+    where W: ?Sized + io::Write {
+        self.write_i64(writer, value.cast_signed())
+    }
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -67,7 +154,14 @@ impl Decoder for Framing {
         self.body = size;
         Ok(size.filter(|&size| size <= src.len()).map(|size| {
             self.body = None;
-            decoded(&src.split_to(size))
+            let frame = src.split_to(size);
+            decoded::<Envelope>(&frame).and_then(|Envelope { event }| match event.as_deref() {
+                Some(events::Breakpoint::EVENT) => {
+                    let Signed { body } = decoded(&frame)?;
+                    serde_path_to_error::deserialize(body).map(|changed| Message::Event(Box::new(Events::Breakpoint(changed))))
+                }
+                _ => decoded(&frame),
+            })
         }))
     }
 
@@ -84,7 +178,7 @@ impl Encoder<Message> for Framing {
 
     fn encode(&mut self, item: Message, dst: &mut BytesMut) -> Result<(), io::Error> {
         self.encoded.clear();
-        serde_json::to_writer(&mut self.encoded, &item).map_err(io::Error::other)?;
+        item.serialize(&mut Serializer::with_formatter(&mut self.encoded, SignedIds)).map_err(io::Error::other)?;
         write!(dst, "{LENGTH} {}{SEPARATOR}", self.encoded.len()).map_err(io::Error::other)?;
         dst.extend_from_slice(&self.encoded);
         Ok(())
@@ -218,7 +312,7 @@ where R: Request {
     (command == R::COMMAND).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("answer names {command} for a pending {} request", R::COMMAND)))?;
     let unreadable = |source| DerangError::from(Fault::Answer { command: R::COMMAND, source });
     match (success, body) {
-        (true, Some(body)) => serde_path_to_error::deserialize(body).map_err(unreadable),
+        (true, Some(body)) => serde_path_to_error::deserialize::<_, Payload>(body).and_then(serde_path_to_error::deserialize).map_err(unreadable),
         (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(unreadable),
         (false, body) => {
             let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(unreadable)?.and_then(|refused| refused.error);

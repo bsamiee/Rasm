@@ -3,6 +3,7 @@ use core::future::ready;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::pin::pin;
 use core::time::Duration;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
@@ -178,6 +179,15 @@ impl TargetProcess {
         })
     }
 
+    fn program(&self) -> Option<Cow<'_, Utf8Path>> {
+        let executable = self.executable.as_deref()?;
+        let hosted = self.arguments.iter().skip(1).filter_map(|argument| argument.to_str().map(Utf8Path::new)).find(|argument| argument.extension() == Some("dll"));
+        Some(match (executable.file_stem(), hosted) {
+            (Some("dotnet"), Some(assembly)) => self.folder.as_ref().map_or(Cow::Borrowed(assembly), |folder| Cow::Owned(folder.join(assembly))),
+            _ => Cow::Borrowed(executable),
+        })
+    }
+
     pub(super) async fn debugger_pipe(&self) -> Result<Option<&Utf8Path>, DerangError> {
         let pid = self.observation.pid;
         let existing = async {
@@ -325,9 +335,9 @@ impl AttachTarget {
         let (folder, binary) = match self {
             Self::Pid(pid) => {
                 let process = process.ok_or(Fault::Gone { pid: *pid })?;
-                (process.folder.clone(), process.executable.as_deref())
+                (process.folder.clone(), process.program())
             }
-            Self::Wait(program) | Self::Core { program, .. } => (program.parent().map(Utf8Path::to_owned), Some(program.as_path())),
+            Self::Wait(program) | Self::Core { program, .. } => (program.parent().map(Utf8Path::to_owned), Some(Cow::Borrowed(program.as_path()))),
             Self::Uxp(built) => {
                 let folder = match uxp::script_host(built) {
                     uxp::Entry::Script { folder, .. } => folder.to_owned(),
@@ -374,7 +384,7 @@ impl AttachTarget {
             (unattached @ (Self::Pid(_) | Self::Address(_) | Self::Websocket(_) | Self::Uxp(_) | Self::Specifier(_) | Self::Wait(_) | Self::Core { .. }), _) =>
                 Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
-        let mut prepared = super::configuration::adapter(start, environment, core::iter::empty(), None, binary, address, merge(specific, &[json!({ "request": "attach" })])).await?;
+        let mut prepared = super::configuration::adapter(start, environment, core::iter::empty(), None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
         prepared.adapter.release = release;
         Ok(prepared)
     }
