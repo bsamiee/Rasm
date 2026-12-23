@@ -3,14 +3,13 @@
     "compilerOptions": { "outDir": "${configDir}/.types", "noEmit": true, "module": "preserve", "customConditions": ["workerd"], "types": ["@cloudflare/workers-types", "vite/client"] },
     "include": ["server", ".cloudflare/types"],
     "references": [
-        { "path": "./tsconfig.app.json" },
-        { "path": "./tsconfig.node.json" },
-        { "path": "../../../libs/typescript/data/database" },
-        { "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json" },
+        { "path": "../../../libs/typescript/web/ui/tsconfig.lib.json" },
         { "path": "../../../libs/typescript/web/hosting/tsconfig.worker.json" },
-        { "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json" },
+        { "path": "../../../libs/typescript/data/object-storage/tsconfig.worker.json" },
         { "path": "../../../libs/typescript/network/http/tsconfig.lib.json" },
-        { "path": "../../../libs/typescript/web/ui" }
+        { "path": "../../../libs/typescript/data/database" },
+        { "path": "./tsconfig.app.json" },
+        { "path": "./tsconfig.node.json" }
     ],
     "nx": { "sync": { "ignoredDependencies": ["@rasm/color", "@rasm/format", "@rasm/iconography", "@rasm/pdf", "@rasm/telemetry", "@rasm/typography", "@rasm/vite", "@rasm/web-media"] } }
 }
