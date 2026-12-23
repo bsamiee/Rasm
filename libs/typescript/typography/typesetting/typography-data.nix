@@ -5,13 +5,15 @@
   linkFarm,
 }:
 linkFarm "typography-data" {
-  tex-hyphen = fetchFromGitHub {
+  tex-hyphen = fetchFromGitHub rec {
+    name = "${repo}-${rev}";
     owner = "hyphenation";
     repo = "tex-hyphen";
     rev = "5684c0f51c0b81133db2efbe60a408b4155a3ff5";
     hash = "sha256-R8oqS0YhmZYu1PgGOC1w7a3v14J/wFLcBB1t7+QKSrA=";
   };
-  mathml-core = fetchFromGitHub {
+  mathml-core = fetchFromGitHub rec {
+    name = "${repo}-${rev}";
     owner = "w3c";
     repo = "mathml-core";
     rev = "41fc7bb115190397debcdfe00512759cf9c354b2";

@@ -21,26 +21,27 @@ dotnet build <project>.csproj --artifacts-path <dir>/<capture> -bl:<dir>/<captur
 
 - `dotnet build-server shutdown` stops the MSBuild and compiler servers before a capture, `--disable-build-servers` keeps them out of one capture
 - Record server and node state with the capture, a warm server and reused nodes remove process startup from measured duration
-- `binlog_compare` shows property and package drift between captures
-- Compare the build against its own captures
+- `diff` of both captures' `-getProperty` and `-getItem:PackageReference` output shows property and package drift
 
-## [02]-[BINLOG_DIAGNOSIS]
+## [02]-[DIAGNOSIS]
 
-1. Run `binlog_build_graph` for project dependencies, durations, and the critical path
-2. Run `binlog_project_target_times` on each critical-path project
-3. Run `binlog_tasks_in_target` on each slow target
-4. Run `binlog_task_details` when task parameters or messages explain the cost
+```bash
+dotnet msbuild <dir>/<capture>.binlog -v:q -tl:off -clp:PerformanceSummary
+```
 
-`binlog_expensive_targets` and `binlog_expensive_tasks` aggregate elapsed duration by name across the build, findings rank by measured duration and critical-path effect.
+1. Read the project, target, and task totals, which sum elapsed time by name across the build
+2. Follow the longest chain of project references, as its projects set the minimum build time
+3. Read start and end times of a slow target's tasks in the diagnostic replay
+4. Read the task's `Task Parameter:` lines when its input explains the cost
 
 ## [03]-[CRITICAL_PATH_AND_NODES]
 
 Critical path is the duration-weighted chain of project dependencies setting minimum build time, off-path work delays it through contention for nodes and disks.
 
-- `dotnet build` passes `-maxcpucount`, the `MSBuildNodeCount` property in the binlog records the node count
+- `dotnet build` passes `-maxcpucount`, and `on node <n>` in the diagnostic replay names the node of each project
 - Each node builds one project at a time, targets inside a project run one after another
 - `ResolveProjectReferences` and `_GetProjectReferenceTargetFrameworkProperties` span referenced builds, exclusive duration is the project's own cost
-- `-clp:PerformanceSummary` prints target and task totals on the console, `-ds` prints project scheduling per node
+- `-ds` on a live build prints project scheduling per node
 
 ## [04]-[PROJECT_GRAPH]
 
@@ -84,16 +85,11 @@ dotnet build <project>.csproj --no-restore -graph -isolate --artifacts-path <dir
 - Tasks carrying `[MSBuildMultiThreadableTask]` run in the entry process, every other task in a sidecar TaskHost process
 - `IMultiThreadableTask` hands a task its `TaskEnvironment` in place of process-wide environment, working directory, and relative path reads
 - Builds under `-check` set `-mt:false`, as BuildCheck state is unlocked between project threads
-- Captures with and without `-mt` differ in process startup and TaskHost round trips, `binlog_expensive_tasks` shows the TaskHost cost per task
+- Captures with and without `-mt` differ in process startup and TaskHost round trips, the task totals show the TaskHost cost
 
 ## [08]-[RESOLVE_ASSEMBLY_REFERENCE]
 
-When `binlog_expensive_tasks` shows `ResolveAssemblyReference` cost:
-1. Run `binlog_task_details` with `task_name=ResolveAssemblyReference` for the slow project
-2. Read its `Assemblies` input and search paths
-3. Apply the project graph rules before a reference changes
-
-`ResolveAssemblyReference` runs in incremental builds, targeting packs and installed assemblies can change between builds.
+When the task totals show `ResolveAssemblyReference` cost, read its `Assemblies` and `SearchPaths` parameters in the slow project, then apply the project graph rules before a reference changes. The task runs in incremental builds, targeting packs and installed assemblies can change between builds.
 
 ## [09]-[COMPILER_AND_ANALYZERS]
 
@@ -103,22 +99,18 @@ When `binlog_expensive_tasks` shows `ResolveAssemblyReference` cost:
 dotnet build <project>.csproj --artifacts-path <dir>/artifacts -p:ReportAnalyzer=true -bl:<dir>/analyzers.binlog
 ```
 
-- Run `binlog_analyzer_summary` on the capture for time and invocation count per analyzer, rank the outliers
+- `Total analyzer execution time` in a `detailed` replay opens a table of time per analyzer assembly and rule for each `Csc`
 - Analyzers run concurrently, the reported analyzer time can exceed the `Csc` duration
 - `GlobalPackageReference` in `Directory.Packages.props` gives every project the analyzer, an outlier there costs every compilation
 - Change analyzer coverage when the evidence and the quality policy permit it
 
 ## [10]-[COPY_TASKS]
 
-When `binlog_expensive_tasks` shows `Copy` cost:
-1. Run `binlog_task_details` with `task_name=Copy` for the slow target
-2. Read `SourceFiles`, `DestinationFiles`, and `DestinationFolder`
-
-Evidence selects the fix:
+When the task totals show `Copy` cost, read `SourceFiles`, `DestinationFiles`, and `DestinationFolder` of the slow target's `Copy`:
 - Combine independent files in one `Copy` task
 - Set `SkipUnchangedFiles="true"` when a size and timestamp comparison is valid for the files
 - Remove a copy when nothing downstream reads the destination file
 
 ## [11]-[RESTORE]
 
-When restore contributes to the measured build, run `binlog_nuget` and read its duration, sources, and package count. Build-only captures separate restore from execution without reducing combined duration.
+`Restore` in the target totals states restore's share of the build. Build-only captures separate restore from execution without reducing combined duration.

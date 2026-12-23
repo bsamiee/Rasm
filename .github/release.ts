@@ -6,9 +6,10 @@ import { createProjectGraphAsync, readCachedProjectGraph, type ProjectGraph, typ
 import { readNxJsonFromDisk } from '@nx/devkit/internal';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { release, releaseChangelog, releaseVersion } from 'nx/release';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { findCycle } from 'nx/src/tasks-runner/task-graph-utils';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,7 +17,6 @@ const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = process.env;
 const selection = { projects: PROJECTS?.match(/[^\s,]+/gv) ?? [], ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
 const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: false };
 const publishTargets = { attach: 'attach', publish: 'nx-release-publish' } as const;
-const otherSystem = { 'x86_64-linux': 'aarch64-darwin', 'aarch64-darwin': 'x86_64-linux' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -167,19 +167,13 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[], drafts = notes)
     });
     const { browser = [], packages = [] } = Object.groupBy(planned, Struct.get('job'));
     const released = new Map(packages.map((row) => [row.project, row] as const));
-    const cyclic = packages.filter(({ project, awaits }) => awaits.some((other) => released.get(other)?.awaits.includes(project)));
-    assert.equal(cyclic.length, 0, `Projects publish after each other: ${cyclic.map(Struct.get('project')).join(', ')}`);
-    const partition = (first: keyof typeof otherSystem) =>
-        Array.unfold({ pending: packages, system: first }, ({ pending, system }) => {
-            const held = new Set(pending.map(Struct.get('project')));
-            const [members, later] = Array.partition(pending, (row) => (row.system === system && row.awaits.every((project) => !held.has(project) || released.get(project)?.system === system) ? Result.succeed(row) : Result.fail(row)));
-            return pending.length === 0
-                ? Option.none()
-                : Option.some([
-                      { system, members },
-                      { pending: later, system: otherSystem[system] },
-                  ] as const);
-        }).filter(({ members }) => members.length > 0);
+    const awaited = ({ awaits }: (typeof packages)[number]) => awaits.flatMap((project) => Array.fromNullishOr(released.get(project)));
+    const cycle = findCycle({ dependencies: Record.fromIterableWith(packages, (row) => [row.project, awaited(row).map(Struct.get('project'))]) });
+    assert.equal(cycle, null, `Projects publish after each other: ${cycle?.join(' -> ')}`);
+    const partition = (first: (typeof packages)[number]['system']) => {
+        const turn: (row: (typeof packages)[number]) => number = Function.memoize((row) => Number.ReducerMax.combineAll([row.system === first ? 0 : 1, ...awaited(row).map((other) => turn(other) + (other.system === row.system ? 0 : 1))]));
+        return Record.values(Array.groupBy(packages, (row) => `${turn(row)}`)).map((members) => ({ system: members[0].system, members }));
+    };
     const partitions = Array.min([partition('x86_64-linux'), partition('aarch64-darwin')], Order.mapInput(Order.Number, Struct.get('length')));
     const drafted = new Set(drafts.map(Struct.get('project')));
     const undelivered = <Row extends { readonly project: string }>(held: readonly Row[]) => held.filter(({ project }) => drafted.has(project));
@@ -227,7 +221,7 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[], drafts = notes)
         outside: Array.difference(Array.dedupe(packages.flatMap(Struct.get('awaits'))), notes.map(Struct.get('project'))),
         jobs: {
             ...(extensions.length > 0 && { browser: { ...projectsByTarget(extensions), media: extensions.some(({ work }) => work.some(({ declared }) => declared?.metadata?.technologies?.includes('playwright') === true)) } }),
-            ...(deliveries.length > 0 && { packages: { ordered: packages.some(({ system, awaits }) => awaits.some((project) => (released.get(project)?.system ?? system) !== system)), rows: deliveries } }),
+            ...(deliveries.length > 0 && { packages: { ordered: packages.some((row) => awaited(row).some(({ system }) => system !== row.system)), rows: deliveries } }),
             ...(!Record.isEmptyRecord(engines) && { unreal: Record.toEntries(engines).map(([engine, members = []]) => ({ engine, projects: members.map(Struct.get('project')).join(',') })) }),
             ...(releases.length > 0 && { releases: releases.map(({ project, tag, job, attach, publish, retain }) => ({ project, tag, job, attach: attach !== undefined, publish: publish !== undefined, retained: retain })) }),
         },

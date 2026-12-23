@@ -14,19 +14,17 @@ dotnet build <project>.csproj --artifacts-path <dir>/artifacts -profileEvaluatio
 
 - `-profileEvaluation` prints one row per import, property, item, and target
 - `-profileEvaluation` reports inclusive and exclusive time grouped by evaluation pass, the glob rows include the directory enumeration cost
-- Binlogs hold one `Property reassignment:` message per overwritten property, `binlog_search` with `"Property reassignment"` lists them
-- SDK files produce most `Property reassignment:` messages, messages naming a repository file matter
+- `-clp:PerformanceSummary` on a replay counts evaluations per project under `Project Evaluation Performance Summary`
+- SDK files produce most `Property reassignment:` lines of a diagnostic replay, lines naming a repository file matter
 
-### [01.2]-[BINLOG_DIAGNOSIS]
+### [01.2]-[DIAGNOSIS]
 
-1. Run `binlog_evaluations` for the slow or repeated evaluations
-2. Run `binlog_evaluation_global_properties` for each evaluation of a repeated project
-3. Run the tool the evidence selects:
-   - `binlog_evaluation_properties` when an evaluated value is in question
-   - `binlog_imports` for the import chain and each missing import
-   - `binlog_items` for the count and content of one item type
-   - `binlog_search_files` for the glob or property function declaration in the embedded sources
-   - `-pp:` on the project file when the whole expansion is necessary
+1. Read the evaluation count of each project from the performance summary
+2. Compare the `Global Properties:` of a project evaluated more than once in the diagnostic replay
+3. Run the query the evidence selects:
+   - `-getProperty` when an evaluated value is in question
+   - `-getItem` for the count and content of one item type
+   - `-pp` for the import chain and the file declaring a glob or property function
 
 Change a glob, an import, or a property function when the measured evaluation cost names it.
 
@@ -56,24 +54,24 @@ Change a glob, an import, or a property function when the measured evaluation co
 
 Diagnosis finds targets that break incremental rules. Use `msbuild:execution` for `Inputs`, `Outputs`, and `FileWrites`.
 
-### [02.1]-[BINLOG_DIAGNOSIS]
+### [02.1]-[DIAGNOSIS]
 
 ```bash
-dotnet build <project>.csproj --artifacts-path <dir>/artifacts -bl:<dir>/first.binlog
+dotnet build <project>.csproj --artifacts-path <dir>/artifacts
 dotnet build <project>.csproj --artifacts-path <dir>/artifacts -bl:<dir>/second.binlog
+dotnet msbuild <dir>/second.binlog -noConLog '-flp:LogFile=<dir>/second.txt;Verbosity=diagnostic'
+rg -A4 'Building target "' <dir>/second.txt
+rg 'Deleting file' <dir>/second.txt
 ```
 
-Analyze `<dir>/second.binlog`, the second build's log:
-1. Run `binlog_incremental_analysis`, read each `skipped: false` row of `targets` for `reason`, `triggerInputs`, and `staleOutputs`
-2. Read `incrementalCleanDeletions` for a file a skipped target had declared
-3. Run `binlog_project_target_times` for each project the rows name
-4. Keep the rows with a file path in `staleOutputs`, a `staleOutputs` value repeating the target name marks a target with no `Outputs`
-5. For each unresolved target, run `binlog_search` on `under($project <name>) $target <target>` for the stale input or missing output
-6. Run `binlog_expensive_targets` to order the rebuilt targets by cost
-7. Run `binlog_search_files` for the target declaration when its `Inputs` and `Outputs` are in question
+Targets with work left in the second build print `Building target "<name>"` and the reason under it:
+1. Read each reason, `Input file "<a>" is newer than output file "<b>"` or `Output file "<b>" does not exist`
+2. Read the `Deleting file` lines `IncrementalClean` writes for a file a skipped target had declared
+3. Order the rebuilt targets by cost through `-clp:PerformanceSummary` on the same log
+4. Read the target's `Inputs` and `Outputs` in `-pp` when the reason leaves them in question
 
-- Targets without `Inputs` and `Outputs` run on every build and log no up-to-date reason
-- Files in `incrementalCleanDeletions` vanish on every second build
+- Targets without `Inputs` and `Outputs` run on every build and print neither line
+- Files `IncrementalClean` deletes vanish on every second build
 
 ### [02.2]-[COMPILATION]
 
@@ -83,7 +81,7 @@ Analyze `<dir>/second.binlog`, the second build's log:
 - `Csc` writes `refint/<name>.dll` in the intermediate directory, `<ArtifactsPath>/obj/<project>/<pivot>/` under the artifacts layout
 - `CopyRefAssembly` updates `ref/<name>.dll` when the public API changes
 - Changes inside a method body recompile the library and leave every consumer's `CoreCompile` skipped
-- New public types rewrite the reference assembly and recompile every consumer, `CoreCompile` shows `skipped: false` in each dependent
+- New public types rewrite the reference assembly and recompile every consumer
 
 ### [02.3]-[COMMON_DEFECTS]
 

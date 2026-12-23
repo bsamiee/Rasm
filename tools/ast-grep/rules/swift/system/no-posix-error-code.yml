@@ -1,4 +1,4 @@
-language: swiftlang
+language: swift
 severity: error
 utils:
     posix-code: { kind: type_annotation, has: { field: name, regex: '^(Foundation(\.|::))?POSIXErrorCode\??$' } }

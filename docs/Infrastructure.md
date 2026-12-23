@@ -18,8 +18,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Workflow runs of that branch detached at their own commit select production too
 - Nx passes the hosted configs and tracks their imports and package manifests
 - One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
-- Each stack operation appends its checkout, platform pin, result, change summary, link and public outputs to `$ARTIFACTS_DIR/pulumi/<stack>.ndjson`
-- Cloud operations refresh provider state first. Add `--no-refresh` for a stack the same run already refreshed
+- On a workflow runner, each stack operation appends its checkout, platform pin, result, change summary, link and public outputs to `$RUNNER_TEMP/stacks/<stack>.ndjson` for the run summary. Pulumi Cloud keeps the history of every update
+- Cloud operations refresh provider state first, once per stack in a workflow job
 
 ## [02]-[LOCAL_CONTAINERS]
 
@@ -29,7 +29,7 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - App images build in one BuildKit container on that engine, whatever builders the caller's machine lists
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver, and apps take CPU and memory limits from `limits` in their hosting config alone
-- Packages reaching a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
+- Packages declaring a Docker client hold `containers` in `metadata.channels`, which opens the channel to each suite and benchmark they run
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
 - Suites pull images with the machine's registry configuration, in `DOCKER_CONFIG` or `~/.docker`
 - Pulumi places the development CA certificate in 1Password. Forge installs it in the Mac system keychain. Doppler `dev` carries the wildcard leaf and key. Docker uploads both files and the TLS configuration to Traefik

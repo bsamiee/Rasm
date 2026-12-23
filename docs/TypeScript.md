@@ -150,13 +150,12 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
 - Type checks depend on `build` of referenced projects
-- Programs keep private build information under `$CACHE_DIR/tsc/`, at the path of their config
-- Vite plugins stating `api.nx.mode` add a `build--<mode>` target, so `build` writes the Cloudflare Worker and `build--node` the Node server
+- Build information sits under `$CACHE_DIR/tsc/` at the path of its config, and a cache hit restores it with the files it describes
+- `build` of a hosted web app writes its Cloudflare Worker and Node server from one client bundle
 - `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
 - Declaration and asset paths stay intact
-- `pack` writes one `<name>.tgz`, restored while its files and published manifest stay the same. `publint` and releases alone depend on it
-- `assets` in `pack` options archives folders outside the package (`{ "include": "<workspace folder>" }`)
+- `pack` writes one `<name>.tgz`, keyed by the package folder, the products of its dependencies, sibling versions, catalogs and the pack hook. `publint` and releases alone depend on it
 - Pack hook copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path
 - Taraz plugins derive rule links from their source repository fields
 - `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer

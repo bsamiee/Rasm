@@ -1,5 +1,5 @@
 id: swift-typed-use
-language: swiftlang
+language: swift
 arguments: [type]
 utils:
     bound-pattern:

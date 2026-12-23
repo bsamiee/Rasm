@@ -64,7 +64,7 @@ rg -n '\b(if|switch|for|while|catch)\s*\(|\b(else|try|do)\s*\{' <paths>
 ```
 
 Command outputs read by their own rules:
-- Outline: run once over all target paths together to load rule catalogs once
+- Outline: run once over all target paths together for one list of symbols
 - Importers: confirm text matches with compiler symbol resolution (`tsc --noEmit` after trial edits or language-service references)
 - Nesting: the branch regex finds statement levels alone, and callback and expression depth read from the outline
 
