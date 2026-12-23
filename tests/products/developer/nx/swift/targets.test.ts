@@ -8,7 +8,7 @@ import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Formatter, Record, Schema, Struct } from 'effect';
+import { Array, Formatter, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
@@ -140,16 +140,13 @@ describe('targets of Xcode applications', () => {
 
 describe('targets of a package a workspace scheme builds', () => {
     it('lets Xcode build and test a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
-        const stated = await Promise.all(['build', 'build-for-testing', 'test'].map((target) => fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target })));
+        const stated = await Promise.all(['build', 'test'].map((target) => fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target })));
 
-        expect({ actions: stated.flatMap(({ runs, checks = [] }) => [...runs, ...checks]).map((argv) => argv.slice(0, 2)), dependencies: createTaskGraph(graph, {}, ['Fixture-Package'], ['test'], undefined, {}).dependencies['Fixture-Package:test']?.map(({ id }) => id) }).toStrictEqual({
-            actions: [
-                ['xcodebuild', 'build'],
-                ['xcodebuild', 'build-for-testing'],
-                ['xcodebuild', 'test-without-building'],
-            ],
-            dependencies: ['Fixture-Package:build-for-testing'],
-        });
+        expect(stated.flatMap(({ runs, checks = [] }) => [...runs, ...checks]).map((argv) => argv.slice(0, 2))).toStrictEqual([
+            ['xcodebuild', 'build'],
+            ['xcodebuild', 'build-for-testing'],
+            ['xcodebuild', 'test-without-building'],
+        ]);
     });
 
     it.for([
@@ -179,12 +176,11 @@ describe('targets of a package a workspace scheme builds', () => {
         { configuration: 'tsan', built: ['Fixture-Package-tsan.xctestproducts', '-enableThreadSanitizer', 'YES'], tested: ['Fixture-Package-tsan.xctestproducts', '-testPlan', 'Fixture'], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
         { configuration: 'performance', built: ['Fixture-Package.xctestproducts'], tested: ['Fixture-Package.xctestproducts', '-testPlan', 'Performance'], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
     ])('tests the $configuration configuration through its own plan and sanitizers from the products its instrumentation built into its own result bundle', async ({ configuration, built, tested, results }, { planned: { graph, workspace } }) => {
-        const selected = Record.values(createTaskGraph(graph, {}, ['Fixture-Package'], ['test'], configuration, {}).tasks).map(Struct.get('target'));
-        const [building, options] = await Promise.all(['build-for-testing', 'test'].map((target) => workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target, configuration: selected.find((task) => task.target === target)?.configuration })));
+        const options = await workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
 
-        const [products, plans] = [building?.runs ?? [], options?.checks ?? []].map((rows) => rows.map((words) => words.slice(words.indexOf('-testProductsPath') + 1).map((word, index) => (index === 0 ? basename(word) : word))));
+        const [products, plans] = [options.runs, options.checks ?? []].map((rows) => rows.map((words) => words.slice(words.indexOf('-testProductsPath') + 1).map((word, index) => (index === 0 ? basename(word) : word))));
 
-        expect({ products, plans, results: options?.results }).toStrictEqual({ products: [built], plans: [tested], results });
+        expect({ products, plans, results: options.results }).toStrictEqual({ products: [built], plans: [tested], results });
     });
 });
 
