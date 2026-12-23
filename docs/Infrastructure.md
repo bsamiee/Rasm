@@ -14,8 +14,9 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
 - Previews read no item, so a changed value first shows in an apply
 - To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
-- `nx deploy <project>` selects production when `origin/main` contains `HEAD` and preview otherwise. Nx passes the hosted configs and tracks their imports and package manifests. One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
-- Each stack operation writes its checkout, platform pin, result, change summary, link and public outputs to `$ARTIFACTS_DIR/pulumi/<stack>.json`
+- `nx deploy <project>` selects production on the default branch, or in a workflow run of that branch detached at its own commit, and preview otherwise. Nx passes the hosted configs and tracks their imports and package manifests. One `App.Binding.Webhook` supplies the production URL and binding name. The Worker reads the signing value from the infrastructure stack
+- Each stack operation appends its checkout, platform pin, result, change summary, link and public outputs to `$ARTIFACTS_DIR/pulumi/<stack>.ndjson`
+- Cloud operations refresh provider state first. `--no-refresh` skips the refresh for a stack the same run already refreshed (`nx deploy @rasm/infra --no-refresh`)
 
 ## [02]-[LOCAL_CONTAINERS]
 
