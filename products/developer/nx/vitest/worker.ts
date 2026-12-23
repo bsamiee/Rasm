@@ -59,7 +59,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                             : [
                                   {
                                       project: parents.get(viteConfig) ?? name,
-                                      sequential: projectConfig.sequence.groupOrder > 0 && projectConfig.maxWorkers === 1,
+                                      maxWorkers: projectConfig.maxWorkers,
                                       base: Option.match(decodeProjectDir(projectConfig), { onNone: () => projectConfig.root, onSome: ({ dir }) => resolve(projectConfig.root, dir) }),
                                       loaded: viteConfig.configFileDependencies,
                                       setup: [...setupFiles, ...Array.ensure(globalSetup)],
