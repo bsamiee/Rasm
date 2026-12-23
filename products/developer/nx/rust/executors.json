@@ -7,6 +7,7 @@
             "preferBatch": true,
             "schema": "./executors/cargo/schema.json",
             "description": "Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate"
-        }
+        },
+        "resolve": { "implementation": "./dist/executors/resolve/executor#resolveUnits", "schema": "./executors/resolve/schema.json", "description": "Writes a digest per package and target kind of the packages, checksums, revisions, features, and platforms Cargo compiles into it" }
     }
 }

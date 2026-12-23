@@ -39,6 +39,8 @@ Workspace configuration and operations for Nx plugins.
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge
+- Cached Cargo tasks hash the digest `resolve` writes per crate and target kind in place of `Cargo.lock` and the root manifest
+- Compiler launchers with no effect on output (`sccache`) stay out of Cargo task keys, and custom wrappers enter them
 - Python editable builds hash declared import links and typing markers, and wheel builds hash packaged sources
 
 ## [03]-[SELECTION]
