@@ -19,11 +19,13 @@ import ts from 'typescript';
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
 const DECLARATIONS = /\bd\.[cm]?ts\b/v;
 const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
+const SCRIPT = /\.[cm]?ts$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(WorkspaceDependencies));
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
+const decodeGenerators = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.Literal(`${NxWorkspace.library.name}:codegen`), options: Schema.Struct({ commands: Schema.String.pipe(Schema.Array, Schema.Array) }) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
 
 const dependencyIgnores = (root: string, dependencies: string[]) => Result.liftPredicate(dependencies, Array.isArrayNonEmpty, Function.constVoid).pipe(Result.map((ignoreDependencies) => [root, { ignoreDependencies }] as const));
@@ -107,6 +109,7 @@ const configuration = Effect.gen(function* () {
 
     const graph = yield* Effect.try({ try: () => readCachedProjectGraph(), catch: (cause) => new Cause.UnknownError(cause, 'knip reads the project graph Nx caches when it runs this target') });
     const projects = Record.values(graph.nodes);
+    const generatorEntries = projects.filter(({ data }) => workspaces.has(data.root)).map(({ data }) => [data.root, { entry: Record.values(data.targets ?? {}).flatMap((target) => Option.toArray(decodeGenerators(target)).flatMap(({ options }) => options.commands.flat().filter((word) => SCRIPT.test(word)))) }] as const);
     const consumed = Array.groupBy(
         projects
             .filter(({ data }) => !tsconfigRoots.has(data.root))
@@ -190,7 +193,7 @@ const configuration = Effect.gen(function* () {
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },
             },
             Record.map(
-                Array.groupBy([...claudeEntries, ...chromeEntries, ...hostingEntries, ...targetIgnores, ...declarationIgnores, ...benchmarkProjects, ...manifestEntries], ([root]) => root),
+                Array.groupBy([...claudeEntries, ...chromeEntries, ...hostingEntries, ...generatorEntries, ...targetIgnores, ...declarationIgnores, ...benchmarkProjects, ...manifestEntries], ([root]) => root),
                 (rows) => Array.reduce(rows, {}, (workspace: WorkspaceProjectConfig, [, derived]) => mergeWorkspace(workspace, derived)),
             ),
             mergeWorkspace,

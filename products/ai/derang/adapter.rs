@@ -107,14 +107,22 @@ impl Environment {
         let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root };
         match inherited.program("flakenv").await {
             Ok(program) => {
-                let flakenv = Invocation::new(program, ["export", "json"]);
+                let flakenv = Invocation::new(program.clone(), ["export", "json"]);
                 let overlay = flakenv.decode::<BTreeMap<String, Option<String>>>(&inherited.folder, &flakenv.run(&inherited).await?)?;
                 let mut variables = inherited.variables;
                 overlay.into_iter().for_each(|(name, value)| match value {
                     Some(value) => drop(variables.insert(name.into(), value.into())),
                     None => drop(variables.remove(OsStr::new(&name))),
                 });
-                Ok(Self { variables, ..inherited })
+                let project = Self { variables, ..inherited };
+                match project.variables.get(OsStr::new("DERANG_DEV_SHELL")).and_then(|shell| shell.to_str()) {
+                    Some(shell) => {
+                        let entered = Invocation::new(program, ["exec", "--dev-shell", shell, "--", "env", "-0"]).run(&project).await?;
+                        let rows = entered.split_terminator('\0').filter_map(|row| row.split_once('='));
+                        Ok(Self { variables: rows.map(|(name, value)| (name.into(), value.into())).collect(), ..project })
+                    }
+                    None => Ok(project),
+                }
             }
             Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. }))
                 if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) =>

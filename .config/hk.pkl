@@ -1,6 +1,6 @@
-amends "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Config.pkl"
+amends "hk:/Config.pkl"
 
-import "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Builtins.pkl"
+import "hk:/Builtins.pkl"
 import "pkl:platform"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -9,22 +9,16 @@ display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
 
-local isMacOS = platform.current.operatingSystem.name == "macOS"
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [STEPS]
 
 local configured: Mapping<String, Step> = new {
-  local clangFormatConfig = "**/{.clang-format,_clang-format}"
+  local bash = "bash -o errexit -o pipefail -c"
   local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 
-  local function inputs(pattern): List<String> =
-    List("flake.nix", "flake.lock")
-      + (if (pattern is String) List(pattern) else pattern)
-
-  local function command(arguments: List<String>, access: CommandEffect): CommandSpec = new CommandSpec {
-    command = new Command { argv = arguments }
+  local function command(run: String | List<String>, access: CommandEffect): CommandSpec = new CommandSpec {
+    command = if (run is String) run else new Command { argv = run }
     effect = access
   }
 
@@ -57,7 +51,6 @@ local configured: Mapping<String, Step> = new {
 
   ["check-case-conflict"] = Builtins.check_case_conflict
   ["check-executables-have-shebangs"] = (Builtins.check_executables_have_shebangs) {
-    cache = true
     types = List("executable")
   }
 
@@ -78,8 +71,6 @@ local configured: Mapping<String, Step> = new {
         "**/{.editorconfig,.gitattributes,.gitignore,LICENSE}",
       )
     exclude = List("**/fixtures/**", "**/\(cmakeFiles)")
-    cache = true
-    cache_inputs = inputs(glob)
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
     check { command { argv = checker + List("{{files}}") } }
     fix { command { argv = checker + List("-fix", "{{files}}") } }
@@ -100,20 +91,12 @@ local configured: Mapping<String, Step> = new {
 
   ["dprint"] = (Builtins.dprint) {
     glob = "**/*.{css,html}"
-    cache = true
-    cache_inputs =
-      inputs(glob) + List(".config/dprint.json", "pnpm-workspace.yaml", "pnpm-lock.yaml")
     depends = "stylelint"
   }
 
-  ["nix-fmt"] = (Builtins.nix_fmt) {
-    cache = true
-    cache_inputs = inputs(glob)
-  }
+  ["nix-fmt"] = Builtins.nix_fmt
 
   ["pkl-format"] = (Builtins.pkl_format) {
-    cache = true
-    cache_inputs = inputs("**/*.pkl")
     depends = "editorconfig-checker"
     shell = null
     check_list_files = command(List("pkl", "format", "--diff-name-only", "{{files}}"), "read")
@@ -124,8 +107,6 @@ local configured: Mapping<String, Step> = new {
     exclude =
       (super.exclude as List<String>)
         + List("**/*.{yaml,yml}", Builtins.tombi_format.glob as String)
-    cache = true
-    cache_inputs = inputs(glob) + List("**/.editorconfig", "**/.gitignore")
     depends = List("ast-grep", "oxlint")
     check_diff = null
   }
@@ -163,20 +144,7 @@ local configured: Mapping<String, Step> = new {
 
   // --- [JAVA]
 
-  local ghidraClasspath =
-    "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv sync)}/Ghidra\" | paste -sd: -)"
-  local javacClasses = "${ARTIFACTS_DIR:?}/javac"
-
-  ["google-java-format"] = (Builtins.google_java_format) {
-    local formatter = List("google-java-format", "--aosp")
-    cache = true
-    cache_inputs = inputs(glob)
-    check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
-    check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
-    fix { command { argv = formatter + List("--replace", "{{files}}") } }
-  }
-
-  ["javac"] = new Step {
+  local java = new Dynamic {
     local compiler = "jdk.compiler/com.sun.tools.javac"
     local exports =
       List("api", "code", "comp", "file", "main", "model", "parser", "processing", "tree", "util")
@@ -194,44 +162,73 @@ local configured: Mapping<String, Step> = new {
         "UnnecessaryLambda",
         "Var",
       )
+    classes =
+      #"""
+      started=$(ps -o lstart= -p "$PPID")
+      classes="${TMPDIR:-/tmp}/javac-$PPID-${started//[ :]/-}"
+      """#
+    compile =
+      #"""
+      mkdir -p "$classes"
+      classpath=$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path "${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv sync)}/Ghidra" | paste -sd: -)
+      javac \#((exports + opens).join(" ")) -XDcompilePolicy=simple --should-stop=ifError=FLOW \
+        -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv sync)}" \
+        "-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \#(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless" \
+        -Xlint:all,-path -d "$classes" -cp "$classpath:$JAVAC_PLUGINS" \
+        -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}
+      printf '%s' "$classpath" >"$classes/classpath"
+      """#
+  }
+
+  ["google-java-format"] = (Builtins.google_java_format) {
+    local formatter = List("google-java-format", "--aosp")
+    check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
+    check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
+    fix { command { argv = formatter + List("--replace", "{{files}}") } }
+  }
+
+  ["javac"] = new Step {
     glob = "**/*.java"
-    check = new CommandSpec {
-      command =
+    shell = bash
+    check =
+      command(
         #"""
-        javac \#((exports + opens).join(" ")) -XDcompilePolicy=simple --should-stop=ifError=FLOW \
-          -processorpath "${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv sync)}" \
-          "-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \#(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless" \
-          -Xlint:all,-path -Werror -d "\#(javacClasses)" -cp "\#(ghidraClasspath):${JAVAC_PLUGINS}" \
-          -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}
-        """#
-      effect = "write"
-    }
+        \#(java.classes)
+        {
+        \#(java.compile)
+        } |& (! rg '' -)
+        """#,
+        "write",
+      )
     diagnostic_format = "gcc"
   }
 
   ["pmd"] = new Step {
-    local ruleset = ".config/pmd.xml"
     glob = "**/*.java"
-    cache = true
-    cache_inputs = inputs(glob) + List(ruleset, ".config/hk.pkl")
     depends = "javac"
-    check = new CommandSpec {
-      command =
-        "mkdir -p \"${CACHE_DIR:?}/pmd\" && pmd check --rulesets \(ruleset) --format sarif --cache \"${CACHE_DIR:?}/pmd/analysis.bin\" --no-progress --aux-classpath \"\(javacClasses):${JAVA_HOME:?}/lib/jrt-fs.jar:\(ghidraClasspath)\" {{files}}"
-      effect = "read"
-    }
+    shell = bash
+    check =
+      command(
+        #"""
+        \#(java.classes)
+        trap 'rm -rf -- "$classes"' EXIT
+        [[ -d $classes ]] || {
+        \#(java.compile)
+        }
+        [[ -e $classes/classpath ]] || { echo 'Classes missing, fix the javac errors first' >&2; exit 1; }
+        pmd check --rulesets .config/pmd.xml --format sarif --no-cache --no-progress \
+          --aux-classpath "$classes:${JAVA_HOME:?}/lib/jrt-fs.jar:$(<"$classes/classpath")" {{files}}
+        """#,
+        "write",
+      )
     diagnostic_format = "sarif"
   }
 
   // --- [PYTHON]
 
-  local scriptFiles = List("**/*.py", "**/*.py.lock")
-  local python = new Step {
-    cache = true
-    cache_inputs =
-      inputs(scriptFiles)
-        + List("**/*.pyi", "**/pyproject.toml", "**/py.typed", "**/uv.lock", "**/.gitignore")
-    depends = "ruff-format"
+  local scripts = new Step {
+    glob = List("**/*.py", "**/*.py.lock")
+    shell = bash
   }
 
   local selectScripts =
@@ -239,39 +236,26 @@ local configured: Mapping<String, Step> = new {
     shopt -s lastpipe
     paths=({{files}})
     {
-      rg --files-with-matches --null '^# /// script$' -- "${paths[@]}" || [[ $? == 1 ]] || exit 1
-      printf '%s\0' "${paths[@]}" | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [[ $? == 1 ]]
+      rg --files-with-matches --null '^# /// script$' -- "${paths[@]}" || [[ $? == 1 ]]
+      printf '%s\0' "${paths[@]}" | rg --null-data --only-matching --replace '$1' '^((?s:.+)\.py)\.lock$' || [[ $? == 1 ]]
     } | sort -zu | mapfile -t -d '' scripts
     """#
 
-  local function outsideMembers(run: String): Step = (python) {
-    glob = scriptFiles
-    workspace_indicator = "pyproject.toml"
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command =
-        #"""
-        [ "{{workspace}}" = . ] || exit 0
-        \#(selectScripts)
-        declare -A groups interpreters
-        status=0
-        interpreter=$(uv python find)
-        for file in "${scripts[@]}"; do
-          interpreters[$file]=$(uv sync --locked --quiet --script "$file" && uv python find --script "$file") || status=1
-        done
-        printf '%s\0' "${paths[@]%.lock}" | sort -zu | while IFS= read -r -d '' file; do
-          python=${interpreters[$file]-$interpreter}
-          [[ -z $python ]] || groups[$python]+=" ${file@Q}"
-        done
-        for python in "${!groups[@]}"; do
-          declare -a files="(${groups[$python]})"
-          \#(run) || status=$?
-        done
-        exit "$status"
-        """#
-      effect = "read"
-    }
-  }
+  local function perEnvironment(checker: String): CommandSpec =
+    command(
+      #"""
+      \#(selectScripts)
+      status=0
+      for script in "${scripts[@]}"; do
+        uv sync --frozen --quiet --script "$script" &&
+          \#(checker) --python-executable "$(uv python find --script "$script")" "$script" || status=1
+      done
+      [[ "{{workspace}}" != . ]] || printf '%s\0' "${paths[@]%.lock}" | sort -zu | comm -z -23 - <(printf '%s\0' "${scripts[@]}") |
+        xargs -0 -r \#(checker) --python-executable "$(uv python find)" || status=1
+      exit "$status"
+      """#,
+      "write",
+    )
 
   ["ruff"] = (Builtins.ruff) {
     apply_check_diff = false
@@ -281,46 +265,46 @@ local configured: Mapping<String, Step> = new {
     depends = List("ruff", "ast-grep")
   }
 
-  ["mypy"] = (
-    outsideMembers(
-      #"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts" --python-executable "$python" "${files[@]}""#,
-    )
-  ) {
+  ["uv-lock-scripts"] = (scripts) {
+    check =
+      command(
+        #"""
+        \#(selectScripts)
+        [[ -z ${scripts[*]} ]] || printf '%s\0' "${scripts[@]}" | xargs -0 -n 1 -P 0 uv lock --check --quiet --script
+        """#,
+        "write",
+      )
+  }
+
+  ["mypy"] = (scripts) {
+    workspace_indicator = "pyproject.toml"
+    check = perEnvironment(#"mypy --cache-dir "${CACHE_DIR:?}/mypy/scripts""#)
     diagnostic_format = Builtins.mypy.diagnostic_format
   }
 
-  ["refurb"] =
-    outsideMembers(
-      #"MYPY_CACHE_DIR="${CACHE_DIR:?}/refurb/scripts" refurb "${files[@]}" -- -n0 --python-executable "$python""#,
-    )
+  ["refurb"] = (scripts) {
+    workspace_indicator = "pyproject.toml"
+    check = perEnvironment("refurb -- -n0 --cache-dir /dev/null")
+  }
 
-  ["ty-scripts"] = (python) {
-    glob = scriptFiles
-    batch = true
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command =
+  ["ty-scripts"] = (scripts) {
+    env { ["UV_FROZEN"] = "1" }
+    check =
+      command(
         #"""
         \#(selectScripts)
-        [ -n "${scripts[*]}" ] || exit 0
-        status=0
-        printf '%s\0' "${scripts[@]}" | xargs -0 -r -n 1 uv lock --quiet --check --script || status=$?
-        yq --input-format toml --output-format tsv '.tool.uv.environments[]' pyproject.toml | rg --only-matching --replace '$1' "sys_platform == '([^']+)'" | sort -u | xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
-        exit "$status"
-        """#
-      effect = "read"
-    }
+        [[ -z ${scripts[*]} ]] || yq --input-format toml --output-format tsv '.tool.uv.environments[]' pyproject.toml |
+          rg --only-matching --replace '$1' "sys_platform == '([^']+)'" | sort -u | xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
+        """#,
+        "write",
+      )
     diagnostic_format = Builtins.ty.diagnostic_format
   }
 
-  ["vulture"] = (python) {
+  ["vulture"] = new Step {
     glob = "**/*.py"
     workspace_indicator = "pyproject.toml"
-    shell = "bash -o errexit -c"
-    check = new CommandSpec {
-      command = #"[ "{{workspace}}" != . ] || vulture {{files}}"#
-      effect = "read"
-    }
+    check = command(#"[ "{{workspace}}" != . ] || vulture {{files}}"#, "read")
     diagnostic_format = "gcc"
   }
 
@@ -329,8 +313,6 @@ local configured: Mapping<String, Step> = new {
   ["dotnet-format"] = new Step {
     local whitespace = List("dotnet", "format", "whitespace", "--folder")
     glob = "**/*.cs"
-    cache = true
-    cache_inputs = inputs(glob) + List("**/.editorconfig")
     depends = "ast-grep"
     env { ["DOTNET_EnableDiagnostics"] = "0" }
     check = command(whitespace + List("--verify-no-changes", "--include", "{{files}}"), "read")
@@ -343,8 +325,6 @@ local configured: Mapping<String, Step> = new {
     local clangFormat = List("clang-format", "--fail-on-incomplete-format")
     glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
     batch = true
-    cache = true
-    cache_inputs = inputs(glob) + List(clangFormatConfig)
     apply_check_diff = false
     depends = "ast-grep"
     check { command { argv = clangFormat + List("--dry-run", "-Werror", "{{files}}") } }
@@ -354,8 +334,6 @@ local configured: Mapping<String, Step> = new {
 
   local function standaloneClang(pattern: String, flags: List<String>): Step = new Step {
     glob = pattern
-    cache = true
-    cache_inputs = inputs(glob) + List("**/.clang-tidy")
     check =
       command(
         List(
@@ -373,40 +351,20 @@ local configured: Mapping<String, Step> = new {
   }
 
   ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", List("-std=c++2d"))
-  when (isMacOS) {
-    ["clang-tidy-templates"] = (
-      standaloneClang(
-        "plugins/**/templates/**/*.m",
-        List("-std=c2y", "-fobjc-arc", "-fobjc-arc-exceptions", "-O2", "-Wall", "-Werror"),
-      )
-    ) {
-      cache_inputs = super.cache_inputs!! + List("plugins/**/templates/**/*.h")
-    }
-  }
 
   ["gersemi"] = new Step {
     local definitions = List(".config/cmake", "libs/cpp/rhino/values", "tests/support/cpp")
     glob = "**/\(cmakeFiles)"
-    cache = true
-    cache_inputs = inputs(glob)
     local gersemi =
       #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
         + " "
         + definitions.join(" ")
-    check = new CommandSpec {
-      command = "\(gersemi) --check --diff {{files}}"
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = "\(gersemi) --in-place {{files}}"
-      effect = "write"
-    }
+    check = command("\(gersemi) --check --diff {{files}}", "read")
+    fix = command("\(gersemi) --in-place {{files}}", "write")
   }
 
   ["vcpkg"] = new Step {
     glob = "**/vcpkg.json"
-    cache = true
-    cache_inputs = inputs(glob)
     check_diff =
       formatDiff(
         List(
@@ -435,15 +393,19 @@ local configured: Mapping<String, Step> = new {
 
   // --- [APPLE]
 
-  when (isMacOS) {
+  when (platform.current.operatingSystem.name == "macOS") {
+    ["clang-tidy-templates"] =
+      standaloneClang(
+        "plugins/**/templates/**/*.m",
+        List("-std=c2y", "-fobjc-arc", "-fobjc-arc-exceptions", "-O2", "-Wall", "-Werror"),
+      )
+
     ["plutil"] = new Step {
       glob = "**/*.{plist,entitlements}"
-      cache = true
       check = command(List("plutil", "-lint", "-s", "{{files}}"), "read")
     }
 
     ["swiftlint"] = (Builtins.swiftlint) {
-      local swiftlintConfig = ".config/swiftlint.yml"
       local swiftlint =
         List(
           "swiftlint",
@@ -451,10 +413,8 @@ local configured: Mapping<String, Step> = new {
           "--quiet",
           "--force-exclude",
           "--config",
-          swiftlintConfig,
+          ".config/swiftlint.yml",
         )
-      cache = true
-      cache_inputs = inputs(glob) + List(swiftlintConfig)
       check { command { argv = swiftlint + List("{{files}}") } }
       fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"
@@ -463,8 +423,6 @@ local configured: Mapping<String, Step> = new {
     ["swift-format"] = new Step {
       local options = List("--parallel", "{{files}}")
       glob = "**/*.swift"
-      cache = true
-      cache_inputs = inputs(glob) + List("**/.swift-format")
       depends = List("swiftlint", "ast-grep")
       check = command(List("swift", "format", "lint", "--strict") + options, "read")
       fix = command(List("swift", "format", "format", "--in-place") + options, "write")
@@ -473,7 +431,6 @@ local configured: Mapping<String, Step> = new {
 
     ["xcprojformatter"] = new Step {
       glob = "**/project.xcproj"
-      cache = true
       check_diff = formatDiff(List("xcrun", "xcprojformatter"), List())
     }
   }
@@ -505,7 +462,7 @@ hooks {
       for (name, step in configured) {
         when (step.check != null || step.check_diff != null || step.check_list_files != null) {
           [name] = (step) {
-            depends = if (name == "pmd") step.depends else List()
+            depends = if (step.fix == null) step.depends else List()
           }
         }
       }

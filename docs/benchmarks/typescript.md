@@ -284,6 +284,6 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-nx` `conformance`: rule in `tools/conformance/` walking the graph or files more than once (`wall_ns` of each rule)
 - `bench-nx` `cache`: target outputs or inputs widened, or an executor run the cache cannot restore (`wall_ns`)
 - `bench-nx` `batch`: batch implementation of an `@rasm/nx-*` executor doing setup per task (`wall_ns`)
-- `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a step cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
+- `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a tool's own cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
 - `bench-atelier` Adobe hosts: work added to Atelier's `execute_script` path or `view` render (`wall_ns` against `host_ns`)
 - `bench-typecheck` `typecheck`: type in a `libs/typescript` program raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)
