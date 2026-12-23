@@ -1,13 +1,7 @@
 import { Record, String } from 'effect';
 import type { Usage } from '#/programs/usage';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Row = typeof Usage.Encoded;
-type Slot = NonNullable<Row['input']>;
-type Arity = Usage['flags'][number]['arity'];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const word = {} as const;
 const words = { count: 'rest' } as const;
@@ -47,6 +41,15 @@ const placeholders = {
     plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|choose_k|hgrp|host|seq-1|slot|slot-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v,
 } as const;
 const wrapper = { operands: [command], interspersed: false } as const;
+const findExec = { roles: ['command'], ends: [';', '+'], holes: /\{\}/v } as const;
+const findOk = { ...findExec, ends: [';'] } as const;
+const fdExec = { ...findOk, holes: placeholders.fd, appends: true } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Row = typeof Usage.Encoded;
+type Slot = NonNullable<Row['input']>;
+type Arity = Usage['flags'][number]['arity'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,12 +62,6 @@ const launch = (...names: readonly string[]) => names.map((name) => ({ name, ...
 const flag = <A extends Arity>(spellings: Record.ReadonlyRecord<A, string>, spell: (name: string) => readonly [string, ...string[]] = String.split('|')) => Record.toEntries(spellings).flatMap(([arity, names]) => names.split(' ').map((name) => [arity, ...spell(name)] as const));
 const dash = <A extends Arity>(names: Record.ReadonlyRecord<A, string>) => flag(names, (name) => [`--${name}`, `-${name}`]);
 const interpret = (codes: readonly string[], ...rest: readonly Slot[]) => ({ operands: [unless(optional(program), ...codes), ...rest], input: unless(code, ...codes), interspersed: false }) as const;
-
-// --- [SIGNATURES] ----------------------------------------------------------------------
-
-const findExec = { roles: ['command'], ends: [';', '+'], holes: /\{\}/v } as const;
-const findOk = { ...findExec, ends: [';'] } as const;
-const fdExec = { ...findOk, holes: placeholders.fd, appends: true } as const;
 const cargoFmt = { flags: flag({ none: '--check --all', one: '-p|--package --manifest-path --message-format' }), values: { '--manifest-path': file } } as const;
 const swiftLint = { flags: flag({ none: '--fix|--autocorrect' }), operands: toggle(trees, edits, '--fix') } as const;
 const signatures: readonly Row[] = [

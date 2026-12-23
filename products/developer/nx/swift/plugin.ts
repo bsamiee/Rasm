@@ -9,6 +9,26 @@ import { Array, Cause, Config, Effect, FileSystem, Function, Glob, Match, Option
 import type { SwiftPackage } from '#/swift-package';
 import { XcodeProject } from '#/xcode-project';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const METAL_HOST = 'metal' as const;
+const METAL_FRAMEWORKS = new Set(['Metal', 'MetalFX']);
+const WORKSPACE_SCHEME_GLOB = '**/{*.xcworkspace/contents.xcworkspacedata,*.xcworkspace/xcshareddata/xcschemes/*.xcscheme}';
+const APPLE_TOOLCHAIN = [{ runtime: 'xcrun --sdk macosx swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk macosx --show-sdk-build-version && uname -sm' }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }] as const;
+const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
+const STANDARD_FLAG = /^--?std=/v;
+const C_FAMILY_SOURCES = [
+    { extensions: ['.c'], language: 'c', flags: [] },
+    { extensions: ['.m'], language: 'c', flags: ['-fobjc-arc', '-fmodules'] },
+    { extensions: ['.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx'], language: 'cxx', flags: [] },
+    { extensions: ['.mm'], language: 'cxx', flags: ['-fobjc-arc', '-fmodules', '-fno-cxx-modules'] },
+] as const;
+const C_FAMILY_EXTENSIONS = new Set<string>(C_FAMILY_SOURCES.flatMap(({ extensions }) => extensions));
+const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
+const CLANG_HEADER_GLOB = `**/*{.h,${CXX_HEADERS.join(',')}}`;
+const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'] as const;
+const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath?: string) => string> = { ClangTarget: (at, pub) => join(at, pub ?? 'include'), SystemLibraryTarget: Function.identity };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type DescribedPackage = ReturnType<typeof describePackage>;
@@ -32,28 +52,6 @@ interface ProjectPart {
     readonly bench?: { readonly host: 'metal' | undefined };
     readonly host?: 'metal' | undefined;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const METAL_HOST = 'metal' as const;
-const METAL_FRAMEWORKS = new Set(['Metal', 'MetalFX']);
-const WORKSPACE_SCHEME_GLOB = '**/{*.xcworkspace/contents.xcworkspacedata,*.xcworkspace/xcshareddata/xcschemes/*.xcscheme}';
-const APPLE_TOOLCHAIN = [{ runtime: 'xcrun --sdk macosx swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk macosx --show-sdk-build-version && uname -sm' }, { env: 'TOOLCHAINS' }, { env: 'EXTERNAL_TOOLCHAINS_DIR' }] as const;
-const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
-const STANDARD_FLAG = /^--?std=/v;
-const C_FAMILY_SOURCES = [
-    { extensions: ['.c'], language: 'c', flags: [] },
-    { extensions: ['.m'], language: 'c', flags: ['-fobjc-arc', '-fmodules'] },
-    { extensions: ['.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx'], language: 'cxx', flags: [] },
-    { extensions: ['.mm'], language: 'cxx', flags: ['-fobjc-arc', '-fmodules', '-fno-cxx-modules'] },
-] as const;
-const C_FAMILY_EXTENSIONS = new Set<string>(C_FAMILY_SOURCES.flatMap(({ extensions }) => extensions));
-const CXX_HEADERS = ['.H', '.hh', '.hpp', '.hxx', '.h++'];
-const CLANG_HEADER_GLOB = `**/*{.h,${CXX_HEADERS.join(',')}}`;
-const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'] as const;
-const HEADER_ROOTS: Record.ReadonlyRecord<string, (at: string, publicHeadersPath?: string) => string> = { ClangTarget: (at, pub) => join(at, pub ?? 'include'), SystemLibraryTarget: Function.identity };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), exportOptions: Schema.optionalKey(Schema.NonEmptyString), targetInputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)).pipe(Schema.optionalKey), swiftlint: Schema.optionalKey(Schema.NonEmptyString) }),
@@ -162,7 +160,7 @@ const describePackage = ({
     };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

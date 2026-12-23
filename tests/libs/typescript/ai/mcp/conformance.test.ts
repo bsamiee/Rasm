@@ -7,7 +7,16 @@ import { Cause, Duration, Effect, FileSystem, Path, Schema, Stream } from 'effec
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { SampleServer } from '#/sample-server';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const RUN = Duration.minutes(2);
+const CONFORMANCE = fileURLToPath(new URL(conformance.bin.conformance, import.meta.resolve('@modelcontextprotocol/conformance/package.json')));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeChecks = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyArray(Schema.Struct({ id: Schema.NonEmptyString, status: Schema.Literals(['SUCCESS', 'FAILURE', 'WARNING', 'INFO']) }))));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SCENARIOS = [
     'server-initialize',
@@ -27,14 +36,8 @@ const SCENARIOS = [
     'dns-rebinding-protection',
     'http-header-validation',
 ] as const;
-const RUN = Duration.minutes(2);
-const CONFORMANCE = fileURLToPath(new URL(conformance.bin.conformance, import.meta.resolve('@modelcontextprotocol/conformance/package.json')));
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeChecks = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyArray(Schema.Struct({ id: Schema.NonEmptyString, status: Schema.Literals(['SUCCESS', 'FAILURE', 'WARNING', 'INFO']) }))));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true, concurrent: true })('official conformance scenarios against the served endpoint', (methods) => {
     methods.effect.each(SCENARIOS)(

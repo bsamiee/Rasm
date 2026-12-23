@@ -3,7 +3,7 @@ import { Array, Effect, Record } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { suiteOf } from '#/suite-builders';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Suite, () => {
     it('preserves independent process boundaries and rejects changed workload, coverage, units, or exact counts', () => {

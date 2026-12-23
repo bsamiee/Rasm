@@ -7,7 +7,7 @@ import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Toast extends Schema.Opaque<Toast>()(Schema.Struct({ id: Schema.String, tone: pipe(ColorScheme.fields.seeds.fields, Struct.omit(['light', 'dark']), Struct.keys, Schema.Literals), text: Schema.String, duration: Schema.optionalKey(Schema.Duration) })) {}
 
@@ -16,8 +16,6 @@ class Props extends Schema.Opaque<Props>()(Schema.Struct({ ground: ColorScheme.G
 const Action = UiSchema.TaggedEnum({ Pushed: { toast: Toast }, Dismissed: { id: Toast.fields.id } });
 
 const Message = UiSchema.TaggedEnum({ Synced: { toasts: Schema.Array(Toast) }, Dismissed: { id: Toast.fields.id } });
-
-// --- [STATE] ---------------------------------------------------------------------------
 
 const queue: Atom.Writable<readonly Toast[], (typeof Action)['Type']> = Atom.writable(
     (): readonly Toast[] => [],
@@ -39,7 +37,7 @@ const queue: Atom.Writable<readonly Toast[], (typeof Action)['Type']> = Atom.wri
 
 const shared = UiAtom.share(queue, { name: 'Toasts' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const component = OpenTui.component({ name: 'Toaster', props: Props, model: Schema.Array(Toast), message: Message, reads: { theme: Theme.shared } }).make({
     init: () => [],

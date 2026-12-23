@@ -2,12 +2,15 @@ import { assert, describe, it } from '@effect/vitest';
 import { encode } from '@rasm/object-model/encode.es5';
 import { Arbitrary, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const Plain = Arbitrary.schema(Schema.Json).pipe(Arbitrary.map(structuredClone));
 const Json = Schema.fromJsonString(Schema.Unknown);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const Plain = Arbitrary.schema(Schema.Json).pipe(Arbitrary.map(structuredClone));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(encode, () => {
     it.prop('writes the same JSON as the native serializer', { tree: Plain }, ({ tree }) => {

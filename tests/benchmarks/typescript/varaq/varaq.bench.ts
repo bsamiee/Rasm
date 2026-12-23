@@ -3,11 +3,20 @@ import { Rank } from '@rasm/varaq/rank';
 import { Array, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const WINDOW = 1;
 const HOST_TAB = 1;
 const EPOCH = 1_760_000_000_000;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const lookUp = (index: ReturnType<typeof Rank.index>) => LOOKUPS.map(({ input }) => Rank.query(index, input).map(({ entry, score, spans }) => ({ key: Rank.entryKey(entry), score, spans })));
+
+const verifyLookups = (found: ReturnType<typeof lookUp>) => assert.deepStrictEqual(found.map(Array.map(Struct.get('key'))), LOOKUPS.map(Struct.get('keys')));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const VISITS = { 2: 4, 3: 3, 5: 2, 4: 1 };
 const RECENT = [HOST_TAB, 2, 3, 5, 4];
 
@@ -37,13 +46,7 @@ const LOOKUPS = [
     { input: 'design system tokens', keys: ['tab:3'] },
 ];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const lookUp = (index: ReturnType<typeof Rank.index>) => LOOKUPS.map(({ input }) => Rank.query(index, input).map(({ entry, score, spans }) => ({ key: Rank.entryKey(entry), score, spans })));
-
-const verifyLookups = (found: ReturnType<typeof lookUp>) => assert.deepStrictEqual(found.map(Array.map(Struct.get('key'))), LOOKUPS.map(Struct.get('keys')));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/varaq', () => {
     it('tab order by recency and tab search', async ({ bench, random }) => {

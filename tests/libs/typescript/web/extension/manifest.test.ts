@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Manifest } from '@rasm/web-extension/manifest';
 import { Option, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Manifest, () => {
     it.each(['1', '1.0', '2.10.2', '3.1.2.4567', '0.1.0.0', '65535.65535.65535.65535'])('accepts version %s', (version) => {

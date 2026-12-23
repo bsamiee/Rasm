@@ -8,7 +8,7 @@ import { Scopes } from '#/ast/scopes';
 import type { Captures } from '#/ast/templates';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ERRORS = { Cause: ['YieldableError'], Data: ['Error', 'TaggedError'], Schema: ['Error', 'TaggedError'] };
 const CATCH_ALLS = { Schema: ['Any', 'Unknown', 'Void'] };

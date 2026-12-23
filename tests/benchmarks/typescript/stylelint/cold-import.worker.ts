@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const started = performance.now();
 const loaded: unknown = await import(String(workerData));

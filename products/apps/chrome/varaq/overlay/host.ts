@@ -3,7 +3,7 @@ import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
 import { release } from '#/overlay/release';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GUARD = Symbol.for(Defaults.ports.overlay);
 
@@ -71,7 +71,7 @@ const mountHost = (port: chrome.runtime.Port, open: typeof Message.HostIn.cases.
     } as const;
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 (GUARD in globalThis || !Reflect.set(globalThis, GUARD, true) ? undefined : browser.runtime.onConnect)?.addListener((candidate) => {
     UndefinedOr.match(candidate.name === Defaults.hostPort ? candidate : undefined, {

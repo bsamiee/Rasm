@@ -9,7 +9,7 @@ import { BidiInfo } from '#/text/bidi';
 import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Placement = { ...Struct.Record(['level', 'source'], Schema.Natural), span: Span };
 const Run = Schema.Union([

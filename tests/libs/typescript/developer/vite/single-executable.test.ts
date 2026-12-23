@@ -10,7 +10,7 @@ import { Zip } from 'effect/encoding';
 import { build } from 'vite';
 import { assert, expect, it } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = it.extend('project', async ({}, { onCleanup }) => {
     const folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-single-executable-'));

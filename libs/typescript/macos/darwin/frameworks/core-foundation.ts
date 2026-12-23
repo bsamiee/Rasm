@@ -9,8 +9,6 @@ import { sdk } from '#/sdk';
 type PropertyList<Leaf = never> = string | number | bigint | boolean | Uint8Array | DateTime.DateTime | Leaf | readonly PropertyList<Leaf>[] | { readonly [key: string]: PropertyList<Leaf> };
 type Value = PropertyList<URL | X509Certificate>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/frameworks/core-foundation/CoreFoundation', {
     make: Effect.gen(function* () {
         const { ffi, functions, symbols } = yield* Ffi;

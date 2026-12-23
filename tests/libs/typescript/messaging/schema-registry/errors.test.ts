@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { SchemaRegistryError } from '@rasm/schema-registry/errors';
 import { Cause } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { label: 'a rate-limited request', cause: new RestError('rate limited', 429, 42_901), reason: { _tag: 'Unavailable', status: 429 } },

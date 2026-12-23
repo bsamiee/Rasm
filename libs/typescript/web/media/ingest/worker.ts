@@ -7,7 +7,7 @@ import { MediaError } from '#/errors';
 import type { probe } from '#/ingest/probe';
 import { Rendition } from '#/rendition';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Rpcs = RpcGroup.make(
     Rpc.make('probe', {
@@ -16,8 +16,6 @@ const Rpcs = RpcGroup.make(
         error: MediaError,
     }),
 );
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/ingest/worker/IngestWorker', {
     make: Effect.gen(function* () {

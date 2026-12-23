@@ -7,7 +7,7 @@ import { Installation } from '#/application/installation';
 import type { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client.node';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Location: Schema.Codec<URL, string> = Schema.String.pipe(
     Schema.decodeTo(Schema.instanceOf(URL), {
@@ -20,8 +20,6 @@ const Location: Schema.Codec<URL, string> = Schema.String.pipe(
 );
 
 const Application = Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Schema.Literals(['release', 'beta'])), drivenBy: Installation.fields.claim });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeLocation = Schema.decodeOption(Location);
 
@@ -153,8 +151,6 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
         }),
     };
 });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class ApplicationCatalog extends Context.Service<ApplicationCatalog>()('@rasm/macos-automation/application/catalog.node/ApplicationCatalog', { make }) {
     static readonly Location = Location;

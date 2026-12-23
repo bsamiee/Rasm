@@ -4,15 +4,15 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 const { it } = Workspace;
 const ENGINE = { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n' };
 const enabling = (plugins: readonly string[], EngineAssociation = '../Engine') => Formatter.formatJson({ FileVersion: 3, EngineAssociation, Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects', () => {
     it('infers a project per descriptor, none for a plug-in the engine installs, and links a plug-in to the project of each native package', async ({ workspace }) => {

@@ -2,7 +2,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Effect, Option, Schema, SchemaGetter, pipe } from 'effect';
 import { Color } from '#/color';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ansi = (level: number) =>
     Array.makeBy(8, (bits) => {
@@ -16,7 +16,7 @@ const LEVELS = Array.prepend(
     0,
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Depth = Schema.TaggedUnion({ Indexed: { bits: Schema.Literals([4, 8]) }, Direct: { bits: Schema.Literal(24) } });
 
@@ -26,11 +26,7 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
     ),
     reported: Color.Css.pipe(Schema.OptionFromNullOr, Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
 }) {
-    // --- [SCHEMAS]
-
     static readonly Code = Schema.TaggedUnion({ Indexed: { index: Schema.Int, color: Color }, Direct: { color: Color } });
-
-    // --- [PALETTE]
 
     static readonly #xterm = pipe(
         Array.cartesianWith(Array.cartesian(LEVELS, LEVELS), LEVELS, ([red, green], blue) => [red, green, blue] as const),
@@ -47,8 +43,6 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
     get palette(): Array.NonEmptyReadonlyArray<Color> {
         return Array.map(Terminal.#xterm, (fallback, index) => Option.getOrElse(this.reported[index] ?? Option.none(), () => fallback));
     }
-
-    // --- [QUANTIZATION]
 
     quantize(color: Color, { background, level = {}, separation }: Omit<NonNullable<Parameters<Color['nearest']>[1]>, 'method'> = {}) {
         const shown = color.compositeOver(background).toGamut({ space: spaces.sRGB });

@@ -9,10 +9,6 @@ import { Action } from '@rasm/macos-automation/action';
 import { Duration, Effect, Result, Schema } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { container, control, frame, installation, instance, open, window } = SyntheticApplication;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeView = Schema.decodeUnknownEffect(Tools.viewWithObject.parametersSchema);
@@ -24,6 +20,10 @@ const encodeInspect = Schema.encodeEffect(Tools.inspect.successSchema);
 const encodeAct = Schema.encodeEffect(Tools.act.successSchema);
 const readChildren = Schema.decodeUnknownEffect(Schema.Struct({ children: Schema.Array(Schema.Unknown), _tag: Schema.optionalKey(Schema.Never), locator: Schema.optionalKey(Schema.Never) }));
 const displayed = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ ref: Schema.Int, label: Schema.Unknown, value: Schema.Unknown, _tag: Schema.optionalKey(Schema.Never), locator: Schema.optionalKey(Schema.Never), positional: Schema.optionalKey(Schema.Never) })));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { container, control, frame, installation, instance, open, window } = SyntheticApplication;
 const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<typeof open>[0]>['client'] = {}) {
     const main = container(1, '["AXWindow","Canvas"]', { title: 'Canvas', window: window.number, children: [control(2, '["AXWindow","Canvas","AXButton"]', { text: 'Fill', positional: true, frame: window.frame })] });
     const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [main] }), client });
@@ -31,7 +31,9 @@ const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<type
     return application;
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DECODING]
 
 it.effect.each([
     { given: { duration: 300, annotations: true }, field: 'duration', reason: 'not taken with' },
@@ -98,6 +100,8 @@ it.effect('rejects non-positive wait bounds and decodes positive wait millisecon
         assert.deepStrictEqual(accepted.wait, Duration.millis(1));
     }),
 );
+
+// --- [ENCODING]
 
 it.effect.each([
     { state: 'nominal', reading: { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_NORMAL', freePercentage: 61 }, thermal: 'kOSThermalPressureLevelNominal', advisory: { user: 'kIOSystemLoadAdvisoryLevelOK', battery: 'kIOSystemLoadAdvisoryLevelGreat' }, lowPowerMode: false }, expected: { memory: { freePercentage: 61 } } },

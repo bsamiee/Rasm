@@ -12,27 +12,18 @@ import { Array, ByteSize, Cause, Config, ConfigProvider, Data, Effect, Option, P
 import type { DockerHost } from '#/docker-host';
 import { Inventory } from '#/inventory';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PORT = 8080;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
-const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Struct({ name: Schema.NonEmptyString, homepage: Schema.URLFromString }) }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
-    // --- [CONSTRUCTION]
-
     static readonly load = (file: string) =>
         Effect.tryPromise({ try: () => import(pathToFileURL(file).href), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load`) }).pipe(
             Effect.flatMap(decodeConfig),
             Effect.map((config) => new Hosting({ root: dirname(file), app: config.default })),
         );
-
-    // --- [CLOUD]
 
     static readonly webhook = Effect.fnUntraced(function* (files: readonly string[]) {
         const hostings = yield* Effect.forEach(files, (file) => Hosting.load(resolve(file)), { concurrency: 'unbounded' });
@@ -61,8 +52,6 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
             }).pipe(Effect.provide(ConfigProvider.layerAdd(Inventory.accountId.pipe(Effect.map((accountId) => ConfigProvider.fromUnknown({ CLOUDFLARE_ACCOUNT_ID: accountId }))), { asPrimary: true }))),
         };
     }
-
-    // --- [LOCAL]
 
     containerStack(site: DockerHost['site']) {
         return Effect.gen({ self: this }, function* () {
@@ -117,6 +106,11 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
         });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
+const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Struct({ name: Schema.NonEmptyString, homepage: Schema.URLFromString }) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ import { Formatter, Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { test as it } from '#/vitest-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
 const REFUSAL = 'Vitest received --browser flag, but no project had a browser configuration.';
@@ -22,7 +22,7 @@ const RECORDED = {
     ),
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { case: 'Vitest configuration', options: undefined, directory: 'attachments' },

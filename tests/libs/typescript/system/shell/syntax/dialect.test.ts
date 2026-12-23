@@ -9,7 +9,7 @@ import { processor } from 'sh-syntax/sync';
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const hang = Effect.gen(function* () {
     const [started, released] = yield* Effect.all([Deferred.make<void>(), Ref.make(false)]);
@@ -34,7 +34,7 @@ const hang = Effect.gen(function* () {
     return { fiber, released: Ref.get(released) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(installedDialects.layer, { excludeTestServices: true })('installed dialects', (suite) => {
     suite.effect.each<{ readonly shell: string; readonly startup: string; readonly probed: (dialect: Dialect) => unknown; readonly expected: unknown; readonly source: string; readonly args: readonly string[] }>([

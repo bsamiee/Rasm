@@ -5,7 +5,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
 const BLACK = Color.of(spaces.sRGB, [0, 0, 0]);

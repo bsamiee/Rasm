@@ -33,11 +33,7 @@ import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import type { Raster } from '#/image/raster';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Leaf = { readonly name: string; readonly value: unknown; readonly type: string | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const U16 = getU16Codec({ endian: Endian.Big });
 const I16 = getI16Codec({ endian: Endian.Big });
@@ -53,21 +49,9 @@ const ENTRY = getStructCodec([
     ['channels', getTupleCodec([U16, U16, U16, U16])],
 ]);
 
-const text = (prefix: FixedSizeCodec<number>) =>
-    transformCodec(
-        addCodecSizePrefix(
-            getBytesCodec(),
-            transformCodec(
-                prefix,
-                (bytes: number) => bytes / 2,
-                (units: number) => units * 2,
-            ),
-        ),
-        (value: string) => getArrayCodec(U16, { size: 'remainder' }).encode(Array.makeBy(value.length + 1, (index) => (index === value.length ? 0 : value.charCodeAt(index)))),
-        (bytes: ReadonlyUint8Array) => UTF16.decode(bytes).replace(/\0$/v, ''),
-    );
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+type Leaf = { readonly name: string; readonly value: unknown; readonly type: string | undefined };
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Kind = Schema.Literals(['global', 'spot', 'process']);
@@ -90,13 +74,9 @@ const Document = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unkno
 const Reference = Schema.TemplateLiteralParser(['{', Schema.String, '}']);
 
 class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('Palette')({ name: Schema.optionalKey(Schema.String), groups: Schema.Array(Group).pipe(Schema.withConstructorDefault(Effect.succeed([]))), swatches: Schema.Array(Swatch).pipe(Schema.withConstructorDefault(Effect.succeed([]))) }) {
-    // --- [SCHEMAS]
-
     static readonly Swatch = Swatch;
     static readonly Group = Group;
     static readonly Harmony = Harmony;
-
-    // --- [CONSTRUCTORS]
 
     static readonly fromHarmony = (seed: Color, rule: typeof Harmony.Type): Palette =>
         Palette.make({
@@ -164,7 +144,11 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             return { dominant: Array.headNonEmpty(ordered).color, palette: Palette.make({ swatches: ordered.filter(({ weight }) => weight > 0).map(({ color }) => Swatch.make({ name: color.toHex(), value: { _tag: 'Color', color } })) }) };
         });
 
-    // --- [DECODERS]
+    get allSwatches(): readonly Swatch[] {
+        return [...this.swatches, ...this.groups.flatMap((group) => group.swatches)];
+    }
+
+    // --- [DECODING]
 
     static readonly fromAse = (bytes: Uint8Array) =>
         Result.gen(function* () {
@@ -263,13 +247,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             });
         });
 
-    // --- [QUERIES]
-
-    get allSwatches(): readonly Swatch[] {
-        return [...this.swatches, ...this.groups.flatMap((group) => group.swatches)];
-    }
-
-    // --- [ENCODERS]
+    // --- [ENCODING]
 
     toAse() {
         return Result.try({
@@ -328,7 +306,21 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
     }
 }
 
-// --- [FORMATS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const text = (prefix: FixedSizeCodec<number>) =>
+    transformCodec(
+        addCodecSizePrefix(
+            getBytesCodec(),
+            transformCodec(
+                prefix,
+                (bytes: number) => bytes / 2,
+                (units: number) => units * 2,
+            ),
+        ),
+        (value: string) => getArrayCodec(U16, { size: 'remainder' }).encode(Array.makeBy(value.length + 1, (index) => (index === value.length ? 0 : value.charCodeAt(index)))),
+        (bytes: ReadonlyUint8Array) => UTF16.decode(bytes).replace(/\0$/v, ''),
+    );
 
 const ASE = {
     file: getHiddenPrefixCodec(
@@ -436,8 +428,6 @@ const ACO = {
 } as const;
 
 const DTCG = Record.fromIterableWith([spaces.sRGB, spaces.sRGB_Linear, spaces.HSL, spaces.HWB, spaces.Lab, spaces.LCH, spaces.OKLab, spaces.OKLCH, spaces.P3, spaces.A98RGB, spaces.ProPhoto, spaces.REC_2020, spaces.XYZ_D65, spaces.XYZ_D50], (space) => [space.cssId, space] as const);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeReference = Schema.decodeUnknownOption(Reference);
 

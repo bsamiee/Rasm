@@ -7,16 +7,15 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Number, Option, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Hue = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 }));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
 const BACKDROPS = [Color.of(spaces.sRGB, [0, 0, 0]), WHITE] as const;
 const GLARED = ViewingConditions.of({ white: WHITE, luminance: 80, surround: 4, glare: 0.03 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
-
-const Hue = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const cover = (stops: Array.NonEmptyReadonlyArray<Color>) => Array.flatMap(stops, (stop) => Array.map(BACKDROPS, (backdrop) => stop.compositeOver(backdrop)));
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { Engine } from '@rasm/claude-harness/session/engine';
 import { Chunk, Effect, HashSet, MutableRef, Option, Ref, SubscriptionRef } from 'effect';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Engine, () => {
     it.effect('submits a message to an idle session, sends it to an idle agent, and appends it to a running turn of either', () =>

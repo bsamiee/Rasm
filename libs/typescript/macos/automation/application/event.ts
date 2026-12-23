@@ -5,7 +5,7 @@ import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 import { omitDefault } from '#/omit-default';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const container = { container: Element.Ref, ...Struct.pick(Element.cases.container.fields, ['kind', 'title']) };
 const control = { control: Element.Ref, kind: Element.cases.control.fields.kind };

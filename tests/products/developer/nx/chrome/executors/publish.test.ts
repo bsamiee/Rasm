@@ -9,14 +9,12 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const account = { publisher: 'publisher-7', credential: 'access-9', item: 'jpignaibiiemhngfjkcpokkamffknabf' };
 const extension = { manifest_version: 3, name: 'Clipper', version: '1.2.3' };
 const itemPath = `v2/publishers/${account.publisher}/items/${account.item}`;
 const request = { status: `GET /${itemPath}:fetchStatus`, upload: `POST /upload/${itemPath}:upload`, review: `POST /${itemPath}:publish` };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const revision = (state: string, version: string) => ({ state, distributionChannels: [{ crxVersion: version }] });
 
@@ -50,7 +48,7 @@ const test = Workspace.it.extend('publishArchive', async ({ workspace }) => {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { store: 'publishes the version', held: { publishedItemRevisionStatus: revision('PUBLISHED', extension.version) }, asked: [request.status] },

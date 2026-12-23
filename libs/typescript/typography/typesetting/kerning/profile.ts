@@ -6,16 +6,14 @@ import type { Face } from '#/font/face';
 import { Outline } from '#/shaping/outline';
 import type { ShapedText } from '#/shaping/shaped-text';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Side = 'left' | 'right';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SIDES = { left: { extreme: Number.ReducerMin, inward: 1 }, right: { extreme: Number.ReducerMax, inward: -1 } } as const satisfies Record<Side, { readonly extreme: typeof Number.ReducerMin; readonly inward: number }>;
 const FOLLOWING_RISE = { left: { lifted: 1, raised: 0 }, right: { lifted: 0, raised: 1 } } as const satisfies Record<Side, { readonly lifted: number; readonly raised: number }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Side = 'left' | 'right';
 
 class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; readonly right: ReadonlyMap<number, number>; readonly advance: number; readonly bandsPerEm: number }> {
     static readonly of = (shaped: ShapedText, face: Pick<Face, 'font' | 'unitsPerEm'>, { bandsPerEm = face.unitsPerEm, scale = 1 }: { readonly bandsPerEm?: number; readonly scale?: number } = {}) => {

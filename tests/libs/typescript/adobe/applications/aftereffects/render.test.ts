@@ -8,11 +8,11 @@ import { Effect } from 'effect';
 import { vi } from 'vitest';
 import { FakeAfterEffects, afterEffectsTestLayer } from '#/fake-after-effects';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WRITTEN = hostValue<Parameters<typeof render>[1]>({ nativePath: '/plugin/frame.png' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(afterEffectsTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect(

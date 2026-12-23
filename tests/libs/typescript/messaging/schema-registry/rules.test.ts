@@ -7,11 +7,11 @@ import { Chunk, Effect, Layer, MutableRef, Redacted, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { memoryRegistry } from '#/memory-registry';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const passThrough = (type: string): RuleExecutor => ({ configure: () => undefined, type: () => type, transform: (_context, message) => Promise.resolve(message), close: () => undefined });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'unwraps redacted rule configuration for the Confluent client',

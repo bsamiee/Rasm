@@ -11,17 +11,13 @@ import { type Rpc, type RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CHANGED = ['notifications/tools/list_changed', 'notifications/resources/list_changed', 'notifications/prompts/list_changed'] as const;
-const HOST = { token: 'first', available: true, outage: false };
-const UNSEEN = { rejected: 0, stale: 0, invalid: 0, refused: 0 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Echoed = Schema.Struct({ echoed: Schema.String });
-const isStaleCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('tools/call'), params: Schema.Struct({ name: Schema.Literal('ephemeral') }) }));
-const isTemplateListCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('resources/templates/list'), params: Schema.optionalKey(Schema.Struct({ cursor: Schema.optionalKey(Schema.String) })) }));
 const Ping = Toolkit.make(Tool.make('ping_peer', { success: Schema.String }));
 const Tools = Toolkit.make(
     Tool.make('echo', { description: 'Echoes its value', parameters: Schema.Struct({ value: Schema.String }), success: Echoed }),
@@ -31,6 +27,8 @@ const Tools = Toolkit.make(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isStaleCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('tools/call'), params: Schema.Struct({ name: Schema.Literal('ephemeral') }) }));
+const isTemplateListCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('resources/templates/list'), params: Schema.optionalKey(Schema.Struct({ cursor: Schema.optionalKey(Schema.String) })) }));
 const echoed = ({ structuredContent }: { readonly structuredContent?: unknown }) => Schema.decodeUnknownOption(Echoed)(structuredContent);
 const heard = (client: McpTest.Client) => Effect.map(Queue.clear(client.notifications), (notifications) => Array.dedupe(Array.map(notifications, Struct.get('method'))).toSorted());
 const listed = (client: McpTest.Client) =>
@@ -41,6 +39,10 @@ const listed = (client: McpTest.Client) =>
         Effect.map(client.listPrompts(), ({ prompts }) => prompts.some(({ name }) => name === 'greet')),
     ]);
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const HOST = { token: 'first', available: true, outage: false };
+const UNSEEN = { rejected: 0, stale: 0, invalid: 0, refused: 0 };
 const registrations = Layer.mergeAll(
     McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
     ...Array.map(
@@ -142,7 +144,7 @@ const ping = (identity: string) =>
         Effect.map((client) => ({ key: `peer:${identity}`, identity, serves: <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) => Peer.serves(group)({ requests: new Set(PeerTools.Rpcs.requests.keys()) }), client })),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('upstream speaking $protocolVersion', (protocol) => {
     it.live(

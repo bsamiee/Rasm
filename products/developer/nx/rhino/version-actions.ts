@@ -5,13 +5,13 @@ import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Effect, flow, Option, Predicate, Schema, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ManifestOptions = Schema.Struct({ manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), ...Struct.Record(['name', 'source'], Schema.optionalKey(Schema.NonEmptyString)) });
 
 const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distributions: Schema.Array(Schema.Struct({ filename: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const RhinoVersionActions: versionActions['Class'] = versionActions({ options: ManifestOptions, manifests: (_, { manifests }) => manifests, decode: MSBuild.version.decode })({
     readVersion: MSBuild.version.read,

@@ -3,7 +3,7 @@ import { Notifications } from '@rasm/photoshop/notifications';
 import { Effect, Fiber, Option, Queue, Result, Stream } from 'effect';
 import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(photoshopTestLayer, { buildPerTest: true })('Notifications', (it) => {
     it.effect(

@@ -4,12 +4,12 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONFIG_FILES = ['.cargo/config.toml', '.cargo/config'] as const;
 const HOST_TRIPLES: Record.ReadonlyRecord<string, string> = { 'darwin:arm64': 'aarch64-apple-darwin', 'darwin:x64': 'x86_64-apple-darwin', 'linux:x64': 'x86_64-unknown-linux-gnu', 'linux:arm64': 'aarch64-unknown-linux-gnu', 'win32:x64': 'x86_64-pc-windows-msvc', 'win32:arm64': 'aarch64-pc-windows-msvc' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ConfigLayer = Schema.Struct({
     build: Schema.optionalKey(Schema.Struct({ 'target-dir': Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])) })),
@@ -22,8 +22,6 @@ const ConfigLayer = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hostTriple = () => Record.get(HOST_TRIPLES, `${process.platform}:${process.arch}`);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CargoConfig = {
     files: CONFIG_FILES,

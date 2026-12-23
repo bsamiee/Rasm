@@ -25,11 +25,7 @@ import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 import { type RunnerTestCase, test, TestRunner, vi } from 'vitest';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; readonly configuration?: string | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REPORTING = Duration.seconds(5);
 const FILE_HOOK_TIMEOUT = Duration.minutes(2);
@@ -37,52 +33,11 @@ const TEMP_ROOT = realpathSync(tmpdir());
 const NUGET_PACKAGES = join(workspaceRoot, '.cache', '.build', 'nuget', 'packages');
 const DEFAULT_PLUGINS = [await import('nx/src/plugins/package-json'), ProjectJsonProjectsPlugin].map((plugin) => new LoadedNxPlugin(plugin, plugin.name));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const enter = (root: string, variables: NodeJS.ProcessEnv) => {
-    Record.toEntries(variables).forEach(([name, value]) =>
-        UndefinedOr.match(value, {
-            onUndefined: () => {
-                Reflect.deleteProperty(process.env, name);
-            },
-            onDefined: (defined) => {
-                process.env[name] = defined;
-            },
-        }),
-    );
-    setWorkspaceRoot(root);
-    resetWorkspaceContext();
-    daemonClient.reset();
-};
-
-const scheduled = ({ graph, project, target, configuration }: Task) => {
-    const tasks = createTaskGraph(graph, {}, [project], [target], configuration, {});
-    return {
-        tasks,
-        task: Option.getOrThrowWith(
-            Array.findFirst(Record.values(tasks.tasks), (each) => each.target.project === project && each.target.target === target),
-            () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
-        ),
-    };
-};
-
-const stated = <O extends object>({ target }: Pick<ReturnType<typeof scheduled>['task'], 'target'>, context: ExecutorContext): O => {
-    const options = readTargetOptions<O & { readonly commands?: readonly { readonly options?: O }[] }>(target, context);
-    const [step, ...others] = context.projectGraph.nodes[target.project]?.data.targets?.[target.target]?.executor === '@rasm/nx:run' ? (options.commands ?? []) : [];
-    return step?.options === undefined || others.length > 0 ? options : step.options;
-};
-
-const strings = (value: unknown, field: string): readonly { readonly field: string; readonly path: string }[] => (Predicate.isObjectOrArray(value) ? Object.entries(value).flatMap(([key, each]) => strings(each, `${field}.${key}`)) : [value].filter(Predicate.isString).map((path) => ({ field, path })));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; readonly configuration?: string | undefined };
 
 class Workspace {
-    // --- [LIFECYCLE]
-
     readonly #held;
     readonly #environment;
     readonly #entered = Effect.acquireDisposable(Effect.sync(() => this.#enter()));
@@ -97,6 +52,8 @@ class Workspace {
         held.use(this.#enter());
         this.#held = held.move();
     }
+
+    // --- [LIFECYCLE]
 
     #enter() {
         using state = new DisposableStack();
@@ -326,6 +283,45 @@ class Workspace {
         }).pipe(Effect.runPromise);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])) }));
+
+const enter = (root: string, variables: NodeJS.ProcessEnv) => {
+    Record.toEntries(variables).forEach(([name, value]) =>
+        UndefinedOr.match(value, {
+            onUndefined: () => {
+                Reflect.deleteProperty(process.env, name);
+            },
+            onDefined: (defined) => {
+                process.env[name] = defined;
+            },
+        }),
+    );
+    setWorkspaceRoot(root);
+    resetWorkspaceContext();
+    daemonClient.reset();
+};
+
+const scheduled = ({ graph, project, target, configuration }: Task) => {
+    const tasks = createTaskGraph(graph, {}, [project], [target], configuration, {});
+    return {
+        tasks,
+        task: Option.getOrThrowWith(
+            Array.findFirst(Record.values(tasks.tasks), (each) => each.target.project === project && each.target.target === target),
+            () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
+        ),
+    };
+};
+
+const stated = <O extends object>({ target }: Pick<ReturnType<typeof scheduled>['task'], 'target'>, context: ExecutorContext): O => {
+    const options = readTargetOptions<O & { readonly commands?: readonly { readonly options?: O }[] }>(target, context);
+    const [step, ...others] = context.projectGraph.nodes[target.project]?.data.targets?.[target.target]?.executor === '@rasm/nx:run' ? (options.commands ?? []) : [];
+    return step?.options === undefined || others.length > 0 ? options : step.options;
+};
+
+const strings = (value: unknown, field: string): readonly { readonly field: string; readonly path: string }[] => (Predicate.isObjectOrArray(value) ? Object.entries(value).flatMap(([key, each]) => strings(each, `${field}.${key}`)) : [value].filter(Predicate.isString).map((path) => ({ field, path })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

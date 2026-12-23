@@ -5,11 +5,13 @@ import { assert, describe, it } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const csv = (header: string, rows: readonly (readonly (number | string)[])[]) => [header, ...rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(','))].join('\n');
-
 const outline = ({ surahs }: Pick<Corpus, 'surahs'>) => surahs.map(({ number, ayahs }) => [number, ayahs.map((ayah) => [ayah.number, ayah.text])]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const csv = (header: string, rows: readonly (readonly (number | string)[])[]) => [header, ...rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(','))].join('\n');
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/quran', () => {
     it('Hafs corpus from CSV rows and as rendered surahs', async ({ bench }) => {

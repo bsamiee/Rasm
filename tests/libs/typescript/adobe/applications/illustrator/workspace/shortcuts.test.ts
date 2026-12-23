@@ -5,11 +5,6 @@ import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.
 import { Effect, Schema } from 'effect';
 import { installIllustrator } from '#/install-illustrator';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PRESET_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 1 /FileName [ 6 4d7953657473 ] } }' };
-const CUSTOM_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 0 /FileName [ 6 4d7953657473 ] } }' };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readRows = Effect.fnUntraced(function* (...files: Parameters<typeof installIllustrator>) {
@@ -18,7 +13,12 @@ const readRows = Effect.fnUntraced(function* (...files: Parameters<typeof instal
     return rows;
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PRESET_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 1 /FileName [ 6 4d7953657473 ] } }' };
+const CUSTOM_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 0 /FileName [ 6 4d7953657473 ] } }' };
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('readIllustratorShortcuts', (suite) => {
     suite.effect.each([

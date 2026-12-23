@@ -10,12 +10,12 @@ import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environmen
 import { expect, vi } from 'vitest';
 import { test } from '#/vitest-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "packages/*"] }' };
 const A = { 'libs/a/package.json': '{ "name": "a", "type": "module" }' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { config: 'a Vite config stating test', files: { 'libs/a/vite.config.ts': 'export default { test: {} };\n' }, tested: { a: 'libs/a/vite.config.ts' } },

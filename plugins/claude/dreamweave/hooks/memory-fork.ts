@@ -6,7 +6,7 @@ import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
 import { Settings } from '#/hooks/state/settings';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const JUDGE_PROMPT = [
     'Read ONLY the latest turn. Save a memory only for one of these, seen in this turn:',
@@ -27,7 +27,7 @@ const CAPTURE_AGENT_PROMPT = [
     'If a tool result reports index.py validation errors, fix them before stopping. When done, reply with one concise summary line.',
 ].join('\n');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class CaptureVerdict extends Schema.Opaque<CaptureVerdict>()(
     Schema.TaggedStruct('Capture', { facts: Schema.NonEmptyArray(Schema.Struct({ kind: Schema.Literals(['trap', 'mistake']), claim: Schema.NonEmptyString, evidence: Schema.NonEmptyString, expiry: Schema.NonEmptyString })), candidateStems: Schema.Array(Schema.String) }),
@@ -92,8 +92,6 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
         }),
     );
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const memoryFork = Effect.fnUntraced(function* (folder: string, ownerPrompt: Option.Option<string>) {
     const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);

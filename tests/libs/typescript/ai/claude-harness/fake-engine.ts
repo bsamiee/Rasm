@@ -2,17 +2,16 @@ import { makeEngine } from '@rasm/claude-harness/host/engine';
 import type { Child, ChildOpenArgs, ChildPiece, EngineInterface, FsBytes, FsReadBytesOptions, FsReadOptions, FsReadTextOptions, StoreCondition, StoreDeleteResult, StoreRead, StoreSetResult } from 'claude-code';
 import { Array, Effect, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Schema, SubscriptionRef } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const token = Schema.decodeUnknownSync(Schema.declare((held): held is Child => typeof held === 'string' && held.startsWith('child-')));
-const child = token('child-1');
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const token = Schema.decodeUnknownSync(Schema.declare((held): held is Child => typeof held === 'string' && held.startsWith('child-')));
 const unconfigured = (): never => {
     throw new Error('Unconfigured fake engine operation');
 };
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const child = token('child-1');
 const defaultSession = {
     cwd: unconfigured,
     root: unconfigured,
@@ -35,9 +34,6 @@ const defaultSession = {
     authorize: unconfigured,
     identity: unconfigured,
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const FakeEngine = {
     child,
     children: (reply: (argv: readonly string[]) => { readonly stdout?: string; readonly code?: number; readonly pid?: number } | Error) => {

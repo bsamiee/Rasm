@@ -4,7 +4,7 @@ import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { Effect, Layer } from 'effect';
 import { HttpClient } from 'effect/http';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const memoryRegistry = {
     layer: Layer.effect(

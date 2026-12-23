@@ -10,7 +10,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Layer, Option, Record, Result, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const iconOf = (content: string) => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${content}</svg>`).pipe(Effect.map((master) => Icon.of(master)));
 

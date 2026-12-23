@@ -16,18 +16,25 @@ import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { DockerHost } from '#/docker-host';
 import settings from '#/Pulumi.json' with { type: 'json' };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const withoutUpdate = { update: Option.none<number>(), outputs: Record.empty<string, automation.OutputValue>() };
 const operations = {
     up: (stack: automation.Stack, options: automation.UpOptions) => stack.up({ ...options, runProgram: true }).then(({ summary, outputs }) => ({ update: Option.some(summary.version), outputs: Record.filter(outputs, ({ secret }) => !secret) })),
     preview: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, runProgram: true, diff: true }).then(() => withoutUpdate),
     destroy: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: (options.exclude?.length ?? 0) === 0 }).then(() => withoutUpdate),
 };
+const withoutUpdate = { update: Option.none<number>(), outputs: Record.empty<string, automation.OutputValue>() };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, description: Schema.NonEmptyString, repository: Schema.Struct({ url: Schema.TemplateLiteralParser(['git+https://github.com/', Schema.NonEmptyString, '/', Schema.NonEmptyString, '.git']) }) }));
+
+class StackError extends ReasonError.tagged<StackError>()('StackError', { Failed: { operation: Schema.String, step: Schema.Literals(['open', 'run']) } }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CODECS]
+
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 const decodeSecrets = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 const decodeDeployTokens = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'PULUMI_ACCESS_TOKEN'], Schema.NonEmptyString)));
@@ -48,11 +55,7 @@ const encodeStackResult = Schema.encodeEffect(
     ),
 );
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class StackError extends ReasonError.tagged<StackError>()('StackError', { Failed: { operation: Schema.String, step: Schema.Literals(['open', 'run']) } }) {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CHECKOUT]
 
 const readPackageManifest = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'package.json'))).pipe(Effect.flatMap(decodePackageManifest));
 const checkout = Effect.map(run(['git', 'rev-parse', 'HEAD'], { cwd: workspaceRoot }), ({ stdout }) => stdout.trim());
@@ -161,5 +164,7 @@ const stacks = Command.make(
         );
     }),
 );
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 stacks.pipe(Command.run({ version: '0.0.0' }), Effect.provide(layer), runMain());

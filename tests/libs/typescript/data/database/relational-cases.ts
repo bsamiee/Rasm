@@ -8,7 +8,7 @@ import { Table } from '@rasm/database/schema/table';
 import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Fiber, Option, Order, Result, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver } from 'effect/sql';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const volume = 501;
 const newest = 2;
@@ -16,7 +16,7 @@ const int64 = { minimum: -(2n ** 63n), maximum: 2n ** 63n - 1n };
 const ids = ['01900000-0000-7000-8000-000000000000', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000000003'] as const;
 const marks = { open: '[', close: ']' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Text = Schema.String.check(Schema.makeFilter((text) => text.isWellFormed() && !text.includes('\0'), { expected: 'well-formed text without U+0000' }));
 const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
@@ -57,6 +57,14 @@ const accounts = Table.make(
 );
 const notes = Table.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { search: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' }) } });
 const fragments = Table.make('fragments', notes.schema.fields, { search: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Trigram() } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
+const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });
 const searches = [
@@ -72,14 +80,12 @@ const searches = [
     { table: fragments, text: '%', titles: [] },
     { table: fragments, text: '_', titles: [] },
 ];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const epoch = DateTime.makeUnsafe('2026-01-01T00:00:00.000Z');
 const event = (id: string, tenant: number, seconds: number) => events.schema.make({ id, tenant, at: DateTime.add(epoch, { seconds }), kind: 'view', note: null });
 const account = (id: string, email: string, deletedAt: DateTime.Utc | null) => ({ id, email, deletedAt, profile: { plan: 'pro' } });
-const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
-const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
 const relationalCases = {
     register(it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier | typeof Engine.Search.Identifier>, dialect: { readonly fault: (error: unknown) => unknown; readonly unique: unknown; readonly reference: unknown; readonly isolated: number }) {
         it.effect(

@@ -11,13 +11,13 @@ import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MODES = { headless: 'test', ui: 'test', bench: 'bench', viewport: 'bench' } as const;
 const GPU_AUTO: Record.ReadonlyRecord<string, 'metal' | 'vulkan'> = { darwin: 'metal', linux: 'vulkan' };
 const TIMED = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeTotals = Schema.decodeUnknownEffect(Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.FiniteFromString, failures: Schema.FiniteFromString, errors: Schema.FiniteFromString }));
 
@@ -25,7 +25,7 @@ const decodeTotals = Schema.decodeUnknownEffect(Schema.Struct({ tests: Schema.Fi
 
 const flagged = (flag: string, value: string | number | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [flag, `${entry}`] });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const testHost = executor(
     Schema.Struct({

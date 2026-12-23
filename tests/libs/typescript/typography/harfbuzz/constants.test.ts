@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Schema } from 'effect';
 import { tagFromString, tagToString } from 'harfbuzzjs/constants';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { text: 'GSUB', tag: 0x47_53_55_42, written: 'GSUB' },

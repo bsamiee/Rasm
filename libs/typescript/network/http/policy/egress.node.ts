@@ -6,7 +6,7 @@ import { Dns, NetAddress } from 'effect/net';
 import { HttpSecurityError } from '#/errors';
 import type { Egress } from '#/policy/egress';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const NodeEgress = {
     layer: (egress: Egress): Layer.Layer<HttpClient.HttpClient, never, Dns.Dns> =>

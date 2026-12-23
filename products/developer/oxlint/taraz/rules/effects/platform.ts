@@ -8,7 +8,7 @@ import { Scopes } from '#/ast/scopes';
 import { Templates } from '#/ast/templates';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const OUTPUT = new Set(['lines', 'streamLines', 'streamString', 'string']);
 const LOCATIONS = new Set(['dirname', 'filename']);

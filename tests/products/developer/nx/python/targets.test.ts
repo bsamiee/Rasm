@@ -8,7 +8,7 @@ import { Record, Schema } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const EXITED = { errors: [{ reason: { _tag: 'Exited', code: 1 } }] };
 const PASSED = { success: true };
@@ -18,7 +18,7 @@ const VERSIONED = 'from packaging.version import Version\n\n\ndef parsed(text: s
 const SOURCED = { tool: { uv: { sources: { library: { workspace: true } } } } };
 const ENVIRONMENTS = { environmentPath: 'tmp/environments/{projectName}' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for(['.', 'nested'])('keeps the checker and test environments of a member apart under a uv root at %s', async (folder, { workspace, lock, root, member }) => {
     lock({ ...Record.mapKeys({ ...root({ dev: ['mypy'], test: ['pytest>=8'] }), ...member('proj/library', {}, ONE), ...TESTED }, (file) => posix.join(folder, file)), 'pytest.toml': '[pytest]\n' }, folder);

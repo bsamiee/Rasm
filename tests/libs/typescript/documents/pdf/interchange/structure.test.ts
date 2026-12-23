@@ -13,7 +13,7 @@ import { Array, Effect, Optic, Option, Schema } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const standard = (type: (typeof Role.cases.Standard.Type)['type']) => Role.cases.Standard.make({ type });
 
@@ -22,7 +22,7 @@ const element = (name: string, role: Role, kids: readonly (typeof Structure.Node
 
 const marked = (mcid: number, page = 0) => Structure.Node.cases.Content.make({ page, mcid, stream: Option.none() });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('structure roles', () => {
     it.prop('spells heading levels as H and their number', { level: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) }, ({ level }) => {

@@ -5,12 +5,12 @@ import { PdfError } from '#/errors';
 import { Metadata } from '#/interchange/metadata';
 import { Ghostscript } from '#/prepress/ghostscript';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LEVELS = ['1b', '2b', '3b', 'x1a', 'x3', 'x4'] as const satisfies readonly Standard[];
 const FAMILIES: Partial<Record<(typeof Standard.facts)[Standard]['family'], { readonly device: string; readonly subtype: string; readonly info: typeof Metadata.Info.Type }>> = { A: { device: 'PDFA', subtype: 'GTS_PDFA1', info: {} }, X: { device: 'PDFX', subtype: 'GTS_PDFX', info: { Trapped: 'False' } } };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Name = <const L extends readonly [string, ...string[]]>(literals: L) => Schema.Literals(literals).pipe(Schema.decodeTo(Schema.Struct({ name: Schema.Literals(literals) }), { decode: SchemaGetter.transform((name) => ({ name })), encode: SchemaGetter.transform(({ name }) => name) }));
 const Downsample = Name(['Subsample', 'Average', 'Bicubic']);
@@ -49,7 +49,7 @@ class Parameters extends Schema.Opaque<Parameters>()(
     }).check(Schema.makeFilter(({ OutputIntent: intent, OutputICCProfile: profile }) => intent === undefined || profile === undefined || 'OutputICCProfile or OutputIntent, not both')),
 ) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeParameters = Schema.decodeEffect(Parameters);
 

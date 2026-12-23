@@ -6,15 +6,11 @@ import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { Array, Effect, Layer, ManagedRuntime, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const P_CORE_FLOOR = 0.98;
 const SAMPLES = 5;
 const SPAN = 100;
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const runtime = Processes.make.pipe(Layer.effect(Processes), Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make)]), Layer.provide(Layer.effect(Ffi, Ffi.make)), (layer) => ManagedRuntime.make(layer));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,6 +23,8 @@ const spent = async <A>(work: () => Promise<A>) => {
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const runtime = Processes.make.pipe(Layer.effect(Processes), Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make)]), Layer.provide(Layer.effect(Ffi, Ffi.make)), (layer) => ManagedRuntime.make(layer));
 
 const provider = nodeProvider(async ({ time, read }) => {
     const { value, pCoreRatio } = await spent(time);

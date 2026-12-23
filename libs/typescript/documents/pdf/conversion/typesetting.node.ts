@@ -13,8 +13,6 @@ const spelling = Function.memoize((standards: typeof PdfStandard) => Schema.deco
 
 const buffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Typesetting = {
     pdf: Effect.fn('Typesetting.pdf')(function* (
         source: { readonly main: string; readonly inputs?: Readonly<Record<string, string>>; readonly files?: Readonly<Record<string, Uint8Array>>; readonly fonts?: readonly Uint8Array[] },

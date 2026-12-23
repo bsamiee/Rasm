@@ -2,11 +2,11 @@ import { posix } from 'node:path';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MARKETPLACE_FILE = posix.join('.claude-plugin', 'marketplace.json');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const rootOf = (file: string) => posix.dirname(posix.dirname(file));
 

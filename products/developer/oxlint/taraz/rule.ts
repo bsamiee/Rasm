@@ -6,6 +6,10 @@ import { Pipes } from '#/ast/pipes';
 import { type Captures, Templates } from '#/ast/templates';
 import { manifest } from '#/manifest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ROOT = new URL('.', import.meta.url).pathname;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Finding<M extends string> = { readonly node: ESTree.Node; readonly messageId: M; readonly data?: DiagnosticData; readonly captures?: Pieces; readonly to?: string | FixFn | undefined };
@@ -20,11 +24,7 @@ type Definition<M extends string> = Pick<RuleMeta, 'defaultOptions' | 'schema'> 
         readonly check?: { readonly [K in ESTree.Node['type']]?: Handler<ESTree.Node & { readonly type: K }, NoInfer<M>> } & Readonly<Record<string, Handler<ESTree.Node, NoInfer<M>> | undefined>>;
     };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ROOT = new URL('.', import.meta.url).pathname;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Rule = {
     family: <const M extends Readonly<Record<string, string>>>(url: string, rules: { readonly [K in keyof M]: Definition<M[K]> }): Readonly<Record<string, CreateOnceRule>> =>

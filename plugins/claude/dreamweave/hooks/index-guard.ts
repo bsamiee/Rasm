@@ -5,11 +5,7 @@ import { Array, Effect, FileSystem, Match, Option, Path, Record, Schema, Struct 
 import { Memories } from '#/hooks/state/memories';
 import { Settings } from '#/hooks/state/settings';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type NextOf<N extends 'prompt.section' | 'prompt.context' | 'prompt.attachment' | 'skill.prompt' | 'prompt.submit' | 'turn.start' | 'session.end' | 'tool.check' | 'tool.call' | 'tool.offer'> = (input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, HarnessError>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GENERATED = `Memory writes run silently without asking the owner. After writing the file, stop: each write generates \`${Memories.indexName}\`, which loads into context each session, from the \`description\` of every memory file, so never write \`${Memories.indexName}\`. Keep each \`description\` to one specific line of at most 150 characters.`;
 const POINTER: readonly (readonly [RegExp, string])[] = [
@@ -20,7 +16,9 @@ const POINTER: readonly (readonly [RegExp, string])[] = [
 const CUT = /(?<head>### Skill: (?<name>[^\n]+)\n(?:[^\n]+\n)*\n)(?<prefix>(?:(?!### Skill: ).)*?)\n\n\[\.\.\. skill content truncated for compaction; use Read on the skill path if you need the full text\]/gsv;
 const RECALLED_FILE = /\b(?<stem>[0-9a-z]+(?:-[0-9a-z]+)*)\.md\b/gv;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type NextOf<N extends 'prompt.section' | 'prompt.context' | 'prompt.attachment' | 'skill.prompt' | 'prompt.submit' | 'turn.start' | 'session.end' | 'tool.check' | 'tool.call' | 'tool.offer'> = (input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, HarnessError>;
 
 class FilePathInput extends Schema.Opaque<FilePathInput>()(Schema.Struct({ file_path: Schema.NonEmptyString })) {}
 const decodeFilePathInput = Schema.decodeUnknownOption(FilePathInput);
@@ -28,8 +26,6 @@ const decodeFilePathInput = Schema.decodeUnknownOption(FilePathInput);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isDirectTopicFile = (path: Path.Path, folder: string, target: string): boolean => path.dirname(target) === folder && Memories.isTopicFile(path.basename(target));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const indexGuard = {
     syncDirty: Effect.gen(function* () {

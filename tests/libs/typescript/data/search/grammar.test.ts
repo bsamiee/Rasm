@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Grammar } from '@rasm/search/grammar';
 import { Arbitrary, Array, Order, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const grammar = new Grammar({
     scopes: { active: { prefixes: ['/a', ':active'] }, pinned: { prefixes: ['/p'] }, recent: { prefixes: ['/r'] } },

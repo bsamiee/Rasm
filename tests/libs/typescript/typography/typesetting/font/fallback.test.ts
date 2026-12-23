@@ -6,12 +6,12 @@ import { FontFallback } from '@rasm/typography/font/fallback';
 import { Effect, ErrorReporter, Layer } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('FontFallback overrides', (methods) => {
     methods.effect(

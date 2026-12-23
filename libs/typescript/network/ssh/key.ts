@@ -5,17 +5,17 @@ import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
 import { SshError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const maxUint64 = 0xff_ff_ff_ff_ff_ff_ff_ffn;
 const publicKeyLine = /^[a-z][\-0-9a-z]+(?:@[\-.0-9a-z]+)? [+\/0-9A-Za-z]+={0,2}(?: [^\s\p{Cc}\p{Cs}](?:[^\p{Cc}\p{Cs}\u{2028}\u{2029}]*[^\s\p{Cc}\p{Cs}])?)?$/v;
 const printableToken = /^[^\p{Cc}\p{Cs}\u{2028}\u{2029}]+$/v;
-const isPort = Schema.is(Schema.Port);
 const digestAlgorithms = { sha256: Digest.sha256, sha512: Digest.sha512 } as const satisfies Record<SshDigestAlgorithm, Digest.Algorithm>;
 const defaultUserExtensions: Record.ReadonlyRecord<string, string> = { 'permit-X11-forwarding': '', 'permit-agent-forwarding': '', 'permit-port-forwarding': '', 'permit-pty': '', 'permit-user-rc': '' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isPort = Schema.is(Schema.Port);
 const keyError = (detail: string) => SshError.from({ _tag: 'Protocol', detail }, 'ssh-key');
 const tryKey = <A>(detail: string, task: () => Promise<A>) => Effect.tryPromise({ try: task, catch: keyError(detail) });
 
@@ -38,8 +38,6 @@ const sortOptions = (options: Record.ReadonlyRecord<string, string>): Record<str
 const decodeCertDate = (date: Date): Effect.Effect<Option.Option<DateTime.Utc>, SshError> => (Number.isNaN(date.getTime()) ? Effect.succeedNone : Effect.fromOption(DateTime.make(date), keyError('certificate timestamp out of range')).pipe(Effect.asSome));
 
 const toEpochSecondsBigInt = (date: Date): Option.Option<bigint> => Option.liftPredicate(date.getTime(), Number.isFinite).pipe(Option.map((millis) => BigInt(Math.floor(millis / 1000))));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SshKey = {
     PublicKey: Schema.String.check(Schema.makeFilter((line) => Result.isSuccess(parseValidPublicKey(line)), { expected: 'OpenSSH public key' })),

@@ -2,9 +2,11 @@ import docker from '@rasm/nx-docker';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('an upgrade keeps running again after edits to the Containerfile left once the Dockerfile beside it is deleted', async ({ workspace }) => {
     await workspace.write({ 'nx.json': '{}', 'app/project.json': '{ "name": "app" }', 'app/Dockerfile': 'FROM alpine:3.24\n', 'app/Containerfile': 'FROM alpine:3.24\n' }).graph(docker);

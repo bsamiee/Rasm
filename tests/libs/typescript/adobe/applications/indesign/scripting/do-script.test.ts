@@ -7,15 +7,9 @@ import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Cause, Context, Effect, Formatter, Function, Layer, Result, Schema } from 'effect';
 import { vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LABEL = 'Run suite body';
-const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
-const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecifier: () => '/document[@id=1]//page[@id=206]' };
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/scripting/do-script.test/HostLibrary') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,6 +38,13 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
     return { steps: undo.mock.calls.flat(), answers, level: scriptPreferences.userInteractionLevel, restored };
 });
 const decodeReply = Schema.decodeEffect(Completion.UriComponent);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
+const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecifier: () => '/document[@id=1]//page[@id=206]' };
+class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/scripting/do-script.test/HostLibrary') {}
+
 const rolledBack =
     (observe: (error: unknown) => void = Function.constVoid) =>
     (step: () => void): void =>
@@ -58,7 +59,7 @@ const ran = (step: () => void): void => {
     step();
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) }).pipe(Layer.effect(HostLibrary)))('InDesign do script body', (methods) => {
     methods.effect(

@@ -1,6 +1,6 @@
 import manifest from '#/package.json' with { type: 'json' };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const containerImages = manifest.nx.metadata.docker.images;
 

@@ -8,7 +8,7 @@ import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 import type { Tree } from '#/syntax/tree';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Script extends Data.Class<{
     readonly source: string;

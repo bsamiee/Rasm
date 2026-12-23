@@ -5,7 +5,7 @@ import { createR2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.nod
 import { Duration, Record } from 'effect';
 import type { Inventory } from '#/inventory';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const caches = { nixCache: { abortMultipartUpload: Duration.days(2) }, nxCache: { abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(30) } } };
 

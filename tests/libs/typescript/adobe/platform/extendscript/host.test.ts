@@ -5,12 +5,12 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
 import { Arbitrary, Effect, flow, Option, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SUBJECT = 'layer name';
 const PREFERENCES = ['userInteractionLevel', 'measurementUnit', 'enableRedraw', 'locale'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Scalar = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.Null]);
 const Json = Schema.fromJsonString(Schema.Unknown);
@@ -23,7 +23,7 @@ const raising = (error: unknown) => (): never => {
     throw error;
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ExtendScriptHost.reply, () => {
     it.prop(

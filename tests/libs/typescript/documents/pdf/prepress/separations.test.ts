@@ -5,7 +5,7 @@ import { Separations } from '@rasm/pdf/prepress/separations';
 import { Array, Effect } from 'effect';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('ink separations', () => {
     it.effect(

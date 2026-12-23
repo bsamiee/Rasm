@@ -3,13 +3,10 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Option, Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const HALF = Option.some(Length.cases.Percentage.make({ value: 50 }));
 const FRAME = Option.some(Box.make({ x: 0, y: 0, width: 200, height: 100 }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const pixels = (value: number) => Option.some(Length.cases.Absolute.make({ value, unit: 'px' }));
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { Chunk, Clock, Duration, Effect, Fiber, MutableRef, Number, Option, Sche
 import { TestClock } from 'effect/testing';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Store', () => {
     it.effect('recomputes a conflicting update against the winning write', () =>

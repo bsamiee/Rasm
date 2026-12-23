@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Pyproject extends Schema.Opaque<Pyproject>()(
     Schema.Struct({

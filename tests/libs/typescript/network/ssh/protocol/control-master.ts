@@ -4,14 +4,7 @@ import { Destination } from '@rasm/ssh/destination';
 import { Array, Bytes, Effect, FileSystem, Match, Option, Path, Predicate, Record, Ref, Schema, Stream } from 'effect';
 import { Socket } from 'effect/socket';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Field = number | bigint | string | Uint8Array | boolean;
-type Reader = ReturnType<typeof read>;
-type Sender = ReturnType<typeof sender>;
-type Handler<A> = (value: A, send: Sender) => Effect.Effect<void, Socket.SocketError>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const mux = { hello: 0x00_00_00_01, version: 4, aliveCheck: 0x10_00_00_04, proxy: 0x10_00_00_0f, alive: 0x80_00_00_05, proxyOk: 0x80_00_00_0f, pid: 4242 } as const;
 const channel = { open: 90, confirm: 91, windowAdjust: 93, data: 94, extendedData: 95, eof: 96, request: 98, success: 99, failure: 100 } as const;
@@ -19,7 +12,16 @@ const sftp = { init: 1, version: 2, open: 3, close: 4, read: 5, fstat: 8, stat: 
 const whole = Number.MAX_SAFE_INTEGER;
 const destination = { name: 'master', host: '127.0.0.1', user: 'tester', identity: { _tag: 'Agent', socket: '/run/agent.sock' }, trust: { _tag: 'HostKeys', keys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'] } } as const;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Field = number | bigint | string | Uint8Array | boolean;
+type Reader = ReturnType<typeof read>;
+type Sender = ReturnType<typeof sender>;
+type Handler<A> = (value: A, send: Sender) => Effect.Effect<void, Socket.SocketError>;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ENCODING]
 
 const word = (value: number) => Uint8Array.from([24, 16, 8, 0], (shift) => (value >>> shift) & 0xff);
 const encode: (field: Field) => Uint8Array = Match.type<Field>().pipe(
@@ -30,6 +32,9 @@ const encode: (field: Field) => Uint8Array = Match.type<Field>().pipe(
     Match.orElse((bytes) => Bytes.concat([word(bytes.length), bytes])),
 );
 const frame = (parts: readonly Uint8Array[]) => encode(Bytes.concat(parts));
+
+// --- [DECODING]
+
 const frames = (data: Uint8Array, found: readonly Uint8Array[] = []): { readonly rest: Uint8Array; readonly found: readonly Uint8Array[] } => {
     const length = data.length >= 4 ? new DataView(data.buffer, data.byteOffset).getUint32(0) : whole;
     return data.length >= 4 + length ? frames(data.subarray(4 + length), [...found, data.subarray(4, 4 + length)]) : { rest: data, found };
@@ -49,6 +54,9 @@ const read = (data: Uint8Array) => {
     };
     return { u8: () => view.getUint8(take(1)), u32: () => view.getUint32(take(4)), u64: () => view.getBigUint64(take(8)), bytes, text: () => new TextDecoder().decode(bytes()) };
 };
+
+// --- [SERVING]
+
 const sender = (write: (chunk: Uint8Array) => Effect.Effect<void, Socket.SocketError>) => {
     const send = (payload: Uint8Array, step: number) =>
         Effect.forEach(

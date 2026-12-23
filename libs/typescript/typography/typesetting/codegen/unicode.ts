@@ -4,7 +4,7 @@ import { Array, Codegen, Effect, FileSystem, Match, Order, Record, Result, Schem
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parseFragment } from 'parse5';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SOURCE = {
     tables: 'https://raw.githubusercontent.com/w3c/mathml-core/41fc7bb115190397debcdfe00512759cf9c354b2/tables/',
@@ -15,7 +15,7 @@ const SOURCE = {
     scripts: ['ROMAN', 'ICELAND', 'TURKISH', 'CROATIAN', 'CENTEURO', 'ROMANIAN', 'GREEK', 'CYRILLIC', 'JAPANESE', 'CHINTRAD', 'KOREAN', 'CHINSIMP'],
 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Em = Schema.Union([Schema.TemplateLiteralParser([Schema.FiniteFromString, 'em']), Schema.TemplateLiteralParser([Schema.FiniteFromString])]);
 class Row extends Schema.Opaque<Row>()(Schema.Struct({ form: Schema.String, lspace: Em, rspace: Em, properties: Schema.String })) {}
@@ -81,7 +81,7 @@ const table = <Fields extends Schema.Struct.Fields>(file: keyof typeof SOURCE.fi
         ),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
     const [fs, entries, categories, inline, italic, scripts] = yield* Effect.all(

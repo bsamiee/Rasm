@@ -10,7 +10,7 @@ import { Array, Effect, Layer, Option, Record, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const THEME = Schema.decodeSync(Theme)({ color: '#000000' });
 const FULL_BLEED = Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="24" height="24"/></svg>').pipe(Effect.map((master) => Icon.of(master)));

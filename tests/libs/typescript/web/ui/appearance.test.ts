@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Appearance } from '@rasm/web-ui/appearance';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     [{ Appearance: '"dark"' }, 'dark'],

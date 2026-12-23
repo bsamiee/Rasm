@@ -4,6 +4,11 @@ import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Protocol {
@@ -29,23 +34,15 @@ interface EndpointFields<P extends Protocol, S extends Schema.Top> {
 
 type EndpointOptions<S extends Schema.Top> = { readonly [K in Exclude<keyof EndpointFields<Protocol, S>, 'protocol' | 'payload' | 'maxBodySize'>]?: EndpointFields<Protocol, S>[K] | undefined } & { readonly maxBodySize?: ByteSize.Input | undefined };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Settings = Schema.Struct({ tolerance: Schema.Duration.check(Schema.makeIsGreaterThanOrEqualTo({ order: Duration.Order })(Duration.zero)), contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'RFC 9110 media type' })) });
-const decodeSettings = Schema.decodeResult(Settings);
+
+const utf8 = Schema.Uint8Array.pipe(
+    Schema.decodeTo(Schema.String, { decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'UTF-8 byte sequence' }, bytes, options) })), encode: SchemaGetter.transform((text) => encoder.encode(text)) }),
+);
 
 class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
-    // --- [CONSTRUCTORS]
-
     static readonly make = <Proto extends Protocol, Payload extends Schema.Top>({ tolerance = Duration.minutes(5), maxBodySize = ByteSize.mebibytes(1), contentType = 'application/json', idPrefix = 'msg_', ...fields }: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) =>
         new Endpoint<Proto, Payload>({ eventType: undefined, deliveryId: undefined, timestamp: undefined, handshake: undefined, ...fields, ...Result.getOrThrow(decodeSettings({ tolerance, contentType })), maxBodySize: ByteSize.fromInputUnsafe(maxBodySize), idPrefix });
-
-    // --- [OPERATIONS]
 
     readonly #codec = utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
     readonly #decode = Schema.decodeEffect(this.#codec);
@@ -97,9 +94,9 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 }
 
-const utf8 = Schema.Uint8Array.pipe(
-    Schema.decodeTo(Schema.String, { decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'UTF-8 byte sequence' }, bytes, options) })), encode: SchemaGetter.transform((text) => encoder.encode(text)) }),
-);
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSettings = Schema.decodeResult(Settings);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

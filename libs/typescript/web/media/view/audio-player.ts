@@ -5,11 +5,11 @@ import { Html, HtmlMount } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
 import { Load } from '#/view/media-load';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const loudest = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: {}, Progressed: { time: Schema.Finite } });
 
@@ -34,8 +34,6 @@ const Listening = Mount.makeStream('AudioListening', {}, (node: HTMLAudioElement
         { concurrency: 'unbounded' },
     ),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const AudioPlayer = Html.component({
     name: 'AudioPlayer',

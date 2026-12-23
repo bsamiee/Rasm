@@ -12,12 +12,23 @@ import { Effect, Layer, Option, Result, Schema, Semaphore, Stream, Struct } from
 import { InDesignTools } from '#/tools';
 import { typesetting } from '#/typesetting';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const permit = Semaphore.makeUnsafe(1);
-const scripting = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(InDesign.suppressDialogs), Effect.asVoid);
-const described = InterfaceDescription.serve(InterfaceDescription.merge(InterfaceDescription.fromToolbar(Controls.toolbar), Controls.workspace));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const decodeApplication = Schema.decodeUnknownEffect(UxpHost.Application);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const scripting = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(InDesign.suppressDialogs), Effect.asVoid);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const described = InterfaceDescription.serve(InterfaceDescription.merge(InterfaceDescription.fromToolbar(Controls.toolbar), Controls.workspace));
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 UxpPlugin.serve({
     layer: Layer.effect(InDesign, InDesign.make),

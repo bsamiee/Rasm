@@ -11,16 +11,13 @@ import { Array, Duration, Effect, Number, Ref, Result, Struct, SubscriptionRef }
 import { McpSchema } from 'effect/ai';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, control, frame, installation, instance, open, target, window } = SyntheticApplication;
 const source = Capture.fields.source.cases.windows.make({ numbers: [window.number] });
 const panel = { ...window, number: 5, kind: 'panel' as const };
 const prompt = { ...window, number: 9, prompting: true, kind: 'dialog' as const };
 const sendFrame = View.emitFrames({ instance: instance.instance, state: instance.state, before: instance.state }, source, [frame]);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const shows = (...windows: readonly (typeof window)[]) => Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows });
 const showing = (...windows: readonly (typeof window)[]) => Instance.Watched.make(Struct.assign(instance, { state: shows(...windows) }));
 const capturing = Effect.fnUntraced(function* (client: NonNullable<Parameters<typeof open>[0]>['client'] = {}) {
@@ -28,7 +25,7 @@ const capturing = Effect.fnUntraced(function* (client: NonNullable<Parameters<ty
     return { ...(yield* open({ client: { capture: ({ source: asked }) => Ref.update(sources, Array.append(asked)).pipe(Effect.as({ frames: [Result.succeed(frame)] })), ...client } })), sources };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('places a pixel of a shown window on the screen, its far corner only where the caller includes edges', () =>
     Effect.gen(function* () {

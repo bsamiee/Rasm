@@ -3,7 +3,7 @@ import { Storage } from '@rasm/web-extension/storage';
 import { Effect, Stream, Struct } from 'effect';
 import { Defaults } from '#/defaults';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
     ContentUi.localize(document.documentElement);

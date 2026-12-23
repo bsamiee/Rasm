@@ -4,11 +4,7 @@ import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeJson = Schema.decodeResult(CloudEvent.JsonText);
-const decodeString = Schema.decodeUnknownResult(Schema.String);
-const decodeBase64 = Schema.decodeUnknownResult(Schema.Uint8ArrayFromBase64);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Event = Schema.Record(Schema.String, Schema.Unknown).pipe(
     Schema.check(Schema.makeFilter((record) => !Record.has(record, 'data') || !Record.has(record, 'data_base64'), { expected: 'object holding data or data_base64, not both' })),
@@ -48,6 +44,10 @@ const Batch = Schema.Array(Event);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeJson = Schema.decodeResult(CloudEvent.JsonText);
+const decodeString = Schema.decodeUnknownResult(Schema.String);
+const decodeBase64 = Schema.decodeUnknownResult(Schema.Uint8ArrayFromBase64);
+
 const parseJson = (input: string | Uint8Array): Result.Result<unknown, unknown> =>
     Match.value(input).pipe(
         Match.when(Predicate.isString, decodeJson),
@@ -55,8 +55,6 @@ const parseJson = (input: string | Uint8Array): Result.Result<unknown, unknown> 
     );
 
 const isStreamCodecError = (error: unknown): error is JsonArray.JsonArrayError | Schema.SchemaError => JsonArray.isJsonArrayError(error) || Schema.isSchemaError(error);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const batch = EventFormat.of<readonly CloudEvent[], string>('application/cloudevents-batch+json', { encode: Schema.encodeResult(Schema.fromJsonString(Batch)), decode: Function.flow(parseJson, Result.flatMap(Schema.decodeUnknownResult(Batch))) });
 

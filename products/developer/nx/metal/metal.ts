@@ -9,6 +9,18 @@ import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, Graph, Option, Predicate, Record, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH'] as const;
+const COMPILER_OPTIONS = ['TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
+const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', ...COMPILER_OPTIONS] as const;
+const SEARCH_FLAGS = ['-I', '-isystem', '-F'] as const;
+const DEFINITION = /^define [^@]*@(?<name>"[^"]+"|[\w$.]+)\([^\n]* !dbg (?<scope>!\d+) [\s\S]+?^\}/gmv;
+const CALL = /\bcall\b[^\n@]*@(?<name>"[^"]+"|[\w$.]+)\(/gv;
+const SUBPROGRAM = /^(?<scope>!\d+) = distinct !DISubprogram\([^\n]*? file: (?<file>!\d+), line: (?<line>\d+)/gmv;
+const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"/gmv;
+const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:\r\n|[\n\r\u{2028}\u{2029}]))(?=^(?:In file included from |[^\n\r\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface ShaderGroup {
@@ -21,20 +33,9 @@ interface ShaderGroup {
     readonly headers: readonly string[];
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH'] as const;
-const COMPILER_OPTIONS = ['TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
-const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', ...COMPILER_OPTIONS] as const;
-const SEARCH_FLAGS = ['-I', '-isystem', '-F'] as const;
-const DEFINITION = /^define [^@]*@(?<name>"[^"]+"|[\w$.]+)\([^\n]* !dbg (?<scope>!\d+) [\s\S]+?^\}/gmv;
-const CALL = /\bcall\b[^\n@]*@(?<name>"[^"]+"|[\w$.]+)\(/gv;
-const SUBPROGRAM = /^(?<scope>!\d+) = distinct !DISubprogram\([^\n]*? file: (?<file>!\d+), line: (?<line>\d+)/gmv;
-const SOURCE = /^(?<file>!\d+) = !DIFile\(filename: "(?<path>[^"]+)"/gmv;
-const DIAGNOSTIC_SPLIT = /(?<!^In file included from [^\n\r\u{2028}\u{2029}]*(?:\r\n|[\n\r\u{2028}\u{2029}]))(?=^(?:In file included from |[^\n\r\u{2028}\u{2029}]+:\d+:\d+: (?:fatal )?(?:error|warning): |\d+ (?:error|warning)s? generated\.$))/mv;
-const debug = debuglog('metal');
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const debug = debuglog('metal');
 
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
 const packageNames = (groups: readonly Pick<ShaderGroup, 'pkgConfig'>[]) => Array.dedupe(groups.flatMap(Struct.get('pkgConfig')));
@@ -47,8 +48,6 @@ const searchOptions = Effect.fnUntraced(function* (cwd: string, name: string) {
         return prefix === undefined ? [] : Array.fromNullishOr(flag === prefix ? flags[index + 1] : flag.slice(prefix.length)).map((path) => `${prefix === '-F' ? prefix : '-isystem'}${path}`);
     });
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Metal = {
     variables: ENVIRONMENT,

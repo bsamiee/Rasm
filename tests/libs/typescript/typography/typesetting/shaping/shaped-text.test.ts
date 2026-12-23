@@ -9,7 +9,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SCRIPT_METRICS = new Map([
     [2, 400],
@@ -39,7 +39,7 @@ const RECTANGLES = Face.Source.make({
 });
 const FACE_LAYER = Layer.provideMerge(Face.layer(4), Digest.layerWebCrypto);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
     methods.effect.each([

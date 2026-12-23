@@ -26,13 +26,9 @@ import { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const reload = Labels.confirm('Reload', 'Discards unsaved edits. Uploaded files stay in library. Edits stay if reload fails');
-const isTab = Schema.is(EditorState.Tab);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const SaveRef = Html.ref('EditorSave', 'button');
 const CreateRef = Html.ref('EditorCreate', 'button');
 const HeadingRef = Html.ref('EditorHeading', 'h3');
@@ -43,6 +39,8 @@ const FormRef = Html.ref('EditorForm', 'form');
 const HeroHeadingRef = Html.ref('EditorHeroHeading', 'h3');
 const FilesRef = Html.ref('EditorFiles', 'div');
 const FileDetailRef = Html.ref('EditorFileDetail', 'h4');
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String });
 
@@ -131,6 +129,8 @@ const EditorMessage = UiSchema.TaggedEnum({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isTab = Schema.is(EditorState.Tab);
 
 const MountUnsavedGuard = Mount.makeStream('UnsavedGuard', { args: { dirty: Schema.Boolean } }, (_node: HTMLElement, initial, changes) =>
     changes.pipe(

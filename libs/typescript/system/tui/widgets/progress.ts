@@ -7,13 +7,13 @@ import { Component, Mount, Subscription, UiSchema } from 'effect/ui';
 import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const format = new Format({});
 
 const BLOCK = { full: 0x25_88, eighths: 8, shade: 0x25_91 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Sample = Schema.TaggedUnion({ Determinate: { value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), max: Schema.Finite.check(Schema.isGreaterThan(0)), valueText: Schema.optionalKey(Schema.String) }, Indeterminate: { valueText: Schema.optionalKey(Schema.String) } });
 
@@ -75,8 +75,6 @@ const Report = Mount.make('@rasm/tui/Progress/Record', { args: { record: Program
             ),
     }),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const component = OpenTui.component({
     name: 'Progress',

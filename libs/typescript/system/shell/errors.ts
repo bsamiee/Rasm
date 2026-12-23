@@ -1,11 +1,11 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REFUSALS = ['Value', 'Position', 'Delimiter', 'Braces'] as const;
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ShellError extends ReasonError.tagged<ShellError>()('ShellError', {
     Syntax: { offset: Schema.Option(Schema.Int), incomplete: Schema.Boolean },
@@ -14,8 +14,6 @@ class ShellError extends ReasonError.tagged<ShellError>()('ShellError', {
     Edit: { offset: Schema.Int, kind: Schema.Literals([...REFUSALS, 'Overlap']) },
     Host: {},
 }) {
-    // --- [REPORTING]
-
     override get [ErrorReporter.severity]() {
         return ShellError.fields.reason.guards.Host(this.reason) ? ('Warn' as const) : ('Info' as const);
     }

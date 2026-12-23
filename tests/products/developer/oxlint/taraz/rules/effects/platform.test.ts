@@ -1,6 +1,6 @@
 import { testRule } from '#/test-rule';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 testRule('no-ignored-exit-code', {
     valid: [{ name: 'allows reading exitCode from ChildProcessSpawner', code: `import { ChildProcessSpawner } from 'effect/process'; function* f() { const spawner = yield* ChildProcessSpawner.ChildProcessSpawner; yield* spawner.exitCode(command); }` }],

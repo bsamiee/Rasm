@@ -1,7 +1,7 @@
 import { Array, DateTime, Duration, Effect, FileSystem, Number, Option, Path, Record, Result, Struct } from 'effect';
 import { Memories } from '#/hooks/state/memories';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STALE_TRIED_AGE = Duration.days(60);
 const ENCODER = new TextEncoder();
@@ -90,8 +90,6 @@ const analyze = Effect.fnUntraced(function* (folder: string, { repoRoot, recallS
         unrecalledStems: recallStats.total > 0 ? files.map(Struct.get('stem')).filter((stem) => (recallStats.counts[stem] ?? 0) === 0) : [],
     };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const DreamProbes = {
     analyze,

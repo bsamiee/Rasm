@@ -6,13 +6,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export const value = 1;' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { program: 'outDir holds declarations and source maps', target: 'build', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"declarationMap":true,"sourceMap":true}}' }, emitted: 'libs/lib/dist/index.js' },

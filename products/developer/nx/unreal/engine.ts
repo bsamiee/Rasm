@@ -9,25 +9,17 @@ import { Ini } from 'effect/encoding';
 import { UserDirectories } from 'effect/persistence';
 import { Manifest } from '#/manifest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const XCODE_SELECT_LINK = '/var/db/xcode_select_link';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Launcher = Schema.fromJsonString(Schema.Struct({ InstallationList: Schema.Array(Schema.Struct({ AppName: Schema.String, InstallLocation: Schema.String })) }));
 const decodeRegistry = Schema.decodeUnknownEffect(Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) }));
 const decodeBuildVersion = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int })));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const buildFile = (at: string, file = 'Build.version') => join(at, 'Engine', 'Build', file);
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Engine extends Data.Class<{ readonly project: string; readonly root: string; readonly version: string; readonly identity: string; readonly host: string; readonly saved: string; readonly stampFiles: readonly string[] }> {
-    // --- [DERIVED]
-
     get digest() {
         return hash('sha256', this.identity);
     }
@@ -111,6 +103,10 @@ class Engine extends Data.Class<{ readonly project: string; readonly root: strin
         return yield* Engine.#locate(project, EngineAssociation);
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const buildFile = (at: string, file = 'Build.version') => join(at, 'Engine', 'Build', file);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -3,12 +3,12 @@ import { MediaAsset } from '@rasm/web-media/asset';
 import { Array, ByteSize, DateTime, Duration, Option, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const jpeg = { mime: 'image/jpeg', width: 640, height: 360, size: ByteSize.bytes(12_000) } as const;
 const base = { width: 1280, height: 720, mime: 'image/jpeg', kind: 'image', renditions: [jpeg] } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('media assets', () => {
     it('decodes each media kind with its native timed, framed and rendition payload', () => {

@@ -5,15 +5,13 @@ import { layoutShift } from '@rasm/testing/playwright/layout-shift';
 import { Formatter, Result } from 'effect';
 import { ToastPage } from '#/toast-page';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
 
 const paint = (element: Element) => [getComputedStyle(element).backgroundColor, getComputedStyle(element).color] as const;
 
 const deviceSize = (element: Element) => [element.getBoundingClientRect().width, element.getBoundingClientRect().height].map((length) => Math.round(length * devicePixelRatio));
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 const it = ToastPage.test.extend<{ readonly setMinimumFontSize: (pixels: unknown) => Promise<void> }>({
     setMinimumFontSize: async ({ context, page }, use) => {
@@ -29,7 +27,7 @@ const it = ToastPage.test.extend<{ readonly setMinimumFontSize: (pixels: unknown
     },
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [SIZE]
 

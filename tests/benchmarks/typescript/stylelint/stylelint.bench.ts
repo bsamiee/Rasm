@@ -8,24 +8,13 @@ import stylelint, { type Config } from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 
-const HEADER = [
-    '@layer tokens, components;',
-    '@custom-media --wide (width >= 48rem);',
-    '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }',
-    '@function --step(--n <number>) returns <length> { result: calc(var(--n) * 4px); }',
-    '@layer tokens { :root { --ink: oklch(24% 0.02 260deg); --surface: oklch(98% 0.01 260deg); } }',
-    '@layer components {',
-];
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeImport = Schema.decodeUnknownSync(Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), exported: Schema.Array(Schema.String) })]));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const lint = async (sheets: readonly { readonly file: string; readonly code: string; readonly references: readonly string[] }[], configure: (references: readonly string[]) => Config) => {
     const reports = await Promise.all(sheets.map(({ file, code, references }) => stylelint.lint({ code, codeFilename: file, config: configure(references) })));
@@ -40,7 +29,18 @@ const verifyLint = (results: Awaited<ReturnType<typeof lint>>, sheets: Parameter
 
 const warningsOf = (results: Awaited<ReturnType<typeof lint>>) => results.map(({ source = '', warnings }) => [relative(import.meta.dirname, source), warnings.map(({ rule, line, column, text }) => [rule, line, column, text])]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const HEADER = [
+    '@layer tokens, components;',
+    '@custom-media --wide (width >= 48rem);',
+    '@property --progress { syntax: "<number>"; inherits: false; initial-value: 0; }',
+    '@function --step(--n <number>) returns <length> { result: calc(var(--n) * 4px); }',
+    '@layer tokens { :root { --ink: oklch(24% 0.02 260deg); --surface: oklch(98% 0.01 260deg); } }',
+    '@layer components {',
+];
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('stylelint-taraz', () => {
     it.for([

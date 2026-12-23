@@ -8,17 +8,17 @@ import { run } from '@rasm/process/child/run';
 import compiler from '@typescript/native/package.json' with { type: 'json' };
 import { Array, Effect, FileSystem, Filter, Option, Record, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const modes = [] as const;
 const TSC = fileURLToPath(new URL(compiler.bin.tsc, import.meta.resolve('@typescript/native/package.json')));
 const COUNTS = { type_instantiations: /^Instantiations:\s+(?<count>\d+)$/mv, type_count: /^Types:\s+(?<count>\d+)$/mv, symbol_count: /^Symbols:\s+(?<count>\d+)$/mv } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSolution = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ files: Schema.Tuple([]) })));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 (import.meta.main ? runMain : undefined)?.(
     runBenchmarks({

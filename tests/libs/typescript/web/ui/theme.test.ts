@@ -3,7 +3,7 @@ import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
 import { Theme } from '@rasm/web-ui/theme';
 import { Duration, Effect } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { rule: 'two space steps below the base', field: 'space', refused: { space: { ratio: 2, steps: { negative: 2, positive: 1 } } }, accepted: { space: { ratio: 2, steps: { negative: 3, positive: 1 } } } },

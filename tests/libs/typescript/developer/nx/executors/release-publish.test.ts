@@ -10,15 +10,12 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const target = { pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] }, 'nx-release-publish': { executor: 'nx:noop', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] } };
 const independent = { projects: ['*'], projectsRelationship: 'independent' };
 const pushed = String.raw`printf '%s|%s|%s|%s\n' {args.file} {args.version} {args.tag} {args.distTag} >> published.txt`;
 const hostile = '.artifacts/lib/lib-$(touch PWNED).tgz';
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend(
@@ -48,6 +45,8 @@ const test = Workspace.it
                 return { failure, published: existsSync(record) ? readFileSync(record, 'utf-8').trim().split('\n') : [], touched: existsSync(join(workspace.root, 'PWNED')) };
             },
     );
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('release-publish executor', () => {
     test.for([

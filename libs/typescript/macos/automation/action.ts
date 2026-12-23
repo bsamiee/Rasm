@@ -6,12 +6,12 @@ import { Element } from '#/interface/element';
 import { InterfaceQuery } from '#/interface/query';
 import { omitDefault } from '#/omit-default';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PLANE = 2_147_483_647;
 const DEADLINE = Duration.minutes(2);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Span = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(DEADLINE) })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));

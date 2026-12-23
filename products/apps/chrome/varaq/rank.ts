@@ -2,13 +2,15 @@ import { Grammar } from '@rasm/search/grammar';
 import { Query } from '@rasm/search/query';
 import { Array, Boolean, Number, Option, Order, Record, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TAB_GROUP_ID_NONE = -1;
 const TRAILING_COLON = /:$/v;
 const SPLIT_VIEW_ID_NONE = -1;
 
-// --- [MODELS] --------------------------------------------------------------------------
+const splitTraits = ['windowId', 'pinned', 'groupId'] as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Tab extends Schema.Opaque<Tab>()(
     Schema.Struct({
@@ -35,7 +37,11 @@ class Ledger extends Schema.Opaque<Ledger>()(Schema.Struct({ visits: Schema.Reco
 
 const Change = Schema.TaggedUnion({ Activated: Struct.Record(['tabId', 'windowId'], Schema.Int), Focused: Struct.Record(['windowId'], Schema.Int), Removed: Struct.Record(['tabId'], Schema.Int), Replaced: Replacement.fields });
 
-const RECENT_ORDER = Order.Tuple([Order.flip(Boolean.Order), Order.flip(Number.Order), Order.flip(Number.Order), Number.Order]);
+type SplitCandidate = Pick<Tab, (typeof splitTraits)[number]> & { readonly id?: number | undefined; readonly splitViewId?: number | undefined };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GRAMMAR]
 
 const SCOPES = {
     window: { prefixes: ['/w'], matches: ({ otherWindow }) => !otherWindow },
@@ -56,7 +62,9 @@ const FIELDS = {
 
 const grammar = new Grammar({ scopes: SCOPES, fields: FIELDS });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [RANKING]
+
+const RECENT_ORDER = Order.Tuple([Order.flip(Boolean.Order), Order.flip(Number.Order), Order.flip(Number.Order), Number.Order]);
 
 const tabKey = (tabId: number): string => `tab:${tabId}`;
 
@@ -66,10 +74,6 @@ const decorate = (tabs: readonly Tab[], hostWindowId: number): readonly (typeof 
 };
 
 const indexPool = (pool: readonly (typeof Entry.Type)[]) => Query.default.fields(pool, { fields: FIELDS, grammar, matchesScope: (item, scope) => (item._tag === 'Closed' ? scope === 'closed' : SCOPES[scope].matches(item)) });
-
-const splitTraits = ['windowId', 'pinned', 'groupId'] as const;
-type SplitCandidate = Pick<Tab, (typeof splitTraits)[number]> & { readonly id?: number | undefined; readonly splitViewId?: number | undefined };
-
 const buildIndex = ({ open, closed = [], hostWindowId }: { readonly open: readonly Tab[]; readonly closed?: readonly Closed[] | undefined; readonly hostWindowId: number }) => ({ open: indexPool(decorate(open, hostWindowId)), closed: indexPool(closed.map((entry) => Entry.cases.Closed.make({ closed: entry }))) });
 
 const stamp = (visits: Ledger['visits'], tabId: number): Ledger['visits'] => ({ ...visits, [tabId]: Number.max(0, Number.ReducerMax.combineAll(Record.values(visits))) + 1 });
@@ -80,8 +84,6 @@ const query = (index: ReturnType<typeof buildIndex>, input: string) => {
         .matches()
         .map(({ item, score, spans }) => ({ entry: item, score, spans }));
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Rank = {
     Tab,

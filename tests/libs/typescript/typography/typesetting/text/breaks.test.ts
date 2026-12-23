@@ -4,11 +4,11 @@ import { Breaks } from '@rasm/typography/text/breaks';
 import { Span } from '@rasm/typography/text/span';
 import { Array, Effect, Option, Order, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { Hyphenation, Mandatory, Opportunity } = Breaks.Break;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { text: 'ab cd', breaks: [Opportunity({ offset: 3 }), Mandatory({ offset: 5 })] },

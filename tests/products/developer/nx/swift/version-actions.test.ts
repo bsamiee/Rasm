@@ -6,7 +6,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Record, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FEED = 'https://updates.example.com/Viewer/appcast.xml';
 const MANIFESTS = {
@@ -60,12 +60,10 @@ const MANIFESTS = {
     },
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const createVersionActions = (tree: Tree, versionActionsOptions: Readonly<Record<string, unknown>>) =>
     Workspace.versionActions(SwiftVersionActions, { tree, graph: { nodes: { 'my-lib': { name: 'my-lib', type: 'app', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions } } } } }, dependencies: {} }, project: 'my-lib' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(SwiftVersionActions, () => {
     const initialized = Record.mapEntries(MANIFESTS, ({ text }, manifest) => {

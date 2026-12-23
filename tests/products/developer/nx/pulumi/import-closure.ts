@@ -5,7 +5,7 @@ import pulumi from '@rasm/nx-pulumi';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const BUILT = { targets: { build: { command: 'true' } } };
 const MANIFESTS: Record.ReadonlyRecord<string, { readonly bin?: string; readonly exports?: object; readonly dependencies?: Record.ReadonlyRecord<string, string>; readonly metadata?: object }> = {
@@ -43,8 +43,6 @@ const STACKS = {
         (_, name) => [`packages/${name}/Pulumi.json`, Formatter.formatJson({ name, runtime: 'nodejs' })],
     ),
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it
     .extend('stacks', { scope: 'file' }, async ({ fileWorkspace }) => ({

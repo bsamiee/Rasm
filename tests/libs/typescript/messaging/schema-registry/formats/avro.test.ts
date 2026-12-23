@@ -7,7 +7,7 @@ import avro from 'avsc';
 import { Effect, Result, Schema, SchemaIssue } from 'effect';
 import { memoryRegistry } from '#/memory-registry';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 const AvroWriter = {
@@ -31,11 +31,9 @@ const AvroReader = {
 const AvroDomain = Schema.Struct({ count: Schema.Int, sku: Schema.String, warehouse: Schema.String });
 const PositiveStock = AvroDomain.mapFields((fields) => ({ ...fields, count: fields.count.check(Schema.isGreaterThan(0)) }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('describes a record for the registry with its metadata and references', () => {
     const metadata = { properties: { retention: 'monthly' }, tags: { 'Stock.sku': ['internal'] } };

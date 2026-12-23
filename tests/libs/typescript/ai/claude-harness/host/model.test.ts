@@ -4,16 +4,16 @@ import type { HookStream, ModelCompleteResult, ModelStreamChunk } from 'claude-c
 import { Chunk, Effect, MutableRef, Option, Schema, Stream } from 'effect';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const shape = Schema.Struct({ colors: Schema.Array(Schema.Struct({ name: Schema.String.check(Schema.isMinLength(3), Schema.isMaxLength(8)) })) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const usage = { input_tokens: 3, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const answer = (text: string, isSchemaApplied = false): ModelCompleteResult => ({ isAnswered: true, text, isSchemaApplied, model: 'sample-model', usage });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Model', () => {
     it.effect.each([

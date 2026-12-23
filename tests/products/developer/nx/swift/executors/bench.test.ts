@@ -8,11 +8,9 @@ import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('suite', async ({ installed, benchmarks }) => {
     const graph = await installed.write(benchmarks).graph(swiftPlugin, { outputPath: 'reports' });
@@ -53,6 +51,8 @@ case "\${BENCH_BASE_ONLY:-}\${out##*/}" in 1base-*) for file in "$run".*; do cp 
         },
     };
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(bench, () => {
     it('measures instruction, allocation, and timing phases in every round of the merge base and the workspace, reporting the base commit', async ({ suite: { sha, measured, report } }) => {

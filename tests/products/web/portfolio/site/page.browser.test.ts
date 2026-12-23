@@ -8,7 +8,7 @@ import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks])(
     'passes axe-core WCAG 2.2 AA for $name',

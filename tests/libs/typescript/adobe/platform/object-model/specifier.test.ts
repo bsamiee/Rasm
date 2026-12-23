@@ -3,7 +3,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Option, Schema } from 'effect';
 import { TestSchema } from 'effect/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Specifier, () => {
     it.effect('reads back every path it writes', () => new TestSchema.Asserts(Specifier.FromString).verifyRoundTripEffect());

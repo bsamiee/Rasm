@@ -11,8 +11,6 @@ type RasterArray = Uint8Array | Uint8ClampedArray | Uint16Array | Float16Array |
 
 type Samples<A extends RasterArray> = { new (length: number): A; from(source: ArrayLike<number>): A; readonly BYTES_PER_ELEMENT: number };
 
-// --- [SAMPLES] -------------------------------------------------------------------------
-
 const integer = <A extends RasterArray>(array: Samples<A>) => {
     const scale = 2 ** (8 * array.BYTES_PER_ELEMENT) - 1;
     const bounds = { minimum: 0, maximum: scale };
@@ -24,8 +22,6 @@ const float = <A extends RasterArray>(array: Samples<A>) => ({ array, scale: 1, 
 const SAMPLES = { Uint8Array: integer<Uint8Array>(Uint8Array), Uint8ClampedArray: integer<Uint8ClampedArray>(Uint8ClampedArray), Uint16Array: integer<Uint16Array>(Uint16Array), Float16Array: float<Float16Array>(Float16Array), Float32Array: float<Float32Array>(Float32Array) };
 
 const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Rgb = Schema.Literals(['r', 'g', 'b']);
 const Rgba = Schema.Literals([...Rgb.literals, 'a']);
@@ -39,19 +35,13 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
         Schema.makeFilter(({ width, height, channels: { order }, data }) => data.length === width * height * order.length || `${data.length} samples hold no ${width}x${height} ${order.join('')} raster`),
     ),
 ) {
-    // --- [SCHEMAS]
-
     static readonly Channels = Channels;
-
-    // --- [CONSTRUCTORS]
 
     static readonly fromImageData = ({ width, height, data, colorSpace = spaces.sRGB.cssId }: { readonly width: number; readonly height: number; readonly data: Uint8ClampedArray | Float16Array; readonly colorSpace?: string }): Result.Result<Raster, ColorError> =>
         Result.fromOption(
             Array.findFirst(RGB_SPACES, (space) => space.cssId === colorSpace),
             ColorError.from({ _tag: 'Parse' }, colorSpace),
         ).pipe(Result.flatMap((space) => Result.try({ try: () => Raster.make({ width, height, space, channels: Channels.cases.Straight.make({ order: Rgba.literals }), data }), catch: ColorError.from({ _tag: 'Codec' }, 'ImageData') })));
-
-    // --- [SAMPLES]
 
     static readonly scale = (data: Raster['data']): number => SAMPLES[data[Symbol.toStringTag]].scale;
 
@@ -65,8 +55,6 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
                 [level, level, level],
             ] as const,
     );
-
-    // --- [CONVERSIONS]
 
     toPlain(): readonly PlainColorObject[] {
         const reader = pixelReader(this, Raster.scale(this.data));
@@ -101,8 +89,6 @@ class Raster extends Schema.Class<Raster, { readonly brand: unique symbol }>('Ra
         const mapped = Color.gamutMapping(mapping, space);
         return this.map(space, (plain) => to(mapped(plain), space));
     }
-
-    // --- [LAYOUT]
 
     reorder(order: Raster['channels']['order']): Raster {
         const row = SAMPLES[this.data[Symbol.toStringTag]];

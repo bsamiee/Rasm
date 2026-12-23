@@ -5,7 +5,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Array, Effect, Option, Struct } from 'effect';
 import { FakeIllustrator, illustratorTestLayer } from '#/fake-illustrator';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(illustratorTestLayer, { buildPerTest: true })('Illustrator', (it) => {
     it.effect(

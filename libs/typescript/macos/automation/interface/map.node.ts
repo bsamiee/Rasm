@@ -12,27 +12,20 @@ import { AutomationClient } from '#/client.node';
 import { InterfaceDescription } from '#/interface/description';
 import { Element } from '#/interface/element';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
-type Storage = Effect.Services<ReturnType<typeof InterfaceMap.read>> | typeof Engine.Writes.Identifier;
-type Change = Data.TaggedEnum<{ Appeared: { readonly at: string }; Changed: { readonly at: string }; Relabeled: { readonly at: string; readonly from: Option.Option<string>; readonly to: Option.Option<string> }; Retired: { readonly at: string } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HISTORY = { builds: 8, openers: 4 } as const;
 const RETIREMENT = { misses: 3, revisions: 2, builds: 2 } as const;
 const WORD_CHAR = /[\p{L}\p{M}\p{N}]/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Watched = Pick<typeof Instance.Watched.Type, 'instance' | 'identifier' | 'language'>;
+type Storage = Effect.Services<ReturnType<typeof InterfaceMap.read>> | typeof Engine.Writes.Identifier;
 
 const Floor = Action.Route.Kind.pick(['accessibility', 'window']);
 const isFloor = Schema.is(Floor);
-const isProven = Schema.is(Action.Outcome.fields.outcomes.value.success.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
 const Remembered = Element.Observation.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
-const isRemembered = Schema.is(Remembered);
-const isSameShape = Schema.toEquivalence(Element.ControlDescriptor.mapFields(Struct.omit(['label', 'options', 'opens'])));
-const isAlike = Schema.toEquivalence(Element.ControlDescriptor.mapFields(Struct.pick(['parent', 'role', 'kind', 'help'])));
 class Stats extends Schema.Opaque<Stats>()(
     Schema.Struct({
         seen: Schema.Natural,
@@ -76,7 +69,6 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
         ),
     });
 class Entry extends Schema.Opaque<Entry>()(Element.Condition.pipe(Schema.Array, entry)) {}
-const sameEntry = Schema.toEquivalence(Entry);
 class ApplicationState extends Schema.Opaque<ApplicationState>()(
     Schema.Struct({
         builds: Schema.Array(Schema.String),
@@ -108,10 +100,13 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
 const applications = Table.make('applications', { bundle: Schema.String, language: Schema.String, body: Schema.fromJsonString(ApplicationState) }, { key: ['bundle', 'language'], documents: { body: [] } });
 const containers = Table.make('containers', { ...Struct.pick(applications.schema.fields, ['bundle', 'language']), locator: Element.Locator, body: Schema.fromJsonString(Interned) }, { key: ['bundle', 'language', 'locator'], documents: { body: [Schema.fromJsonString(Entry)] } });
 
+type Change = Data.TaggedEnum<{ Appeared: { readonly at: string }; Changed: { readonly at: string }; Relabeled: { readonly at: string; readonly from: Option.Option<string>; readonly to: Option.Option<string> }; Retired: { readonly at: string } }>;
+
 const Change = Data.taggedEnum<Change>();
-const controlAt = ({ container, control }: typeof Element.Opener.Type) => Optic.id<InterfaceMap['containers']>().at(container).key('controls').at(control);
 
 class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; readonly containers: Readonly<Record<string, Entry>> }> {
+    static readonly empty = new InterfaceMap({ application: { builds: [], options: {}, cursors: {} }, containers: {} });
+
     // --- [LOOKUPS]
 
     static readonly #current = Function.memoize(({ application, containers: held }: InterfaceMap) => {
@@ -185,9 +180,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         return Option.flatMap(Array.head(this.application.builds), (build) => Option.flatMap(Record.get(this.application.cursors, build), Record.get(digest)));
     }
 
-    // --- [OPERATIONS]
-
-    static readonly empty = new InterfaceMap({ application: { builds: [], options: {}, cursors: {} }, containers: {} });
+    // --- [TRANSITIONS]
 
     observe(read: typeof Element.Observation.Type, user: Pick<UserInfo<string>, 'username' | 'homedir'>): readonly [readonly Change[], InterfaceMap] {
         return Option.match(Option.liftPredicate(read.kind, isRemembered), {
@@ -453,6 +446,14 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isProven = Schema.is(Action.Outcome.fields.outcomes.value.success.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
+const isRemembered = Schema.is(Remembered);
+const isSameShape = Schema.toEquivalence(Element.ControlDescriptor.mapFields(Struct.omit(['label', 'options', 'opens'])));
+const isAlike = Schema.toEquivalence(Element.ControlDescriptor.mapFields(Struct.pick(['parent', 'role', 'kind', 'help'])));
+const sameEntry = Schema.toEquivalence(Entry);
+
+const controlAt = ({ container, control }: typeof Element.Opener.Type) => Optic.id<InterfaceMap['containers']>().at(container).key('controls').at(control);
 
 const describedOptions = Optic.id<InterfaceDescription>()
     .key('containers')

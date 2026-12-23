@@ -10,6 +10,12 @@ import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { Outline } from '#/shaping/outline';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DEPTH = 8;
+const CHANNEL = 2 ** DEPTH - 1;
+const IDENTITY = Transform.make({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Tree<S extends 'Type' | 'Encoded'> =
@@ -18,17 +24,9 @@ type Tree<S extends 'Type' | 'Encoded'> =
     | { readonly _tag: 'Clip'; readonly box: (typeof Box)[S]; readonly child: Tree<S> }
     | { readonly _tag: 'Transform'; readonly matrix: (typeof Transform)[S]; readonly child: Tree<S> }
     | { readonly _tag: 'Group'; readonly mode: typeof Mode.Type; readonly children: readonly Tree<S>[] };
-type Paint = Tree<'Type'>;
+
 type Wrap = (children: readonly Paint[]) => Option.Option<Paint>;
 type Frames = Array.NonEmptyReadonlyArray<{ readonly wrap: Wrap; readonly children: Chunk.Chunk<Paint> }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DEPTH = 8;
-const CHANNEL = 2 ** DEPTH - 1;
-const IDENTITY = Transform.make({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Mode = Schema.Literals(Struct.keys(PaintCompositeMode));
 const Line = { stops: Schema.Array(Schema.Struct({ offset: Schema.Finite, color: Color })), extend: Schema.Literals(Struct.keys(PaintExtend)) };
@@ -42,6 +40,9 @@ const Fill = Schema.Union([
     Schema.TaggedStruct('Svg', { document: Schema.String, glyph: Schema.Natural }),
 ]);
 const Child = Schema.suspend((): Schema.Codec<Paint, Tree<'Encoded'>> => Paint);
+
+type Paint = Tree<'Type'>;
+
 const Paint = Object.assign(
     Schema.Union([Fill, Schema.TaggedStruct('Glyph', { path: Path, child: Child }), Schema.TaggedStruct('Clip', { box: Box, child: Child }), Schema.TaggedStruct('Transform', { matrix: Transform, child: Child }), Schema.TaggedStruct('Group', { mode: Mode, children: Schema.Array(Child) })]).pipe(
         Schema.toTaggedUnion('_tag'),
@@ -105,8 +106,6 @@ class Painting extends Data.Class<{ readonly face: Face; readonly font: Face['fo
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Painter extends PaintFuncs {
     constructor() {
         super();
@@ -161,8 +160,6 @@ const IMAGES: Record.ReadonlyRecord<string, (painting: Painting, image: Uint8Arr
     'png ': (painting, image, extents) => Option.map(extents, ({ xBearing, yBearing, width, height }) => Paint.cases.Image.make({ png: image.slice(), extents: painting.box({ minX: xBearing, minY: yBearing + height, maxX: xBearing + width, maxY: yBearing }) })),
     'svg ': (painting) => Option.map(painting.document, (document) => Paint.cases.Transform.make({ matrix: Transform.make({ ...IDENTITY, a: painting.face.em(1), d: -painting.face.em(1) }), child: Paint.cases.Svg.make({ document, glyph: painting.glyph }) })),
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PAINTER = new Painter();
 

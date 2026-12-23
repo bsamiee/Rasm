@@ -5,11 +5,9 @@ import UnrealVersionActions from '@rasm/nx-unreal/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PROJECT = { name: 'Marker', type: 'lib', data: { root: 'Plugins/Marker' } } satisfies ProjectGraph['nodes'][string];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const opened = async (text: string) => {
     const tree = createTreeWithEmptyWorkspace();
@@ -19,7 +17,7 @@ const opened = async (text: string) => {
     return { tree, file, actions: await Workspace.versionActions(UnrealVersionActions, { tree, graph: { nodes: { [name]: PROJECT }, dependencies: {} }, project: name }) };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('VersionName and Version in the .uplugin', () => {
     it.for([

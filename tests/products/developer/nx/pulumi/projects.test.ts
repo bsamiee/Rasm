@@ -4,15 +4,15 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Struct } from 'effect';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
 const PROGRAM = { name: 'infra', bin: './stacks.mjs' };
 const PROJECT = Formatter.formatJson({ name: PROGRAM.name, runtime: 'nodejs' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { package: 'a Pulumi.json beside a string bin', stated: Struct.pick(PROGRAM, ['bin']), project: true, program: true },

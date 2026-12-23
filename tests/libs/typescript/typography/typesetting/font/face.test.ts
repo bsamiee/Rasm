@@ -8,12 +8,12 @@ import { Array, Effect, ErrorReporter, Layer, Option, Record, Schema } from 'eff
 import { Digest } from 'effect/crypto';
 import { woff2Decode } from 'woff-lib/decode';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and opening', (methods) => {
     methods.effect.each([

@@ -2,15 +2,13 @@ import { type BrowserContext, expect, type Page } from '@playwright/test';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { ToastPage } from '#/toast-page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = ToastPage.test;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('copies the full serialized URL and replaces it on the first action after the service worker stops', async ({ page, extension, toast }) => {
     await toast.open({ url: 'https://page.test/café/naïve?q=ü&r=a b#ß' });

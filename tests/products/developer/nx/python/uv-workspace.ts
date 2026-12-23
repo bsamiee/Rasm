@@ -4,11 +4,9 @@ import { stringify } from '@decimalturn/toml-patch';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PROJECT = { version: '0.1.0', 'requires-python': '>=3.13' };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it
     .extend('backend', { scope: 'file' }, () => ({ requires: [`uv_build==${execFileSync('uv', ['self', 'version', '--short', '--color', 'never'], { encoding: 'utf-8' }).trim()}`], 'build-backend': 'uv_build' }))

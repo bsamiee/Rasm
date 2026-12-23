@@ -14,14 +14,13 @@ import { Forward } from '#/forward';
 import { Mux } from '#/protocol/mux';
 import { Sftp } from '#/protocol/sftp';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const posixEnv = { SHELL: undefined };
 const shutdownTimeout = Duration.seconds(5);
-const decodeConfigToken = Schema.decodeEffect(Destination.ConfigToken);
 const dialects = { posix: { bin: 'sh', flag: '-c', enter: (place: string) => `cd -- ${place} || exit $?\n`, exec: 'exec ' }, powershell: { bin: 'powershell', flag: '-Command', enter: (place: string) => `Set-Location -LiteralPath ${place} -ErrorAction Stop; `, exec: '' } } as const;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient', {
     make: Effect.fnUntraced(function* (folder: string) {
@@ -291,6 +290,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeConfigToken = Schema.decodeEffect(Destination.ConfigToken);
 const annotateHost = (host: Destination) => Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, host.name);
 const badArg = (description: string, cause?: unknown) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description, ...(cause !== undefined && { cause }) });
 const pipedSource = Match.type<Required<ChildProcess.PipeOptions>>().pipe(

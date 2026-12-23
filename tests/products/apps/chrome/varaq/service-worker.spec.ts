@@ -4,11 +4,11 @@ import { expect } from '@playwright/test';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { SwitcherPage } from '#/switcher-page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [SESSIONS]
 

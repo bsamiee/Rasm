@@ -5,7 +5,7 @@ import { Labels } from '#/model/labels';
 import type { Portfolio } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const WorkIndex = <Msg>(
     h: Html.H<Msg>,

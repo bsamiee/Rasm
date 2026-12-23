@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { defineConfig, type PlaywrightTestConfig, type Project } from '@playwright/test';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const playwrightConfig = (overrides: PlaywrightTestConfig, media?: Project['use']) =>
     defineConfig(

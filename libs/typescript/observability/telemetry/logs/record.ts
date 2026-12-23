@@ -2,7 +2,7 @@ import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, 
 import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple, pipe } from 'effect';
 import type { OtlpResource } from 'effect/observability';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STACK_FRAME = /(?<=\(|at (?:async )?)(?!async )(?<file>[^\n\r\(\)]+?):(?<line>\d+):(?<column>\d+)(?=\)|\r?$)/gmv;
 const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
@@ -11,11 +11,9 @@ const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iv;
 const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iv;
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeOrigin = Schema.decodeUnknownOption(Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sourceMaps = Option.liftPredicate(
     globalThis,
@@ -50,8 +48,6 @@ const resolveStack = (stack: string) =>
         ),
         Option.getOrElse(Function.constant(stack)),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const reporter = ErrorReporter.make(({ error, severity, attributes, fiber }) => {
     Cause.fail(error).pipe(Effect.logWithLevel(severity), Effect.annotateLogs(attributes), Effect.runSyncExitWith(fiber.context));

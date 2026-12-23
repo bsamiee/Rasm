@@ -6,13 +6,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const MARKETPLACE = '.claude-plugin/marketplace.json';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('lists each Claude and Codex plugin folder once by name, keeping released archives and the marketplace fields, and leaves a synced marketplace alone', async ({ workspace }) => {
     const released = { name: 'delegate', source: { source: 'archive', url: 'https://github.com/acme/tools/releases/download/delegate%400.1.0/delegate.zip' }, description: 'Delegate' };

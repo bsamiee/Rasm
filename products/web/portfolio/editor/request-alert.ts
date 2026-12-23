@@ -4,7 +4,7 @@ import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { EditorState } from '#/editor/state';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const RequestAlert = <Msg>(h: Html.H<Msg>, options: { readonly error: typeof EditorState.RequestError.Type; readonly conflict?: string | undefined; readonly onField?: ((path: readonly PropertyKey[]) => Msg) | undefined }) => {
     const { error, conflict, onField } = options;

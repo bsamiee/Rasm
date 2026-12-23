@@ -8,7 +8,7 @@ import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Array, Cause, Effect, FileSystem, Match, Option, Path, PlatformError, Predicate, Ref, Sink, Stream, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const HOST = `<dictionary><package>
 <classdef name="Point" dynamic="true"><elements type="class"><property name="anchor"><datatype><type>Number</type><array/></datatype></property></elements></classdef>
@@ -35,8 +35,6 @@ const CORE = {
 <classdef name="Rectangle"><elements type="class"><property name="bounds"><datatype><type>Number</type><array/></datatype></property></elements></classdef>
 </package></dictionary>`,
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const cached = Effect.fnUntraced(function* () {
     const folder = yield* temporaryFolder(CORE);
@@ -67,7 +65,7 @@ const exited = ChildProcessSpawner.makeHandle({
     unref: Effect.succeed(Effect.void),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('readDeclarations', (suite) => {
     suite.effect(

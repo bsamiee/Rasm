@@ -7,26 +7,23 @@ import { checkCircularPath, fileDataDepTarget } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Equal, Filter, Function, Option, Record, Schema, Struct } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementation>[0]['ruleOptions']['depConstraints']>[number];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EPHEMERAL_TAG = /^(?:layer|scope):/v;
 const PUBLIC_PRIVATE_CONSTRAINT: DepConstraint = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
-const isCompilerDependencies = Schema.is(Schema.Array(Schema.String));
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const DepConstraintFields = { onlyDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey), notDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey) };
-const DepConstraintSchema = Schema.Union([Schema.Struct({ sourceTag: Schema.String, ...DepConstraintFields }), Schema.Struct({ allSourceTags: Schema.Array(Schema.String), ...DepConstraintFields })]);
-const sameDepConstraint = Schema.toEquivalence(DepConstraintSchema);
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 const requireBoundaries: (specifier: '@nx/conformance/enforce-project-boundaries') => typeof boundaries = createRequire(import.meta.url);
 const ENFORCE_BOUNDARIES = requireBoundaries('@nx/conformance/enforce-project-boundaries').default;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementation>[0]['ruleOptions']['depConstraints']>[number];
+const DepConstraintFields = { onlyDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey), notDependOnProjectsWithTags: Schema.Array(Schema.String).pipe(Schema.optionalKey) };
+const DepConstraintSchema = Schema.Union([Schema.Struct({ sourceTag: Schema.String, ...DepConstraintFields }), Schema.Struct({ allSourceTags: Schema.Array(Schema.String), ...DepConstraintFields })]);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isCompilerDependencies = Schema.is(Schema.Array(Schema.String));
+const sameDepConstraint = Schema.toEquivalence(DepConstraintSchema);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

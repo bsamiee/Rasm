@@ -7,7 +7,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, FileSystem, PathFilter, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { Yaml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const YAK_ARCHIVES = PathFilter.select('[!.]*.yak');
 const MANIFEST = 'manifest.yml';
@@ -18,7 +18,7 @@ const GUID_KEYWORD = /^guid:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iv;
 const GRASSHOPPER_LIBRARY = /^(?:grasshopper(?:2|io)|rasm\.grasshopper)\//iv;
 const GRASSHOPPER_DEPENDENCY = /^(?:grasshopper(?:2|io)|rasm\.grasshopper)$/iv;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ keywords: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeDeps = Schema.decodeEffect(
@@ -34,7 +34,7 @@ const decodeDeps = Schema.decodeEffect(
 
 const packageName = (archive: string) => /^(?<name>[\w\-]+)-\d+\./v.exec(archive)?.groups?.['name']?.toLowerCase();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const packYak = executor(
     Schema.Struct({

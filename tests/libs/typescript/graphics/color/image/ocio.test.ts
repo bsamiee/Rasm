@@ -5,7 +5,7 @@ import { type RGBColorSpace, spaces } from 'colorjs.io/fn';
 import { Function, Option, Record, Result, Schema, flow } from 'effect';
 import { Yaml } from 'effect/encoding';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Config = Schema.Struct({
     search_path: Schema.String,
@@ -16,9 +16,11 @@ const Config = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const identityOver = (space: RGBColorSpace) => Lut.of(Function.identity, { input: space, output: space, size: 2 });
-
 const decodeConfig = flow((yaml: string) => Yaml.parse(yaml.replaceAll(/!<[0-9A-Za-z]+>/gv, '')), Result.flatMap(Schema.decodeUnknownResult(Config)));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const identityOver = (space: RGBColorSpace) => Lut.of(Function.identity, { input: space, output: space, size: 2 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

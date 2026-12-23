@@ -6,7 +6,7 @@ import { Chat, ChatError, ChatInteraction } from 'effect/chat';
 import { Headers, HttpClient, HttpClientResponse } from 'effect/http';
 import { Persistence } from 'effect/persistence';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'remembers Telegram migration across opened stores and retries only at the migrated address',

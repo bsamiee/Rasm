@@ -3,12 +3,12 @@ import { Report } from '@rasm/nx-cpp/executors/bench/report';
 import { Effect, Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const read = (benchmarks: readonly object[], context: object = {}) => Report.decode(Formatter.formatJson({ context, benchmarks }), 'kernels', 'kernels.json');
 const decode = (benchmarks: readonly object[], context: object = {}) => Effect.map(read(benchmarks, context), ({ suite }) => suite);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Google Benchmark report', () => {
     it.effect('scales every time unit to nanoseconds, in the order of the repetitions', () =>

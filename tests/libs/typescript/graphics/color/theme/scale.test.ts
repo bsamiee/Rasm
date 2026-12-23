@@ -5,7 +5,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Option } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
 const TARGETS = [{ WCAG21: 3 }, { WCAG21: 4.5 }, { WCAG21: 7 }] as const;

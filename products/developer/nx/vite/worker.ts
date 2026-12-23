@@ -6,13 +6,13 @@ import { pathToFileURL } from 'node:url';
 import { Array, Cause, Effect, MutableRef, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { ConfigEnv, InlineConfig, Plugin, PluginOption, resolveConfig, resolveEnvPrefix, UserConfig, UserConfigExport, UserConfigFn } from 'vite';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }));
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const loadId = MutableRef.make(0);
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ const withNodeEnv = <A, E>(defaultNodeEnv: 'production' | 'development', run: Ef
         (previous) => Effect.sync(() => (previous === undefined ? Reflect.deleteProperty(process.env, 'NODE_ENV') : Reflect.set(process.env, 'NODE_ENV', previous))),
     ).pipe(Effect.andThen(run), Effect.scoped);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ entry, outDir }: { readonly entry: string; readonly outDir?: string }) {
     const require: (specifier: 'vite') => { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);

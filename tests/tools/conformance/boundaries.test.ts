@@ -3,17 +3,15 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 import { runRule } from '#/run-rule';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const LAYERS = { libs: { dependsOn: ['libs'] }, products: { dependsOn: ['libs', 'products/shared'], scoped: true } };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const refusal = (sourceTag: string, target: string): unknown => expect.stringMatching(new RegExp(`^A project tagged with "${RegExp.escape(sourceTag)}" .+ \\(found "${RegExp.escape(target)}"\\)$`, 'v'));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('boundaries', () => {
     it('refuses each dependency outside the layers its project folder lists and names the importing file', async ({ workspace }) => {

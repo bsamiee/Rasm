@@ -8,7 +8,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Context, Effect, Formatter, Layer, Option, Record, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PINNED = `sha256:${'1'.repeat(64)}`;
 const DIGESTS: Record.ReadonlyRecord<string, string> = { 'database:19.1-alpine3.25': `sha256:${'2'.repeat(64)}`, 'debian:13.8-slim': `sha256:${'3'.repeat(64)}`, 'alpine:3.25': `sha256:${'4'.repeat(64)}` };
@@ -19,8 +19,6 @@ const TAGS: Record.ReadonlyRecord<string, readonly string[]> = {
     gateway: ['2.9.0', 'v2.3.1', 'v2.4.0', 'v3'],
     debian: ['13.8-slim', '13.9'],
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifest = (images: Record.ReadonlyRecord<string, string>, version = '1.0.0') => `{\n\t"name": "stack",\n\t"version": "${version}",\n\t"nx": {"metadata": {"docker": {"images": ${Formatter.formatJson(images)}}}}\n}\n`;
 
@@ -66,7 +64,7 @@ const it = makeMethods(
         }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.live('moves each image pin to the newest tag its registry lists in the form of the pin, keeping every other byte', ({ registry, upgraded }) =>
     Effect.gen(function* () {

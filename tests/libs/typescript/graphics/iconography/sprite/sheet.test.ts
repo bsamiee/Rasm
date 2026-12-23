@@ -6,7 +6,15 @@ import { Digest } from 'effect/crypto';
 import type { Xml } from 'effect/encoding';
 import { type ChildNode, parse } from 'postcss';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const elementsOf = ({ svg }: SpriteSheet) => Effect.map(Master.parseSvgRoot(svg, 'sprite'), Master.descendants);
+
+const attributesOf = (elements: readonly Xml.Element[], name: string) => elements.filter(({ localName }) => localName === name).map(Struct.get('attributes'));
+
+const statements = (nodes: readonly ChildNode[]): readonly ChildNode[] => nodes.flatMap((node) => [node, ...('nodes' in node ? statements(node.nodes ?? []) : [])]);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SQUARE = Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>');
 const COLORS = Effect.all({
@@ -15,14 +23,6 @@ const COLORS = Effect.all({
     ),
     blue: Master.parse('<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:defs><svg:linearGradient id="g"><svg:stop stop-color="blue"/></svg:linearGradient></svg:defs><svg:rect fill="url(#g)"/></svg:svg>'),
 }).pipe(Effect.flatMap((masters) => SpriteSheet.build(masters, { prefix: 'ic-' })));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const elementsOf = ({ svg }: SpriteSheet) => Effect.map(Master.parseSvgRoot(svg, 'sprite'), Master.descendants);
-
-const attributesOf = (elements: readonly Xml.Element[], name: string) => elements.filter(({ localName }) => localName === name).map(Struct.get('attributes'));
-
-const statements = (nodes: readonly ChildNode[]): readonly ChildNode[] => nodes.flatMap((node) => [node, ...('nodes' in node ? statements(node.nodes ?? []) : [])]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

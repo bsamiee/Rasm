@@ -1,6 +1,6 @@
 import { Effect, Number, Schema, SchemaTransformation } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Severity = Schema.Literals(['Info', 'Warn', 'Error']);
 

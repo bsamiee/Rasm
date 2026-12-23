@@ -3,7 +3,7 @@ import { MIMEType } from 'whatwg-mimetype';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HEADER_WHITESPACE = /^[\t ]+|(?<![\t ])[\t ]+$/gv;
 const QUOTED_STRING = /^"(?<quoted>(?:[\t !#-\[\]-~\u{80}-\u{10FFFF}]|\\[\t -~\u{80}-\u{10FFFF}])*)"$/v;
@@ -11,7 +11,7 @@ const QUOTED_PAIR = /\\(?<char>.)/gsv;
 const PERCENT_UNSAFE = /[^!#$&-~]+/gv;
 const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?\+./v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const attributeText = (raw: unknown, name: string) => Result.liftPredicate(raw, Predicate.isString, CloudEventError.from({ _tag: 'Malformed' }, name));
 const formats = {
@@ -30,8 +30,6 @@ const formats = {
 const Values = Schema.Literals(Struct.keys(formats));
 
 class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyReadonlyArray<string>; readonly normalize: (key: string) => string; readonly values: typeof Values.Type; readonly prefixedContentType: boolean }> {
-    // --- [BINDINGS]
-
     static readonly Values = Values;
 
     static readonly http = new ProtocolBinding({ prefixes: ['ce-'], normalize: String.toLowerCase, values: 'Percent', prefixedContentType: false });
@@ -72,7 +70,7 @@ class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyRead
         );
     }
 
-    // --- [VALUES]
+    // --- [MESSAGES]
 
     #encodeValues(attributes: CloudEvent['extensions']): Result.Result<Record.ReadonlyRecord<string, string>, CloudEventError> {
         return CloudEvent.encodeAttributes(attributes).pipe(
@@ -80,8 +78,6 @@ class ProtocolBinding extends Data.Class<{ readonly prefixes: Array.NonEmptyRead
             Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, 'attributes')),
         );
     }
-
-    // --- [MESSAGES]
 
     encode(event: CloudEvent): Result.Result<{ readonly headers: Record.ReadonlyRecord<string, string>; readonly body: Option.Option<Uint8Array> }, CloudEventError> {
         return this.#message(event, (attributes) => this.#encodeValues(attributes));

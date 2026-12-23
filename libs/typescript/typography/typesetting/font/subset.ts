@@ -9,7 +9,7 @@ import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
 import { initial } from '#/style/initial';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GLYPH_IDS = { renumber: SubsetFlag.DEFAULT, retain: SubsetFlag.RETAIN_GIDS } as const;
 const SHAPED = { substitution: ['morx', 'mort'], positioning: ['kerx', 'kern'] } as const;
@@ -18,14 +18,12 @@ const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = GeneralCategoryGroup.letter();
 const SHARED = new Set([Script.Common, Script.Inherited]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Codepoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(initial(Effect.succeed([])));
 const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: Codepoints } });
 const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
 const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(initial(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', { make: Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') }) }) {
     static readonly Plan = Schema.Struct({

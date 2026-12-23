@@ -7,11 +7,11 @@ import type { File } from 'adobe:uxp';
 import { Array, Effect, Option } from 'effect';
 import { FakeIllustrator, illustratorTestLayer } from '#/fake-illustrator';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WRITTEN = hostValue<File>({ nativePath: '/tmp/preview.png' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(illustratorTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect.each([

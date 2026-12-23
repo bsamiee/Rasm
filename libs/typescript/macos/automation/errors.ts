@@ -2,12 +2,7 @@ import { ReasonError } from '@rasm/errors/reason';
 import { SearchError } from '@rasm/search/errors';
 import { Array, ErrorReporter, Formatter, Function, flow, type LogLevel, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type CauseValue = SearchError | AutomationError | ForeignError;
-type CauseSchema = Schema.Codec<CauseValue, unknown>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ACTIONABLE = {
     NotOpen: 'Info',
@@ -27,11 +22,12 @@ const ACTIONABLE = {
 } as const satisfies Record<string, LogLevel.Severity>;
 const ACTIONABLE_BY_REASON: Record<string, keyof typeof ACTIONABLE> = Record.mapEntries(ACTIONABLE, (_, tag) => [String.uncapitalize(tag), tag]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type CauseValue = SearchError | AutomationError | ForeignError;
+type CauseSchema = Schema.Codec<CauseValue, unknown>;
 
 const Reason = Schema.TaggedUnion({ ...Record.map(ACTIONABLE, () => ({})), Reported: { code: Schema.String, module: Schema.optionalKey(Schema.String) } });
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 class ForeignError extends Schema.Error<ForeignError, { readonly brand: unique symbol }>('ForeignError')({
     domain: Schema.String,
@@ -52,8 +48,6 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
     ...Struct.pick(ForeignError.fields, ['recoverySuggestion', 'cause']),
     values: Schema.Array(Schema.String),
 }) {
-    // --- [CONSTRUCTORS]
-
     static readonly of = (
         reason: AutomationError['reason'],
         subject: string,
@@ -71,8 +65,6 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
             ),
             Match.orElse((defect) => ForeignError.of({ name: 'Defect', message: Formatter.format(defect) })),
         );
-
-    // --- [SCHEMAS]
 
     static readonly #searchLeaf: Schema.Codec<SearchError, unknown> = Schema.Unknown.check(Schema.makeFilter(Predicate.not(Predicate.hasProperty('cause')), { expected: 'search error leaf without cause' })).pipe(Schema.decodeTo(SearchError));
     static readonly #wire = (below?: CauseSchema) => {
@@ -125,8 +117,6 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
         (tag: AutomationError['reason']['_tag']) =>
         (failure: unknown): failure is AutomationError =>
             isAutomationError(failure) && failure.reason._tag === tag;
-
-    // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return this.reason._tag === 'Reported' ? 'Warn' : ACTIONABLE[this.reason._tag];

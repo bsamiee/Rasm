@@ -8,7 +8,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DIRECTION = new Set([':dir']);
 const INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline-end']);

@@ -1,6 +1,6 @@
 import { Array, ByteSize, Equivalence, Option, Order, Record, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const extent = Schema.Int.check(Schema.isGreaterThan(0));
 const unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
@@ -11,8 +11,6 @@ const Widths = Schema.TaggedUnion({
 });
 
 class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol }>('Rendition')({ width: extent, height: extent, mime: Schema.TemplateLiteral(['image/', Schema.String]), size: Schema.ByteSize }) {
-    // --- [TARGETS]
-
     static readonly Format = Schema.Literals(['image/jxl', 'image/avif', 'image/webp', 'image/jpeg', 'image/png']);
     static readonly Focus = class Focus extends Schema.Opaque<Focus>()(Schema.Struct({ x: unit, y: unit }).pipe(Schema.brand('Rendition.Focus'))) {};
     static readonly Ladder = class Ladder extends Schema.Opaque<Ladder>()(
@@ -40,8 +38,6 @@ class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol 
                     },
                 }),
         });
-
-    // --- [MARKUP]
 
     static readonly srcset = <R extends Pick<Rendition, 'width'>>(renditions: readonly R[], url: (rendition: R) => string): string => renditions.map((rendition) => `${url(rendition)} ${rendition.width}w`).join(', ');
     static readonly sources = <R extends Pick<Rendition, 'mime'>>(renditions: readonly R[]) =>

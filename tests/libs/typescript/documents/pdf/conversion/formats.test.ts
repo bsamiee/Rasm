@@ -6,13 +6,13 @@ import { MIMEType } from 'whatwg-mimetype';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const source = (media: string, bytes: Uint8Array) => Formats.Source.make({ media: new MIMEType(media), bytes });
 
 const markup = source('text/html', new TextEncoder().encode('<p>Chapter</p>'));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('source formats', () => {
     it.effect.each([

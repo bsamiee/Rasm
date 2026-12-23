@@ -7,7 +7,7 @@ import { DateTime, Effect, Redacted, Schema, SchemaIssue } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -15,11 +15,9 @@ const wire = '{"id":"evt_stripe_1","object":"event","api_version":"2026-01-01","
 const Json = Schema.fromJsonString(Schema.JsonObject);
 const decodeJson = Schema.decodeEffect(Json);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'verifies the signed Stripe wire fixture, keys it by event id, and writes Unix seconds',

@@ -9,7 +9,7 @@ import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Launchd } from '@rasm/darwin/launchd';
 import { Config, ConfigProvider, Duration, Effect, FileSystem, Layer, Option, PlatformError, Record, Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const JOB = { Label: 'org.example.demo.agent', BundleProgram: 'Contents/MacOS/demo', ExitTimeOut: 17 };
 const BUNDLE = { path: '/Applications/Demo.app', info: { CFBundleIdentifier: 'org.example.demo', CFBundleShortVersionString: '3.7' } };
@@ -17,8 +17,6 @@ const EXECUTABLE = join(BUNDLE.path, JOB.BundleProgram);
 const AGENTS = join(BUNDLE.path, 'Contents', 'Library', 'LaunchAgents');
 const JOBS = { 'demo.plist': JOB };
 const PREFERENCES: Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['createValue']>[0]> = { 'network.tls': { ports: [443, 8443] }, network: { timeout: 9, tls: { ports: [80] } } };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const launched = Effect.fnUntraced(function* (jobs: Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['encodePropertyList']>[0]> = JOBS) {
     const cf = yield* CoreFoundation;
@@ -55,7 +53,7 @@ const activated =
         return 0;
     };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Launchd', (suite) => {
     suite.effect(

@@ -12,8 +12,6 @@ import type { Theme } from '#/rendition/theme';
 
 type Options = { readonly theme?: Theme; readonly frame?: Frame; readonly dpi?: number };
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Renderer extends Context.Service<
     Renderer,
     {

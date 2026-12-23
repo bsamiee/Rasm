@@ -3,7 +3,7 @@ import { Defaults } from '#/defaults';
 import { release } from '#/overlay/release';
 import { Rank } from '#/rank';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Mode = Schema.Literals(Record.keys(Defaults.ports));
 const Phase = Schema.Literals(['Arming', 'Holding', 'Latched']);
@@ -12,8 +12,6 @@ const Target = Schema.TaggedUnion({ Tab: { tabId: Schema.Int, windowId: Schema.I
 const SNAPSHOT = { tabs: Schema.Array(Rank.Tab), closed: Schema.Array(Rank.Closed) };
 const CSS = Struct.Record(['css'], Schema.String);
 const KEY = Struct.Record(['key'], Schema.String);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Message = {
     Mode,

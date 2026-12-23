@@ -5,11 +5,9 @@ import { SchemaRegistryError } from '@rasm/schema-registry/errors';
 import { Array, Cause, Effect, Layer, Option, Redacted, Ref, Schema } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpRouter, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const definition = { schema: '{"type":"string"}', schemaType: 'AVRO' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const connect = Effect.fnUntraced(function* (routes: Layer.Layer<never, never, HttpRouter.HttpRouter>) {
     const served = yield* Effect.acquireRelease(
@@ -20,7 +18,7 @@ const connect = Effect.fnUntraced(function* (routes: Layer.Layer<never, never, H
     return yield* SchemaRegistry.make({ baseURLs: ['https://registry.invalid'], basicAuthCredentials: { credentialsSource: 'USER_INFO', userInfo: Redacted.make('reader:pass') }, maxRetries: 0 }).pipe(Effect.provide(Layer.provide(FetchHttpClient.layer, routed)));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'sends the Confluent client requests through HttpClient with their credentials and bodies',

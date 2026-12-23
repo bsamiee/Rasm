@@ -6,7 +6,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const manifest = (version: string) => `{\n    "name": "delegate",\n    "version": "${version}",\n    "description": "Delegate"\n}\n`;
 const marketplace = (source: object, row: object = {}) =>
@@ -35,7 +35,7 @@ const test = Workspace.it.extend('versioned', ({ workspace }) => async (held?: s
     return { tree, file, catalog: options.marketplace, update: (version: string) => actions.updateProjectVersion(tree, version) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('moves the manifest and the release archive its marketplace row downloads, dropping the checksum and version of the former archive', async ({ versioned }) => {
     const { tree, file, catalog, update } = await versioned(marketplace({ source: 'archive', url: 'https://github.com/former/tools/releases/download/%40acme/delegate%401.0.0/delegate.zip', sha256: 'deadbeef' }, { version: '1.0.0' }));

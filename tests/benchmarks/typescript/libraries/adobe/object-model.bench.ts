@@ -5,17 +5,20 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
+const Named = Schema.Struct({ name: Schema.String });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const encodeJson = Schema.encodeSync(Json);
 const decodeJson = Schema.decodeSync(Json);
 const decodeSpecifier = Schema.decodeSync(Specifier.FromString);
-const Named = Schema.Struct({ name: Schema.String });
 const isDocument = Schema.is(Schema.Struct({ kind: Schema.Literal('document'), name: Schema.String }))<object>;
 const isLayer = Schema.is(Schema.Struct({ kind: Schema.Literal('layer'), name: Schema.String }))<object>;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/object-model', () => {
     it('object paths and value encoding over a layer tree', async ({ bench, random }) => {

@@ -3,7 +3,7 @@ import type { Font } from 'harfbuzzjs';
 import { BaselineTag, Direction, MetricsTag, StyleTag } from 'harfbuzzjs/constants';
 import type { Tables } from '#/font/tables';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SCRIPTS = {
     superscript: { rise: 1, size: { x: MetricsTag.SUPERSCRIPT_EM_X_SIZE, y: MetricsTag.SUPERSCRIPT_EM_Y_SIZE }, offset: { x: MetricsTag.SUPERSCRIPT_EM_X_OFFSET, y: MetricsTag.SUPERSCRIPT_EM_Y_OFFSET } },
@@ -11,7 +11,7 @@ const SCRIPTS = {
 };
 const IDEOGRAPHIC = { script: 'Hani', edges: { ascender: BaselineTag.IDEO_EMBOX_TOP_OR_RIGHT, descender: BaselineTag.IDEO_EMBOX_BOTTOM_OR_LEFT } } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Extents = Schema.Struct(Struct.Record(['ascender', 'descender', 'lineGap'], Schema.Finite));
 const Edges = Extents.mapFields(Struct.omit(['lineGap']));

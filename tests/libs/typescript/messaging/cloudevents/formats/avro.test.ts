@@ -4,11 +4,11 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { AvroFormat } from '@rasm/cloudevents/formats/avro';
 import { Option, Result } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const minimal = { specversion: '1.0', id: 'i', source: '/', type: 't' } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('reads the Avro spec map-of-unions and data union from an independent binary vector', () => {
     const bytes = Uint8Array.fromHex('08046964060269167370656376657273696f6e0606312e300c736f7572636506022f0874797065060274000c0278');

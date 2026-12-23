@@ -2,13 +2,13 @@ import { type Duration, Effect, Layer, LayerMap, Option, Schema } from 'effect';
 import { Chat, type ChatAdapter, type ChatThread } from 'effect/chat';
 import { ChatDispatchError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Key extends Schema.Class<Key, { readonly brand: unique symbol }>('TenantKey')({ platform: Schema.NonEmptyString, tenantId: Schema.NonEmptyString }) {
     static readonly fromThread = (thread: ChatThread.ChatThread, tenantOf: (thread: ChatThread.ChatThread) => Option.Option<string>) => Option.flatMap(tenantOf(thread), (tenantId) => Schema.decodeOption(Key)({ platform: thread.platform, tenantId }));
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const TenantRouter = {
     Key,

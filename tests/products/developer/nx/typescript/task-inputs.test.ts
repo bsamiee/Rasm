@@ -12,9 +12,9 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Option, Record, String } from 'effect';
 import { assert, expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const LIB = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '', 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/decoy.ts': 'export {};\n' };
 const LAYERED = {
@@ -68,8 +68,6 @@ const EXTERNALS = {
 
 const ROOT = { 'package.json': '{ "name": "root", "type": "module", "workspaces": ["libs/*"] }', 'package-lock.json': '' };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const compiled = (workspace: Workspace, folder: string, ...args: readonly string[]) => {
     const { status, stdout, stderr, error } = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], { cwd: join(workspace.root, folder), encoding: 'utf-8' }));
     assert(status !== null, error?.message ?? stderr);
@@ -88,7 +86,7 @@ const listed = (workspace: Workspace, folder: string, program: string) => {
 
 const graphed = async (workspace: Workspace): Promise<ProjectGraph> => ({ ...(await workspace.graph(plugin)), externalNodes: TYPESCRIPT });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     {

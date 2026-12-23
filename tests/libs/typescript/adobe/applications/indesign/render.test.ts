@@ -11,11 +11,11 @@ import { Effect, Layer, Path } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FILES = UxpHost.of({ uxp: hostValue<UxpHost['Service']['uxp']>({}), fs: hostValue<UxpHost['Service']['fs']>({ readFileSync }) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.merge(inDesignTestLayer, nodeLayer), { buildPerTest: true })('render', (it) => {
     it.effect(

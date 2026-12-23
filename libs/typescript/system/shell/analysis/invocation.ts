@@ -12,8 +12,6 @@ type Program = Data.TaggedEnum<{ Builtin: { readonly name: string }; Function: {
 type Within = Data.TaggedEnum<{ Function: { readonly name: string }; Substitution: object; Subshell: object; Eval: object; Wrapper: { readonly name: string }; File: { readonly path: string } }>;
 type Stdin = Data.TaggedEnum<{ Inherited: object; Piped: { readonly pipeline: number; readonly index: number }; File: { readonly path: Field }; Text: { readonly text: Option.Option<string> }; Closed: object }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Invocation extends Data.Class<{
     readonly program: Program;
     readonly source: string;
@@ -33,8 +31,6 @@ class Invocation extends Data.Class<{
     readonly background: boolean;
     readonly repeated: Option.Option<{ readonly source: string; readonly start: number; readonly end: number; readonly condition: boolean }>;
 }> {
-    // --- [CASES]
-
     static readonly Place = Data.taggedEnum<Place>();
     static readonly Program = Data.taggedEnum<Program>();
     static readonly Within = Data.taggedEnum<Within>();
@@ -107,8 +103,6 @@ class Invocation extends Data.Class<{
     get writes(): readonly Field[] {
         return [...this.arguments.effects.writes, ...this.redirections.flatMap((redirection) => (redirection.modes.includes('write') ? Option.toArray(redirection.target) : []))];
     }
-
-    // --- [PIPELINE]
 
     feeds(that: Invocation): boolean {
         return this.source === that.source && Option.exists(this.stage, ({ pipeline, index }) => Equal.equals(that.stdin, Invocation.Stdin.Piped({ pipeline, index })));

@@ -13,7 +13,7 @@ import { MIMEType } from 'whatwg-mimetype';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const BOUNDS = Box.make({ x: 50, y: 50, width: 120, height: 24 });
 const FOUND = new Map<typeof HiddenInformation.Category.Type, number>([
@@ -27,9 +27,6 @@ const FOUND = new Map<typeof HiddenInformation.Category.Type, number>([
     ['Thumbnails', 1],
     ['PrivateData', 1],
 ]);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const laden = Effect.gen(function* () {
     const document = yield* Document.open(yield* Forms.create(yield* samplePdf({}), [Forms.FieldSpec.Text({ name: 'note', widgets: [{ page: 0, bounds: BOUNDS }] })]));
     yield* Metadata.write(document, { info: { Title: 'Hidden' } });
@@ -45,7 +42,7 @@ const laden = Effect.gen(function* () {
     return yield* Document.save(document, Document.WriteOptions.cases.Incremental.make({}));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('hidden information', () => {
     it.effect(

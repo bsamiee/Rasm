@@ -11,18 +11,15 @@ import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PHOTOSHOP = { appId: 'PS', appName: 'Photoshop', appVersion: '27.11.0' };
-const ILLUSTRATOR = { appId: 'AI', appName: 'Illustrator', appVersion: '29.0.0' };
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Request = Schema.fromJsonString(Schema.Struct({ command: Schema.Literal('proxy'), clientId: Schema.Int, requestId: Schema.Int, message: Schema.Json }));
 const Wire = Schema.fromJsonString(Schema.Json);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
+const PHOTOSHOP = { appId: 'PS', appName: 'Photoshop', appVersion: '27.11.0' };
+const ILLUSTRATOR = { appId: 'AI', appName: 'Illustrator', appVersion: '29.0.0' };
 const installed = Effect.fnUntraced(function* (port: string | number) {
     const [path, home] = yield* Effect.all([
         Path.Path,
@@ -80,7 +77,7 @@ const developerTools = Effect.fnUntraced(function* () {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('serve', (suite) => {
     suite.effect.each([{ port: 65_536 }, { port: 'not a port' }])(

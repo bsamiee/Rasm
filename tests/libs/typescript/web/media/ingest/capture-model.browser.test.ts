@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { captureModel } from '@rasm/web-media/ingest/capture-model';
 import { Effect, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const triangle = {
     asset: { version: '2.0' },
@@ -15,7 +15,7 @@ const triangle = {
     accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'paints a glTF triangle into a transparent PNG',

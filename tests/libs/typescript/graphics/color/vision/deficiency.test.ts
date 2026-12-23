@@ -6,7 +6,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Option } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const RED = Color.of(spaces.sRGB, [0.9, 0.15, 0.1]);
 const GRAY = Color.of(spaces.sRGB, [0.5, 0.5, 0.5]);

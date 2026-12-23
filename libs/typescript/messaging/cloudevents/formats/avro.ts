@@ -3,7 +3,7 @@ import { Function, Match, Option, Predicate, Record, Result, Schema, Struct } fr
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const type = avsc.Type.forSchema(
     avsc.readSchema(`@namespace("io.cloudevents") record AvroCloudEvent {
@@ -12,16 +12,17 @@ const type = avsc.Type.forSchema(
     }`),
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Wire = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Union([Schema.Null, Schema.Boolean, CloudEvent.Integer, CloudEvent.String, Schema.Uint8Array, Schema.DateTimeUtcFromString])), data: Schema.Unknown });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isPrimitive = Schema.is(Schema.Union([Schema.Null, Schema.Boolean, Schema.Finite, Schema.String]));
-const Wire = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Union([Schema.Null, Schema.Boolean, CloudEvent.Integer, CloudEvent.String, Schema.Uint8Array, Schema.DateTimeUtcFromString])), data: Schema.Unknown });
 const isJsonObject = Schema.is(Schema.JsonObject);
 const encodeWire = Schema.encodeResult(Wire);
 const decodeWire = Schema.decodeUnknownResult(Wire);
 const decodeBytes = Schema.decodeUnknownResult(Schema.Uint8Array);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toRecord = (value: unknown): Option.Option<{ readonly value: Record.ReadonlyRecord<string, unknown> }> =>
     Option.liftPredicate(value, isJsonObject).pipe(
@@ -59,8 +60,6 @@ const toNative = Match.type<unknown>().pipe(
     Match.when(isJsonObject, (object) => Option.all(Record.map(object, (entry) => Option.orElse(Option.liftPredicate(entry, isPrimitive), () => toRecord(entry))))),
     Match.orElse(Option.none),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const AvroFormat = Object.assign(
     EventFormat.of(

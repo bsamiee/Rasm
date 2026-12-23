@@ -10,23 +10,7 @@ import { Array, BigDecimal, Context, DateTime, Effect, Layer, Number, Option, Pr
 import { SqlClient, SqlError } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const clickhouse = {
-    tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name`, Array.map(Struct.get('name')))),
-    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
-    check: '469',
-    command: <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.provideService(statement, ClickhouseClient.ClientMethod, 'command'),
-    isolated: 4,
-    runs: 4,
-};
-const integers = Array.cartesianWith([8n, 16n, 32n, 64n, 128n, 256n], [false, true], (width, signed) => {
-    const limit = 1n << (signed ? width - 1n : width);
-    const type = `${signed ? 'Int' : 'UInt'}${width}`;
-    return { name: type.toLowerCase(), type, minimum: signed ? -limit : 0n, maximum: limit - 1n };
-});
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
 const people = Table.make('people', person);
@@ -53,28 +37,6 @@ const measures = Table.make('measures', {
     extra: Schema.StructWithRest(Schema.Struct({ name: Schema.String }), [Schema.Record(Schema.String, Schema.String)]).pipe(Schema.Array, Schema.fromJsonString),
     required: Schema.NonEmptyArray(Schema.String).pipe(Schema.fromJsonString),
 });
-const measured = {
-    id: '01900000-0000-7000-8000-000000000000',
-    label: 'a',
-    count: 1,
-    amount: '12.5',
-    ratio: 0.5,
-    flag: true,
-    at: '2026-01-01 00:00:00.123',
-    bytes: '',
-    note: null,
-    body: '{"plan":"pro"}',
-    tags: ['a', 'b'],
-    weights: { x: 1.5 },
-    points: [{ name: 'p', score: 2 }],
-    uuids: ['01900000-0000-7000-8000-000000000001'],
-    items: '[{"name":"a"}]',
-    maybe: 'null',
-    tuple: '["a",1]',
-    open: '{"name":"a","n":1}',
-    extra: '[{"name":"a","k":"v"}]',
-    required: '["a"]',
-};
 const reading = { id: Schema.String, at: Schema.DateTimeUtcFromString, version: Schema.Int, value: Schema.Finite };
 const readings = Table.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
 const relaxed = Table.make('readings', reading, { mergeTree: { expires: { column: 'at', after: '7 days' }, version: 'version' } });
@@ -113,6 +75,57 @@ const metrics = Table.make('metricEvents', {
     points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
     note: Schema.NullOr(Schema.String),
 });
+class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const described = (table: string) =>
+    SqlClient.SqlClient.use((sql) =>
+        Effect.all({
+            table: sql`SELECT engine, partition_key AS partition, primary_key AS key, sorting_key AS sorting FROM system.tables WHERE database = currentDatabase() AND name = ${table}`,
+            codecs: sql`SELECT name, compression_codec AS codec FROM system.columns WHERE database = currentDatabase() AND table = ${table} AND compression_codec != '' ORDER BY position`,
+            skipping: sql`SELECT type_full AS type, expr AS expression FROM system.data_skipping_indices WHERE database = currentDatabase() AND table = ${table} ORDER BY expr`,
+            projections: sql`SELECT query FROM system.projections WHERE database = currentDatabase() AND table = ${table} ORDER BY name`,
+        }),
+    );
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const clickhouse = {
+    tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name`, Array.map(Struct.get('name')))),
+    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
+    check: '469',
+    command: <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.provideService(statement, ClickhouseClient.ClientMethod, 'command'),
+    isolated: 4,
+    runs: 4,
+};
+const integers = Array.cartesianWith([8n, 16n, 32n, 64n, 128n, 256n], [false, true], (width, signed) => {
+    const limit = 1n << (signed ? width - 1n : width);
+    const type = `${signed ? 'Int' : 'UInt'}${width}`;
+    return { name: type.toLowerCase(), type, minimum: signed ? -limit : 0n, maximum: limit - 1n };
+});
+const measured = {
+    id: '01900000-0000-7000-8000-000000000000',
+    label: 'a',
+    count: 1,
+    amount: '12.5',
+    ratio: 0.5,
+    flag: true,
+    at: '2026-01-01 00:00:00.123',
+    bytes: '',
+    note: null,
+    body: '{"plan":"pro"}',
+    tags: ['a', 'b'],
+    weights: { x: 1.5 },
+    points: [{ name: 'p', score: 2 }],
+    uuids: ['01900000-0000-7000-8000-000000000001'],
+    items: '[{"name":"a"}]',
+    maybe: 'null',
+    tuple: '["a",1]',
+    open: '{"name":"a","n":1}',
+    extra: '[{"name":"a","k":"v"}]',
+    required: '["a"]',
+};
 const start = DateTime.makeUnsafe('2026-01-01T00:00:00.123Z');
 const binary = Uint8Array.of(0, 0xff, 0);
 const second = {
@@ -147,11 +160,6 @@ const metricBatch = Array.make({ id: '01900000-0000-7000-8000-000000000001', gro
     points: [{ name: 'q', score: 3 }],
     note: 'other',
 });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
-
 const server = Effect.gen(function* () {
     const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containerImages.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
@@ -165,18 +173,6 @@ const database = Layer.unwrap(
         return Clickhouse.layer({ ...container.getClientOptions(), database: name });
     }),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const described = (table: string) =>
-    SqlClient.SqlClient.use((sql) =>
-        Effect.all({
-            table: sql`SELECT engine, partition_key AS partition, primary_key AS key, sorting_key AS sorting FROM system.tables WHERE database = currentDatabase() AND name = ${table}`,
-            codecs: sql`SELECT name, compression_codec AS codec FROM system.columns WHERE database = currentDatabase() AND table = ${table} AND compression_codec != '' ORDER BY position`,
-            skipping: sql`SELECT type_full AS type, expr AS expression FROM system.data_skipping_indices WHERE database = currentDatabase() AND table = ${table} ORDER BY expr`,
-            projections: sql`SELECT query FROM system.projections WHERE database = currentDatabase() AND table = ${table} ORDER BY name`,
-        }),
-    );
 const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
     const sql = yield* SqlClient.SqlClient;
     yield* Effect.forEach(ages, (age) => clickhouse.command(sql`INSERT INTO readings SELECT ${`${age} days`} AS id, now64(3) - toIntervalDay(${sql.literal(`${age}`)}) AS at, 1 AS version, 1.5 AS value`), { discard: true });

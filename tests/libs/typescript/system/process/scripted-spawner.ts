@@ -1,7 +1,7 @@
 import { Chunk, Effect, type PlatformError, Predicate, Ref, Sink, Stream } from 'effect';
 import { type ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SUCCEEDED: ChildProcessSpawner.ExitStatus = { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) };
 

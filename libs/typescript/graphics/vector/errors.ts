@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class VectorError extends ReasonError.tagged<VectorError>()('VectorError', { Corrupt: {}, Refused: {} }) {
     override get [ErrorReporter.severity]() {

@@ -5,14 +5,14 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');
     return win32Path(await actual());
 });
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NESTED = {
     'package.json': '{"name":"root","workspaces":["stacks/*/*","sites/*"]}',
@@ -23,7 +23,7 @@ const NESTED = {
     'sites/web/hosting.config.ts': 'export default {};\n',
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Windows path separators', () => {
     it('hands Nx workspace-relative posix roots, inputs, and working folders, and runs a program in a parent-relative folder from a package it hosts', async ({ workspace }) => {

@@ -8,20 +8,18 @@ import { DateTime, Effect, Redacted, Schema } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const encodeWire = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const envelope = { organizationId: 'org-1', webhookId: 'wh-1', createdAt: '2023-11-14T22:13:20.000Z', webhookTimestamp: 1_700_000_001_000 };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const receiving = Receiver.make({ endpoint: Linear, secrets: [Redacted.make('linear-secret')] });
 const signed = HttpClientRequest.post('https://hooks.test/linear', { headers: { 'linear-signature': '66a183c2cf74856fe538b13ccdf2010114cc050ea59c6079c2f148ef4c8c506d' } }).pipe(
     HttpClientRequest.bodyText('{"type":"Issue","action":"create","data":{"id":"iss-1"},"actor":null,"updatedFrom":null,"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000000000}', 'application/json'),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { type: 'Issue', action: 'create', data: { id: 'iss-1' }, actor: null, updatedFrom: null, url: null },

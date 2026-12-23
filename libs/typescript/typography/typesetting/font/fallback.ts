@@ -4,7 +4,7 @@ import { CharacterSets } from '#/font/character-sets';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class FontFallback extends Schema.Class<FontFallback, { readonly brand: unique symbol }>('FontFallback')({
     local: Schema.NonEmptyArray(Schema.String),

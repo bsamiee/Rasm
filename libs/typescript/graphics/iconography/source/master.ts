@@ -10,12 +10,7 @@ import { IconographyError } from '#/errors';
 import { MasterFile } from '#/source/master-file';
 import { type CssNode, findAll, generate, type Identifier, lexer, parse, type Value } from '#css-tree';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Paint = Data.TaggedEnum<{ Current: object; Fixed: { readonly colors: ReadonlySet<CssNode> }; Inert: object }>;
-type Declaration = { readonly property: string; readonly value: Value; readonly paint: Paint };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
 const CURRENT: Identifier = { type: 'Identifier', name: 'currentColor' };
@@ -28,7 +23,10 @@ const EVENT_ATTRIBUTES = new Set(
 const ACTIVE = { javascript: Function.constTrue, vbscript: Function.constTrue, data: ({ pathname }: URL) => Option.exists(Option.fromNullOr(MIMEType.parse(Array.headNonEmpty(String.split(pathname, ',')))), (media) => media.isHTML() || media.isXML()) } as const;
 const URI_ESCAPE = /[\t\n\r"#%<>\\^`\{\|\}]/gv;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Declaration = { readonly property: string; readonly value: Value; readonly paint: Paint };
+type Paint = Data.TaggedEnum<{ Current: object; Fixed: { readonly colors: ReadonlySet<CssNode> }; Inert: object }>;
 
 const Paint = Data.taggedEnum<Paint>();
 const PaintAttribute = Schema.Literals(['fill', 'stroke']);
@@ -60,11 +58,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     sourcePath: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
     findings: Schema.Array(Finding),
 }) {
-    // --- [SCHEMAS]
-
     static readonly Finding = Finding;
-
-    // --- [READERS]
 
     static readonly subject = ({ sourcePath }: Pick<Master, 'sourcePath'>): string => Option.getOrElse(sourcePath, () => 'svg');
 
@@ -78,8 +72,6 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         );
 
     static readonly descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.flatMap((child) => (Predicate.isString(child) ? [] : Master.descendants(child)))];
-
-    // --- [CONSTRUCTORS]
 
     static readonly parse = Effect.fn('Master.parse')(function* (input: string | Uint8Array, { sourcePath = Option.none() }: Partial<Pick<Master, 'sourcePath'>> = {}) {
         const [{ digestHex }, { basename }] = yield* Effect.all([Digest.Digest, Path.Path]);
@@ -168,8 +160,6 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         const fs = yield* FileSystem.FileSystem;
         return yield* Master.parse(yield* fs.readFile(filePath), { sourcePath: Option.some(filePath) });
     });
-
-    // --- [OPERATIONS]
 
     optimize(options?: { readonly floatPrecision?: number; readonly removeTitle?: boolean }) {
         return runTransform(this, [

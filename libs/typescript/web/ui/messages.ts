@@ -4,27 +4,7 @@ import { Html } from 'effect/ui/html';
 import { DirectionProvider } from 'effect/ui/kit';
 import { BoundedCache } from '#/cache';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Plural = Partial<Record.ReadonlyRecord<Exclude<Intl.LDMLPluralRule, 'other'>, (count: string) => string>> & { readonly other: (count: string) => string };
-
-type Message = string | Plural | { template(values: Record.ReadonlyRecord<string, string>): string }['template'];
-
-type Shape<T> = { readonly [K in keyof T]: T[K] extends string ? string : T[K] extends Plural ? Plural : T[K] };
-
-type ResolvedEntry<M> = M extends string ? string : M extends (values: infer Values) => string ? (values: { readonly [Key in keyof Values]: string | number | readonly string[] }) => string : (count: number) => string;
-
-interface Resolved extends Struct.Lambda {
-    <M extends Message>(message: M): ResolvedEntry<M>;
-    readonly '~lambda.out': ResolvedEntry<this['~lambda.in']>;
-}
-
-interface At<I extends 0 | 1 | 2> extends Struct.Lambda {
-    <T extends readonly [Message, Message, Message]>(t: T): T[I];
-    readonly '~lambda.out': this['~lambda.in'] extends readonly [Message, Message, Message] ? this['~lambda.in'][I] : never;
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CACHE_LIMIT = 64;
 
@@ -87,6 +67,26 @@ const BUILTIN = {
     ],
 } as const satisfies Record.ReadonlyRecord<string, readonly [Message, Message, Message]>;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Plural = Partial<Record.ReadonlyRecord<Exclude<Intl.LDMLPluralRule, 'other'>, (count: string) => string>> & { readonly other: (count: string) => string };
+
+type Message = string | Plural | { template(values: Record.ReadonlyRecord<string, string>): string }['template'];
+
+type Shape<T> = { readonly [K in keyof T]: T[K] extends string ? string : T[K] extends Plural ? Plural : T[K] };
+
+type ResolvedEntry<M> = M extends string ? string : M extends (values: infer Values) => string ? (values: { readonly [Key in keyof Values]: string | number | readonly string[] }) => string : (count: number) => string;
+
+interface Resolved extends Struct.Lambda {
+    <M extends Message>(message: M): ResolvedEntry<M>;
+    readonly '~lambda.out': ResolvedEntry<this['~lambda.in']>;
+}
+
+interface At<I extends 0 | 1 | 2> extends Struct.Lambda {
+    <T extends readonly [Message, Message, Message]>(t: T): T[I];
+    readonly '~lambda.out': this['~lambda.in'] extends readonly [Message, Message, Message] ? this['~lambda.in'][I] : never;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const pick = <I extends 0 | 1 | 2>(index: I) => Struct.lambda<At<I>>((tuple) => tuple[index]);
@@ -126,8 +126,6 @@ const make = <const Table extends Record.ReadonlyRecord<string, Message>>(source
     });
     return (locale = fallback.locale) => resolveFor(locale.baseName);
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Messages = {
     make,

@@ -9,7 +9,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Effect, Option, Path, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SYSTEMS = { darwin: { blender: 'macos', triple: 'apple-darwin' }, linux: { blender: 'linux', triple: 'unknown-linux-gnu' }, win32: { blender: 'windows', triple: 'pc-windows-msvc' } } as const;
 const ARM64 = { blender: 'arm64', triple: 'aarch64' } as const;
@@ -17,7 +17,7 @@ const X64 = { blender: 'x64', triple: 'x86_64' } as const;
 const MACHINES = { arm64: ARM64, aarch64: ARM64, x86_64: X64, AMD64: X64 } as const;
 const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const System = Schema.Literals(Struct.keys(SYSTEMS));
 const isSystem = Schema.is(System);
@@ -36,8 +36,6 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) })),
     document: Schema.Record(Schema.String, Schema.Unknown),
 }) {
-    // --- [BUILDER]
-
     static readonly file = 'blender_manifest.toml';
     static readonly store = Schema.URLFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('https://extensions.blender.org')));
     static readonly builder = [...PYTHON, "import os, runpy, shutil, sys; sys.argv[0] = shutil.which('blender_ext.py', os.F_OK); runpy.run_path(sys.argv[0], run_name='__main__')"] as const;
@@ -61,11 +59,6 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
         return [root, ...(lock.package ?? []).flatMap(({ name, source }) => (names.has(name) ? Array.fromNullishOr(source?.editable ?? source?.virtual).map((at) => posix.join(root, at)) : []))];
     };
     static readonly decoding = { parse: (text: string) => Result.map(Toml.parse(text), (document) => ({ ...document, document })) };
-    static readonly extract = (archive: string) =>
-        run(['uv', '--color', 'never', ...PYTHON, 'import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1]) as archive:\n    sys.stdout.buffer.write(archive.read(sys.argv[2]))', archive, Manifest.file]).pipe(
-            Effect.mapBoth({ onFailure: (error) => NxError.of({ _tag: 'Refused', detail: error.message }, archive), onSuccess: Struct.get('stdout') }),
-            Effect.flatMap(NxWorkspace.decode(Manifest, `${archive}/${Manifest.file}`, Manifest.decoding)),
-        );
 
     // --- [PLATFORMS]
 
@@ -85,6 +78,12 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     }
 
     // --- [ARCHIVES]
+
+    static readonly extract = (archive: string) =>
+        run(['uv', '--color', 'never', ...PYTHON, 'import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1]) as archive:\n    sys.stdout.buffer.write(archive.read(sys.argv[2]))', archive, Manifest.file]).pipe(
+            Effect.mapBoth({ onFailure: (error) => NxError.of({ _tag: 'Refused', detail: error.message }, archive), onSuccess: Struct.get('stdout') }),
+            Effect.flatMap(NxWorkspace.decode(Manifest, `${archive}/${Manifest.file}`, Manifest.decoding)),
+        );
 
     archive(root: string, files: readonly string[], subject: string) {
         return Effect.flatMap(Path.Path, (path) =>

@@ -7,12 +7,12 @@ import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
 const only = (platform: string) => `  <ItemGroup>\n    <SupportedPlatform Remove="@(SupportedPlatform)" />\n    <SupportedPlatform Include="${platform}" />\n  </ItemGroup>\n`;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('pack', () => {
     it.for([

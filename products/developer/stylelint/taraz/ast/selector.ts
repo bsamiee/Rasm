@@ -5,7 +5,7 @@ import type { AtRule, Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Source } from '#/ast/source';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SHADOW_PSEUDOS = new Set([':host', ':host-context', '::slotted']);
 const DIRECTION = new Set([':dir']);
@@ -14,13 +14,9 @@ const MATCHES = new Set([':is', ':where']);
 const SAME_ELEMENT = new Set([...MATCHES, ':not']);
 const parser = selectorParser();
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isDirection = Schema.is(Schema.Literals(['ltr', 'rtl']));
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Selector extends Source<Rule> {
-    // --- [PARSING]
-
     static readonly #read = (rule: Rule): string => Source.verbatim(rule.selector, rule.raws.selector);
     static readonly of = Source.cached(Selector.#read, (fields): Selector => new Selector(fields));
 
@@ -162,6 +158,7 @@ class Selector extends Source<Rule> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isDirection = Schema.is(Schema.Literals(['ltr', 'rtl']));
 const common = (types: readonly (ReadonlySet<string> | undefined)[]): ReadonlySet<string> | undefined => types.filter((held) => held !== undefined).reduce<ReadonlySet<string> | undefined>((held, next) => held?.intersection(next) ?? next, undefined);
 
 const normalize = (text: string): string =>

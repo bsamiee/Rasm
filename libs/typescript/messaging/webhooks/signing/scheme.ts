@@ -5,6 +5,13 @@ import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8');
+const prefixes = { secret: 'whsec_', private: 'whsk_', public: 'whpk_' } as const;
+const utf8Encoding: ByteEncoding = { encode: (bytes) => decoder.decode(bytes), decode: (text) => Result.succeed(encoder.encode(text)) };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Ed25519Key = Signature.PrivateKey<Signature.Ed25519> | Signature.PublicKey<Signature.Ed25519>;
@@ -15,15 +22,6 @@ interface ByteEncoding {
 type Verifier = { readonly label: string; readonly verify: (signature: Uint8Array, content: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>; readonly challenge: ((label: string, value: string) => Effect.Effect<string, CryptoError.CryptoError>) | undefined };
 type Key = Data.TaggedEnum<{ Signing: Verifier & { readonly sign: (content: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> }; Verifying: Verifier }>;
 const Key = Data.taggedEnum<Key>();
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8');
-const prefixes = { secret: 'whsec_', private: 'whsk_', public: 'whpk_' } as const;
-const utf8Encoding: ByteEncoding = { encode: (bytes) => decoder.decode(bytes), decode: (text) => Result.succeed(encoder.encode(text)) };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 class SymmetricKey extends Data.Class<{ readonly algorithm: Mac.Algorithm; readonly label: string }> {
     load(input: Redacted.Redacted<string> | Mac.Key) {
@@ -63,8 +61,6 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
     readonly queryParam?: string | undefined;
     readonly loader: { readonly load: (input: K) => Effect.Effect<L, ESecret | CryptoError.CryptoError, R> };
 }> {
-    // --- [CONSTRUCTORS]
-
     static readonly InputFormat = Data.taggedEnum<Scheme['inputFormat']>();
     static readonly Id = Data.taggedEnum<NonNullable<Scheme['id']>>();
     static readonly Timestamp = Data.taggedEnum<NonNullable<Scheme['timestamp']>>();
@@ -172,7 +168,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
         },
     });
 
-    // --- [KEY_GENERATION]
+    // --- [KEYS]
 
     static readonly generateSecret = Effect.fn('Scheme.generateSecret')(function* () {
         const random = yield* SecureRandom.SecureRandom;
@@ -186,13 +182,11 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
         return { privateKey: Redacted.make(`${prefixes.private}${Base64.encode(seed)}`), publicKey: `${prefixes.public}${Base64.encode(rawPublic)}` };
     });
 
-    // --- [KEYS]
-
     loadKey(input: K) {
         return this.loader.load(input);
     }
 
-    // --- [WIRE]
+    // --- [HEADERS]
 
     static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
 
@@ -250,7 +244,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
         });
     }
 
-    // --- [PROTOCOL]
+    // --- [SIGNING]
 
     sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, request: HttpClientRequest.HttpClientRequest, { nonce }: { readonly nonce: string }) {
         return Effect.gen({ self: this }, function* () {
@@ -272,7 +266,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
         });
     }
 
-    // --- [CHALLENGE]
+    // --- [CHALLENGES]
 
     challengeResponse(keys: Array.NonEmptyReadonlyArray<Key>, headers: Headers.Headers): Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError> {
         return Option.all([Option.fromUndefinedOr(this.challenge), Option.fromUndefinedOr(keys.find((key) => key.challenge !== undefined)?.challenge), Headers.get(headers, 'webhook-challenge').pipe(Option.filter(String.isNonEmpty))]).pipe(

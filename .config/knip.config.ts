@@ -22,21 +22,15 @@ const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [COMPILERS]
-
 const compileCss = (text: string) =>
     [...text.replaceAll(/\/\*[\s\S]*?\*\//gv, '').matchAll(/@import\s+(?:url\(\s*)?(?:["'](?<imported>[^"']+)["']|(?<bare>[^\s"'\)]+))\s*\)?|url\(\s*["']?(?<asset>(?:@[^\s"'\)\/]+\/|(?!data:|https?:|[#.\/])[^\s"'\).\/:]+\/)[^\s"'\)]+)["']?\s*\)/gv)]
         .flatMap(({ groups }) => Array.fromNullishOr(groups?.['imported'] ?? groups?.['bare'] ?? groups?.['asset']))
         .map((specifier) => `import ${JSON.stringify(specifier)};`)
         .join('\n');
 
-// --- [DECODING]
-
 const decodePackageManifest = Schema.decodeEffect(Schema.fromJsonString(NxWorkspace.Dependencies));
 const decodePnpmWorkspace = Schema.decodeUnknownEffect(Schema.Struct({ pnpmfile: Schema.optionalKey(Schema.String) }));
 const decodeTypescriptOptions = Schema.decodeUnknownEffect(Schema.UndefinedOr(Schema.Struct(Struct.Record(['compiler', 'oxlintConfig', 'stylelintConfig'], Schema.optionalKey(Schema.String)))));
-
-// --- [WORKSPACES]
 
 const dependencyIgnores = (root: string, dependencies: string[]) => Result.liftPredicate(dependencies, Array.isArrayNonEmpty, Function.constVoid).pipe(Result.map((ignoreDependencies) => [root, { ignoreDependencies }] as const));
 const mergeWorkspace = (left: WorkspaceProjectConfig, right: WorkspaceProjectConfig): WorkspaceProjectConfig => {
@@ -172,32 +166,22 @@ const configuration = Effect.gen(function* () {
     // --- [CONFIGURATION]
 
     return {
-        // --- [REPORTING]
-
         cycles: { dynamicImports: true },
         include: ['binaries', 'catalogReferences', 'cycles', 'dependencies', 'duplicates', 'enumMembers', 'exports', 'files', 'namespaceMembers', 'subpaths', 'types', 'unlisted', 'unresolved'],
         rules: { cycles: 'error' },
         treatConfigHintsAsErrors: true,
         treatTagHintsAsErrors: true,
 
-        // --- [EXCLUSIONS]
-
         ignoreBinaries: ['uv', 'xcode-select'],
         ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 
-        // --- [COMPILERS]
-
         compilers: { css: compileCss },
-
-        // --- [PLUGINS]
 
         oxlint: { config: Array.fromNullishOr(oxlintConfig) },
         ...(pnpmfile !== undefined && { pnpm: { entry: [pnpmfile] } }),
         stylelint: { config: Array.fromNullishOr(stylelintConfig) },
         wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
-
-        // --- [WORKSPACES]
 
         workspaces: Record.union(
             {

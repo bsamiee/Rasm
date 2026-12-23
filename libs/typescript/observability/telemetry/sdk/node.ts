@@ -23,6 +23,12 @@ import { SystemLog } from '#/logs/system';
 import { OtlpTelemetry } from '#/otlp';
 import { OtelRuntime } from '#/sdk/otel-runtime';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DIAG_LEVELS: Record<keyof DiagLogger, LogLevel.Severity> = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug', verbose: 'Trace' };
+const CONFIG_DIAG_LEVELS: Record.ReadonlyRecord<string, DiagLogLevel> = { trace: DiagLogLevel.ALL, trace2: DiagLogLevel.VERBOSE, trace3: DiagLogLevel.VERBOSE, trace4: DiagLogLevel.VERBOSE, fatal: DiagLogLevel.NONE, fatal2: DiagLogLevel.NONE, fatal3: DiagLogLevel.NONE, fatal4: DiagLogLevel.NONE };
+const LEVEL_ALIASES: Record.ReadonlyRecord<string, LogLevel.LogLevel> = { notice: 'Info', warning: 'Warn', critical: 'Fatal' };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface NodeOptions extends Partial<Parameters<typeof LogRecord.layer>[1]> {
@@ -33,20 +39,13 @@ interface NodeOptions extends Partial<Parameters<typeof LogRecord.layer>[1]> {
     readonly shutdownTimeout?: Duration.Input | undefined;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DIAG_LEVELS: Record<keyof DiagLogger, LogLevel.Severity> = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug', verbose: 'Trace' };
-const CONFIG_DIAG_LEVELS: Record.ReadonlyRecord<string, DiagLogLevel> = { trace: DiagLogLevel.ALL, trace2: DiagLogLevel.VERBOSE, trace3: DiagLogLevel.VERBOSE, trace4: DiagLogLevel.VERBOSE, fatal: DiagLogLevel.NONE, fatal2: DiagLogLevel.NONE, fatal3: DiagLogLevel.NONE, fatal4: DiagLogLevel.NONE };
-const LEVEL_ALIASES: Record.ReadonlyRecord<string, LogLevel.LogLevel> = { notice: 'Info', warning: 'Warn', critical: 'Fatal' };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Token = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
 const LogTarget = Token.pipe(Schema.decodeTo(Schema.Literals(['file', 'stderr'])));
 const Level = Token.pipe(Schema.decode(SchemaTransformation.transform({ decode: (level): string => LEVEL_ALIASES[level] ?? String.capitalize(level), encode: String.toLowerCase })), Schema.decodeTo(Schema.Literals(LogLevel.values)));
-const decodeAttribute = Schema.decodeResult(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.String.pipe(Schema.Array, Schema.mutable), Schema.Finite.pipe(Schema.Array, Schema.mutable), Schema.Boolean.pipe(Schema.Array, Schema.mutable)]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAttribute = Schema.decodeResult(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.String.pipe(Schema.Array, Schema.mutable), Schema.Finite.pipe(Schema.Array, Schema.mutable), Schema.Boolean.pipe(Schema.Array, Schema.mutable)]));
 
 const importModule = <A>(load: () => Promise<A>, subject: string) => Effect.tryPromise({ try: load, catch: (cause) => new Cause.UnknownError(cause, `${subject} unavailable`) });
 const warnFailure = (error: Cause.UnknownError) => Effect.logWarning(error.message, Cause.fail(error));
@@ -130,12 +129,6 @@ const signalEnabled = (key: string) => {
     return names.length > 0 && !names.includes('none') && !getBooleanFromEnv('OTEL_SDK_DISABLED');
 };
 
-const runtimeMetrics = Layer.mergeAll(
-    Metric.enableRuntimeMetricsLayer,
-    Series.layer(Schedule.spaced('10 seconds'), RuntimeMetrics.eventLoop(), RuntimeMetrics.heap, RuntimeMetrics.resources(64)),
-    RuntimeMetrics.garbageCollection(Operation.duration(METRIC_V8JS_GC_DURATION, { min: '1 milli', max: '10 seconds', precision: 0.35 })),
-);
-
 const nodeMetricsLayer = ({ resource, metrics }: NodeOptions): Layer.Layer<never> =>
     metrics === false
         ? Layer.empty
@@ -149,6 +142,12 @@ const nodeMetricsLayer = ({ resource, metrics }: NodeOptions): Layer.Layer<never
           );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const runtimeMetrics = Layer.mergeAll(
+    Metric.enableRuntimeMetricsLayer,
+    Series.layer(Schedule.spaced('10 seconds'), RuntimeMetrics.eventLoop(), RuntimeMetrics.heap, RuntimeMetrics.resources(64)),
+    RuntimeMetrics.garbageCollection(Operation.duration(METRIC_V8JS_GC_DURATION, { min: '1 milli', max: '10 seconds', precision: 0.35 })),
+);
 
 const envContextLayer = Layer.unwrap(
     Effect.sync(() => {

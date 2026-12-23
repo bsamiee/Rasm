@@ -10,7 +10,7 @@ import { MediaStatus } from '#/media/status';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const MediaFigureProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.Boolean, presentation: MediaElement.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']), renderMedia: Schema.Boolean });
 

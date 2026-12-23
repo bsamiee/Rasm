@@ -9,12 +9,7 @@ import { Array, Cause, Context, Deferred, Effect, Fiber, Layer, Number, Option, 
 import { SqlClient, SqlError, type Statement } from 'effect/sql';
 import { relationalCases } from '#/relational-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error);
-const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
 const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
@@ -23,12 +18,20 @@ const sought = Table.make('lookups', lookups.schema.fields, { indexes: [{ column
 const widened = Table.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
 const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
 const books = Table.make('books', ledgers.schema.fields, { renamedFrom: 'ledgers', tenant: { column: 'tenant', setting: 'app.tenant' } });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Database extends Context.Service<Database, { readonly connected: (username: string, password: string) => PgClient.PgClientConfig; readonly name: string }>()('@rasm/test-database/dialects/postgres/pg.test/Database') {}
 class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/postgres/pg.test/Postgres') {}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error);
+const polled = (awaited: string, condition: Statement.Fragment) =>
+    SqlClient.SqlClient.use((sql) => Effect.repeat(sql`SELECT 1 WHERE ${condition}`, { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('10 millis') })).pipe(
+        Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${awaited} never came within 30 seconds`)) }),
+    );
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const;
 const server = Effect.gen(function* () {
     const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containerImages.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
@@ -60,13 +63,6 @@ const holding = Effect.fnUntraced(function* (relation: string) {
     yield* Deferred.await(locked);
     return released;
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const polled = (awaited: string, condition: Statement.Fragment) =>
-    SqlClient.SqlClient.use((sql) => Effect.repeat(sql`SELECT 1 WHERE ${condition}`, { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('10 millis') })).pipe(
-        Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${awaited} never came within 30 seconds`)) }),
-    );
 const unique = Effect.exit(SqlClient.SqlClient.use((sql) => sql`CREATE UNIQUE INDEX CONCURRENTLY lookups_label ON lookups (label)`));
 const builds = [
     { label: 'builds an index added to a stored table', labels: ['one', 'two'], arranged: Effect.void, before: [] },

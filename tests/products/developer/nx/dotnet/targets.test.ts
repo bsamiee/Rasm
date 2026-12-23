@@ -12,15 +12,13 @@ import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ACCESSIBILITY = 'root = true\n\n[*.cs]\ndotnet_style_require_accessibility_modifiers = always\ndotnet_diagnostic.IDE0040.severity = warning\n';
 const DEPENDENCY = 'namespace Nested;\n\nstatic class Dependency;\n';
 const FRAMEWORKS = ['net10.0', 'net11.0'] as const;
 const BENCHMARK = '<PackageReference Include="BenchmarkDotNet" />';
 const CORE_REFERENCE = '<ProjectReference Include="../../libs/Core/Core.csproj" />';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
 
@@ -46,9 +44,9 @@ const DISCOVERY_FILES = {
     'apps/tool/Tool.csproj': project('<OutputType>Exe</OutputType>', ''),
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const it = test.extend('discovered', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(DISCOVERY_FILES).graph(plugin) }));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('format project', () => {
     it('reports unused imports and implicit locals through the build that check depends on, and lets fix run on a failing project', async ({ workspace }) => {

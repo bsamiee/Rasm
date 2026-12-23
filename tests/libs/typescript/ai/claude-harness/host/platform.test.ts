@@ -9,11 +9,11 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LIMIT = 4 * 1024 * 1024;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const progress = (advance: bigint) => {
     const time = MutableRef.make(0n);
@@ -34,7 +34,7 @@ const progress = (advance: bigint) => {
     }).pipe(Effect.provide(makePlatform(FakeEngine.make())), Effect.provideService(Clock.Clock, clock), Effect.provideService(Scheduler.MaxOpsBeforeYield, 100_000));
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Platform file adapter', () => {
     it.effect('reads across the transfer boundary and decodes a split UTF-8 codepoint only after joining', () =>

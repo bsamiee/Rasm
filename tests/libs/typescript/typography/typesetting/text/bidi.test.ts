@@ -3,7 +3,7 @@ import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Span } from '@rasm/typography/text/span';
 import { Array, Function, Option, Order, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { text: 'hello', direction: 'LTR' },

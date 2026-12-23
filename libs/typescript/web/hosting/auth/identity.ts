@@ -13,11 +13,7 @@ import { CurrentUser } from '#/auth/current-user';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type State = typeof Session.State.Type;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CLOUDFLARE = { header: 'cf-access-jwt-assertion', cookie: 'CF_Authorization', algorithm: 'RS256', certs: '/cdn-cgi/access/certs', logout: '/cdn-cgi/access/logout', maxTokenLength: 16_384, clockTolerance: Duration.seconds(30) } as const;
 const developmentCookie = 'development-user';
@@ -28,7 +24,9 @@ const UNSAFE_PATH_CHAR = /[\p{Cc}\\]/v;
 const origins = OriginPolicy.make({});
 const signOutOrigins = OriginPolicy.make({ safeMethods: [] });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type State = typeof Session.State.Type;
 
 const Header = Schema.NonEmptyString.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
 const Origin = Schema.NonEmptyString.pipe(
@@ -46,17 +44,6 @@ const Provider = Schema.TaggedUnion({ CloudflareAccess: { teamDomain: Origin, au
     Schema.makeFilter((value) => value._tag !== 'ForwardAuth' || (value.id !== value.email && value.name !== value.id && value.name !== value.email), { expected: 'distinct ForwardAuth header names' }),
 );
 const ProviderJson = Schema.fromJsonString(Provider);
-const encodeProvider = Schema.encodeEffect(ProviderJson);
-const decodeProvider = Schema.decodeEffect(Provider);
-const encodeUser = Schema.encodeEffect(UserJson);
-const decodeUser = Schema.decodeEffect(UserJson);
-const decodeEgress = Schema.decodeEffect(Egress);
-const encodeEmails = Schema.encodeEffect(Addresses);
-const isNonEmpty = Schema.is(Schema.NonEmptyString);
-
-const signOut = <E, R>(response: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Array.map(['GET', 'POST'] as const, (method) => HttpRouter.route(method, Session.paths.signOut, signOutOrigins.checkCrossOrigin().pipe(Effect.andThen(response), Effect.map(ResponsePolicy.withClearSiteData))));
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
     make: Effect.fnUntraced(function* ({ allowedEmails }: NonNullable<App['access']>, options?: { readonly development?: boolean }) {
@@ -116,18 +103,12 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         return { read, allowed, routes };
     }),
 }) {
-    // --- [DESCRIPTORS]
-
     static readonly variables = variables;
-
-    // --- [LAYERS]
 
     static readonly provide = (...input: Parameters<typeof Identity.make>) => {
         const services = Layer.mergeAll(Layer.effect(CurrentUser.RequireSignedIn, Identity.#middleware(Identity.requireSignedIn)), Layer.effect(CurrentUser.RequireAllowed, Identity.#middleware(Identity.requireAllowed))).pipe(Layer.provideMerge(Layer.effect(Identity, Identity.make(...input))));
         return <A, E, R>(app: Layer.Layer<A, E, R>) => app.pipe(Layer.merge(Identity.pipe(Effect.map(Struct.get('routes')), Layer.unwrap)), HttpRouter.provideRequest(services), Layer.provide(services));
     };
-
-    // --- [READERS]
 
     static readonly user = Identity.use(({ read }) => read);
     static readonly session: Effect.Effect<State, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ read, allowed }) =>
@@ -144,8 +125,6 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         ),
     );
 
-    // --- [MIDDLEWARE]
-
     static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<typeof CurrentUser.Service, E, Identity | HttpServerRequest.HttpServerRequest>) =>
         Identity.useSync((identity) => {
             const resolve = origins.checkCrossOrigin().pipe(
@@ -160,8 +139,6 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 );
         });
 
-    // --- [ENCODING]
-
     static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
         return { [variables.provider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [variables.allowed]: yield* encodeEmails(allowedEmails) }) };
     });
@@ -169,6 +146,15 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeProvider = Schema.encodeEffect(ProviderJson);
+const decodeProvider = Schema.decodeEffect(Provider);
+const encodeUser = Schema.encodeEffect(UserJson);
+const decodeUser = Schema.decodeEffect(UserJson);
+const decodeEgress = Schema.decodeEffect(Egress);
+const encodeEmails = Schema.encodeEffect(Addresses);
+const isNonEmpty = Schema.is(Schema.NonEmptyString);
+
+const signOut = <E, R>(response: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Array.map(['GET', 'POST'] as const, (method) => HttpRouter.route(method, Session.paths.signOut, signOutOrigins.checkCrossOrigin().pipe(Effect.andThen(response), Effect.map(ResponsePolicy.withClearSiteData))));
 const isAllowed = (allowed: ReadonlySet<string>, user: typeof CurrentUser.Service): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
 const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
 const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(

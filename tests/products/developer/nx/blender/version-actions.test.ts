@@ -8,12 +8,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Formatter, Schema } from 'effect';
 import { vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const project = { name: 'marker_tools', type: 'app', data: { root: 'apps/marker' } } as const;
 const manifestPath = join(project.data.root, 'blender_manifest.toml');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifest = (version: string, platforms?: readonly string[]) => `# Marks points\nschema_version = "1.0.0"\nid = "${project.name}"\nversion = "${version}"  # moved by nx release\nname = "Marker Tools"\n${platforms === undefined ? '' : `platforms = ${Formatter.formatJson(platforms)}\n`}`;
 const configure = (tree: Tree) => Workspace.versionActions(BlenderVersionActions, { tree, graph: { nodes: { [project.name]: project }, dependencies: {} }, project: project.name });
@@ -24,7 +22,7 @@ const test = Workspace.it.extend('actions', async ({ workspace }) => {
     return { registry: (file: string) => actions.readCurrentVersionFromRegistry(tree, { file }) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('manifest version', () => {
     const tree = createTreeWithEmptyWorkspace();

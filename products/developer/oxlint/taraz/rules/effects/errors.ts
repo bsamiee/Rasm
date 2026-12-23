@@ -5,16 +5,16 @@ import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Limit = 'finite' | 'open' | 'ineffective' | 'unknown';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PERSISTENT = new Set(['exponential', 'fibonacci', 'fixed', 'forever', 'identity', 'linear', 'spaced', 'windowed']);
 const PRESERVES_STOP = new Set(['addDelay', 'as', 'asVoid', 'jittered', 'map', 'modifyDelay', 'passthrough']);
 const FIRST = ['finite', 'unknown', 'ineffective', 'open'] as const;
 const LAST = ['ineffective', 'open', 'unknown', 'finite'] as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Limit = 'finite' | 'open' | 'ineffective' | 'unknown';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

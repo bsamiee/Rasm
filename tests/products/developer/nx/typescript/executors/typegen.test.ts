@@ -8,9 +8,9 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Option } from 'effect';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const EDGE = {
     'package.json': '{"name":"root","type":"module","workspaces":["apps/*","libs/*"]}',
@@ -27,7 +27,7 @@ const EDGE = {
 };
 const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/config', import.meta.url)).pipe(Option.getOrThrow, pathToFileURL).href;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([false, true])('writes Worker binding declarations with runtime types %s, leaving an identical file untouched', async (includeRuntime, { workspace }) => {
     const graph = await workspace.install(CONFIG_MANIFEST).write(EDGE).graph(plugin);

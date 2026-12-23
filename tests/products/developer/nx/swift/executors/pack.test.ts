@@ -5,11 +5,9 @@ import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test
     .extend('unnotarized', { auto: true }, ({}) => {
@@ -24,6 +22,8 @@ const it = test
             'Viewer.xcarchive/Products/Applications/Viewer.app/Contents/MacOS/Viewer': '#!/bin/sh\n',
         }),
     );
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('zips the application an archive states with the bundle at the root of the zip', async ({ archived }) => {
     const { success } = await pack({ exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack' }));

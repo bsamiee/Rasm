@@ -2,14 +2,14 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { Array, type Cause, Duration, Effect, Formatter, Record, Schema, Struct } from 'effect';
 import { McpClient, McpSchema } from 'effect/ai';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Reply = Schema.Struct({ result: Schema.Unknown });
 const Opened = Schema.Struct({ handle: Schema.NonEmptyString });
 const Timed = Schema.Struct({ hostMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), digest: Schema.String });
 const Viewed = Schema.Struct({ object: Schema.Struct({ width: Schema.Int.check(Schema.isGreaterThan(0)), height: Schema.Int.check(Schema.isGreaterThan(0)) }) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const openAtelierSession = Effect.fnUntraced(function* (application: string) {
     const client = yield* McpClient.McpClient;

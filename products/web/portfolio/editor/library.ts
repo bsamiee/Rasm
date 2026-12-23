@@ -12,16 +12,13 @@ import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const deletion = Labels.confirm('Delete file', 'Deletion is permanent');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(ByteSize.bytes(size)), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(ByteSize.bytes(size))]);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const EntryMenu = ActionMenu.of(Schema.toType(Portfolio.Entry));
 
 const Library = <Msg>(

@@ -5,7 +5,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Function } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const neutral = (reflectance: number) => Spectrum.make({ start: 380, step: 10, values: Array.makeBy(41, Function.constant(reflectance)) });
 

@@ -13,7 +13,7 @@ import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MODES = {
     instructions: { environment: 'instructions', traits: [], flags: [] },
@@ -42,7 +42,7 @@ const METRICS: Record.ReadonlyRecord<string, { readonly name: string; readonly u
 };
 const REQUIRED = Record.map(MODES, (_, mode) => Record.values(METRICS).flatMap(({ name, modes }) => (modes.includes(mode) ? [name] : [])));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeDisplays = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ SPDisplaysDataType: Schema.NonEmptyArray(Schema.Struct({ sppci_model: Schema.NonEmptyString, sppci_cores: Schema.NonEmptyString })) })));
 const decodeExportName = Schema.decodeUnknownEffect(Schema.Struct({ target: Schema.NonEmptyString, name: Schema.NonEmptyString, metric: Schema.NonEmptyString }));
@@ -145,7 +145,7 @@ const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<Re
     return Array.isReadonlyArrayNonEmpty(findings) ? yield* BenchmarkError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, 'swift benchmark run') : suites;
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const bench = Object.assign(
     executor(

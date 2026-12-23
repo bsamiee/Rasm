@@ -5,13 +5,9 @@ import { spaces } from 'colorjs.io/fn';
 import { ErrorReporter, Option, Result, Schema, flow } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const KRYSTEK_LOCUS_ERROR = Math.hypot(8e-5, 9e-5);
-const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
-const BLACK = Color.of(spaces.sRGB, [0, 0, 0]);
-const LIGHT = Color.of(spaces.sRGB_Linear, [0.8, 0.8, 0.8]);
-const DARK = Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,6 +17,13 @@ const oklch = (color: Color) => {
     const [lightness, chroma, hue] = color.to(spaces.OKLCH).coords;
     return { lightness: lightness ?? Number.NaN, chroma: chroma ?? Number.NaN, hue: hue ?? Number.NaN };
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
+const BLACK = Color.of(spaces.sRGB, [0, 0, 0]);
+const LIGHT = Color.of(spaces.sRGB_Linear, [0.8, 0.8, 0.8]);
+const DARK = Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

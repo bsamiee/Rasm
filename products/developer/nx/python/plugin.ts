@@ -10,7 +10,7 @@ import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pe
 import { Array, Effect, FileSystem, Function, Glob, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
 const SEPARATORS = /[\-._]+/gv;
@@ -26,7 +26,9 @@ const RESOLUTION_ENV = [...DISCOVERY_ENV, 'UV_PYTHON_ARCH', 'UV_PYTHON_DOWNLOADS
 const UV_ENV = [...RESOLUTION_ENV, 'CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'];
 const CACHED_TOOLS = ['mypy', 'refurb', 'pytest'];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [LOCKFILE]
 
 const strings = Schema.Array(Schema.String);
 const emptyStrings = strings.pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
@@ -35,6 +37,10 @@ const LockDep = Schema.Struct({ name: Schema.String, version: Schema.optionalKey
 const LockDepRecord = Schema.Record(Schema.String, Schema.Array(LockDep)).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const LockPackage = Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), source: Schema.optionalKey(LockSource), dependencies: Schema.Array(LockDep).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), 'dev-dependencies': LockDepRecord, 'optional-dependencies': LockDepRecord });
 const Lockfile = Schema.Struct({ version: Schema.Literal(1), manifest: Schema.Struct({ members: emptyStrings }).pipe(Schema.optionalKey), package: Schema.Array(LockPackage).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const decodeLockfile = Schema.decodeUnknownEffect(Lockfile);
+
+// --- [PYPROJECT]
+
 const Patterns = Schema.Struct({ python_files: Schema.Union([Schema.String, strings]).pipe(Schema.optionalKey), timeout: Schema.optionalKey(Schema.Unknown) });
 const PytestSettings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const StringMap = Schema.Record(Schema.String, Schema.String);
@@ -65,17 +71,19 @@ const Pyproject = Schema.Struct({
         vulture: Schema.optionalKey(Schema.Unknown),
     }).pipe(Schema.optionalKey),
 });
+
+const decodePyproject = Schema.decodeUnknownOption(Pyproject);
+const decodePytest = Schema.decodeUnknownOption(PytestSettings);
+const decodePlatform = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(["sys_platform == '", Schema.NonEmptyString, "'"]));
+
+// --- [OPTIONS]
+
 const OptionsSchema = Schema.Struct({
     ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)),
     hostedManifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     typeCheckFiles: Schema.Record(Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)).pipe(Schema.optionalKey),
 });
 class Options extends Schema.Opaque<Options>()(OptionsSchema) {}
-
-const decodeLockfile = Schema.decodeUnknownEffect(Lockfile);
-const decodePyproject = Schema.decodeUnknownOption(Pyproject);
-const decodePytest = Schema.decodeUnknownOption(PytestSettings);
-const decodePlatform = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(["sys_platform == '", Schema.NonEmptyString, "'"]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -127,7 +135,7 @@ const parseManyWith = (fs: FileSystem.FileSystem, workspaceRoot: string, fileLis
         { concurrency: 'unbounded' },
     ).pipe(Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', files: Array.map(failures, Struct.get('file')) }, lock, failures.map(Struct.get('cause')))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
@@ -535,11 +543,7 @@ const plugin = Plugin({
                             const checkTarget =
                                 checkCommands.length === 0
                                     ? undefined
-                                    : {
-                                          verb: 'check',
-                                          merge: true,
-                                          target: { executor: context.nxExecutor('run'), weight, cache: true, options: { commands: checkCommands, parallel: synced.size === 0 }, inputs: checkInputs, metadata: { help: checkHelp } } satisfies TargetConfiguration,
-                                      };
+                                    : { verb: 'check', merge: true, target: { executor: context.nxExecutor('run'), weight, cache: true, options: { commands: checkCommands, parallel: synced.size === 0 }, inputs: checkInputs, metadata: { help: checkHelp } } satisfies TargetConfiguration };
                             const outside = new Set(excluded);
                             const upgradeTarget = owner
                                 ? context.upgrade({

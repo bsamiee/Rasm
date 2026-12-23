@@ -6,15 +6,11 @@ import { Headers } from 'effect/http';
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const HEADER = 'rpc-deadline-ms';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const connect = (server: Deadline['Service'], wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), Layer.succeed(Deadline, server)]));
 
@@ -26,7 +22,7 @@ const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcErro
     assert.deepStrictEqual((yield* Fiber.join(failed)).reason, { _tag: 'DeadlineExceeded', duration: deadline });
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { limit: 'the deadline of the caller', headers: { [HEADER]: '2000' }, deadline: Duration.seconds(2) },

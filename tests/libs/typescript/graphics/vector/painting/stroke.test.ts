@@ -5,7 +5,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Array, Number, Option, Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const LINE = Path.fromShape({ _tag: 'Line', x1: 0, y1: 0, x2: 20, y2: 0 });
 const TAPERED = Stroke.make({

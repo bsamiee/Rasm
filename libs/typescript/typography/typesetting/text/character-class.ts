@@ -1,11 +1,7 @@
 import { Option, Record, Schema, Struct } from 'effect';
 import { Block, EastAsianWidth, GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Ink = { readonly advance: number; readonly left: number; readonly right: number };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const EAST_ASIAN = [Script.Bopomofo, Script.Han, Script.Hangul, Script.Hiragana, Script.Katakana, Script.KhitanSmallScript, Script.Nushu, Script.Tangut, Script.Yi];
@@ -43,7 +39,9 @@ const INKED: Partial<Record<keyof typeof CLASSES | 'other', { readonly kept: rea
     dot: { kept: ['closing', 'middle-dot'], otherwise: 'other' },
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Ink = { readonly advance: number; readonly left: number; readonly right: number };
 
 const CharacterClass = Schema.Literals([...Struct.keys(CLASSES), 'other']).pipe((schema) =>
     Object.assign(schema, {

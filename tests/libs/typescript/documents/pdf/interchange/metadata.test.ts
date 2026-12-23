@@ -12,6 +12,8 @@ import { samplePdf } from '#/sample-pdf';
 
 const packet = (document: PDFDocument): string => new TextDecoder().decode(document.getTrailer().get('Root', 'Metadata').readStream().asUint8Array());
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const describedBy = Effect.fnUntraced(function* (xmp: string) {
     const document = yield* Document.open(yield* samplePdf({}));
     document
@@ -21,7 +23,7 @@ const describedBy = Effect.fnUntraced(function* (xmp: string) {
     return document;
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('document metadata', () => {
     it.effect.prop(

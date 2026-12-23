@@ -6,11 +6,9 @@ import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FEED = 'https://updates.example.com/Relay/appcast.xml';
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test
     .extend('credentials', { auto: true }, ({}) => {
@@ -33,6 +31,8 @@ const it = test
         const graph = await installed.graph(swiftPlugin, { outputPath: 'dist' });
         return () => installed.execute(releasePublish, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' });
     });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Sparkle feeds through nx-release-publish', () => {
     it('syncs the versions on the remote into scratch, stages the versioned disk image, signs a new appcast with the key it reads from the environment, and syncs back', async ({ workspace, released }) => {

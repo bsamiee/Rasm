@@ -7,7 +7,7 @@ import { Toml } from 'effect/encoding';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 const SUITES = {
@@ -16,7 +16,7 @@ const SUITES = {
 } as const;
 const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
@@ -35,7 +35,7 @@ class Options extends Schema.Opaque<Options>()(
 
 const located = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

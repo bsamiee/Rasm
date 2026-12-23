@@ -7,16 +7,12 @@ import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 100, height: 24, depth: 24 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const PaletteEvent = UiSchema.TaggedEnum({ Invoked: { id: Schema.String } });
 const PaletteMessage = Schema.Union([PaletteEvent, CommandPalette.Event]);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PaletteCase = OpenTui.component({ name: 'PaletteCase', props: Schema.Struct({ populated: Schema.Boolean }), model: Schema.Null, message: PaletteMessage, events: PaletteMessage }).make({
     init: () => null,

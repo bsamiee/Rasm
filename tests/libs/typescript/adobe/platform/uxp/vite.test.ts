@@ -9,19 +9,13 @@ import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, R
 import sharp from 'sharp';
 import { build, mergeConfig } from 'vite';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ADOBE = { toolbar: 23, pluginList: 24 } as const;
 const SCALES = [1, 2] as const;
 const TONES = { lightest: '0,0,0', light: '0,0,0', medium: '255,255,255', dark: '255,255,255', darkest: '255,255,255' } as const;
-const STATED = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
-const COMMAND = { id: 'reset', label: 'Reset', type: 'command' } as const;
-const PANEL = { id: 'typesetting', label: 'Typesetting', type: 'panel' } as const;
-const LINK = { server: 'atelier', url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
-const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Row extends Schema.Opaque<Row>()(Schema.Struct({ path: Schema.String, scale: Schema.Array(Schema.Int), theme: Schema.NonEmptyArray(Schema.Literals(Struct.keys(TONES))), species: Schema.Tuple([Schema.Literals(['toolbar', 'pluginList'])]) })) {}
 const Written = Schema.fromJsonString(
@@ -37,6 +31,16 @@ const Written = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const pixels = (file: string) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })).pipe(Effect.map(({ data, info }) => ({ width: info.width, height: info.height, pixels: Array.chunksOf(Array.fromIterable(data), 4) })));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const STATED = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
+const COMMAND = { id: 'reset', label: 'Reset', type: 'command' } as const;
+const PANEL = { id: 'typesetting', label: 'Typesetting', type: 'panel' } as const;
+const LINK = { server: 'atelier', url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
+const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
 const built = Effect.fnUntraced(function* (manifest: object, main: string, options?: { readonly link?: URL | undefined; readonly icon?: string }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
@@ -60,9 +64,8 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
     });
     return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };
 });
-const pixels = (file: string) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })).pipe(Effect.map(({ data, info }) => ({ width: info.width, height: info.height, pixels: Array.chunksOf(Array.fromIterable(data), 4) })));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('uxpConfig', (suite) => {
     suite.effect(

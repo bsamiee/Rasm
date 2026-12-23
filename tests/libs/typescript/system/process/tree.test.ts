@@ -6,15 +6,13 @@ import { Array, ByteSize, DateTime, Duration, Effect, FileSystem, Function, Numb
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { scriptedSpawner } from '#/scripted-spawner';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const EARLIER = DateTime.makeUnsafe('2026-01-01T00:00:10.000Z');
 const LATER = DateTime.makeUnsafe('2026-01-01T00:00:20.000Z');
 const SLEEPING = ['-e', 'setTimeout(() => {}, 60_000)'];
 const ISOLATED = { extendEnv: false, env: {}, detached: false };
 const CLOCK_TOLERANCE = Duration.seconds(2);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const row = (pid: number, parent: number, command = 'worker') => ({ pid, parent, command });
 

@@ -16,11 +16,11 @@ import { Labels } from '#/model/labels';
 import type { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const compositionRemoval = Labels.confirm('Remove composition');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const CompositionList = Reorderable.of({ item: Schema.toType(Portfolio.Composition), key: Struct.get('id'), label: Labels.compositionLabel });
 

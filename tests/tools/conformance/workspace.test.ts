@@ -7,14 +7,14 @@ import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { runRule } from '#/run-rule';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const { it } = Workspace;
 
 const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^\/@]+$/v, ''), version } }]);
 const unapprovedTag = (sourceProject: string, tag: string) => ({ sourceProject, message: `carries unapproved tag ${tag}, state it as project metadata instead` });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('workspace', () => {
     it('reports an invalid release section by schema and still reports tags', async ({ workspace }) => {

@@ -6,6 +6,13 @@ import { Origin } from '#/evaluation/origin';
 import { Scope } from '#/evaluation/scope';
 import { Usage } from '#/programs/usage';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, following: 0 }, one: { attached: 1, following: 1 }, rest: { attached: 1, following: globalThis.Number.POSITIVE_INFINITY } } as const;
+const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: globalThis.Number.POSITIVE_INFINITY } } as const;
+const effects = { reads: ['read', 'execute'], writes: ['write', 'create'], deletes: ['delete'] } as const;
+const valued = /^--?[^\-=][^=]*=/v;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Flag = Usage['flags'][number];
@@ -14,15 +21,6 @@ type WordInput = { readonly field: Field; readonly exact: boolean; readonly node
 type Argument = { readonly slot: Slot; readonly words: readonly CommandWord[] };
 type Occurrence = Pick<FlagBinding, 'spelling' | 'spelled'> & { readonly attached: Option.Option<CommandWord> };
 type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly dashed: Option.Option<number>; readonly ended: boolean; readonly doubted: boolean; readonly taking: number; readonly ends: readonly string[] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, following: 0 }, one: { attached: 1, following: 1 }, rest: { attached: 1, following: globalThis.Number.POSITIVE_INFINITY } } as const;
-const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: globalThis.Number.POSITIVE_INFINITY } } as const;
-const effects = { reads: ['read', 'execute'], writes: ['write', 'create'], deletes: ['delete'] } as const;
-const valued = /^--?[^\-=][^=]*=/v;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 class CommandWord extends Data.Class<WordInput> {
     static of(text: string): CommandWord {
@@ -62,8 +60,6 @@ class Arguments extends Data.Class<{
     readonly ambiguous: boolean;
     readonly cwd: Field;
 }> {
-    // --- [CONSTRUCTION]
-
     static word(input: string | WordInput): CommandWord {
         return Predicate.isString(input) ? CommandWord.of(input) : toWord(input);
     }

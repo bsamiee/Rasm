@@ -9,7 +9,7 @@ import { HostingError } from '#/errors';
 import { Renderer } from '#/html/renderer';
 import { Mount } from '#/mount';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const RuntimeBinding = {
     sqlite: Schema.declare((value): value is D1Database => Predicate.hasProperty(value, 'prepare') && Predicate.isFunction(value.prepare), { expected: 'D1Database' }),
@@ -21,9 +21,10 @@ const RuntimeBinding = {
     namespace: Schema.declare((value): value is DurableObjectNamespace => Predicate.hasProperty(value, 'getByName') && Predicate.isFunction(value.getByName), { expected: 'DurableObjectNamespace' }),
     rateLimit: Schema.declare((value): value is RateLimit => Predicate.hasProperty(value, 'limit') && Predicate.isFunction(value.limit), { expected: 'RateLimit' }),
 } as const;
-const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(Record.values(App.clusterObjects), RuntimeBinding.namespace)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(Record.values(App.clusterObjects), RuntimeBinding.namespace)));
 
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, variable: string) => Schema.decodeUnknownEffect(schema)(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`)));
 

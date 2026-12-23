@@ -10,7 +10,7 @@ import { Array, Formatter, Order, Record, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/configured-tree';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const BINARY = { generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' };
 const TREE = {
@@ -24,7 +24,7 @@ const TREE = {
 };
 const ROOTS = { kit: '.', core: 'libs/core', tool: 'libs/tool' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects', () => {
     test.for([

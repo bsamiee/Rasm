@@ -24,7 +24,7 @@ const embeddedPrograms = (document: PDFDocument) =>
                 .map((object) => object.readStream().asUint8Array().slice()),
         );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('PDF documents', () => {
     it.prop('maps a box to its corner rectangle and back', { x: Schema.Int, y: Schema.Int, width: Schema.Natural, height: Schema.Natural }, ({ x, y, width, height }) => {

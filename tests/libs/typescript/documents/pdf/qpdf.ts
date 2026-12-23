@@ -2,7 +2,7 @@ import { assert } from '@effect/vitest';
 import createQpdf from '@neslinesli93/qpdf-wasm';
 import { Chunk, Effect, MutableRef, Option, Predicate, Record, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Report = Schema.fromJsonString(
     Schema.StructWithRest(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ stream: Schema.Struct({ dict: Schema.Unknown }) })]))]) }), [Schema.Record(Schema.String, Schema.Unknown)]),

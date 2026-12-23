@@ -4,12 +4,12 @@ import { Effect, Option, Result, Schema } from 'effect';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const form = Schema.Struct({ contact: Schema.Struct({ email: Schema.String.check(Schema.isPattern(/@/v, { expected: 'email contains @' })) }), guests: Schema.Array(Schema.Struct({ age: Schema.Int.check(Schema.isGreaterThanOrEqualTo(18, { expected: 'adult age' })) })) });
 const { issue } = Schema.decodeResult(form, { errors: 'all' })({ contact: { email: 'missing' }, guests: [{ age: 19 }, { age: 14 }] }).pipe(Result.flip, Result.getOrThrow);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('preserves nested object and array locations rather than addressing errors by flattened names', () => {
     assert.deepStrictEqual(ErrorSummary.lines(issue), [

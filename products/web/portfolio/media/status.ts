@@ -2,7 +2,7 @@ import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { Asset } from '#/model/asset';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const MediaStatus = {
     loading: <Msg>(h: Html.H<Msg>) => h.output.class('media-loading', 'meta').attr('data-center', '').children('Loading…'),

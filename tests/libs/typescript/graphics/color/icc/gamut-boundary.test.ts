@@ -6,7 +6,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Option, Result } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const leaf = (hue: number, chroma: number) => ({
     hue,
@@ -17,9 +17,6 @@ const leaf = (hue: number, chroma: number) => ({
         [0.9, 0],
     ] as const,
 });
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const DOUBLE_CONE = GamutBoundary.make({ hues: [leaf(0, 0.2), leaf(180, 0.4)] });
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { Context, Deferred, Effect, Function, Layer } from 'effect';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class PhotoshopLayer {
     readonly typename = 'Layer';
@@ -43,8 +43,6 @@ class PhotoshopDocument {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photoshop/fake-photoshop/FakePhotoshop', {
     make: Effect.gen(function* () {
         const ready = yield* Deferred.make<void>();
@@ -70,6 +68,8 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         return { app, action, core, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
 }) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const photoshopTestLayer = Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(FakePhotoshop, FakePhotoshop.make)));
 

@@ -7,7 +7,7 @@ import { RpcError } from '#/errors';
 
 type Options = Omit<Parameters<CircuitBreaker.CircuitBreaker['execute']>[1], 'key' | 'classify'> & { readonly key?: ((method: string) => string) | undefined; readonly classify?: CircuitBreaker.Classifier<unknown, unknown> | undefined };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isClientError = Schema.is(RpcClientError.RpcClientError);
 const isRpcError = Schema.is(RpcError);

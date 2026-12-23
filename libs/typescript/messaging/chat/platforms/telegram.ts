@@ -6,14 +6,14 @@ import { Headers, HttpClient } from 'effect/http';
 import type { Persistence } from 'effect/persistence';
 import { BackingStore } from '#/platforms/backing-store';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class PersistedMigration extends Schema.Opaque<PersistedMigration>()(Schema.Struct({ thread: ChatThread.ChatThread })) {}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const isMigration = Schema.is(TelegramBotApi.TelegramChatMigrated);
 const decodeEgress = Schema.decodeEffect(Egress);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const layerRedactedSecretHeader: Layer.Layer<never> = Headers.CurrentRedactedNames.pipe(
     Effect.map((current) => (Headers.isRedactedName(TelegramChat.secretHeader, current) ? current : Array.append(current, TelegramChat.secretHeader))),
@@ -22,8 +22,6 @@ const layerRedactedSecretHeader: Layer.Layer<never> = Headers.CurrentRedactedNam
 
 const loadConfig = (prefix = 'telegram') =>
     Config.all({ token: Config.Redacted('botToken'), secretToken: Config.option(Config.Redacted('webhookSecret')), environment: Config.option(Config.Literals(['production', 'test'], 'environment')), apiUrl: Config.option(Config.schema(Schema.URLFromString, 'apiUrl')) }).pipe(Config.nested(prefix));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Telegram = {
     MigrationStore: {

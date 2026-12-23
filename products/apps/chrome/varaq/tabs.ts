@@ -6,7 +6,7 @@ import { Defaults } from '#/defaults';
 import type { Message } from '#/message';
 import { Rank } from '#/rank';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const visitLock = Semaphore.makeUnsafe(1);
 const lineage = MutableRef.make(HashMap.empty<number, number>());
@@ -65,8 +65,6 @@ const ACTION_HANDLERS = {
     ),
     unsplit: (tabId: number) => readTab(tabId).pipe(Effect.flatMap(({ splitViewId }) => (splitViewId === undefined || splitViewId === browser.tabs.SPLIT_VIEW_ID_NONE ? Effect.void : ExtensionError.call('unsplit view', () => browser.tabs.unsplit(splitViewId))))),
 } as const satisfies Record<typeof Message.ActionKind.Type, (tabId: number, hostTabId: number) => Effect.Effect<void, ExtensionError>>;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Tabs = {
     isInjectableUrl: (url: string | undefined, fileAllowed: boolean): boolean => Option.fromNullishOr(URL.parse(url ?? '')).pipe(Option.exists((parsed) => Record.get(INJECTABLE_PROTOCOLS, parsed.protocol).pipe(Option.exists((check) => check(parsed, fileAllowed))))),

@@ -7,11 +7,11 @@ import { NxError } from '@rasm/nx/errors';
 import { Effect, Record, Schema } from 'effect';
 import { suites } from '#/suites';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const modes = ['profile'] as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 (import.meta.main ? runMain : undefined)?.(
     runBenchmarks({

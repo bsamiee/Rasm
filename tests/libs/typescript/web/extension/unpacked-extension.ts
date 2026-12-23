@@ -8,7 +8,7 @@ import { build, mergeConfig } from 'vite';
 import { test } from 'vitest';
 import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SOURCE = fileURLToPath(new URL('./drawing-tools/', import.meta.url));
 
@@ -40,7 +40,7 @@ const launchChrome = Effect.gen(function* () {
     return { context, url: new URL(manifest.options_page, `chrome-extension://${id}/`).href };
 }).pipe(Effect.provide(layer));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = test
     .extend('chrome', { scope: 'file' }, ({}, { onCleanup }) => {

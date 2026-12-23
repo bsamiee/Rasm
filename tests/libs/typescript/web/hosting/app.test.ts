@@ -4,7 +4,7 @@ import { App } from '@rasm/web-hosting/app';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { Result } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('derives resource names for both environments at the preview length limit', () => {
     const name = 'a'.repeat(47);

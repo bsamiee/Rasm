@@ -4,7 +4,7 @@ import { Path } from '#/path';
 import { Point } from '#/primitives/point';
 import type { Region } from '#/region';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LINE_BREAK = /\r\n|[\n\r]/v;
 
@@ -14,7 +14,7 @@ const NAME = /^(?!.*,)\S(?:.*\S)?$/v;
 
 const TEXT = /^\S(?:.*\S)?$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Family extends Schema.Opaque<Family>()(
     Schema.Struct({
@@ -45,8 +45,6 @@ const Line = Schema.String.pipe(
 const Pattern = Schema.Struct({ families: Schema.Array(Line), description: Schema.optionalKey(Schema.String.check(Schema.isPattern(TEXT))) });
 
 class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatch')({ families: Schema.NonEmptyArray(Family), description: Schema.optionalKey(Schema.String) }) {
-    // --- [SCHEMAS]
-
     static readonly Family = Family;
     static readonly Pat = Schema.String.pipe(
         Schema.decodeTo(
@@ -87,8 +85,6 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
             }),
         ),
     );
-
-    // --- [OPERATIONS]
 
     fill(region: Region): Path {
         return Option.match(region.bounds(), {

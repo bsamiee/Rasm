@@ -10,12 +10,12 @@ import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { page } from 'vitest/browser';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const src = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="teal"/></svg>')}`;
 const props = { image: { mime: 'image/svg+xml', width: 240, height: 160 }, src, sources: [{ mime: 'image/svg+xml', width: 240, src }], alt: Alt.cases.Described.make({ text: 'Courtyard facade' }), sizes: '240px', priority: 'visible' } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'loads its image at natural dimensions and passes axe-core',

@@ -19,17 +19,15 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Function, Match, Option, Path, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CHECKED = { photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations }, premierepro: { product: UxpManifest.hosts.premierepro.product, ...PremiereDeclarations }, indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations } } as const;
 const AFTEREFFECTS = await readReference();
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffects', 'mediaencoder']);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {

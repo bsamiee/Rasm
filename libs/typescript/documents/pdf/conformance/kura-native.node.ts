@@ -9,13 +9,7 @@ import { PdfError } from '#/errors';
 
 type Native = NonNullable<Parameters<Kura['Service']['convert']>[2]> & Pick<KuraOptions, 'fontFolder' | 'imageMaxPpi'>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Line = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const decodeLine = Schema.decodeOption(Line);
 
 class KuraNative extends Context.Service<KuraNative>()('@rasm/pdf/conformance/kura-native.node/KuraNative', {
     make: Effect.gen(function* () {
@@ -62,6 +56,10 @@ class KuraNative extends Context.Service<KuraNative>()('@rasm/pdf/conformance/ku
         return { ...engine, recognize: (bytes: Uint8Array, target: Standard, { engine: ocrEngine, ...options }: Native & { readonly engine?: string } = {}) => engine.convert(bytes, Option.some(target), { ...options, ...Record.getSomes({ ocrEngine: Option.fromUndefinedOr(ocrEngine) }), ocr: true }) } as const;
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeLine = Schema.decodeOption(Line);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

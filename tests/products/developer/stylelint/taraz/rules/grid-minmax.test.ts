@@ -1,6 +1,6 @@
 import { testRule } from '#/test-rule';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 testRule('grid-minmax', {
     accept: { 'auto-fit with min(100%, ...) floor': '.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }', 'runtime-dependent length-percentage floor': '.a{grid-template-columns: repeat(auto-fit, minmax(calc(200px + 10%), 1fr));}' },

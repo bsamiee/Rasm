@@ -7,7 +7,7 @@ import { Region } from '@rasm/vector/region';
 import { Array, Option, Result, Schema } from 'effect';
 import { compose, scale, shear, translate } from 'transformation-matrix';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TRIANGLE = Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(5, 10)]]);
 const SQUARE = Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.of(0, 10)]]);

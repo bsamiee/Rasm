@@ -7,7 +7,7 @@ import { Effect, Schema } from 'effect';
 import { vi } from 'vitest';
 import { FakePremierePro, premiereProTestLayer } from '#/fake-premiere-pro';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(premiereProTestLayer, { buildPerTest: true })('PremierePro', (suite) => {
     suite.effect('answers a script returning a sequence with its guid', () => Effect.map(PremierePro.execute("(function () { return resolve('/project/sequence[1]'); })"), (answer) => assertSome(answer, { type: 'Sequence', specifier: '/project/sequence[@guid="b2"]', valid: true, name: 'Final' })));

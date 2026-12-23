@@ -3,7 +3,7 @@ import { Effect, Layer, type LogLevel, Option, PlatformError, Predicate } from '
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { OS_LOG_TYPE_DEBUG, OS_LOG_TYPE_INFO, OS_LOG_TYPE_DEFAULT, OS_LOG_TYPE_ERROR, OS_LOG_TYPE_FAULT } = sdk.constants;
 const { darwin_unified_log_privacy_private } = sdk.enumerations.darwin_unified_log_privacy;

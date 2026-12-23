@@ -3,11 +3,11 @@ import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Array } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LAYOUT = FocusStrip.Layout.make({ slots: 7, heroWidth: 224, neighborScale: 0.825, heroGap: 16, outerGap: 8, coupledGap: 4, mode: 'spatial-anchor' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/web-ui', () => {
     it('focus strip stepped through a gallery', async ({ bench }) => {

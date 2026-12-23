@@ -8,14 +8,16 @@ import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const words = (passages: (typeof Comparison.Change.cases.Inserted.Type)['after']) => passages.map(({ page, words: held }) => [page, ...held.map(({ text }) => text)]);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const opened = flow(
     samplePdf,
     Effect.flatMap((bytes) => Document.open(bytes)),
 );
 
-const words = (passages: (typeof Comparison.Change.cases.Inserted.Type)['after']) => passages.map(({ page, words: held }) => [page, ...held.map(({ text }) => text)]);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('document comparison', () => {
     it.effect.each([

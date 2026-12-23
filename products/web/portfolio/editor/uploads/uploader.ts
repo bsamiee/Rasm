@@ -13,7 +13,7 @@ import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const assetCodec: Schema.Codec<typeof Asset.Type> = Schema.toType(Asset);
 const compositionsCodec: Schema.Codec<readonly (typeof Portfolio.Composition.Type)[]> = Portfolio.Composition.pipe(Schema.toType, Schema.Array);

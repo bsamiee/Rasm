@@ -6,6 +6,10 @@ import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SIGNING_INFO_FLAGS = { ...sdk.enumerations.SecCodeCopySigningInformation, ...Struct.pick(sdk.enumerations.SecCSFlags, ['kSecCSUseClassicalSignature', 'kSecCSUsePostQuantumSignature']) };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface ProcessIdentity {
@@ -13,22 +17,12 @@ interface ProcessIdentity {
     readonly started: DateTime.Utc;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SIGNING_INFO_FLAGS = { ...sdk.enumerations.SecCodeCopySigningInformation, ...Struct.pick(sdk.enumerations.SecCSFlags, ['kSecCSUseClassicalSignature', 'kSecCSUsePostQuantumSignature']) };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const SigningNumbers = Schema.Struct({
     kSecCodeInfoFlags: Schema.OptionFromOptionalKey(Schema.Int),
     kSecCodeInfoStatus: Schema.OptionFromOptionalKey(Schema.Int),
     kSecCodeInfoDigestAlgorithm: Schema.OptionFromOptionalKey(Schema.Int),
     kSecCodeInfoDigestAlgorithms: Schema.Int.pipe(Schema.Array, Schema.OptionFromOptionalKey),
 });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const decodeSigningNumbers = Schema.decodeEffect(SigningNumbers);
 
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
@@ -268,6 +262,8 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
 }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSigningNumbers = Schema.decodeEffect(SigningNumbers);
 
 const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly Name[]) => members.map((member) => group[member]).reduce((bits, flag) => bits | flag, 0) >>> 0;
 function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: bigint): readonly (Name | bigint)[];

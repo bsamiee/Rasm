@@ -8,11 +8,11 @@ import { CommandPalette } from '#/overlay/command-palette';
 import { Theme } from '#/theme';
 import { KeyHints } from '#/widgets/key-hints';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ground = { bars: 'panel', panes: 'canvas' } as const satisfies Record.ReadonlyRecord<string, (typeof ColorScheme.Ground)['Type']>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Pane = Schema.Literals(['sidebar', 'main', 'inspector']);
 
@@ -38,8 +38,6 @@ const arrange = ({ focus, hidden = [] }: Props) => {
     const order = Array.difference(Pane.literals, hidden);
     return { order, focused: Array.contains(order, focus) ? focus : 'main' };
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const component = OpenTui.component({ name: 'AppShell', props: Props, model: Schema.Null, message: Event, events: Event, slots: [...Pane.literals, 'header', 'status'], reads: { theme: Theme.shared, viewport: Overlay.shared.viewport } }).make({
     init: () => null,

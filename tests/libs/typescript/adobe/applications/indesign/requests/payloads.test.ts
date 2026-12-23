@@ -2,15 +2,15 @@ import { assert, it } from '@effect/vitest';
 import { RequestPayloads } from '@rasm/indesign/requests/payloads';
 import { Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ITEMS = ['A', 'B', 'C', 'D', 'E'];
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeInspect = Schema.decodeUnknownResult(RequestPayloads.Inspect);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const ITEMS = ['A', 'B', 'C', 'D', 'E'];
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { request: { target: '/', slice: { offset: 1, limit: 2 } }, kept: ['B', 'C'] },

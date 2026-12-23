@@ -7,6 +7,16 @@ import { Command, Component, Mount, UiAtom, UiSchema, type View } from 'effect/u
 import { KeyMap } from '#/keymap';
 import { Theme } from '#/theme';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const alignment = {
+    start: { flex: 'flex-start', at: Function.identity<number> },
+    center: { flex: 'center', at: (origin: number, extent: number, room: number) => origin + Math.floor((extent - room) / 2) },
+    end: { flex: 'flex-end', at: (origin: number, extent: number, room: number) => origin + extent - room },
+} as const;
+
+const sides = { top: { origin: 'y', extent: 'height', align: 'start' }, bottom: { origin: 'y', extent: 'height', align: 'end' }, left: { origin: 'x', extent: 'width', align: 'start' }, right: { origin: 'x', extent: 'width', align: 'end' } } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Requirements = KeyMap | AtomRegistry.AtomRegistry;
@@ -36,18 +46,6 @@ type Entry = {
     readonly draw: (h: OpenTui.H<(typeof Message)['Type']>, ground: Ground) => View.Child<(typeof Message)['Type'], Requirements>;
 };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const alignment = {
-    start: { flex: 'flex-start', at: Function.identity<number> },
-    center: { flex: 'center', at: (origin: number, extent: number, room: number) => origin + Math.floor((extent - room) / 2) },
-    end: { flex: 'flex-end', at: (origin: number, extent: number, room: number) => origin + extent - room },
-} as const;
-
-const sides = { top: { origin: 'y', extent: 'height', align: 'start' }, bottom: { origin: 'y', extent: 'height', align: 'end' }, left: { origin: 'x', extent: 'width', align: 'start' }, right: { origin: 'x', extent: 'width', align: 'end' } } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Kind = Schema.TaggedUnion({ Modal: {}, Popover: {}, Notification: {} });
 
 const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
@@ -58,21 +56,6 @@ const Align = Schema.Literals(Struct.keys(alignment));
 const Placement = Schema.TaggedUnion({ Center: {}, Edge: { side: Side, align: Align }, Anchored: { anchor: Rect, align: Align } });
 
 const Message = UiSchema.TaggedEnum({ Settled: { id: Schema.Int, value: Schema.Unknown }, Dismissed: { id: Schema.Int }, Measured: { id: Schema.Int, size: Size } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const flexPlacement = Placement.match({
-    Center: (): OpenTui.TagStyleMap['box'] => ({ justifyContent: alignment.center.flex, alignItems: alignment.center.flex }),
-    Edge: ({ side, align }): OpenTui.TagStyleMap['box'] => {
-        const edge = sides[side];
-        const cross = alignment[align].flex;
-        const along = alignment[edge.align].flex;
-        return edge.origin === 'y' ? { justifyContent: along, alignItems: cross } : { alignItems: along, justifyContent: cross };
-    },
-    Anchored: (): OpenTui.TagStyleMap['box'] => ({}),
-});
-
-const offsetWithin = (area: typeof Rect.Type, size: typeof Size.Type, align: typeof Align.Type, axis: Pick<(typeof sides)[keyof typeof sides], 'origin' | 'extent'>) => Math.max(0, alignment[align].at(area[axis.origin], area[axis.extent], size[axis.extent]));
 
 const resizes = (node: BoxRenderable) =>
     Stream.callback<BoxRenderable>((queue) => {
@@ -90,8 +73,6 @@ const resizes = (node: BoxRenderable) =>
                 }),
         );
     });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Settle extends Command.Service<Settle>()('@rasm/tui/Overlay/Settle', { args: { outcome: Schema.Union([Message.cases.Settled, Message.cases.Dismissed]) } }) {}
 
@@ -188,15 +169,11 @@ const make = Effect.fnUntraced(function* ({ size, focused }: { readonly size: (t
 });
 
 class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) {
-    // --- [SCHEMAS]
-
     static readonly Kind = Kind;
 
     static readonly Placement = Placement;
 
     static readonly Rect = Rect;
-
-    // --- [STATE]
 
     static readonly stack = Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive);
 
@@ -266,7 +243,7 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
         ),
     );
 
-    // --- [COMPOSITION]
+    // --- [PLACEMENT]
 
     static readonly #place = ({ placement, bounds, area, inner, size }: { readonly placement: typeof Placement.Type; readonly bounds: typeof Size.Type; readonly area: typeof Rect.Type; readonly inner: typeof Rect.Type; readonly size: typeof Size.Type }) =>
         Placement.match(placement, {
@@ -365,6 +342,21 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
         ),
     );
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const flexPlacement = Placement.match({
+    Center: (): OpenTui.TagStyleMap['box'] => ({ justifyContent: alignment.center.flex, alignItems: alignment.center.flex }),
+    Edge: ({ side, align }): OpenTui.TagStyleMap['box'] => {
+        const edge = sides[side];
+        const cross = alignment[align].flex;
+        const along = alignment[edge.align].flex;
+        return edge.origin === 'y' ? { justifyContent: along, alignItems: cross } : { alignItems: along, justifyContent: cross };
+    },
+    Anchored: (): OpenTui.TagStyleMap['box'] => ({}),
+});
+
+const offsetWithin = (area: typeof Rect.Type, size: typeof Size.Type, align: typeof Align.Type, axis: Pick<(typeof sides)[keyof typeof sides], 'origin' | 'extent'>) => Math.max(0, alignment[align].at(area[axis.origin], area[axis.extent], size[axis.extent]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

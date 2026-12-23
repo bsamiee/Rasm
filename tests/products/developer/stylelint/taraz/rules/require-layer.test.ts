@@ -1,6 +1,6 @@
 import { testRule } from '#/test-rule';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 testRule('require-layer', { setting: [true, { noFragmentedLayers: false }], accept: { 'repeated layer blocks when noFragmentedLayers is false': '@layer components; @layer components { .tab { opacity: 1; } } @layer components { .label { overflow: clip; } }' } });
 

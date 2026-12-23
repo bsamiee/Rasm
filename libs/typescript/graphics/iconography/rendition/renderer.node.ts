@@ -19,23 +19,23 @@ import { Theme } from '#/rendition/theme';
 import { inkFromTree } from '#/rendition/usvg-ink.node';
 import { Master } from '#/source/master';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Fonts = typeof Fonts.Type;
-type Inputs = { readonly theme: Theme | undefined; readonly fonts: NonNullable<ParseOptions['fonts']>; readonly dpi: number | undefined };
-type RenderOptions = NonNullable<Parameters<Renderer['Service']['png']>[1]> & { readonly fonts?: Fonts };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const INTRINSIC = Frame.cases.Intrinsic.make({});
 const BYTE = 8;
 const U8_MAX = 2 ** BYTE - 1;
 const DEFAULT_THEME = {};
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Inputs = { readonly theme: Theme | undefined; readonly fonts: NonNullable<ParseOptions['fonts']>; readonly dpi: number | undefined };
+type RenderOptions = NonNullable<Parameters<Renderer['Service']['png']>[1]> & { readonly fonts?: Fonts };
 
 const Dpi = Schema.Finite.check(Schema.isGreaterThan(0));
 const Paths = Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
+
+type Fonts = typeof Fonts.Type;
+
 const Fonts = Schema.Union([
     Schema.TaggedStruct('System', {}),
     Schema.TaggedStruct('Sources', { files: Paths, directories: Paths, data: Schema.Array(Schema.Uint8Array).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))) }).check(
@@ -43,9 +43,10 @@ const Fonts = Schema.Union([
     ),
     Schema.TaggedStruct('Database', { database: Schema.instanceOf(fontdb.Database) }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
-const isTheme = Schema.is(Theme);
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isTheme = Schema.is(Theme);
 
 const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {}) {
     const path = yield* Path.Path;
@@ -176,10 +177,6 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
     } as const;
 });
 
-const ResvgRenderer = { Fonts, layer: Layer.effect(Renderer, make()), layerWith: (config: { readonly fonts?: Fonts }) => Layer.effect(Renderer, make(config)) } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const load = Fonts.match({
     System: ({ _tag }) => Effect.tryPromise({ try: (signal) => systemFontsAsync(signal), catch: IconographyError.from({ _tag: 'Render' }, _tag) }),
     Sources: ({ _tag, files, directories, data }) =>
@@ -256,6 +253,10 @@ const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffse
 
 const decodeDpi = Schema.decodeEffect(Dpi);
 const decodeChannelOrder = Schema.decodeEffect(Raster.Channels.cases.Straight.fields.order);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const ResvgRenderer = { Fonts, layer: Layer.effect(Renderer, make()), layerWith: (config: { readonly fonts?: Fonts }) => Layer.effect(Renderer, make(config)) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

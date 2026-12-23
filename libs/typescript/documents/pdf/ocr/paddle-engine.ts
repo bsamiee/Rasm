@@ -6,7 +6,7 @@ import { PdfError } from '#/errors';
 import { Recognition } from '#/ocr/recognition';
 import { Recognizer } from '#/ocr/recognizer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'paddle' } as const satisfies PdfError['reason'];
 const FURNITURE: ReadonlySet<LayoutLabel | 'unassigned'> = new Set(['header', 'header_image', 'footer', 'footer_image', 'number'] satisfies readonly LayoutLabel[]);
@@ -50,6 +50,8 @@ const decodeLines = (held: readonly (readonly Pick<DocumentItem, 'text' | 'box' 
         });
         return Array.isReadonlyArrayNonEmpty(found) ? [{ words: found, confidence: Number.sumAll(line.map(Struct.get('confidence'))) / line.length }] : [];
     });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layer =
     (engine: () => Promise<{ readonly PaddleOcrService: new (options: PaddleOptions) => Pick<InstanceType<typeof PaddleOcrService>, 'initialize' | 'destroy' | 'recognizeDocumentPage'>; readonly MODEL_PRESETS: Readonly<Record<ModelPreset, unknown>> }>) =>
@@ -115,8 +117,6 @@ const layer =
                 };
             }),
         );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PaddleEngine = { layer, layerWeb: layer(() => import('ppu-paddle-ocr/web')) } as const;
 

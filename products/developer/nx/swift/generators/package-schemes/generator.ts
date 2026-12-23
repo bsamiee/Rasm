@@ -6,13 +6,15 @@ import { Array, Cache, Cause, Effect, Equal, Option, Order, Predicate, Record, S
 import { Xml } from 'effect/encoding';
 import { SwiftPackage } from '#/swift-package';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BUILD_FOR_ATTRIBUTES = ['buildForTesting', 'buildForRunning', 'buildForProfiling', 'buildForArchiving', 'buildForAnalyzing'] as const;
 const TEST_ONLY_FLAGS = { buildForTesting: 'YES', buildForRunning: 'NO', buildForProfiling: 'NO', buildForArchiving: 'NO', buildForAnalyzing: 'NO' } as const;
 const ALL_YES_FLAGS = { buildForTesting: 'YES', buildForRunning: 'YES', buildForProfiling: 'YES', buildForArchiving: 'YES', buildForAnalyzing: 'YES' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+const line: Xml.Text = { _tag: 'Text', text: '\n' };
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]);
 const TargetDependencyTuple = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]);
@@ -36,9 +38,6 @@ const decodeFileRefs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ a
 const selectEvents = (events: readonly Xml.Event[], ...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(path)), Stream.runCollect);
 
 const decodeEvents = (text: string) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect);
-
-const line: Xml.Text = { _tag: 'Text', text: '\n' };
-
 const withBuildForFlags = (entry: Xml.Element, flags: Record.ReadonlyRecord<string, string>): Xml.Element => ({ ...entry, attributes: { ...entry.attributes, ...flags } });
 
 const serializeEvents = (list: readonly Xml.Event[]) => Stream.fromIterable(list).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
@@ -164,7 +163,7 @@ const link = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, proj
     return stale ? [file] : [];
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const generate = (tree: Tree) =>
     Runtime(

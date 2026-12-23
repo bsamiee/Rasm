@@ -1,5 +1,10 @@
 import type { ESTree, Ranged, SourceCode } from '@oxlint/plugins';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const EQUALITY = new Set(['===', '!==', '==', '!=']);
+const COMPARISONS = new Set([...EQUALITY, '<', '>', '<=', '>=', 'in', 'instanceof']);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Walk = { readonly matches: (held: ESTree.Node) => boolean; readonly enters?: (child: ESTree.Node) => boolean };
@@ -16,14 +21,10 @@ const isBound = is('ThisExpression', 'Super');
 const isPaused = is('AwaitExpression', 'YieldExpression');
 const isScoped = is('ClassDeclaration', 'ClassExpression', 'FunctionDeclaration', 'FunctionExpression');
 const isKeyed = is('MemberExpression', 'MethodDefinition', 'Property', 'PropertyDefinition');
-const EQUALITY = new Set(['===', '!==', '==', '!=']);
-const COMPARISONS = new Set([...EQUALITY, '<', '>', '<=', '>=', 'in', 'instanceof']);
 const isConstant = (node: ESTree.Node): boolean => (node.type === 'Literal' && !('regex' in node)) || (node.type === 'TemplateLiteral' && node.expressions.length === 0);
 
 const isNode = (value: unknown): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
 const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] => (sourceCode.visitorKeys[node.type] ?? []).flatMap((key): unknown => Reflect.get(node, key)).filter(isNode);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Nodes = {
     is,

@@ -5,7 +5,7 @@ import { run } from '@rasm/process/child/run';
 import { Effect, FileSystem, Record, Schema } from 'effect';
 import { PulumiProject } from '#/project';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const codegen = executor(Schema.Struct({ packages: PulumiProject.Packages }).annotate({ description: 'Generates and compiles local Pulumi Node SDKs before publishing them to the project' }), function* ({ packages }, { project, root }) {
     const cwd = join(root, project.data.root);

@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { SshReader, SshWriter } from '@peculiar/ssh';
 import { Array, Bytes, Effect, Function, Match, Option, Order, Predicate, UndefinedOr } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MUX = { hello: 0x00_00_00_01, version: 4, aliveCheck: 0x10_00_00_04, alive: 0x80_00_00_05, proxy: 0x10_00_00_0f, proxied: 0x80_00_00_0f } as const;
 const CHANNEL = { open: 90, confirm: 91, windowAdjust: 93, data: 94, request: 98, success: 99, window: 2 * 1024 * 1024, packet: 32 * 1024 } as const;

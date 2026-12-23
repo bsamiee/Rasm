@@ -3,12 +3,9 @@ import { Icns } from '@rasm/iconography/containers/icns';
 import { Effect } from 'effect';
 import { encode } from 'fast-png';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const chunk = (tag: string, ...payload: readonly number[]) => Uint8Array.from([...new TextEncoder().encode(tag), ...[24, 16, 8, 0].map((shift) => ((payload.length + 8) >>> shift) & 0xff), ...payload]);
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const SMALL = encode({ width: 16, height: 16, channels: 4, data: new Uint8Array(4 * 16 ** 2).fill(0xff) });
 const IMAGE = chunk('icp4', ...SMALL);
 const OPAQUE = Uint8Array.from({ length: 264 }, (_, index) => index);

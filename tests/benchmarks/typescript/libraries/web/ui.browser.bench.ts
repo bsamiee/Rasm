@@ -4,14 +4,19 @@ import { Array, Effect, Schema } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ROWS = [100, 10_000];
 
-const Sheets = Listbox.of(Schema.String);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const painted = (node: HTMLElement) => Effect.promise(() => Promise.resolve()).pipe(Effect.map(() => ({ rows: node.querySelectorAll('[role="option"]').length, first: node.querySelector('[role="option"]')?.textContent ?? '', height: node.scrollHeight })));
+
+const leading = ({ items: [{ label, description }] }: { readonly items: ReturnType<typeof sheets> }) => `${label}${description}`;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const Sheets = Listbox.of(Schema.String);
 const sheets = (count: number) => Array.makeBy(count, (index) => ({ value: `sheet-${index}`, label: `Sheet A-${100 + index}`, description: `Level ${(index % 40) + 1}` }));
 
 const container = Effect.acquireRelease(
@@ -24,11 +29,7 @@ const container = Effect.acquireRelease(
     (node) => Effect.sync(() => node.remove()),
 );
 
-const painted = (node: HTMLElement) => Effect.promise(() => Promise.resolve()).pipe(Effect.map(() => ({ rows: node.querySelectorAll('[role="option"]').length, first: node.querySelector('[role="option"]')?.textContent ?? '', height: node.scrollHeight })));
-
-const leading = ({ items: [{ label, description }] }: { readonly items: ReturnType<typeof sheets> }) => `${label}${description}`;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/web-ui', () => {
     it('listbox mount and keyed reorder through layout', ({ bench }) =>

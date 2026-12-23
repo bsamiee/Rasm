@@ -11,42 +11,7 @@ import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 import { TextTransform } from '#/text/transform';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Entry = typeof OperatorDictionary.fallback;
-type Form = keyof NonNullable<(typeof OperatorDictionary.entries)[string]>;
-type Axis = Parameters<MathTable['stretch']>[1];
-type Constant = keyof MathTable['constants'];
-type Scriptlevel = Data.TaggedEnum<{ Add: { readonly by: number }; Set: { readonly level: number } }>;
-type Scripts<A> = Record<'sub' | 'sup', Option.Option<A>>;
-type Element = Data.TaggedEnum<{
-    Mi: { readonly text: string };
-    Mn: { readonly text: string };
-    Mo: { readonly text: string; readonly attributes: Partial<Entry & { readonly form: Form; readonly minsize: number; readonly maxsize: number }> };
-    Mtext: { readonly text: string };
-    Mspace: { readonly attributes: Partial<Record<'width' | 'height' | 'depth', number>> };
-    Mrow: { readonly children: readonly Element[] };
-    Mstyle: { readonly children: readonly Element[]; readonly attributes: { readonly displaystyle?: boolean; readonly scriptlevel?: Scriptlevel } };
-    Mphantom: { readonly children: readonly Element[] };
-    Mpadded: { readonly children: readonly Element[]; readonly attributes: Partial<Record<'width' | 'height' | 'depth' | 'lspace' | 'voffset', number>> };
-    Mfrac: { readonly numerator: Element; readonly denominator: Element; readonly thickness: Option.Option<number> };
-    Msqrt: { readonly base: Element };
-    Mroot: { readonly base: Element; readonly index: Element };
-    Msub: { readonly base: Element; readonly sub: Element };
-    Msup: { readonly base: Element; readonly sup: Element };
-    Msubsup: { readonly base: Element; readonly sub: Element; readonly sup: Element };
-    Mmultiscripts: { readonly base: Element; readonly postscripts: readonly Scripts<Element>[]; readonly prescripts: readonly Scripts<Element>[] };
-    Munder: { readonly base: Element; readonly under: Element; readonly accentunder: boolean };
-    Mover: { readonly base: Element; readonly over: Element; readonly accent: boolean };
-    Munderover: { readonly base: Element; readonly under: Element; readonly over: Element; readonly accentunder: boolean; readonly accent: boolean };
-    Mtable: { readonly rows: readonly (readonly { readonly children: readonly Element[]; readonly attributes: Partial<Record<'columnspan' | 'rowspan', number>> }[])[] };
-}>;
-type Operator = Entry & { readonly axis: Axis };
-type Stretch = { readonly axis: 'vertical'; readonly ascent: number; readonly descent: number } | { readonly axis: 'horizontal'; readonly size: number };
-type Scope = { readonly table: MathTable; readonly style: CharacterStyle; readonly direction: TextDirection; readonly size: number; readonly depth: number; readonly mathStyle: keyof typeof STYLES; readonly mathShift: keyof typeof STYLES; readonly form: Form; readonly stretch: Option.Option<Stretch> };
-type Laid = Record<'width' | 'ascent' | 'descent' | 'italic' | 'accent', number> & { readonly operator: Option.Option<Operator>; readonly glyphs: readonly (Point & { readonly glyph: number; readonly size: number })[]; readonly rules: readonly Box[]; readonly missing: readonly string[] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const OVERLAYS = new Set(['̸', '⃒']);
 const STYLES = {
@@ -97,9 +62,45 @@ const SIDES = {
 } as const;
 const AXES = { horizontal: 'x', vertical: 'y' } as const satisfies Record<Axis, keyof Point>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Entry = typeof OperatorDictionary.fallback;
+type Form = keyof NonNullable<(typeof OperatorDictionary.entries)[string]>;
+type Axis = Parameters<MathTable['stretch']>[1];
+type Constant = keyof MathTable['constants'];
+type Scripts<A> = Record<'sub' | 'sup', Option.Option<A>>;
+type Operator = Entry & { readonly axis: Axis };
+type Stretch = { readonly axis: 'vertical'; readonly ascent: number; readonly descent: number } | { readonly axis: 'horizontal'; readonly size: number };
+type Scope = { readonly table: MathTable; readonly style: CharacterStyle; readonly direction: TextDirection; readonly size: number; readonly depth: number; readonly mathStyle: keyof typeof STYLES; readonly mathShift: keyof typeof STYLES; readonly form: Form; readonly stretch: Option.Option<Stretch> };
+type Laid = Record<'width' | 'ascent' | 'descent' | 'italic' | 'accent', number> & { readonly operator: Option.Option<Operator>; readonly glyphs: readonly (Point & { readonly glyph: number; readonly size: number })[]; readonly rules: readonly Box[]; readonly missing: readonly string[] };
+
+type Element = Data.TaggedEnum<{
+    Mi: { readonly text: string };
+    Mn: { readonly text: string };
+    Mo: { readonly text: string; readonly attributes: Partial<Entry & { readonly form: Form; readonly minsize: number; readonly maxsize: number }> };
+    Mtext: { readonly text: string };
+    Mspace: { readonly attributes: Partial<Record<'width' | 'height' | 'depth', number>> };
+    Mrow: { readonly children: readonly Element[] };
+    Mstyle: { readonly children: readonly Element[]; readonly attributes: { readonly displaystyle?: boolean; readonly scriptlevel?: Scriptlevel } };
+    Mphantom: { readonly children: readonly Element[] };
+    Mpadded: { readonly children: readonly Element[]; readonly attributes: Partial<Record<'width' | 'height' | 'depth' | 'lspace' | 'voffset', number>> };
+    Mfrac: { readonly numerator: Element; readonly denominator: Element; readonly thickness: Option.Option<number> };
+    Msqrt: { readonly base: Element };
+    Mroot: { readonly base: Element; readonly index: Element };
+    Msub: { readonly base: Element; readonly sub: Element };
+    Msup: { readonly base: Element; readonly sup: Element };
+    Msubsup: { readonly base: Element; readonly sub: Element; readonly sup: Element };
+    Mmultiscripts: { readonly base: Element; readonly postscripts: readonly Scripts<Element>[]; readonly prescripts: readonly Scripts<Element>[] };
+    Munder: { readonly base: Element; readonly under: Element; readonly accentunder: boolean };
+    Mover: { readonly base: Element; readonly over: Element; readonly accent: boolean };
+    Munderover: { readonly base: Element; readonly under: Element; readonly over: Element; readonly accentunder: boolean; readonly accent: boolean };
+    Mtable: { readonly rows: readonly (readonly { readonly children: readonly Element[]; readonly attributes: Partial<Record<'columnspan' | 'rowspan', number>> }[])[] };
+}>;
 
 const Element = Data.taggedEnum<Element>();
+
+type Scriptlevel = Data.TaggedEnum<{ Add: { readonly by: number }; Set: { readonly level: number } }>;
+
 const Scriptlevel = Data.taggedEnum<Scriptlevel>();
 
 class Formula extends Data.Class<Pick<Laid, 'width' | 'ascent' | 'descent' | 'glyphs' | 'rules'>> {

@@ -5,7 +5,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
 import { describe, expect } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('tree', ({ workspace }) => {
     workspace.write({
@@ -20,6 +20,8 @@ const test = Workspace.it.extend('tree', ({ workspace }) => {
     workspace.install(import.meta.resolve('effect/package.json'));
     return new FsTree(workspace.root, false);
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('executor-schemas sync generator', () => {
     test('generates the options and executor description, reports changed files, and is idempotent', async ({ workspace, tree }) => {

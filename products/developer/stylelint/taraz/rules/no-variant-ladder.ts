@@ -8,7 +8,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PSEUDO_ELEMENTS = [':after', ':before', '::after', '::before'];
 const ORIGIN_PSEUDO_ELEMENTS = new Set([...PSEUDO_ELEMENTS, '::marker']);

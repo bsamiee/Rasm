@@ -5,7 +5,7 @@ import { Photoshop } from '@rasm/photoshop/scripting/application';
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Schema } from 'effect';
 import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(photoshopTestLayer, { buildPerTest: true })('Photoshop', (it) => {
     it.effect(

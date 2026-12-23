@@ -8,14 +8,7 @@ import { TextDirection } from '#/text/direction';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Align = keyof typeof ALIGNS;
-type Merge = 'separate' | 'merge' | 'auto';
-type Level = { readonly annotations: Array.NonEmptyReadonlyArray<Paragraph>; readonly align: Align } & ({ readonly position: keyof typeof SIDES; readonly merge: Merge } | { readonly position: 'inter-character' });
-type Laid = { readonly paragraph: Paragraph; readonly line: Line };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BOPOMOFO = Script.Bopomofo.shortName();
 const UNHUNG = /[\p{Cc}\p{Zl}\p{Zp}\u{FFFC}]/v;
@@ -33,7 +26,12 @@ const ALIGNS = {
     },
 } as const satisfies Record<string, { readonly hangs: Record<'start' | 'end', boolean>; readonly place: (extra: number, gaps: number, cap: number) => { readonly lead: number; readonly gap: number } }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Align = keyof typeof ALIGNS;
+type Merge = 'separate' | 'merge' | 'auto';
+type Level = { readonly annotations: Array.NonEmptyReadonlyArray<Paragraph>; readonly align: Align } & ({ readonly position: keyof typeof SIDES; readonly merge: Merge } | { readonly position: 'inter-character' });
+type Laid = { readonly paragraph: Paragraph; readonly line: Line };
 
 class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Paragraph>; readonly levels: Array.NonEmptyReadonlyArray<Level>; readonly align: Align }> {
     static readonly of = (bases: Array.NonEmptyReadonlyArray<Paragraph>, levels: Array.NonEmptyReadonlyArray<Pick<Level, 'annotations'> & { readonly position?: Level['position'] | 'alternate'; readonly merge?: Merge; readonly align?: Align }>, align: Align = 'space-around') =>

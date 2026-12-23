@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Effect, ErrorReporter, Option, Queue } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ObjectModelError, () => {
     it.each([

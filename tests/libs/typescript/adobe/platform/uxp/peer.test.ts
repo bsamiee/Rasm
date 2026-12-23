@@ -5,7 +5,7 @@ import { UxpPeer } from '@rasm/uxp/peer';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('answers alert with undefined, confirm with false, and prompt with null inside an evaluated body, reaching no host dialog', () => {
     ['alert', 'confirm', 'prompt'].forEach((name) => {

@@ -6,7 +6,7 @@ import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
 import { FakeMediaEncoder, mediaEncoderTestLayer } from '#/fake-media-encoder';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(mediaEncoderTestLayer, { buildPerTest: true })('events', (it) => {
     it.effect.each([

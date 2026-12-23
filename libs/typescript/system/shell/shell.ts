@@ -14,11 +14,7 @@ import { Editor } from '#/syntax/editor';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeUsage = Schema.decodeUnknownEffect(Usage);
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
     make: Effect.fnUntraced(function* (facts: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
@@ -143,6 +139,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeUsage = Schema.decodeUnknownEffect(Usage);
 const cacheOnSuccess = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 const merging = Combiner.make((base: Usage, over: Usage) => base.merge(over));
 

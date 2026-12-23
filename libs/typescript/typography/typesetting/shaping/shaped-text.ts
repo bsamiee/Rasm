@@ -13,7 +13,7 @@ import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import { TextTransform } from '#/text/transform';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const UNSTYLED = CharacterStyle.make({});
 const BUFFER = new Buffer();
@@ -40,15 +40,8 @@ const SAME_GLYPHS = Array.makeEquivalence(Struct.makeEquivalence({ glyph: Number
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
 const GLYPH_CLASSES = Array.sortWith(Struct.keys(GlyphClass), (name) => GlyphClass[name], Number.Order);
 const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => GLYPH_FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
-const PRECISE = Function.memoize((font: Font) => {
-    const units = font.face.upem * Number.nextPow2(1 / Path.Tolerance.binary32(font.face.upem));
-    const scaled = font.subFont();
-    scaled.setScale(units, units);
-    return { font: scaled, em: (value: number) => value / units };
-});
-const CLASSIFIED = Function.memoize((face: Font['face']) => Option.exists(Option.fromUndefinedOr(face.referenceTable('GDEF')), (table) => table.byteLength >= 6 && new DataView(table.buffer, table.byteOffset, table.byteLength).getUint16(4) !== 0));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const FeatureString = Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]+$/v)).pipe(
     Schema.decodeTo(Schema.instanceOf(Feature), { decode: SchemaGetter.transformEffect((given, options) => Effect.fromOption(Option.fromUndefinedOr(Feature.fromString(given)), () => new SchemaIssue.InvalidValue({ expected: 'HarfBuzz feature string' }, given, options))), encode: SchemaGetter.String() }),
@@ -178,6 +171,14 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const PRECISE = Function.memoize((font: Font) => {
+    const units = font.face.upem * Number.nextPow2(1 / Path.Tolerance.binary32(font.face.upem));
+    const scaled = font.subFont();
+    scaled.setScale(units, units);
+    return { font: scaled, em: (value: number) => value / units };
+});
+const CLASSIFIED = Function.memoize((face: Font['face']) => Option.exists(Option.fromUndefinedOr(face.referenceTable('GDEF')), (table) => table.byteLength >= 6 && new DataView(table.buffer, table.byteOffset, table.byteLength).getUint16(4) !== 0));
 
 const spaced = ({ glyphs, span, direction }: Pick<ShapedText, 'glyphs' | 'span' | 'direction'>, rows: Iterable<readonly [offset: number, amount: number]>) => {
     const { order, advance } = FLOW[direction];

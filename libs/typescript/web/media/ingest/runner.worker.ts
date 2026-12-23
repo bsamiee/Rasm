@@ -6,6 +6,6 @@ import { probe } from '#/ingest/probe';
 import { wasmEncoders } from '#/ingest/wasm-encoders';
 import { IngestWorker } from '#/ingest/worker';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain(RpcServer.layer(IngestWorker.Rpcs, { disableFatalDefects: true }).pipe(Layer.provide(IngestWorker.Rpcs.toLayer({ probe: ({ file, ...options }) => probe(file, options) })), Layer.provide([wasmEncoders, RpcServer.layerProtocolWorkerRunner]), Layer.provide(layer), Layer.launch));

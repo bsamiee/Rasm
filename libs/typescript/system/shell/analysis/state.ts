@@ -6,7 +6,7 @@ import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Variable extends Data.Class<{ readonly values: HashSet.HashSet<Binding>; readonly exported: boolean }> {
     static of(values: HashSet.HashSet<Binding>, exported: boolean): Variable {
@@ -47,8 +47,6 @@ class Total<A> extends Data.Class<{ readonly listed: HashMap.HashMap<string, A>;
 }
 
 class State extends Data.Class<{ readonly variables: Total<Variable>; readonly functions: Total<HashSet.HashSet<Option.Option<{ readonly body: Stmt; readonly script: Script }>>>; readonly positional: Option.Option<readonly Binding[]>; readonly name: string }> {
-    // --- [CONSTRUCTION]
-
     static start(scope: Scope, dialect: Dialect): State {
         return new State({
             variables: new Total({ listed: HashMap.map(scope.variables, (binding, name) => Variable.of(HashSet.make(binding), Record.has(dialect.environment, name))), unlisted: Variable.of(HashSet.make(scope.unlisted), false) }),

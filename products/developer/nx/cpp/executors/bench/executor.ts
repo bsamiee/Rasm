@@ -10,7 +10,7 @@ import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { CMakeTree } from '#/cmake-tree';
 import { Report } from '#/executors/bench/report';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GPU_DIAGNOSTICS = ['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'] as const;
 const ONCE = ['--benchmark_dry_run=false', '--benchmark_repetitions=1'] as const;
@@ -20,7 +20,7 @@ const COUNTING_FLAGS = [...ONCE, '--benchmark_min_time=16x', '--benchmark_min_wa
 
 const refuse = (findings: readonly string[], detail: string, subject: string) => Array.match(findings, { onEmpty: () => Effect.void, onNonEmpty: (items) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail, findings: items }, subject)) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const runBench = executor(
     Schema.Struct({

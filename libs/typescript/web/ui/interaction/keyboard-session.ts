@@ -1,6 +1,6 @@
 import { Array, Clock, Duration, Effect, Option, Record, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
     ...Array.makeBy(26, (offset) => [`Key${String.fromCharCode(65 + offset)}`, String.fromCharCode(97 + offset)] as const),
@@ -8,7 +8,7 @@ const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
     ...Record.toEntries({ Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`', Comma: ',', Period: '.', Slash: '/', Space: ' ' }),
 ]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ armDelay: Schema.Duration })) {}
 
@@ -33,8 +33,6 @@ const isActive = State.isAnyOf(['Arming', 'Holding', 'Latched']);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stay = (state: typeof State.Type, flags: { readonly reveal?: boolean | undefined; readonly step?: boolean | undefined; readonly arm?: Option.Option<Duration.Duration> | undefined } = {}) => ({ state, reveal: flags.reveal ?? false, step: flags.step ?? false, arm: flags.arm ?? Option.none<Duration.Duration>() });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const KeyboardSession = {
     Options,

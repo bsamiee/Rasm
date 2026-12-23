@@ -9,7 +9,7 @@ import { FetchHttpClient, HttpClient } from 'effect/http';
 import { build, createServer } from 'vite';
 import { assert, expect, it } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = it.extend('project', async ({}, { onCleanup }) => {
     const folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-emit-files-'));

@@ -22,7 +22,7 @@ import { hasPngSignature } from 'fast-png';
 import { readPng } from '#/containers/read-png';
 import { IconographyError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const types = {
     icp4: { points: 16, scale: 1 },
@@ -44,7 +44,7 @@ const types = {
     ic10: { points: 512, scale: 2 },
 } as const satisfies Record<string, { readonly points: number; readonly scale: 1 | 2 }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Tag = transformCodec(
     fixCodecSize(getBytesCodec(), 4),
@@ -89,7 +89,6 @@ const Toc = Schema.Literal('TOC ');
 const VersionTag = Schema.Literal('icnV');
 const isReserved = Schema.is(Schema.Union([Toc, VersionTag]));
 const Type = Schema.Literals(Struct.keys(types));
-const decodeType = Schema.decodeUnknownOption(Type);
 const Entry = Schema.TaggedUnion({
     Image: { type: Type, png: Schema.Uint8Array },
     Opaque: {
@@ -100,17 +99,11 @@ const Entry = Schema.TaggedUnion({
         bytes: Schema.Uint8Array,
     },
 });
-const chunkOf = Entry.match({ Image: ({ type, png }) => ({ tag: type, payload: png }), Opaque: ({ tag, bytes }) => ({ tag, payload: bytes }) });
-const rowOf = ({ tag, payload }: Parameters<typeof IcnsFile.encode>[0][number]) => ({ tag, payloadSize: payload.byteLength });
 
 class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')({ entries: Schema.NonEmptyArray(Entry), toc: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(true))), version: Schema.optionalKey(Schema.Finite) }) {
-    // --- [FORMAT]
-
     static readonly types = types;
     static readonly Entry = Entry;
     static readonly pixels = (type: keyof typeof types) => types[type].points * types[type].scale;
-
-    // --- [CONSTRUCTORS]
 
     static readonly decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject: string = 'icns') {
         const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject);
@@ -136,8 +129,6 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
         return yield* verified(icns, subject);
     });
 
-    // --- [OPERATIONS]
-
     encode(subject: string = 'icns') {
         return verified(this, subject).pipe(
             Effect.flatMap(({ entries, toc, version }) =>
@@ -154,6 +145,10 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeType = Schema.decodeUnknownOption(Type);
+const chunkOf = Entry.match({ Image: ({ type, png }) => ({ tag: type, payload: png }), Opaque: ({ tag, bytes }) => ({ tag, payload: bytes }) });
+const rowOf = ({ tag, payload }: Parameters<typeof IcnsFile.encode>[0][number]) => ({ tag, payloadSize: payload.byteLength });
 
 const verified = (icns: Icns, subject: string) => {
     const tags = icns.entries.map((entry) => (entry._tag === 'Image' ? entry.type : entry.tag));

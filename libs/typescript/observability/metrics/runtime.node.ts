@@ -31,9 +31,8 @@ import {
 import { Duration, Effect, Layer, Metric, MutableRef, Record, Schema } from 'effect';
 import { Series } from '#/series';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const gcEntry = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Int }) }));
 const gcTypes = new Map([
     [constants.NODE_PERFORMANCE_GC_MAJOR, V8JS_GC_TYPE_VALUE_MAJOR],
     [constants.NODE_PERFORMANCE_GC_MINOR, V8JS_GC_TYPE_VALUE_MINOR],
@@ -45,6 +44,8 @@ const gcTypes = new Map([
 const spaces = { [METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE]: 'space_size', [METRIC_V8JS_MEMORY_HEAP_USED]: 'space_used_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE]: 'space_available_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE]: 'physical_space_size' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const gcEntry = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Int }) }));
 
 const RuntimeMetrics = {
     heap: Series.observe(

@@ -7,7 +7,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story } from 'effect/ui/testing';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const poster = {
     image: { mime: 'image/jpeg', width: 1200, height: 800 },
@@ -21,9 +21,9 @@ const poster = {
 const video = MediaAsset.cases.video.make({ mime: 'video/mp4', width: 1200, height: 800, duration: Duration.seconds(8), codecs: ['avc1.640028', 'mp4a.40.2'], dynamicRange: { _tag: 'Standard' }, poster: [] });
 const videoProps = { video, source: VideoPlayer.Source.cases.Progressive.make({ src: '/walkthrough.mp4' }), poster, active: true, tracks: [{ kind: 'captions', src: '/captions.vtt', srclang: 'en', label: 'English' }] } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const inline = { ...videoProps, playback: VideoPlayer.Playback.cases.Inline.make({ label: 'Walkthrough', controls: 'native' }) };
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('names its native player and sets no poster or preload before reveal', () => {
     const scene = HtmlScene.start(VideoPlayer, inline).current;

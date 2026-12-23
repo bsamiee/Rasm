@@ -8,6 +8,12 @@ import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerial
 import { Socket, SocketServer } from 'effect/socket';
 import { RpcError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SUPERSEDED = new Socket.CloseEvent(4000, 'superseded by newer peer of its key');
+const GOING_AWAY = new Socket.CloseEvent(1001, 'server shutting down');
+const CLOSED = new Socket.CloseEvent();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Peer<Rpcs extends Rpc.Any, Identity = undefined, Flatten extends boolean = false> {
@@ -39,11 +45,6 @@ interface Listener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
 }
 type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | EI>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SUPERSEDED = new Socket.CloseEvent(4000, 'superseded by newer peer of its key');
-const GOING_AWAY = new Socket.CloseEvent(1001, 'server shutting down');
-const CLOSED = new Socket.CloseEvent();
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isHttpSecurityError = Schema.is(HttpSecurityError);
@@ -180,8 +181,6 @@ function listen<Rpcs extends Rpc.Any, Identity, RD, EAuth = never, RAuth = never
 ): Effect.Effect<Listener<Rpcs, Identity, Flatten> | Listener<Rpcs, undefined, Flatten>, never, RouteRequirements<Rpcs, RD, Schema.SchemaError, RAuth>> {
     return 'peer' in options ? register(group, options, () => HttpServerRequest.schemaSearchParams(options.peer).pipe(Effect.map((identity) => ({ key: options.key(identity), identity })))) : register(group, options, (nextId) => Effect.map(nextId, (key) => ({ key, identity: undefined })));
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Peer = {
     dial: <Rpcs extends Rpc.Any, E = never, R = never>(

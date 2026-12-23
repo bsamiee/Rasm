@@ -5,7 +5,7 @@ import { assert, describe, it } from 'vitest';
 import { coldLoad } from '#/cold-load';
 import { passage } from '#/passage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
 const RIGHT_TO_LEFT = /[\p{Script=Arabic}&&\p{L}]/v;
@@ -15,7 +15,7 @@ const LEFT_TO_RIGHT = /\p{Script=Latin}/v;
 
 const boundaries = (text: string, granularity: 'grapheme' | 'word') => [...Array.fromIterable(new Intl.Segmenter('en', { granularity }).segment(text)).map(Struct.get('index')), text.length];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('icu', () => {
     it('module load in a fresh worker', async ({ bench }) => {

@@ -6,7 +6,7 @@ import { Array, Cause, Config, Effect, Record, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Inventory } from '#/inventory';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const main = { branchPattern: 'main' };
 const pins = { policy: main, secrets: ['PINS_APP_CLIENT_ID', 'PINS_APP_PRIVATE_KEY'] };
@@ -18,11 +18,9 @@ const configs = {
 };
 const names = Array.dedupe([...pins.secrets, ...deploy.secrets, ...Record.values(configs).flat()]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeIntegrations = HttpClientResponse.schemaBodyJson(Schema.Struct({ integrations: Schema.Array(Schema.Struct({ slug: Schema.NonEmptyString, name: Schema.String, type: Schema.String })) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readSecrets = Effect.gen(function* () {
     const { onePasswordVault } = yield* Inventory.read;

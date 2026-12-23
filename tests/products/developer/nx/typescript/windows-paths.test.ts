@@ -2,6 +2,8 @@ import plugin from '@rasm/nx-typescript';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
 vi.mock(import('node:path'), async (actual) => {
@@ -9,7 +11,7 @@ vi.mock(import('node:path'), async (actual) => {
     return win32Path(await actual());
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('keeps forward slashes in the roots, inputs, outputs, and working folders Nx receives', async ({ workspace }) => {
     const graph = await workspace

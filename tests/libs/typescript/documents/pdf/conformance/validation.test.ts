@@ -7,7 +7,7 @@ import { PdfError } from '@rasm/pdf/errors';
 import { Array, Effect, Layer, Option, Order } from 'effect';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Kura, Kura.make()))('Validation', (it) => {
     it.effect(

@@ -8,27 +8,21 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';
     return { ...(await actual()), platform };
 });
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const MARKER = { FileVersion: 3, Version: 1, VersionName: '1.2.3', FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000', Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }] };
 const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } };
 const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const decodeDescriptor = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ EngineVersion: Schema.String })));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const output = (project: string, ...folders: readonly string[]) => join('.artifacts', 'unreal', project, ...folders);
 const packaged = output('Marker', 'package', [ENGINE.MajorVersion, ENGINE.MinorVersion].join('.'), 'Marker');
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = Workspace.it
     .extend('running', ({ workspace }) => async (target: string, files: Readonly<Record<string, string | null>> = {}, project = 'Marker') => {
@@ -52,6 +46,8 @@ const it = Workspace.it
             .commands({ 'RunUBT.sh': 'true' }, { folder: 'Engine/Engine/Build/BatchFiles' })
             .commands({ 'UnrealEditor-Cmd': `for word in "$@"; do case "$word" in -ReportExportPath=*) reports="\${word#-ReportExportPath=}" ;; esac; done\nmkdir -p "$reports"\n${report}exit ${exitCode}` }, { folder: 'Engine/Engine/Binaries/Mac' });
     });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
     it('installs each native package under the engine host folder, then packages the plug-in per engine release', async ({ workspace, running }) => {

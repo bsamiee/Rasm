@@ -3,7 +3,7 @@ import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse
 import { ExtensionError } from '#/errors';
 import { Manifest } from '#/manifest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Revision = Schema.optionalKey(Schema.Struct({ state: Schema.String, distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Manifest.fields.version })) }));
 const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
@@ -26,8 +26,6 @@ class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('St
         return [...this.revisions.map(({ state, distributionChannels }) => `${distributionChannels.map(Struct.get('crxVersion')).join(' ')} ${state}`), ...Array.filter(['takenDown', 'warned'] as const, (flag) => this[flag])].join(', ') || 'no version';
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class WebStore extends Data.Class<{ readonly client: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ExtensionError>; readonly publisher: string }> {
     static readonly Status = Status;

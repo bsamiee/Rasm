@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { MediaEncoderDeclarations } from '@rasm/mediaencoder/scripting/declarations';
 import { Array, Effect, Option, Struct } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(MediaEncoderDeclarations.decode, () => {
     it.effect(

@@ -3,11 +3,11 @@ import { Diagnostics } from '@rasm/automation-tools/handlers/diagnostics';
 import { Array, DateTime, Effect, Ref, Result, SubscriptionRef } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { installation, instance, open } = SyntheticApplication;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('parses structured diagnostic lines and preserves invalid JSON or invalid record data verbatim', () =>
     Effect.gen(function* () {

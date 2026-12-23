@@ -8,17 +8,19 @@ import { Array, Effect, Option, Stream, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { specSheets } from '#/spec-sheets';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TAGGED_PAGES = 10;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) => Structure.Element.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
-
 const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (string | number)[] => forest.flatMap(Structure.Node.match({ Element: ({ name, kids }) => [name, ...outline(kids)], Content: ({ page, mcid }) => [page, mcid], Object: ({ page, object }) => [page, object] }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) => Structure.Element.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/pdf', () => {
     it('text, painted objects, and revisions of page content', { timeout: 900_000 }, ({ bench }) =>

@@ -3,7 +3,7 @@ import { Command, Component, Renderer, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Input, Field } from 'effect/ui/kit';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Path = Schema.Array(Schema.PropertyKey);
 
@@ -32,7 +32,7 @@ const FieldProps = Schema.Union([
     Schema.Struct({ ...ControlProps, type: Schema.optional(Schema.Union([InputType, Schema.Literal('textarea')])), ref: Schema.optional(Schema.Undefined) }),
 ]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Parts = Html.component({ name: 'FormFieldParts', props: Schema.Struct(SharedProps), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,

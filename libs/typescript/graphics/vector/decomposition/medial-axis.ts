@@ -5,7 +5,7 @@ import { Path } from '#/path';
 import { Point } from '#/primitives/point';
 import { Region } from '#/region';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Disk extends Schema.Opaque<Disk>()(Schema.Struct({ center: Point, radius: Schema.Finite })) {}
 
@@ -23,12 +23,8 @@ const Options = Schema.Struct({
 } satisfies Record<keyof MatOptions, Schema.Top>);
 
 class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({ region: Region, options: Options, skeleton: Path, branches: Schema.Array(Schema.Struct({ path: Path, disks: Schema.Array(Disk) })), disks: Schema.Array(Disk), radius: Schema.Option(Radius) }) {
-    // --- [SCHEMAS]
-
     static readonly Disk = Disk;
     static readonly Radius = Radius;
-
-    // --- [CONSTRUCTORS]
 
     static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> =>
         Result.gen(function* () {
@@ -54,8 +50,6 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
                 radius: Array.match(disks.map(Struct.get('radius')), { onEmpty: Option.none, onNonEmpty: (radii) => Option.some({ min: Array.min(radii, Number.Order), max: Array.max(radii, Number.Order), mean: Number.sumAll(radii) / radii.length }) }),
             });
         }).pipe(Result.mapError(VectorError.from({ _tag: 'Refused' }, 'medial axis')));
-
-    // --- [OPERATIONS]
 
     pruneScaleAxis(scale: number): Result.Result<MedialAxis, VectorError> {
         return MedialAxis.of(this.region, { ...this.options, applySat: true, satScale: scale });

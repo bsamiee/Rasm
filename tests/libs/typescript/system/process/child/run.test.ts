@@ -7,12 +7,10 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { scriptedSpawner } from '#/scripted-spawner';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ISOLATED = { extendEnv: false, env: {}, detached: false };
 const TOKEN = Redacted.make('synthetic-token');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 

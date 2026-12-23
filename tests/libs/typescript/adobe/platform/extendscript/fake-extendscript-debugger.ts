@@ -15,8 +15,6 @@ const opened = (settings: Settings = {}) => ({
     closing: Promise.withResolvers<void>(),
 });
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const session = opened();
 const recorded =
     <Arguments extends readonly unknown[], Answer>(name: string, answer: (...args: Arguments) => Answer) =>

@@ -7,12 +7,12 @@ import { DateTime, Effect, Option, Result, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { TestClock } from 'effect/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Order = Schema.Struct({ quantity: Schema.NumberFromString.check(Schema.isInt()), sku: Schema.NonEmptyString });
 const catalog = new EventCatalog({ definitions: { 'order.placed': { source: '/orders', datacontenttype: 'application/json', dataschema: 'https://example.org/order.json', data: Order, extensions: Extension.Partitioning }, 'order.cancelled': { data: Schema.Struct({ reason: Schema.NonEmptyString }) } } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.prop('applies catalog defaults, validates typed data, and encodes it to the declared wire schema', { quantity: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) }, ({ quantity }) => {
     const event = Result.getOrThrow(catalog.make({ type: 'order.placed', id: 'order-17', data: { quantity, sku: 'SKU-39' }, extensions: { partitionkey: 'region-7' } }));

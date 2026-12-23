@@ -8,20 +8,18 @@ import { get_custom_dimensions, get_service, type GetBindingTypesArgs, type GetC
 import { PdfError } from '#/errors';
 import { Libpdf } from '#/libpdf';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CENTIMETERS_PER_METER = 100;
+const AXES = { Vertical: { position: 'x', extent: 'width', flip: 'mirrored' }, Horizontal: { position: 'y', extent: 'height', flip: 'inverted' } } as const;
+const LARGEST = Struct.makeReducer<typeof Box.Size.Type>({ width: Number.ReducerMax, height: Number.ReducerMax });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ServiceId = Parameters<typeof get_service>[0];
 type Stack = { readonly extent: typeof Box.Size.Type; readonly layers: number; readonly panels: readonly { readonly column: number; readonly row: number; readonly x: number; readonly y: number; readonly z: number; readonly mirrored: boolean; readonly inverted: boolean }[] };
 type Slot = Omit<Cell, 'page'> & { readonly offset: number };
 type Placement = { readonly page: number; readonly clip: Box; readonly matrix: Transform };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CENTIMETERS_PER_METER = 100;
-const AXES = { Vertical: { position: 'x', extent: 'width', flip: 'mirrored' }, Horizontal: { position: 'y', extent: 'height', flip: 'inverted' } } as const;
-const LARGEST = Struct.makeReducer<typeof Box.Size.Type>({ width: Number.ReducerMax, height: Number.ReducerMax });
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Count = Schema.Int.check(Schema.isGreaterThan(0));
 const Folds = Count.check(Schema.makeFilter((count: number) => Number.Number.isInteger(Math.log2(count)), { expected: 'power of 2' }));
@@ -113,8 +111,6 @@ const plan = (pages: number, layout: Fit, folding: typeof Folding.Type): Result.
             return { signatures, perSignature: slots.length, blanks: signatures * slots.length - count, order: Array.makeBy(signatures, (signature) => ordered.map(({ offset, ...slot }) => ({ ...slot, page: Option.liftPredicate(signature * slots.length + offset, (page) => page < count) }))) };
         }),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Imposition = {
     Spacing,

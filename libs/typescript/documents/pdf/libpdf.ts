@@ -6,8 +6,6 @@ import { PdfError } from '#/errors';
 
 const engine = Effect.tryPromise({ try: () => import('@libpdf/core'), catch: PdfError.from({ _tag: 'Unavailable' }, '@libpdf/core') });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Libpdf = {
     engine,
     load: (bytes: Uint8Array, subject = 'document', password?: string): Effect.Effect<PDF, PdfError> =>

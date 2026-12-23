@@ -4,12 +4,12 @@ import { Raster } from '#/content/raster';
 import { Document } from '#/document';
 import { Ghostscript } from '#/prepress/ghostscript';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FILE = { prefix: 'page-', suffix: '.tif' } as const;
 const SAMPLE_MAX = 0xff;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Plate = Schema.TaggedUnion({ Process: { ink: Schema.Literals(['Cyan', 'Magenta', 'Yellow', 'Black']) }, Spot: { name: Schema.String } });
 
@@ -64,8 +64,6 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
     yield* Array.match(indices.slice(composites.length), { onEmpty: () => Effect.void, onNonEmpty: (missing) => new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside the document`) });
     return Array.zipWith(composites, indices, ({ ordinal, tiff }, page) => ({ page, composite: tiff, plates: separations.flatMap((entry) => (entry.ordinal === ordinal ? [{ plate: entry.plate, tiff: entry.tiff }] : [])) }));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Separations = {
     Plate,

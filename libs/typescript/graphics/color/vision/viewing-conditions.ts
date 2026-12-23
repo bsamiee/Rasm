@@ -5,7 +5,7 @@ import { type Cam16Environment, type Cam16Input, type Cam16Object, environment, 
 import { Array, Function, Match, Number, Option, Record, Schema, Struct, pipe } from 'effect';
 import { Color } from '#/color';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MODELS = {
     Cam16: { forward: toCam16, inverse: fromCam16 },
@@ -20,7 +20,7 @@ const MODELS = {
 
 const DEFAULT_MODEL = { _tag: 'Cam16' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
@@ -34,13 +34,9 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
     glare: Share,
     adaptation: Schema.TaggedUnion({ Discounted: {}, Partial: {} }),
 }) {
-    // --- [SCHEMAS]
-
     static readonly Model = Schema.TaggedUnion(Record.map(MODELS, () => ({})));
 
     static readonly Correlates = Correlates;
-
-    // --- [CONSTRUCTORS]
 
     static readonly of = ({ white, luminance, surround, glare }: { readonly white: Color; readonly luminance: number; readonly surround: number; readonly glare: number }, background: Color): ViewingConditions => {
         const relative = background.luminance() / white.luminance();
@@ -49,7 +45,7 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
     static readonly srgb = ViewingConditions.of({ white: Color.of(spaces.sRGB, [1, 1, 1]), luminance: 80, surround: (64 * 0.2) / Math.PI, glare: 0.01 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
 
-    // --- [CORRELATES]
+    // --- [APPEARANCE]
 
     correlates(color: Color, { _tag }: (typeof ViewingConditions.Model)['Type'] = DEFAULT_MODEL): Correlates {
         return Correlates.make(MODELS[_tag].forward(tristimulus(color), viewingEnvironment(this)), { disableChecks: true });
@@ -59,7 +55,7 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         return Color.fromPlain({ space: spaces.XYZ_D65, coords: MODELS[_tag].inverse(correlates, viewingEnvironment(this)), alpha: 1 });
     }
 
-    // --- [UNIFORM]
+    // --- [UNIFORM_SPACE]
 
     ucs(color: Color): readonly [number, number, number] {
         const { J, M, h } = this.correlates(color);

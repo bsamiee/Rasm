@@ -16,13 +16,13 @@ import { RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const native = vi.hoisted(() => ({ manifest: vi.fn<() => string>(), setup: vi.fn<(handlers: { readonly plugin: { readonly create: () => Promise<void> } }) => void>() }));
-const encodeIdentity = Schema.encodeEffect(UxpManifest.Identity);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeIdentity = Schema.encodeEffect(UxpManifest.Identity);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const native = vi.hoisted(() => ({ manifest: vi.fn<() => string>(), setup: vi.fn<(handlers: { readonly plugin: { readonly create: () => Promise<void> } }) => void>() }));
 const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, ObjectModelError, Scope.Scope>, ended: Stream.Stream<never, ObjectModelError>) {
     const ready = yield* Deferred.make<Effect.Success<typeof linked>>();
@@ -60,11 +60,10 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     const [{ client }] = yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.flatMap(Effect.fromOption));
     return { client, peers: links.peers, host, seen: Ref.get(observed) };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 vi.mock<unknown>(import('adobe:uxp'), () => ({ default: {}, entrypoints: { setup: native.setup } }));
 vi.mock<unknown>(import('adobe:fs'), () => ({ default: { readFileSync: () => native.manifest() } }));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'holds the host dialog suppression over each evaluate and describe it serves and restores the host level after each, the events subscription holding none',

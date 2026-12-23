@@ -6,7 +6,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('installer', ({ workspace }) => {
     vi.spyOn(console, 'log').mockReturnValue(undefined);
@@ -27,7 +27,7 @@ const test = Workspace.it.extend('installer', ({ workspace }) => {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     {

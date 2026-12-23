@@ -1,3 +1,8 @@
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DIALOG_ITEMS: Readonly<Record<string, true>> = { SaveAs: true, Open: true };
+const FRAME_LINE = /:(\d+)(?::\d+)?$/;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Host = Record<PropertyKey, unknown>;
@@ -9,18 +14,17 @@ interface Seen<A> {
     readonly to: A[];
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const FRAME_LINE = /:(\d+)(?::\d+)?$/;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isObject = (value: unknown): value is Host => (typeof value === 'object' || typeof value === 'function') && value !== null;
-const chain = (level: unknown): readonly Host[] => (isObject(level) && level !== Object.prototype ? [level].concat(chain(Object.getPrototypeOf(level))) : []);
+
 const at = (args: readonly unknown[], index: number, name: string): unknown => {
     const [first] = args;
     return args.length === 1 && isObject(first) && !Array.isArray(first) ? first[name] : args[index];
 };
+
+// --- [DIALOG_RULES]
+
 const answer = (shown: boolean, value?: unknown): Answer => (shown ? { value } : undefined);
 const refusal = (shown: boolean, refused: string): Answer => (shown ? { refused } : undefined);
 const always =
@@ -46,15 +50,7 @@ const composed =
     (args, owner) =>
         rows.reduce<Answer>((found, row) => found ?? row(args, owner), undefined);
 const mail: Row = (args) => answer(at(args, 0, 'bUI') !== false);
-const paired = <A>({ from, to }: Seen<A>, target: A, source: unknown): A => {
-    from.push(source);
-    to.push(target);
-    return target;
-};
 
-// --- [TABLES] --------------------------------------------------------------------------
-
-const DIALOG_ITEMS: Readonly<Record<string, true>> = { SaveAs: true, Open: true };
 const APPLICATION: Readonly<Record<string, Row>> = {
     alert: (args) => {
         [at(args, 5, 'oCheckbox')].filter(isObject).forEach((checkbox) => {
@@ -128,7 +124,7 @@ const OBJECTS: Readonly<Record<string, Row>> = {
     chooseSecurityPolicy: refused('opens the security policy dialog'),
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MEMBRANE]
 
 const suppressDialogs = (root: Host) => {
     const start = Number((new Error('suppressDialogs') as Error & { readonly lineNumber?: number }).lineNumber);
@@ -225,6 +221,14 @@ const suppressDialogs = (root: Host) => {
             return held === -1 ? value : crossed.from[held];
         },
     };
+};
+
+const chain = (level: unknown): readonly Host[] => (isObject(level) && level !== Object.prototype ? [level].concat(chain(Object.getPrototypeOf(level))) : []);
+
+const paired = <A>({ from, to }: Seen<A>, target: A, source: unknown): A => {
+    from.push(source);
+    to.push(target);
+    return target;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

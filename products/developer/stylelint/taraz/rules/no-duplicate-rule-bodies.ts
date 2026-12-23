@@ -9,7 +9,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STYLE_GROUPS = new Set(['container', 'layer', 'media', 'scope', 'starting-style', 'supports']);
 const SIMPLE_PSEUDOS = new Set([':active', ':checked', ':disabled', ':empty', ':enabled', ':first-child', ':focus', ':hover', ':last-child', ':link', ':root', ':visited']);

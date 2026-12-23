@@ -7,7 +7,7 @@ import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { Array, ByteSize, DateTime, Effect, Option, Ref, Schema, Stream } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const binaryHeaders = { 'ce-id': attributes.id, 'ce-source': attributes.source, 'ce-type': attributes.type, 'ce-specversion': '1.0', 'content-type': 'application/json' };
@@ -20,15 +20,15 @@ const envelope = { ...attributes, specversion: '1.0', datacontenttype: 'applicat
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
 const Json = Schema.fromJsonString(Schema.Json);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const serve = (...routes: readonly HttpRouter.Route<HttpServerError.HttpServerError>[]) =>
     Effect.acquireRelease(
         Effect.sync(() => HttpRouter.toWebHandler(HttpRouter.addAll(routes), { disableLogger: true })),
         ({ dispose }) => Effect.promise(dispose),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [MESSAGES]
 
 it.effect(
     'decodes a structured envelope whose media type carries parameters',
@@ -82,6 +82,8 @@ it.effect(
     }),
 );
 
+// --- [LIMITS]
+
 it.effect(
     'accepts a body of exactly the limit',
     Effect.fnUntraced(function* () {
@@ -108,6 +110,8 @@ it.effect(
         assert.deepStrictEqual(error.reason, { _tag: 'PayloadTooLarge', size: Option.some(ByteSize.bytes(payload.byteLength)), limit });
     }),
 );
+
+// --- [SERVER_SENT_EVENTS]
 
 it.effect(
     'reads events from SSE chunks split inside a field and skips comments',
@@ -141,6 +145,8 @@ it.effect(
     }),
 );
 
+// --- [ROUTES]
+
 it.effect(
     'dispatches single and batched CloudEvents through HttpBinding.route and returns handler responses or 204',
     Effect.fnUntraced(function* () {
@@ -173,6 +179,8 @@ it.effect.each([
         assert.deepInclude(yield* Effect.promise(() => response.json()), { type: 'about:blank', status, title });
     }),
 );
+
+// --- [PREFLIGHT]
 
 it.each([
     { input: '  Events.Example.COM.  ', origin: Option.some('events.example.com') },

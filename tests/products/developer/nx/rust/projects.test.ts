@@ -5,15 +5,13 @@ import { Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/cargo-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PACKAGES = { 'core-kit': { files: { 'src/lib.rs': 'pub fn one() -> u32 {\n    1\n}\n' } }, cli: { manifest: '\n[dependencies]\ncore-kit = { path = "../core-kit", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{}", core_kit::one());\n}\n' } } };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const decodeMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ manifest_path: Schema.String })) })));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects', () => {
     test('infers one project at the folder of each package cargo metadata lists, running no cargo itself', async ({ workspace, crates, cargo }) => {

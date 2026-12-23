@@ -11,8 +11,6 @@ interface TelemetryOptions {
     readonly boundaries?: Parameters<typeof Operation.duration>[1] | undefined;
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const isRpcError = Schema.is(RpcError);
 const makeMetrics = (name: string, { maxMethods = 256, boundaries = { min: '100 micros', max: '1 minute', precision: 0.35 } }: TelemetryOptions = {}) =>
     Operation.make(
@@ -23,8 +21,6 @@ const makeMetrics = (name: string, { maxMethods = 256, boundaries = { min: '100 
             onFailure: (error, cause) => (isRpcError(error) ? { [ATTR_ERROR_TYPE]: error.reason._tag, [ATTR_RPC_STATUS_CODE]: String(error.code) } : { [ATTR_ERROR_TYPE]: Operation.errorType(cause, { unwrapReason: true }) }),
         },
     );
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware/telemetry/Telemetry') {
     static makeServer(options?: TelemetryOptions): Telemetry['Service'] {

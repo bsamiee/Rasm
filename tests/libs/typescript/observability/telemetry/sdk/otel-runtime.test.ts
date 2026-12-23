@@ -5,7 +5,7 @@ import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Array, Deferred, Effect, Exit, Fiber, Function, Layer, Logger, Queue, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const configure = (shutdown: () => Promise<void> = () => Promise.resolve()) =>
     NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' });
@@ -26,7 +26,7 @@ const stopping = Effect.fnUntraced(function* (shutdown: () => Promise<void>) {
     return yield* Queue.clear(warnings);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'registers its logger provider for the time of its scope',

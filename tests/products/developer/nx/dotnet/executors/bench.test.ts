@@ -7,7 +7,7 @@ import { Array, Formatter, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const RHINO = {
     projectType: 'application',
@@ -20,8 +20,6 @@ const RHINO = {
 };
 
 const KERNEL = 'Rasm.Core.Benchmarks.KernelBench.Run';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bdnReport = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: number; readonly alloc?: number; readonly exceptions?: number } = {}) =>
     Formatter.formatJson({
@@ -48,7 +46,7 @@ const bdnReport = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: num
 const lines = (file: string) => readFileSync(file, 'utf-8').trim().split('\n').filter(Boolean);
 const published = (file: string) => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(file, 'utf-8'));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('@rasm/nx-dotnet:bench executor', () => {
     const it = test.extend('benchmarks', async ({ workspace, report }) => {

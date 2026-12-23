@@ -2,18 +2,16 @@ import { assert, describe, it } from '@effect/vitest';
 import { Declaration } from '@rasm/object-model/declaration';
 import { Effect, Option, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ATLAS = Declaration.cases.Class.make({ name: 'Atlas', parents: [], constructible: true, fields: [], methods: [] });
 const ORDER = Declaration.cases.Enumeration.make({ name: 'Order', members: [{ name: 'ASC', description: Option.none(), value: Option.some(1) }] });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unread = (): never => {
     throw new Error('definition read without a request for it');
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Declaration.TrimmedText', () => {
     it.each([

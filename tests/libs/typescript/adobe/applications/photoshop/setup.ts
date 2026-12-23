@@ -1,7 +1,7 @@
 import type { constants } from 'adobe:photoshop';
 import { vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 vi.mock<unknown>(import('adobe:photoshop'), () => {
     const forward = (section: string) => new Proxy({}, { get: (_held, member): unknown => Reflect.get(Reflect.get(globalThis.require('photoshop'), section), member) });

@@ -6,20 +6,18 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const DELIVERY = ['attach', 'install', 'nx-release-publish'];
 const PANEL_TEST = 'def test_panel():\n    pass\n';
 const RENDER_BENCHMARK = 'def test_render(benchmark):\n    pass\n';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const manifest = (platforms?: readonly string[]) => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n${platforms === undefined ? '' : `platforms = ${Formatter.formatJson(platforms)}\n`}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('extension projects', () => {
     it.for([

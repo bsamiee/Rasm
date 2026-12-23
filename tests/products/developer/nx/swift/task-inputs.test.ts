@@ -8,16 +8,12 @@ import { Array, Formatter, Predicate, Record, Result, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SHARED = '.config/shared.xcconfig';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Described = Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Struct({ path: Schema.String, sources: Schema.Array(Schema.String) })) }));
 const Settings = Schema.Struct({ buildSettings: Schema.Struct({ SRCROOT: Schema.String, INFOPLIST_FILE: Schema.String, CODE_SIGN_ENTITLEMENTS: Schema.String }) }).pipe(Schema.Array, Schema.fromJsonString);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashedBy = (inputs: readonly unknown[] | undefined) => {
     const [kept, negated] = Array.partition(
@@ -27,14 +23,14 @@ const hashedBy = (inputs: readonly unknown[] | undefined) => {
     return (file: string) => kept.some((input) => matchesGlob(file, input)) && !negated.some((input) => matchesGlob(file, input));
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const it = test.extend('graph', { scope: 'file' }, async ({ fileWorkspace, xcode }) => {
     vi.stubEnv('XCODE_XCCONFIG_FILE', join(fileWorkspace.root, SHARED));
     const graph = await fileWorkspace.write({ ...xcode, [SHARED]: 'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO\n' }).graph(swiftPlugin, { outputPath: 'dist' });
     vi.unstubAllEnvs();
     return graph;
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('inputs of Xcode targets', () => {
     it('hashes each Info.plist and entitlements file xcodebuild resolves for an application in every configuration of its build', async ({ graph, fileWorkspace }) => {

@@ -10,7 +10,7 @@ import { Span } from '@rasm/typography/text/span';
 import { type Array, Effect, Layer } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FONT = syntheticFont({
     glyphs: [
@@ -21,8 +21,6 @@ const FONT = syntheticFont({
 });
 const SETTINGS = [Verse.Setting.cases.Columns.make({ gap: 4 }), Verse.Setting.cases.Staggered.make({ indent: 4 })] as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const verseOf = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<string>, measure: number, settings: Array.NonEmptyReadonlyArray<typeof Verse.Setting.Type>) {
     const face = yield* Face.open(Face.Source.make({ data: FONT }));
     const style = yield* ParagraphStyle.merge(ParagraphStyle.make({}), { spacing: { word: { max: 2 } } });
@@ -30,7 +28,7 @@ const verseOf = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<
     return Verse.of(hemistichs, measure, settings);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Verse', (methods) => {
     methods.effect.each([

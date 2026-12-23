@@ -5,13 +5,13 @@ import blender from '@rasm/nx-blender';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const LOCKED_PACKAGE = '\n[[package]]\nname = "numpy"\nversion = "2.4.0"\nsource = { registry = "https://pypi.org/simple" }\n';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { target: 'pack', edited: 'apps/marker/panel.py', kept: 'apps/marker/panel.spec.py', added: 'VALUE += 1\n' },

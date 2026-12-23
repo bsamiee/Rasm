@@ -5,6 +5,11 @@ import { type Array, type ByteSize, Cron, Data, Duration, Predicate, Record, Res
 import type { Entity } from 'effect/cluster';
 import { HostingError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const APP_NAME = /^[a-z](?:[\-0-9a-z]{0,61}[0-9a-z])?$/v;
+const ENV_VARIABLE = /^[A-Z][0-9A-Z]*(?:_[0-9A-Z]+)*$/v;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Binding = Data.TaggedEnum<{
@@ -24,15 +29,7 @@ type Binding = Data.TaggedEnum<{
 }>;
 type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: App['responses']; readonly limits?: App['limits']; readonly schedules?: App['schedules'] };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const APP_NAME = /^[a-z](?:[\-0-9a-z]{0,61}[0-9a-z])?$/v;
-const ENV_VARIABLE = /^[A-Z][0-9A-Z]*(?:_[0-9A-Z]+)*$/v;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
-const encodeCacheControl = Schema.encodeResult(CacheControl);
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 class Access extends Schema.Opaque<Access>()(Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) })) {}
 
@@ -45,8 +42,6 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     readonly limits: { readonly cpus: number; readonly memory: ByteSize.ByteSize } | undefined;
     readonly schedules: Record.ReadonlyRecord<string, string>;
 }> {
-    // --- [DESCRIPTORS]
-
     static readonly Binding = Data.taggedEnum<Binding>();
     static readonly clustered = Predicate.or(App.Binding.$is('Queue'), Predicate.or(App.Binding.$is('Workflow'), App.Binding.$is('DurableObject')));
     static readonly environments = { production: { suffix: '', protect: true }, preview: { suffix: '-preview', protect: false } } as const;
@@ -67,8 +62,6 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     static readonly clusterObjects = { entityNamespace: 'ClusterEntity', workflowNamespace: 'ClusterWorkflow', queueNamespace: 'ClusterDurableQueue', singletonNamespace: 'ClusterSingleton' } as const;
     static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
     static readonly environmentVariable = 'APP_ENVIRONMENT' as const;
-
-    // --- [CONSTRUCTORS]
 
     static readonly #decodeBucket = Schema.decodeResult(App.Bucket, { errors: 'all' });
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
@@ -105,8 +98,6 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         );
     }
 
-    // --- [NAMING]
-
     storageName(environment: keyof typeof App.environments, variable: string, scope?: string) {
         return scope === undefined ? this.resourceName(environment, variable) : this.resourceName('production', variable, scope);
     }
@@ -115,6 +106,10 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         return `${[this.name, ...variables].flatMap((part) => (String.isNonEmpty(part) ? [String.snakeToKebab(String.toLowerCase(part))] : [])).join('-')}${App.environments[environment].suffix}`;
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeCacheControl = Schema.encodeResult(CacheControl);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

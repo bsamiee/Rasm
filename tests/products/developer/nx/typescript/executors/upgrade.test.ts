@@ -7,13 +7,11 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const [manifest, catalog] = NxWorkspace.MANIFESTS;
 const PNPM = { [manifest]: '{"name":"root"}', 'pnpm-lock.yaml': '' };
 const PACKAGE_VERSIONS = { tags: { latest: '3.5.1', nightly: '3.0.0-nightly-2691598d3-261008' }, time: { '3.5.0': '2026-04-14T22:43:40.020Z', '3.5.1': '2026-05-28T17:28:41.548Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:59.668Z' } };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const published = (name: string, { tags, time }: { readonly tags: Record.ReadonlyRecord<string, string>; readonly time: Record.ReadonlyRecord<string, string> }) => ({
     [`registry/${name}.json`]: Formatter.formatJson({ 'dist-tags': tags, time }),
@@ -30,7 +28,7 @@ const it = Workspace.it.extend('upgraded', ({ workspace }) => async (file: typeo
     return [success, readFileSync(join(workspace.root, file), 'utf-8'), existsSync(transcript) ? readFileSync(transcript, 'utf-8').trim().split('\n') : []] as const;
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { held: 'stable pin against prerelease head of higher release published before it', name: 'embla-carousel', pin: '1.22.1', tags: { latest: '1.22.1', nightly: '3.0.0-nightly-2691598d3-261008' }, time: { '1.22.1': '2026-10-09T20:23:49.939Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:47.605Z' } },

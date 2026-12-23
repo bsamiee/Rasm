@@ -2,20 +2,18 @@ import type { MainModule } from '@u1f992/gs-wasm';
 import { Effect, Function, Match, MutableRef, Option, Predicate, Record, Result, Schema } from 'effect';
 import { PdfError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ROOT = { input: '/input', output: '/output' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Parameter = number | boolean | string | { readonly name: string } | { readonly file: Uint8Array };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ROOT = { input: '/input', output: '/output' } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Entry = Schema.Struct({ mode: Schema.Int });
 const Files = Schema.Record(Schema.String, Schema.Uint8Array);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeListing = Schema.decodeUnknownEffect(Schema.Array(Schema.String));
 const decodeEntry = Schema.decodeUnknownEffect(Entry);

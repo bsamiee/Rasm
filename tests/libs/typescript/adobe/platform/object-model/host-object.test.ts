@@ -2,12 +2,12 @@ import { assert, describe, it } from '@effect/vitest';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const INHERITING_TEXT: unknown = Object.create({ toString: () => 'inherited' });
 const INHERITING_ACTIVE: unknown = Object.create({ active: true });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(HostObject, () => {
     it.each([

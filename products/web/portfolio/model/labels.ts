@@ -4,7 +4,7 @@ import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const format = new Format({ locales: 'en' });
 
@@ -14,8 +14,6 @@ const joinDetails = (parts: readonly (string | undefined)[]) => parts.filter(Pre
 const sheetLabel = ({ number, label }: Pick<typeof Asset.Sheet.Type, 'number' | 'label'>, total: number) => joinDetails([`Sheet ${number} of ${total}`, label]);
 
 const placementTitle = (placement: typeof Placement.Type) => joinDetails([placement.caption ?? placement.asset.name, placement.kind === 'pdf' ? sheetLabel(placement.page, placement.asset.pages.length) : undefined]);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Labels = {
     confirm: (title: string, body = 'Source files stay in library. Published work changes on next publish') => ({ title, body, accept: title, reject: 'Keep', destructive: true }),

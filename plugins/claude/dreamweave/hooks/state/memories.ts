@@ -7,16 +7,7 @@ import { Array, ByteSize, Cause, Config, Context, Duration, Effect, Equivalence,
 import { ChildProcessSpawner } from 'effect/process';
 import { Activity } from '#/hooks/state/activity';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type AgentRole = keyof typeof AGENTS;
-type IndexOutcome = { readonly failed: boolean; readonly rows: readonly (typeof IndexRow.Type)[] };
-type Fingerprint = { readonly size: number; readonly mtimeMs: number };
-type TopicFile = Fingerprint & { readonly name: string; readonly stem: string; readonly fullPath: string };
-type RecallCue = { readonly file: TopicFile; readonly score: number };
-type Line = Parameters<typeof Activity.plain>[0];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const AGENTS = { fork: 'capture', dream: 'dream' } as const;
 const INDEX_NAME = 'MEMORY.md';
@@ -30,7 +21,16 @@ const EMPTY_SURFACED = { turn: 0, loaded: HashMap.empty<string, Fingerprint>(), 
 const COUNTS = { insertions: { sign: '+', color: 'diffAdded' }, deletions: { sign: '-', color: 'diffRemoved' } } as const;
 const CHANGE_LABELS = { added: 'new', modified: 'edited', deleted: 'removed' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [SCHEMAS]
+
+type AgentRole = keyof typeof AGENTS;
+type IndexOutcome = { readonly failed: boolean; readonly rows: readonly (typeof IndexRow.Type)[] };
+type Fingerprint = { readonly size: number; readonly mtimeMs: number };
+type TopicFile = Fingerprint & { readonly name: string; readonly stem: string; readonly fullPath: string };
+type RecallCue = { readonly file: TopicFile; readonly score: number };
+type Line = Parameters<typeof Activity.plain>[0];
 
 class SkillEntry extends Schema.Opaque<SkillEntry>()(Schema.Struct({ name: Schema.NonEmptyString, text: Schema.String })) {}
 const SkillCache = Schema.Array(SkillEntry);
@@ -51,7 +51,7 @@ class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Sc
 
 class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Schema.Finite, counts: Schema.Record(Schema.String, Schema.Finite) })) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICE]
 
 const byteLength = (text: string) => ENCODER.encode(text).byteLength;
 const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
@@ -394,8 +394,6 @@ const make = Effect.gen(function* () {
         hostPid,
     } as const;
 });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/state/memories', { make }) {
     static readonly indexName = INDEX_NAME;

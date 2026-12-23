@@ -8,12 +8,12 @@ import { readManifest } from '@rasm/web-extension/manifest.node';
 import { WebStore } from '@rasm/web-extension/web-store';
 import { Cause, Effect, Option, Pull, Schema, SemVer, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeReleased = Schema.decodeUnknownOption(Schema.Struct({ file: Schema.NonEmptyString }));
 const isVersionCore = Schema.is(Manifest.fields.version);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const ChromeVersionActions: versionActions['Class'] = versionActions({ manifests: [Manifest.file], options: WebStore.Names, decode: ({ text, file }) => NxWorkspace.decode(Manifest.Json, file)(text) })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.display),

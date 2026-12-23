@@ -10,7 +10,7 @@ import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const COUNTED = { name: 'kernel', digest: 'checked', threads: 'one', instructions: [100], cycles: [100], p_cycles: [98] };
 const SOURCES = {
@@ -26,8 +26,6 @@ const SOURCES = {
     'reports/sample.json': '{"sampling_mode":"Linear","iters":[2.0,4.0,8.0],"times":[20.0,44.0,96.0]}',
 };
 const decodeReport = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('measured', async ({ workspace, cargo }) => {
     const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'], { encoding: 'utf-8' })).trim();
@@ -48,6 +46,8 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
         run: (configuration?: string, overrides: object = {}) => workspace.execute(bench, { ...task, ...(configuration !== undefined && { configuration }) }, { base: 'main', ...overrides }),
     };
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('bench executor', () => {
     it('keeps only the report of the latest run', async ({ measured }) => {

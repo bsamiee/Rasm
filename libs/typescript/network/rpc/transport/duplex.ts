@@ -2,6 +2,11 @@ import { Array, Cause, Chunk, Clock, Deferred, Duration, Effect, flow, Function,
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcMessage, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const emptyFrame = new Uint8Array();
+const defaultRetry = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Duplex<Remote extends Rpc.Any, Flatten extends boolean = false> {
@@ -23,13 +28,9 @@ interface DialOptions<Local extends Rpc.Any, Remote extends Rpc.Any, Flatten ext
     readonly onDisconnect?: Effect.Effect<void> | undefined;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const emptyFrame = new Uint8Array();
-const defaultRetry = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]);
-const ignoreMessage = Function.constant(Effect.void);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const ignoreMessage = Function.constant(Effect.void);
 
 const envelope =
     <Envelope extends { readonly _tag: string }>(shapes: Record.ReadonlyRecord<Envelope['_tag'], Predicate.Predicate<object>> & Record.ReadonlyRecord<string, Predicate.Predicate<object>>) =>
@@ -241,8 +242,6 @@ const attach = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote extend
     yield* transport.start;
     return { client, closed: transport.closed };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Duplex = {
     connect: <Local extends Rpc.Any, Remote extends Rpc.Any, const Flatten extends boolean = false>(socket: Socket.Socket, options: ConnectOptions<Local, Remote, Flatten>) => attach(socket, options),

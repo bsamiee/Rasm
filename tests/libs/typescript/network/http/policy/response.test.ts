@@ -5,7 +5,7 @@ import { Duration, Effect, Option, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpEffect, HttpServerResponse } from 'effect/http';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('mergeContentSecurity unions sources and lets none on either side give way to the override', () => {
     const merged = ResponsePolicy.mergeContentSecurity({ 'default-src': ["'none'"], 'script-src': ["'self'", 'https://assets.example'], 'object-src': ["'self'"], sandbox: true }, { 'default-src': ["'self'"], 'script-src': ["'self'", 'https://cdn.example'], 'object-src': ["'none'"], 'upgrade-insecure-requests': true });

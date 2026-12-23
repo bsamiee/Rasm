@@ -9,14 +9,12 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { assert, expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const ROOT = { 'package.json': Formatter.formatJson({ name: 'root', type: 'module', workspaces: ['libs/*', 'libs/*/*'] }), 'package-lock.json': '' };
 const OXLINT_PLUGIN_MANIFEST = NxWorkspace.findManifest('@nx/oxlint', join(workspaceRoot, 'package.json'));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const program = (outDir?: string) => Formatter.formatJson({ files: ['index.ts'], compilerOptions: outDir === undefined ? { noEmit: true } : { outDir } });
 
@@ -27,7 +25,7 @@ const oxlintPlugin = () => {
 
 const lint = (workspace: Workspace) => getExecutorInformation('@nx/oxlint', 'lint', workspace.root, {}).implementationFactory();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('builds the programs a solution lists in reference order', async ({ workspace }) => {
     const graph = await workspace

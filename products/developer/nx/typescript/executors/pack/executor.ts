@@ -4,7 +4,7 @@ import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
 import { Effect, FileSystem, Option, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const pack = executor(
     Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative folder that receives the packed tarball, cleared of earlier tarballs first' }) }).annotate({ description: 'Packs a workspace package into a tarball using the workspace package manager' }),

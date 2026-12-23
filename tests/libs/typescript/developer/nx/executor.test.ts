@@ -3,7 +3,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, MutableRef, Option, Schema, Stream, Effect } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('decoded', ({ workspace }) => async (raw: object) => {
     const seen = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[]; readonly outputMode?: string; readonly strictMode?: boolean }>());
@@ -14,6 +14,8 @@ const test = Workspace.it.extend('decoded', ({ workspace }) => async (raw: objec
     await read(raw, workspace.context({ graph, project: 'app', target: 'check' }));
     return seen.pipe(MutableRef.get, Option.getOrThrow);
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('executor', () => {
     test.for([

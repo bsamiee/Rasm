@@ -13,11 +13,11 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const VENDORED = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py'));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeLocked = Schema.decodeUnknownEffect(
     Schema.Struct({
@@ -37,7 +37,7 @@ const VendoredWheels = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Sc
 
 const distributionName = (name: string) => name.toLowerCase().replaceAll(/[\-._]+/gv, '-');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const pack = executor(
     Schema.Struct({

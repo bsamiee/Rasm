@@ -11,8 +11,6 @@ const egressOf = ({ connectorUrl, openIdMetadataUrl, loginUrl, connectorHosts, r
 
 const loadConfig = (prefix = 'teams') => Config.all({ appId: Config.String('appId'), tenantId: Config.String('tenantId'), clientSecret: Config.Redacted('clientSecret') }).pipe(Config.nested(prefix));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Teams = {
     loadConfig,
     layerFromConfig: ({ prefix, ...rest }: Omit<Parameters<typeof TeamsChat.layer>[0], 'appId' | 'tenantId' | 'credentials'> & { readonly prefix?: string | undefined } = {}) =>

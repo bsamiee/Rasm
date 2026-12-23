@@ -1,13 +1,13 @@
 import { Array, Effect, Option, Record, Schema } from 'effect';
 import { PdfError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = { input: 'input.pdf', output: 'output.pdf' } as const;
 const EXIT = { Clean: 0, Warnings: 3, Errors: 2 } as const;
 const ARGV = { Write: (options: readonly string[]) => [FILES.input, ...options, FILES.output], Inspect: (options: readonly string[]) => [FILES.input, ...options] } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Dump = Schema.fromJsonString(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Unknown)]) }));
 const Linearization = Schema.Struct({ value: Schema.Struct({ '/Linearized': Schema.Finite, '/L': Schema.Int }) });
@@ -50,8 +50,6 @@ const run = Effect.fn('Qpdf.run')(function* (job: { readonly mode: keyof typeof 
         catch: (cause) => Option.match(decodeExitStatus(cause), { onNone: () => PdfError.of({ _tag: 'Engine', engine: 'qpdf' }, subject, cause), onSome: ({ status }) => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code: status }, subject, lines.stderr) }),
     });
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Qpdf = {
     run,

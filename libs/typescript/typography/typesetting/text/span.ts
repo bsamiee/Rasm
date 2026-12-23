@@ -1,11 +1,11 @@
 import { Array, Equal, Number, Option, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const HULL = Struct.makeReducer({ start: Number.ReducerMin, end: Number.ReducerMax });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')(Schema.Struct(Struct.Record(['start', 'end'], Schema.Natural)).check(Schema.makeFilter(({ start, end }) => start <= end, { expected: 'start <= end' }))) {
     static readonly of = (text: string) => Span.make({ start: 0, end: text.length });

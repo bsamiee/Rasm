@@ -11,7 +11,7 @@ interface CloudflareConfig {
     readonly worker: WorkerConfig;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const cloudflareConfig = <const E extends Record.ReadonlyRecord<string, App['env'][string]>>(
     app: App<E>,

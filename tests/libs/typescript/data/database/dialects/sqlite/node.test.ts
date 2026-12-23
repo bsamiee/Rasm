@@ -11,7 +11,21 @@ import { SqlClient, SqlError } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const keyed = Table.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'], withoutRowid: true });
+const keyedWithRowid = Table.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'] });
+const loose = Table.make('loose', { id: Schema.String, count: Schema.Int });
+const legacy = Table.make('legacy', { id: Schema.String, count: Schema.Int, body: Schema.fromJsonString(Schema.Struct({ camelKey: Schema.Finite })) }, { retype: ['count', 'body'] });
+const amounts = { id: Schema.Int, amount: Schema.Finite };
+const emptied = Table.make('empty_legacy', amounts, { retype: ['amount'] });
+const used = Table.make('used', amounts, { retype: ['amount'], renamedFrom: 'used_legacy' });
+const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
+const records = Table.make('_cf_records', { id: Schema.String });
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const sqlite = {
     tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name`, Array.map(Struct.get('name')))),
@@ -22,26 +36,11 @@ const sqlite = {
     command: Function.identity,
     isolated: 4,
 };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const keyed = Table.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'], withoutRowid: true });
-const keyedWithRowid = Table.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'] });
-const loose = Table.make('loose', { id: Schema.String, count: Schema.Int });
-const legacy = Table.make('legacy', { id: Schema.String, count: Schema.Int, body: Schema.fromJsonString(Schema.Struct({ camelKey: Schema.Finite })) }, { retype: ['count', 'body'] });
-const amounts = { id: Schema.Int, amount: Schema.Finite };
-const emptied = Table.make('empty_legacy', amounts, { retype: ['amount'] });
-const used = Table.make('used', amounts, { retype: ['amount'], renamedFrom: 'used_legacy' });
-const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
 const whole = { id: 'a', flag: 1, body: '{"plan":"pro"}' };
 const domains = [
     { field: 'flag', refused: 2 },
     { field: 'body', refused: 'not JSON' },
 ] as const;
-
-const records = Table.make('_cf_records', { id: Schema.String });
-const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
-const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

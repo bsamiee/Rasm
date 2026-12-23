@@ -5,11 +5,11 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { Extension } from '@rasm/cloudevents/extension';
 import { DateTime, Option, Result } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const event = CloudEvent.make({ id: 'evt-17', source: '/orders', type: 'com.example.order', extensions: { region: 'west' } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { extension: Extension.DistributedTracing, values: { traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', tracestate: 'vendor=value' } },

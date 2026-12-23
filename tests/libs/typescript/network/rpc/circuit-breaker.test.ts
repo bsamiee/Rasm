@@ -6,11 +6,9 @@ import { CircuitBreaker } from 'effect/persistence';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Catalog = RpcGroup.make(Rpc.make('read', { success: Schema.String, error: RpcError }), Rpc.make('write', { success: Schema.String, error: RpcError }), Rpc.make('watch', { success: Schema.Int, error: RpcError, stream: true }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unavailable = RpcError.of({ _tag: 'Unavailable' }, 'catalog');
 
@@ -24,7 +22,7 @@ const answering = Effect.fnUntraced(function* ({ replies = [], streams = [], key
 
 const outcome = Effect.match({ onFailure: ({ reason }: Effect.Error<ReturnType<Effect.Success<ReturnType<typeof answering>>['read']>>) => ({ _tag: reason._tag, ...('retryAfter' in reason && { retryAfter: reason.retryAfter }) }), onSuccess: Function.identity });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(1), openDuration: '5 seconds' }).pipe(Layer.provide(CircuitBreaker.layerStoreMemory())), { buildPerTest: true })((it) => {
     it.effect.each([

@@ -5,11 +5,7 @@ import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeAdvisory = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Int));
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     make: Effect.gen(function* () {
@@ -96,6 +92,10 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         lowPowerMode: Schema.Boolean,
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAdvisory = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Int));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

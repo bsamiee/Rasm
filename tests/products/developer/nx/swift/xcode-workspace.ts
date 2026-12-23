@@ -3,15 +3,11 @@ import { basename, join } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PLUGINS = [import.meta.resolve('@rasm/nx-swift/package.json'), import.meta.resolve('@rasm/nx/package.json')] as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const packaged = (target: string, folder: string) => `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:${folder}"/>`;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it
     .extend('installed', ({ workspace }) => workspace.install(...PLUGINS))

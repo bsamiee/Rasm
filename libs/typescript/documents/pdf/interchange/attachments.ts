@@ -4,12 +4,12 @@ import { MIMEType } from 'whatwg-mimetype';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const VIEWS = { Details: 'D', Tile: 'T', Hidden: 'H' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Relationship = Schema.Literals(['Source', 'Data', 'Alternative', 'Supplement', 'EncryptedPayload', 'FormData', 'Schema', 'Unspecified']);
 
@@ -60,8 +60,6 @@ const withdraw = (document: PDFDocument, specification: PDFObject, name: string)
             collection.delete('D');
         });
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Attachments = {
     Relationship,

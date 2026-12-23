@@ -7,26 +7,20 @@ import { Headers, HttpBody, HttpClientRequest, HttpServerRequest, UrlParams } fr
 import { MIMEType } from 'whatwg-mimetype';
 import { Scheme } from '#/signing/scheme';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type LoadedKey = Effect.Success<ReturnType<TwilioSignature['loadKey']>>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder(undefined, { fatal: true, ignoreBOM: true });
 const formContentType = HttpBody.urlParams(UrlParams.empty).contentType;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type LoadedKey = Effect.Success<ReturnType<TwilioSignature['loadKey']>>;
 
 class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> {
-    // --- [CONSTRUCTORS]
-
     static readonly signatureHeader = 'x-twilio-signature';
     static readonly sha1 = new TwilioSignature({ algorithm: Mac.hmacSha1 });
     static readonly sha256 = new TwilioSignature({ algorithm: Mac.hmacSha256 });
-
-    // --- [KEYS]
 
     loadKey(input: Redacted.Redacted<string> | Mac.Key) {
         return Effect.gen({ self: this }, function* () {
@@ -34,8 +28,6 @@ class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> 
             return { ...key, digest: (body: Uint8Array) => digest.digest(Digest.sha256, body) };
         });
     }
-
-    // --- [PROTOCOL]
 
     sign(keys: Array.NonEmptyReadonlyArray<LoadedKey>, request: HttpClientRequest.HttpClientRequest) {
         return Effect.gen({ self: this }, function* () {

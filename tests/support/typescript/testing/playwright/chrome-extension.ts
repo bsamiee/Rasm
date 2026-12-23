@@ -5,44 +5,9 @@ import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFi
 import { type BrowserContext, type CDPSession, type ConsoleMessage, chromium, expect, type Page, test, type WebError, type Worker } from '@playwright/test';
 import { Array, Cause, Deferred, Effect, Formatter, Function, Option, Predicate, Record, Result, Schema, UndefinedOr } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Unpacked extends Schema.Opaque<Unpacked>()(Schema.StructWithRest(Schema.Struct({ manifest_version: Schema.Literal(3), name: Schema.NonEmptyString, version: Schema.NonEmptyString, default_locale: Schema.optionalKey(Schema.NonEmptyString) }), [Schema.Record(Schema.String, Schema.Unknown)])) {}
-
-const decodeNamed = Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String }));
-const decodeUnpacked = Schema.decodeOption(Schema.fromJsonString(Unpacked));
-const decodeTargetMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Schema.Struct({ id: Schema.Literal(1) }), Schema.Struct({ method: Schema.Literal('Target.attachedToTarget'), params: Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String }) }) })])));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const waitActivated = (worker: Worker) =>
-    Effect.promise(() =>
-        worker.evaluate(() => {
-            const scope: object = globalThis;
-            const held = 'serviceWorker' in scope && scope.serviceWorker instanceof ServiceWorker ? scope.serviceWorker : undefined;
-            const { promise, resolve, reject } = Promise.withResolvers<void>();
-            const outcomes = new Map<ServiceWorkerState | undefined, () => void>([
-                [undefined, () => reject(new TypeError('No service worker runs this script'))],
-                ['activated', resolve],
-                ['redundant', () => reject(new TypeError('The service worker is redundant and never activates'))],
-            ]);
-            const listening = new AbortController();
-            held?.addEventListener('statechange', () => outcomes.get(held.state)?.(), { signal: listening.signal });
-            outcomes.get(held?.state)?.();
-            return promise.finally(() => listening.abort());
-        }),
-    );
-
-const attached = (context: BrowserContext, page?: Page) =>
-    Effect.acquireRelease(page === undefined ? Effect.fromNullishOr(context.browser()).pipe(Effect.flatMap((browser) => Effect.promise(() => browser.newBrowserCDPSession()))) : Effect.promise(() => context.newCDPSession(page)), (session) => Effect.ignoreCause(Effect.promise(() => session.detach())));
-
-const loadUnpacked = (context: BrowserContext, browser: CDPSession, unpacked: { readonly path: string; readonly enableInIncognito?: boolean }) =>
-    Effect.promise((signal) => {
-        const loading = browser.send('Extensions.loadUnpacked', unpacked);
-        return Promise.all([context.waitForEvent('serviceworker', { predicate: (candidate) => loading.then(({ id }) => new URL(candidate.url()).host === id), signal }), loading]);
-    });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class ServiceWorkers {
     readonly #session: CDPSession;
@@ -93,8 +58,6 @@ class ServiceWorkers {
 }
 
 class ChromeExtension {
-    // --- [LIFECYCLE]
-
     #worker: Worker;
     readonly #folder: string;
     readonly #context: BrowserContext;
@@ -118,6 +81,8 @@ class ChromeExtension {
     get #root() {
         return new URL('/', this.#worker.url()).href;
     }
+
+    // --- [LIFECYCLE]
 
     liveWorker(): Promise<Worker> {
         return this.#serviceWorkers.start(this.#root).pipe(
@@ -370,6 +335,39 @@ class ChromeExtension {
         ],
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeNamed = Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String }));
+const decodeUnpacked = Schema.decodeOption(Schema.fromJsonString(Unpacked));
+const decodeTargetMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Schema.Struct({ id: Schema.Literal(1) }), Schema.Struct({ method: Schema.Literal('Target.attachedToTarget'), params: Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String }) }) })])));
+
+const waitActivated = (worker: Worker) =>
+    Effect.promise(() =>
+        worker.evaluate(() => {
+            const scope: object = globalThis;
+            const held = 'serviceWorker' in scope && scope.serviceWorker instanceof ServiceWorker ? scope.serviceWorker : undefined;
+            const { promise, resolve, reject } = Promise.withResolvers<void>();
+            const outcomes = new Map<ServiceWorkerState | undefined, () => void>([
+                [undefined, () => reject(new TypeError('No service worker runs this script'))],
+                ['activated', resolve],
+                ['redundant', () => reject(new TypeError('The service worker is redundant and never activates'))],
+            ]);
+            const listening = new AbortController();
+            held?.addEventListener('statechange', () => outcomes.get(held.state)?.(), { signal: listening.signal });
+            outcomes.get(held?.state)?.();
+            return promise.finally(() => listening.abort());
+        }),
+    );
+
+const attached = (context: BrowserContext, page?: Page) =>
+    Effect.acquireRelease(page === undefined ? Effect.fromNullishOr(context.browser()).pipe(Effect.flatMap((browser) => Effect.promise(() => browser.newBrowserCDPSession()))) : Effect.promise(() => context.newCDPSession(page)), (session) => Effect.ignoreCause(Effect.promise(() => session.detach())));
+
+const loadUnpacked = (context: BrowserContext, browser: CDPSession, unpacked: { readonly path: string; readonly enableInIncognito?: boolean }) =>
+    Effect.promise((signal) => {
+        const loading = browser.send('Extensions.loadUnpacked', unpacked);
+        return Promise.all([context.waitForEvent('serviceworker', { predicate: (candidate) => loading.then(({ id }) => new URL(candidate.url()).host === id), signal }), loading]);
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

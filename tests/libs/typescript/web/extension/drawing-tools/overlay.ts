@@ -1,7 +1,7 @@
 import { ContentUi } from '@rasm/web-extension/content-ui';
 import { Option } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const { dataset } = document.documentElement;
 Option.match(ContentUi.open({ tag: 'drawing-overlay', surface: 'output', mode: 'open', css: '', zoom: 1 }), {

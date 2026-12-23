@@ -8,12 +8,12 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Filter, Function, Match, Option, Record, Result, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LOCKFILE = getLockFileName('pnpm');
 const CONTAINERFILE = /^(?:Containerfile|Dockerfile)$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Strings = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Versioned = Schema.Record(Schema.String, Schema.Struct({ version: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
@@ -25,7 +25,7 @@ const decodeLockfile = Schema.decodeUnknownOption(
     Schema.Struct({ importers: Schema.Record(Schema.String, Schema.Struct({ dependencies: Versioned, devDependencies: Versioned, optionalDependencies: Versioned })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))), snapshots: Schema.optionalKey(Snapshots), packages: Schema.optionalKey(Snapshots) }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

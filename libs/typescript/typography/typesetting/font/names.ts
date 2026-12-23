@@ -6,7 +6,7 @@ import { MacEncodings } from '#/font/mac-encodings';
 import type { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LEADING_ZERO = /^(?<sign>-?)0\./v;
 const NON_ALPHANUMERIC = /[^0-9A-Za-z]/gv;
@@ -38,7 +38,7 @@ const PAIRS = new Map<keyof typeof MacEncodings, TextDecoder>([
     ['CHINSIMP', new TextDecoder('gbk')],
 ]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyMap<string, string>> }> {
     static readonly ids = { family: [16, 1], style: [17, 2], fullName: [4], version: [5], postscriptName: [6], prefix: [25] } as const satisfies Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<number>>;

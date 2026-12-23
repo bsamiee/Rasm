@@ -2,12 +2,12 @@ import { Sample } from '@rasm/benchmark/sample';
 import { Array, Number, Option, Record, Struct } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rounded = Number.round(12);
 const compared = (baseline: readonly number[], candidate: readonly number[]) => Sample.of(baseline).compare(Sample.of(candidate));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Sample, () => {
     it('matches published exact Wilcoxon signed-rank probabilities and Walsh confidence intervals', () => {

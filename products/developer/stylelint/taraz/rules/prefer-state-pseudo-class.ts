@@ -6,7 +6,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STATES = new Map([
     ['open', { pseudo: ':open', elements: new Set(['details', 'dialog']) }],

@@ -3,7 +3,7 @@ import { HttpMiddleware, type HttpServerResponse, HttpStatus, ProblemDetails } f
 import { message } from 'statuses';
 import type { HttpSecurityError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const securityStatuses = {
     Protocol: 'UnprocessableEntity',

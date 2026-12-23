@@ -13,7 +13,7 @@ import { Effect, FileSystem, Option, Path, Schema, Stream } from 'effect';
 import sharp from 'sharp';
 import { vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const hosted = ({ temporary, stat }: { readonly temporary?: string; readonly stat?: UxpHost['Service']['fs']['lstatSync'] } = {}) =>
     Effect.provideService(
@@ -43,7 +43,7 @@ const hosted = ({ temporary, stat }: { readonly temporary?: string; readonly sta
         }),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('UxpHost', (suite) => {
     suite.effect(

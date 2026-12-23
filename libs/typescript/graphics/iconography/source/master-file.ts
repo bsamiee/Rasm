@@ -1,6 +1,6 @@
 import { Option, Schema, SchemaTransformation } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Size = Schema.Int.check(Schema.isGreaterThan(0));
 const isSized = Schema.is(Schema.TemplateLiteral([Schema.String, '-', Size]));

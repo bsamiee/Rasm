@@ -3,7 +3,7 @@ import { Metadata } from '#/metadata';
 import { Placeholder } from '#/placeholder';
 import { Rendition } from '#/rendition';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const media = <const K extends string>(kind: K) => ({ kind: Schema.tag(kind), mime: Schema.TemplateLiteral([kind, '/', Schema.String]) });
 const extent = Schema.Int.check(Schema.isGreaterThan(0));

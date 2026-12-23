@@ -10,11 +10,9 @@ import { Cause, DateTime, Effect, FileSystem, Layer, Schedule, Schema } from 'ef
 import { HttpBody, HttpClient } from 'effect/http';
 import { SqlClient, SqlSchema } from 'effect/sql';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const sender = { secret: 'tskey-webhook-kExample1CNTRL-0123456789abcdef', header: 'tailscale-webhook-signature', path: '/tailscale', queue: 'tailscale' } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const event = (message: string) => encodeEvent([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
@@ -32,8 +30,6 @@ const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>
     return { answered, added: (yield* settled).filter(({ id }) => !known.has(id)).map(({ id, state, attempts }) => ({ id, state, attempts })) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const receiver = Layer.unwrap(
     Effect.gen(function* () {
         const filename = join(yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()), 'hooks.sqlite');
@@ -41,6 +37,8 @@ const receiver = Layer.unwrap(
         return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(SqliteNode.layer({ filename })));
     }),
 ).pipe(Layer.provide(Layer.merge(layerNodeHttp, layer)));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(receiver, { excludeTestServices: true })('webhook receiver', (methods) => {
     methods.effect.each([

@@ -1,7 +1,7 @@
 import { type Duration, Effect, Option, Schema } from 'effect';
 import { Persistence } from 'effect/persistence';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const BackingStore = {
     open: Effect.fnUntraced(function* <S extends Schema.Top & { readonly Encoded: object; readonly DecodingServices: never; readonly EncodingServices: never }>(storeId: string, schema: S) {

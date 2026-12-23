@@ -4,7 +4,7 @@ import { UiSchema } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import type { MediaAsset } from '#/asset';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const messages = Messages.make(
     'en',
@@ -15,7 +15,7 @@ const messages = Messages.make(
     },
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Load extends Schema.Opaque<Load>()(Schema.Struct({ attempt: Schema.Int, status: Schema.Literals(['pending', 'loaded', 'failed']) })) {
     static readonly cases = { Loaded: {}, FailedLoad: {}, Reloaded: {} };

@@ -8,7 +8,7 @@ import { Function, Match, Number, Option, Result, Schema, Struct } from 'effect'
 import type { Xml } from 'effect/encoding';
 import { Theme } from '#/rendition/theme';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
@@ -17,8 +17,6 @@ const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: Theme.Finding.case
 const Layer = Schema.TaggedUnion({ Fill: { region: Region, paint: Paint, opacity: Unit }, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Unit }, Text: { region: Region, paint: Paint, opacity: Unit } });
 
 class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'canvas of positive width and height' })), layers: Schema.Array(Layer) }) {
-    // --- [SCHEMAS]
-
     static readonly Paint = Paint;
     static readonly Layer = Layer;
     static readonly Extent = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
@@ -48,7 +46,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
         return this.outline().area() / this.canvas.area;
     }
 
-    // --- [TRANSFORMS]
+    // --- [CONVERSIONS]
 
     filled(): Ink {
         return strokesMapped(this, ({ path, stroke, paint, opacity }) => Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }));
@@ -56,8 +54,6 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
     mapStrokes(f: (stroke: Stroke) => Stroke): Ink {
         return strokesMapped(this, Struct.evolve({ stroke: f }));
     }
-
-    // --- [SERIALIZATION]
 
     toSvg({ precision }: { readonly precision?: number } = {}): Xml.Element {
         return { name: 'svg', attributes: { xmlns: 'http://www.w3.org/2000/svg', viewBox: this.canvas.toViewBox() }, children: this.layers.map((layer) => element(layer, precision)) };

@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Format } from '@rasm/format/format';
 import { BigDecimal, ByteSize, DateTime, Duration, Option } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const english = new Format({ locales: 'en' });
 const files = { one: 'file', other: 'files' };

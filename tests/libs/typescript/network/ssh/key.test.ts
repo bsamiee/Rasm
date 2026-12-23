@@ -7,11 +7,9 @@ import { SshKey } from '@rasm/ssh/key';
 import { Array, DateTime, Duration, Effect, FileSystem, Option, Path, Record, Result, Schema, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fingerprinted = (file: string) => Effect.map(run(['ssh-keygen', '-lf', file, '-E', 'sha256']), ({ stdout }) => stdout.trim().split(' ')[1]);
 

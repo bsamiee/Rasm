@@ -9,19 +9,17 @@ import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
 import type { Transform } from '#/primitives/transform';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Command = Contour['segments'][number] | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DEGREE = Math.PI / 180;
 
 const ROUND_TRIP_DIGITS = Math.ceil(1 + Math.log10(2 / Number.Number.EPSILON));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Segment = Schema.TaggedUnion({ Line: { to: Point }, Quad: { control: Point, to: Point }, Cubic: { control1: Point, control2: Point, to: Point } });
+
+type Command = Contour['segments'][number] | Data.TaggedEnum<{ Move: { readonly to: Point }; Arc: { readonly rx: number; readonly ry: number; readonly rotation: number; readonly largeArc: boolean; readonly sweep: boolean; readonly to: Point }; Close: object }>;
 
 const Command = Data.taggedEnum<Command>();
 
@@ -39,8 +37,6 @@ const Tolerance = Object.assign(Schema.Finite.check(Schema.isGreaterThan(0)), { 
 class Contour extends Schema.Opaque<Contour>()(Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean })) {}
 
 class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')({ contours: Schema.Array(Contour) }) {
-    // --- [SCHEMAS]
-
     static readonly Segment = Segment;
     static readonly Shape = Shape;
     static readonly FillRule = Schema.Literals(['nonzero', 'evenodd']);
@@ -75,8 +71,6 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             }),
         ),
     );
-
-    // --- [CONSTRUCTORS]
 
     static readonly Command = Command;
     static readonly empty = Path.make({ contours: [] });
@@ -164,8 +158,6 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             : Result.fail(VectorError.of({ _tag: 'Refused' }, 'interpolated paths of differing structure'));
     };
 
-    // --- [PROPERTIES]
-
     get isEmpty(): boolean {
         return this.contours.length === 0;
     }
@@ -223,7 +215,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         return Path.make({ contours: fromPathArray(resamplePath(toPathArray(this), count, mode)).contours.map((contour, index) => ({ ...contour, closed: Option.match(Array.get(this.contours, index), { onNone: () => contour.closed, onSome: Struct.get('closed') }) })) });
     }
 
-    // --- [SERIALIZATION]
+    // --- [CONVERSIONS]
 
     toPolygons(): Point[][] {
         return this.contours.map(({ start, segments }) => [start, ...segments.map(Struct.get('to'))]);

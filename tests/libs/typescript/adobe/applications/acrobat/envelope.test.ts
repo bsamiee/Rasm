@@ -6,7 +6,7 @@ import { bundleScript } from '@rasm/extendscript/vite';
 import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
 import { Context, Effect, Layer, Schema } from 'effect';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class Acrobat extends Context.Service<Acrobat>()('@rasm/test-acrobat/envelope.test/Acrobat', {
     make: Effect.map(
@@ -21,7 +21,7 @@ class Acrobat extends Context.Service<Acrobat>()('@rasm/test-acrobat/envelope.te
     ),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Acrobat, Acrobat.make))('AcrobatEnvelope', (it) => {
     it.effect.each([

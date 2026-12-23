@@ -1,6 +1,6 @@
 import { Function, Option, Predicate } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hostValue = <T extends object>(stated: Partial<T>): T =>
     new Proxy(Function.cast<Partial<T>, T>(stated), {

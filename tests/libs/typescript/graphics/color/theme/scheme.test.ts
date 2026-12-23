@@ -11,13 +11,15 @@ import { deviations } from '#/deviations';
 const statements = (nodes: readonly ChildNode[]): readonly ChildNode[] => nodes.flatMap((node) => [node, ...('nodes' in node ? statements(node.nodes ?? []) : [])]);
 
 const emit = (options?: Parameters<ColorScheme['toCss']>[0]) => ColorScheme.default.toCss(options).pipe(Result.getOrThrow, parse, ({ nodes }) => statements(nodes));
-const inline = emit({ declarations: 'inline' }).filter((node) => node.type === 'decl');
-
 const header = Match.type<ChildNode>().pipe(
     Match.when({ type: 'rule' }, ({ selector }) => [selector]),
     Match.when({ type: 'atrule' }, ({ name, params }) => [`@${name} ${params}`]),
     Match.orElse(() => []),
 );
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const inline = emit({ declarations: 'inline' }).filter((node) => node.type === 'decl');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

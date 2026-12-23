@@ -5,7 +5,7 @@ import { TestClock } from 'effect/testing';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const listOptions = [
     { value: 7, label: 'Amber', disabled: true },
@@ -15,11 +15,9 @@ const listOptions = [
     { value: 46, label: 'Chestnut' },
 ] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const List = Listbox.of(Schema.Int);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'skips disabled choices in both directions and activates the highlighted typed value',

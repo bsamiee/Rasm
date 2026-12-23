@@ -7,12 +7,10 @@ import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Cause, Context, Effect, ErrorReporter, FileSystem, Formatter, Layer, Path, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
 import { TestClock, TestConsole } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TRACE = '0123456789abcdef0123456789abcdef';
 const SPAN = 'abcdef0123456789';
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Line = Schema.fromJsonString(
     Schema.Struct({
@@ -29,12 +27,10 @@ const Line = Schema.fromJsonString(
     }),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const printed = <A, E, R>(effect: Effect.Effect<A, E, R>, options?: Partial<Parameters<typeof NodeTelemetry.layer>[0]>) =>
     effect.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [] }, level: 'Trace', ...options })), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'prints the time, annotations and resource of a log, hiding redacted values',

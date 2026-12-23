@@ -7,7 +7,7 @@ import { type SqlClient, type SqlError, Statement } from 'effect/sql';
 import { Asset } from '#/model/asset';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const documents = Table.make('documents', { state: Schema.Literals(['draft', 'published']), body: Schema.fromJsonString(Portfolio.Stored), revision: Schema.Natural }, { key: ['state'], defaults: { revision: 0 } });
 const UploadAttempt = Schema.Struct({ id: Schema.String, discard: Schema.Boolean, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int), uploadId: Schema.OptionFromOptionalKey(Schema.String) })) });

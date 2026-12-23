@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Listing extends Schema.Class<Listing, { readonly brand: unique symbol }>('Listing')({
     item: Schema.optionalKey(Schema.String),

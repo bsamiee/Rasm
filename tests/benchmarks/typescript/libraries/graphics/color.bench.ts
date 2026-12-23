@@ -15,7 +15,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Number, Record, Result, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LINEAR_SRGB_TO_P3 = [
     [0.8224621, 0.177538, 0],
@@ -103,7 +103,7 @@ const assertPixels = (output: Raster, source: Raster, { expected, tolerance }: {
     );
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/color', () => {
     it('raster channel order and color conversion', { timeout: 900_000 }, async ({ bench, random }) => {
@@ -159,9 +159,7 @@ describe('@rasm/color', () => {
         await Workload.measure(
             bench,
             [33, 101].map((side) => [side ** 3 - (side - 2) ** 3, GamutBoundary.Resolution.make(side)] as const),
-            (workload) => [
-                workload('profile.gamut surface colors', { work: (resolution) => Result.getOrThrow(profile.gamut({ resolution })), verify: (boundary) => assert.closeTo(boundary.volume(), CIELAB_VOLUME_OF_SRGB, CIELAB_VOLUME_OF_SRGB / 10), digest: ({ hues }) => hues.map(Struct.get('boundary')) }),
-            ],
+            (workload) => [workload('profile.gamut surface colors', { work: (resolution) => Result.getOrThrow(profile.gamut({ resolution })), verify: (boundary) => assert.closeTo(boundary.volume(), CIELAB_VOLUME_OF_SRGB, CIELAB_VOLUME_OF_SRGB / 10), digest: ({ hues }) => hues.map(Struct.get('boundary')) })],
         );
     });
 

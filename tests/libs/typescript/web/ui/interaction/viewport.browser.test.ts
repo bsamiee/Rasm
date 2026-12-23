@@ -9,7 +9,7 @@ import { BrowserHost, Html } from 'effect/ui/html';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const DrawingViewport = Html.component({ name: 'DrawingViewport', model: Schema.Null, message: Viewport.Events, events: Viewport.Events }).make({
     init: () => null,
@@ -34,7 +34,7 @@ const DrawingViewport = Html.component({ name: 'DrawingViewport', model: Schema.
         }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'moves focus along its toolbar with arrow keys and doubles or restores the drawing from its buttons',

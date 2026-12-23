@@ -8,14 +8,11 @@ import { Region } from '@rasm/vector/region';
 import { Effect, Option, Schema } from 'effect';
 import { parse } from 'opentype.js';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CURRENT = Ink.Paint.cases.Current.make({});
 const LIGHT = Schema.decodeSync(Theme)({ color: '#000000', parts: { accent: { fill: '#1a66e6' } } });
 const SCHEMES = { light: LIGHT, dark: Schema.decodeSync(Theme)({ color: '#ffffff', parts: { accent: { fill: '#66b3ff' } } }) };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const drawn = (...layers: readonly { readonly d: string; readonly paint: typeof Ink.Paint.Type; readonly opacity?: number }[]) =>
     Ink.make({ canvas: Box.make({ x: 0, y: 0, width: 24, height: 24 }), layers: layers.map(({ d, paint, opacity = 1 }) => Ink.Layer.cases.Fill.make({ region: Region.of(Schema.decodeSync(Path.Svg)(d)), paint, opacity })) });
 

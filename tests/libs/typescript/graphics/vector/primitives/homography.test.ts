@@ -7,7 +7,7 @@ import { Quad } from '@rasm/vector/primitives/quad';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Array, Option } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SQUARE = Quad.fromBox(Box.make({ x: 0, y: 0, width: 10, height: 10 }));
 const TRAPEZOID = Quad.make({ upperLeft: Point.of(2, 0), upperRight: Point.of(8, 0), lowerLeft: Point.of(0, 12), lowerRight: Point.of(10, 12) });

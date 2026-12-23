@@ -7,15 +7,7 @@ import { Table } from '@rasm/database/schema/table';
 import { Context, Effect, Equal, Formatter, Function, Layer, Option, Schema, SchemaGetter, Stream, String } from 'effect';
 import { SqlClient, SqlResolver, SqlSchema } from 'effect/sql';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const upgraded = { id: 'v1', label: 'old', payload: { version: 2, title: 'Alpha', tags: [] } } as const;
-const current = { id: 'v2', label: 'now', payload: { version: 2, title: 'Beta', tags: ['live'] } } as const;
-const selected = [upgraded, current] as const;
-const legacy = { version: 1, name: 'Alpha' };
-const invalid = { id: 'bad', label: 'broken', payload: { version: 99, junk: true } };
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Current = Schema.Struct({ version: Schema.Literal(2), title: Schema.String, tags: Schema.Array(Schema.String) });
 const Legacy = Schema.Struct({ version: Schema.Literal(1), name: Schema.String }).pipe(Schema.decodeTo(Current, { decode: SchemaGetter.transform(({ name }: { readonly name: string }) => ({ version: 2 as const, title: name, tags: [] })), encode: SchemaGetter.forbiddenEncoding }));
@@ -25,6 +17,13 @@ const docs = Table.make('docs', { id: Schema.String, label: Schema.String, paylo
 
 const rawRows = SqlSchema.findAll({ Request: Schema.Void, Result: Schema.Struct({ id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Schema.Json) }), execute: () => SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`) })(undefined);
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const upgraded = { id: 'v1', label: 'old', payload: { version: 2, title: 'Alpha', tags: [] } } as const;
+const current = { id: 'v2', label: 'now', payload: { version: 2, title: 'Beta', tags: ['live'] } } as const;
+const selected = [upgraded, current] as const;
+const legacy = { version: 1, name: 'Alpha' };
+const invalid = { id: 'bad', label: 'broken', payload: { version: 99, junk: true } };
 const seedLegacy = Effect.fnUntraced(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* Catalog.reconcile(Catalog.make({ tables: [docs] }));

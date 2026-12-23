@@ -15,7 +15,7 @@ import { Portfolio } from '#/model/portfolio';
 import { Tables } from '#/server/tables';
 import { Site } from '#/site/page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { documents, generatedPaths, guardStorage, references } = Tables;
 const TREE_SEGMENT = /\.(?<key>[^.\[]+)|\[(?<index>\d+)\]/gv;
@@ -33,7 +33,7 @@ const SITE_CSP = {
     'worker-src': ["'self'", 'blob:'],
 } as const satisfies NonNullable<ResponsePolicy['contentSecurity']>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const TreePath = Schema.String.pipe(
     Schema.decodeTo(Api.PlacementConflictError.fields.placements.value.fields.path, {

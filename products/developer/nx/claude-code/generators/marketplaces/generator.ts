@@ -7,13 +7,13 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Equal, Order, Predicate, Record, Schema, Struct } from 'effect';
 import { Manifest } from '#/manifest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ marketplace: Manifest.Marketplace.Location, pluginsDir: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('plugins'))) })) {}
 
 const decodeOptions = Schema.decodeEffect(Options);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
     Runtime(

@@ -8,7 +8,7 @@ import { Array, Effect, Match, MutableRef, Option, Redacted } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const sessionOf = Effect.fnUntraced(function* ({
     variables = 'HOME=/sample\0SHELL=/bin/sh\0',
@@ -37,7 +37,7 @@ const sessionOf = Effect.fnUntraced(function* ({
     }).pipe(Effect.provide(makePlatform(host)));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Bash session', () => {
     it.effect.each(['echo blue; echo green', 'echo blue | cat', 'COLOR=blue echo green', 'echo blue &'])('rejects a non-simple command without opening a child: %s', (source) =>

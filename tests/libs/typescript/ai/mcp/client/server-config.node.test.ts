@@ -4,7 +4,7 @@ import { assert, it } from '@effect/vitest';
 import { ServerConfig } from '@rasm/mcp/client/server-config.node';
 import { Effect, FileSystem, Option } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const written = FileSystem.FileSystem.use((fs) =>
     fs.makeTempFileScoped({ prefix: 'mcp config ', suffix: '.json' }).pipe(
@@ -13,7 +13,7 @@ const written = FileSystem.FileSystem.use((fs) =>
     ),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('server configuration', (methods) => {
     methods.effect(

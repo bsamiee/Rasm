@@ -11,11 +11,7 @@ import { Theme } from '#/rendition/theme';
 import { Master } from '#/source/master';
 import { MasterFile } from '#/source/master-file';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Schemed<A> = { readonly light: A; readonly dark: Option.Option<A> };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DOCUMENT = 'icon.json';
 const ENCODER = new TextEncoder();
@@ -23,7 +19,9 @@ const DECODER = new TextDecoder('utf-8', { fatal: true });
 const SPACES = { srgb: Color.gamuts.sRGB.space, 'display-p3': Color.gamuts.P3.space, 'extended-srgb': Color.gamuts.sRGB.space };
 const SHAPES = { circles: ['watchOS'], squares: ['iOS', 'macOS'] } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Schemed<A> = { readonly light: A; readonly dark: Option.Option<A> };
 
 const Weights = Schema.Struct(Struct.Record(['extent', 'stroke'], Schema.Finite.check(Schema.isGreaterThan(0))));
 const Options = Weights.mapFields(Struct.assign({ theme: Schema.optionalKey(Schema.Union([Theme, Theme.Schemes])), background: Schema.optionalKey(Schema.Union([Color.FromInput, Schema.Struct(Struct.Record(['light', 'dark'], Color.FromInput))])) }));
@@ -81,18 +79,11 @@ const Document = Schema.Struct({
 });
 const Json = Schema.fromJsonString(Document, { space: 2 });
 const AssetPath = Schema.TemplateLiteralParser(['Assets/', Schema.NonEmptyString]);
-const isTheme = Schema.is(Theme);
-const isColor = Schema.is(Color);
-const toneEquivalence = Option.makeEquivalence(Equivalence.Struct({ light: Equivalence.make((left: Color, right: Color) => left.equals(right)), dark: Option.makeEquivalence(Equivalence.make((left: Color, right: Color) => left.equals(right))) }));
 
 class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique symbol }>('IconComposer')({ document: Document, assets: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array) }) {
-    // --- [SCHEMAS]
-
     static readonly Document = Document;
     static readonly Color = Tone;
     static readonly Options = Options;
-
-    // --- [CONSTRUCTORS]
 
     static readonly build = Effect.fn('IconComposer.build')(function* (icon: Icon, { extent, stroke, theme, background }: typeof Options.Type) {
         const subject = Master.subject(icon.largest);
@@ -147,8 +138,6 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         return IconComposer.make({ document, assets });
     });
 
-    // --- [SERIALIZATION]
-
     files(): Effect.Effect<Record.ReadonlyRecord<string, Uint8Array>> {
         return encodeIconDocument(this.document).pipe(
             Effect.orDie,
@@ -158,6 +147,10 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isTheme = Schema.is(Theme);
+const isColor = Schema.is(Color);
+const toneEquivalence = Option.makeEquivalence(Equivalence.Struct({ light: Equivalence.make((left: Color, right: Color) => left.equals(right)), dark: Option.makeEquivalence(Equivalence.make((left: Color, right: Color) => left.equals(right))) }));
 
 const schemed = <A>(value: A | { readonly light: A; readonly dark: A }, single: (input: unknown) => input is A): Schemed<A> => (single(value) ? { light: value, dark: Option.none() } : { light: value.light, dark: Option.some(value.dark) });
 

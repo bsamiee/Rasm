@@ -4,9 +4,16 @@ import { Operation } from '@rasm/metrics/operation';
 import { Array, Config, ConfigProvider, Duration, Effect, FileSystem, Layer, Match, Metric, Option, Order, Record, String } from 'effect';
 import { OtlpMetrics, OtlpSerialization } from 'effect/observability';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const outcomes = ['failure', 'miss', 'uncacheable', 'stopped', 'remote_hit', 'local_hit', 'skipped'] as const;
+
+const range = { min: '50 millis', max: '1 hour', precision: 0.35 } as const;
+const runDuration = Operation.duration('nx.run.duration', range);
+const task = Operation.make({ duration: Operation.duration('nx.task.duration', range), count: Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } }) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const elapsed = (start: number, end: number) => Duration.millis(Math.max(0, end - start));
 const classify = ({ status, task }: TaskResult) => ({
     ...task.target,
@@ -19,11 +26,6 @@ const classify = ({ status, task }: TaskResult) => ({
 
 const order = Order.combineAll<ReturnType<typeof classify>>([Order.mapInput(Order.flip(Order.Number), ({ duration }) => (duration === undefined ? -1 : Duration.toMillis(duration))), Order.mapInput(Order.String, ({ project }) => project), Order.mapInput(Order.String, ({ target }) => target)]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const range = { min: '50 millis', max: '1 hour', precision: 0.35 } as const;
-const runDuration = Operation.duration('nx.run.duration', range);
-const task = Operation.make({ duration: Operation.duration('nx.task.duration', range), count: Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } }) });
 const exportMetrics = OtlpMetrics.layerFromConfig({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined } }).pipe(
     Layer.provide([OtlpSerialization.layerProtobuf, ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })]),
     Layer.build,
@@ -32,8 +34,6 @@ const exportMetrics = OtlpMetrics.layerFromConfig({ resource: { serviceName: 'nx
 
 const formatDuration = (duration: Duration.Duration) => (Duration.toSeconds(duration) < 1 ? `${Duration.toSeconds(duration)}s` : Duration.format(duration));
 const cell = (text: string) => `\`${text.replaceAll('|', globalThis.String.raw`\|`).replaceAll(/[\n\r]/gv, ' ')}\``;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const recordTasks = ({ taskResults, startTime, endTime }: Parameters<PostTasksExecution>[1]) =>
     Array.match(Record.values(taskResults).map(classify), {

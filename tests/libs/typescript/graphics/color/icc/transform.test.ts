@@ -8,17 +8,17 @@ import { spaces, to } from 'colorjs.io/fn';
 import { Array, Effect, ErrorReporter, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const RGB = Opaque.make({ order: ['r', 'g', 'b'] });
 const RGBA = Straight.make({ order: ['r', 'g', 'b', 'a'] });
 
 const RED = Color.of(spaces.sRGB, [1, 0, 0]);
 const RED_IN_P3 = [0.917488, 0.200287, 0.138561] as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const pixel = (channels: Raster['channels'], data: Raster['data'], space: Raster['space'] = spaces.P3) => Raster.make({ width: 1, height: 1, space, channels, data });
 
 const toSrgb = (options?: Parameters<typeof IccTransform.of>[1]) => Result.flatMap(Result.all([IccProfile.synthesize(spaces.P3), IccProfile.builtin('*sRGB')]), (profiles) => IccTransform.of(profiles, { intent: 'relative', BPC: true, ...options })).pipe(Effect.fromResult);

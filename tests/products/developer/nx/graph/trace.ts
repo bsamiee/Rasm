@@ -10,7 +10,7 @@ import workerThreads from 'node:worker_threads';
 import { Array, Formatter, Match, Predicate, Schema } from 'effect';
 import { TraceEvent } from '#/trace-event';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HEAVY = /^(?:@nx\/js|@effect\/platform-node|typescript)(?:\/|$)/v;
 const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
@@ -18,6 +18,7 @@ const NX_READERS = ['plugin-cache-utils', '/daemon/client/'];
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const locations = (path: string) => [path, pathToFileURL(path).href];
+const ownedBy = (scripts: readonly string[], at: string) => scripts.some((script) => at.startsWith(script));
 
 const wrap = <O extends object, K extends keyof O & string>(owner: O, names: readonly K[], record: (kind: K, what: unknown) => void) =>
     names.forEach((name) => {
@@ -33,18 +34,8 @@ const wrap = <O extends object, K extends keyof O & string>(owner: O, names: rea
         });
     });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX, GRAPH_CACHE } = process.env;
-assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined && GRAPH_CACHE !== undefined);
-const traced = fs.openSync(GRAPH_TRACE, 'a');
-const owners = GRAPH_PLUGINS.split(delimiter).flatMap(locations);
-const nx = locations(GRAPH_NX);
-const ownedBy = (scripts: readonly string[], at: string) => scripts.some((script) => at.startsWith(script));
 const encode = Schema.encodeSync(TraceEvent);
-const writeEvent = (event: typeof TraceEvent.Type) => {
-    fs.writeSync(traced, `${encode(event)}\n`);
-};
+
 const describe = Match.type<unknown>().pipe(
     Match.when(Predicate.isString, (text) => text),
     Match.when(
@@ -53,6 +44,19 @@ const describe = Match.type<unknown>().pipe(
     ),
     Match.orElse(Formatter.format),
 );
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX, GRAPH_CACHE } = process.env;
+assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined && GRAPH_CACHE !== undefined);
+const traced = fs.openSync(GRAPH_TRACE, 'a');
+const owners = GRAPH_PLUGINS.split(delimiter).flatMap(locations);
+const nx = locations(GRAPH_NX);
+
+const writeEvent = (event: typeof TraceEvent.Type) => {
+    fs.writeSync(traced, `${encode(event)}\n`);
+};
+
 const stackInfo = () => {
     const frames = getCallSites().map(({ scriptName }) => scriptName);
     return { at: frames.find((frame) => ownedBy(owners, frame)) ?? '', throughNx: frames.some((frame) => ownedBy(nx, frame) && NX_READERS.some((reader) => frame.includes(reader))), outsideNx: !frames.some((frame) => ownedBy(nx, frame)) };

@@ -5,12 +5,12 @@ import { Rendition } from '@rasm/web-media/rendition';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const INGEST = { ladder: Schema.decodeSync(Rendition.Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), concurrency: 1, buckets: 0 };
 const THUMBHASH_COLOR_ERROR = 0.06;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/web-media', () => {
     it('image probe with its placeholder', async ({ bench, random }) => {

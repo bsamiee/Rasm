@@ -13,7 +13,7 @@ import { Region } from '@rasm/vector/region';
 import { Array, Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const LATIN_FACE = Face.open(
@@ -29,8 +29,6 @@ const LATIN_FACE = Face.open(
 const KEEP = ParagraphStyle.fields.keep.schema.make({ lines: ParagraphStyle.fields.keep.schema.fields.lines.schema.cases.Free.make({}) });
 const FREE = ParagraphStyle.make({ keep: KEEP });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const paragraphOf = ({ words, style = FREE }: { readonly words: number; readonly style?: ParagraphStyle }) => {
     const text = Array.replicate('AA', words).join(' ');
     return Effect.flatMap(LATIN_FACE, (face) => Paragraph.of(text, style, [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 10 }), font: FontStack.of([face]) })]));
@@ -40,7 +38,7 @@ const setting = ({ width = 30, height = 30, y = 0, gap = 0, ...options }: Partia
 
 const column = (x: number, baselines: readonly number[], { paragraph = 0, index = 0 }: Partial<Pick<Frame['columns'][number]['lines'][number], 'paragraph' | 'index'>> = {}) => ({ x, lines: baselines.map((baseline, offset) => ({ paragraph, index: index + offset, baseline })) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Frame', (methods) => {
     const twoColumns = setting({ width: 70, columns: 2, gap: 10 });

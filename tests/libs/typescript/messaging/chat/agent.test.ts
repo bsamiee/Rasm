@@ -5,7 +5,7 @@ import { Array, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream } fr
 import { Prompt, Response } from 'effect/ai';
 import { Chat, ChatError, ChatInteraction, ChatTest, type ChatUi } from 'effect/chat';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const actions = [
     {
@@ -23,7 +23,7 @@ const actions = [
 
 const report = { name: 'report.txt', contentType: 'text/plain', content: new Uint8Array([65, 66]) };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { capabilities: ['buttons', 'selects', 'replyTo', 'files'] as const, limit: 3, markdown: 'Summary', inputActions: actions, selected: actions, lost: [] as const, text: 'Summary', quote: { messageId: 'old' }, files: [report] },

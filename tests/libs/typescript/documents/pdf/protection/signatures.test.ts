@@ -9,7 +9,7 @@ import { BasicConstraints, Certificate, Extension, id_BasicConstraints, Relative
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const der = (tag: number, ...content: readonly Uint8Array[]): Uint8Array<ArrayBuffer> => {
     const body = Bytes.concat(content);
@@ -37,7 +37,7 @@ const signers = Effect.promise(async () => {
     return { root, chained: new CryptoKeySigner(leaf.privateKey, certificate, 'EC', 'ECDSA', [root]), alone: new CryptoKeySigner(leaf.privateKey, certificate, 'EC', 'ECDSA') };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('document signatures', () => {
     it.effect(

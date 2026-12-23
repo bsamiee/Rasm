@@ -14,9 +14,6 @@ export default defineConfig({
     extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
-
-    // --- [RULES]
-
     rules: {
         // --- [E18E]
 
@@ -312,9 +309,6 @@ export default defineConfig({
     },
 
     ignorePatterns: ['tests/benchmarks/typescript/oxlint/fixtures/**'],
-
-    // --- [OVERRIDES]
-
     overrides: [
         { files: ['**/*.config.ts', '**/server/main{,.worker}.ts', '**/nx/*/plugin.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tools/ast-grep/grammars/*.js', '**/tests/support/typescript/bench/browser-provider.ts'], rules: { 'import/no-default-export': 'off' } },
         { files: ['pnpmfile.mjs'], rules: { 'effecttsgo/global-json': 'off' } },

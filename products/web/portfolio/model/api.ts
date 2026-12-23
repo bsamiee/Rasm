@@ -5,15 +5,13 @@ import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiError, HttpApiGroup, Ht
 import { Asset } from '#/model/asset';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Recovery extends Schema.Opaque<Recovery>()(Schema.Struct({ id: Asset.Id, name: Schema.NonEmptyString, status: Schema.Literals(['incomplete', 'cleanup', 'removing']) })) {}
 const Revision = Schema.TemplateLiteralParser(['"', Schema.Natural, '"']).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.transform({ decode: ([, revision]) => revision, encode: (revision) => ['"', revision, '"'] as const })));
 const draftEtag = { 'draft-etag': Revision };
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String, width: Schema.optionalKey(Schema.Int) })) });
 const Refusal = Schema.TaggedUnion({ Unknown: { key: Schema.String }, Size: { key: Schema.String }, Missing: { keys: Schema.NonEmptyArray(Schema.String) } });
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 class PreconditionFailedError extends Schema.TaggedError<PreconditionFailedError, { readonly brand: unique symbol }>()('PreconditionFailedError', { revision: Schema.Natural, message: Schema.String }, { httpApiStatus: 412 }) {
     static readonly of = (revision: number) => PreconditionFailedError.make({ revision, message: `Stored draft is at revision ${revision}` });

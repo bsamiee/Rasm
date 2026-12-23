@@ -9,12 +9,15 @@ import { samplePdf } from '#/sample-pdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const operands = Schema.decodeUnknownSync(Schema.Array(Schema.Unknown));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const at = (page: number, view: typeof Navigation.View.Type) => Navigation.Target.cases.Internal.make({ page, view });
 
 const whole = Navigation.View.cases.Fit.make({});
-const operands = Schema.decodeUnknownSync(Schema.Array(Schema.Unknown));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('document navigation', () => {
     it.effect(

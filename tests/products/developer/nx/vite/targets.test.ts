@@ -15,13 +15,11 @@ import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
 import type { BuildOptions } from 'vite';
 import { assert, expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const PAGE = { 'apps/web/index.html': '<!doctype html>\n' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const library = (options: Omit<BuildOptions, 'lib'> = {}) => Formatter.formatJson({ lib: { entry: 'index.ts', formats: ['es'] }, ...options } satisfies BuildOptions);
 const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
@@ -35,7 +33,7 @@ const ready = ({ root }: Workspace, graph: ProjectGraph, target: string, overrid
     return getReadyWhen(task, graph, readProjectsConfigurationFromProjectGraph(graph).projects, root, process.env);
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json')).write({ 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '{}', 'apps/web/package.json': '{ "name": "web", "type": "module" }', 'apps/web/index.ts': 'export const value = 1;\n' });

@@ -9,17 +9,17 @@ import { Joining } from '#/text/joining';
 import { Span } from '#/text/span';
 import { Words } from '#/text/words';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Elongation = Extract<ParagraphStyle['kashida'], { readonly _tag: 'Tatweel' | 'Stretched' }>;
-type Extender = { readonly character: string; readonly advance: number };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
 const BY_PLACE = Order.Struct({ rank: Order.Number, distance: Order.Number });
 const BY_ADDED_WIDTH = Order.mapInput(Order.Number, (state: Justification) => state.added.kashida);
 const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Elongation = Extract<ParagraphStyle['kashida'], { readonly _tag: 'Tatweel' | 'Stretched' }>;
+type Extender = { readonly character: string; readonly advance: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -151,8 +151,6 @@ const elongate = (state: Justification, elongation: Elongation, { unit, clusters
         Option.match({ onNone: () => state, onSome: ({ elongated, gain }) => elongated.gain('kashida', gain) }),
     );
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Kashida = {
     isSupported: (item: Pick<Justification, 'face' | 'font' | 'style' | 'script'>) => item.script.spacing !== 'cursive' || Option.isSome(extender(item)),

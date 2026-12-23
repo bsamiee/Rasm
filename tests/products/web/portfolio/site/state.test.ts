@@ -3,7 +3,7 @@ import { SiteCases } from '@rasm/portfolio/site/page.cases';
 import { SiteState } from '@rasm/portfolio/site/state';
 import { Effect, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'keeps the page of a placed document and the file of a placed video through an encode and decode of its bootstrap',

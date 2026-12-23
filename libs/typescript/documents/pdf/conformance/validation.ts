@@ -5,18 +5,18 @@ import type { ValidationErrorKind, ValidationOptions } from '#/conformance/page-
 import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FAILURES = { input_io: { _tag: 'Engine', engine: 'page-validation' }, parser: { _tag: 'Malformed' }, safety_limit: { _tag: 'Unsupported', engine: 'page-validation' }, profile: { _tag: 'Unsupported', engine: 'page-validation' }, unknown: { _tag: 'Engine', engine: 'page-validation' } } as const satisfies Record<
     ValidationErrorKind,
     PdfError['reason']
 >;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Rule = Schema.TemplateLiteralParser([Schema.NonEmptyString, ':', Schema.NonEmptyString, ':', Schema.Int]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRule = Schema.decodeUnknownOption(Rule);
 

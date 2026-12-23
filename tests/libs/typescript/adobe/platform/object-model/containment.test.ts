@@ -3,10 +3,22 @@ import { Containment } from '@rasm/object-model/containment';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Effect, Option, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const NAMED = Schema.Struct({ name: Schema.String });
 const IDENTIFIED = Schema.Struct({ id: Schema.Unknown });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const resolve = (containment: Containment, specifier: string) =>
+    Specifier.parse(specifier).pipe(
+        Effect.orDie,
+        Effect.flatMap((parsed) => containment.resolve(parsed)),
+    );
+const refuse = (containment: Containment, specifier: string) => resolve(containment, specifier).pipe(Effect.flip, Effect.map(Struct.pick(['_tag', 'reason', 'subject', 'query', 'candidates'])));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const FIRST = { typename: 'Page', name: 'i', parent: (): object => COVER };
 const SECOND = { typename: 'Page', name: 'ii', parent: (): object => COVER };
 const UNNAMED = { typename: 'Page', parent: (): object => COVER };
@@ -21,25 +33,15 @@ const DOCUMENTS = new Containment(APPLICATION, {
     layer: Containment.kind({ items: ({ layers }: typeof ART) => layers, key: NAMED, nested: true, owner: ({ parent }) => parent() }),
 });
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Swatch {
     readonly name = 'Copper';
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const unavailable = (): never => {
     throw new Error('host unavailable');
 };
-const resolve = (containment: Containment, specifier: string) =>
-    Specifier.parse(specifier).pipe(
-        Effect.orDie,
-        Effect.flatMap((parsed) => containment.resolve(parsed)),
-    );
-const refuse = (containment: Containment, specifier: string) => resolve(containment, specifier).pipe(Effect.flip, Effect.map(Struct.pick(['_tag', 'reason', 'subject', 'query', 'candidates'])));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Containment.resolve', () => {
     const copper = new Swatch();

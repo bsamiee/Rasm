@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter, type LogLevel, Schema } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class TypographyError extends ReasonError.tagged<TypographyError>()('TypographyError', { Unreadable: {}, Unsupported: {}, Unmapped: { characters: Schema.NonEmptyArray(Schema.String) } }) {
     override get [ErrorReporter.severity](): LogLevel.Severity {

@@ -1,6 +1,6 @@
 import { Effect, Schema, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Manifest extends Schema.Opaque<Manifest>()(
     Schema.Struct({

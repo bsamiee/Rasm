@@ -3,7 +3,7 @@ import { Headers, HttpTraceContext } from 'effect/http';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Extension<
     S extends Schema.Struct<Schema.Struct.Fields> & { readonly Encoded: CloudEvent['extensions']; readonly DecodingServices: never; readonly EncodingServices: never } = Schema.Struct<Schema.Struct.Fields> & {
@@ -12,8 +12,6 @@ class Extension<
         readonly EncodingServices: never;
     },
 > extends Data.Class<{ readonly schema: S }> {
-    // --- [SPECIFICATIONS]
-
     static readonly DistributedTracing = new Extension({ schema: Schema.Struct({ traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'W3C traceparent' })), tracestate: Schema.optionalKey(CloudEvent.String) }) });
     static readonly Partitioning = new Extension({ schema: Schema.Struct({ partitionkey: CloudEvent.NonEmptyString }) });
     static readonly Sequence = new Extension({ schema: Schema.Struct({ sequence: CloudEvent.NonEmptyString, sequencetype: Schema.optionalKey(CloudEvent.NonEmptyString) }) });
@@ -24,8 +22,6 @@ class Extension<
     static readonly Correlation = new Extension({ schema: Schema.Struct({ correlationid: Schema.optionalKey(CloudEvent.NonEmptyString), causationid: Schema.optionalKey(CloudEvent.NonEmptyString) }).check(Schema.isMinProperties(1)) });
     static readonly Severity = new Extension({ schema: Schema.Struct({ severitynumber: CloudEvent.Integer.check(Schema.isGreaterThanOrEqualTo(0)), severitytext: Schema.optionalKey(CloudEvent.NonEmptyString) }) });
     static readonly AuthContext = new Extension({ schema: Schema.Struct({ authtype: CloudEvent.NonEmptyString, authid: Schema.optionalKey(CloudEvent.NonEmptyString), authclaims: Schema.optionalKey(CloudEvent.String) }) });
-
-    // --- [OPERATIONS]
 
     read(event: CloudEvent): Result.Result<S['Type'], CloudEventError> {
         return Result.mapError(Schema.decodeResult(this.schema)(event.extensions), CloudEventError.from({ _tag: 'Malformed' }, Struct.keys(this.schema.fields).join(',')));

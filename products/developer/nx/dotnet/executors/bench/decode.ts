@@ -3,7 +3,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { Suite } from '@rasm/benchmark/suite';
 import { Array, Effect, Number, Predicate, Record, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GENERATIONS = ['Gen0Collections', 'Gen1Collections', 'Gen2Collections'] as const;
 const MEMORY_METRICS = new Set(['Allocated Memory', ...GENERATIONS.map((_, index) => `Gen${index}Collects`)]);
@@ -20,7 +20,7 @@ const ITERATIONS: Record.ReadonlyRecord<string, Pick<Suite['benchmarks'][number]
     jit_methods: { budget: 'ceiling', sampling: 'context' },
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Report = Schema.fromJsonString(
     Schema.Struct({
@@ -49,7 +49,9 @@ const Companion = Schema.fromJsonString(
     Schema.Record(
         Schema.NonEmptyString,
         Schema.Struct({
-            launches: Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))).check(Schema.isMinLength(2)).pipe(Schema.optionalKey),
+            launches: Schema.Array(Schema.Int.check(Schema.isGreaterThan(0)))
+                .check(Schema.isMinLength(2))
+                .pipe(Schema.optionalKey),
             series: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Finite)),
             host: Schema.Struct({ p_core_ratio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) }),
             error: Schema.optionalKey(Schema.NonEmptyString),
@@ -96,10 +98,7 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
                         ...taken.flatMap(({ error, launches: counts, series }) => {
                             const expected = counts?.at(-1) ?? rows.length;
                             const suffix = counts === undefined ? '' : ' for the final launch';
-                            return [
-                                ...Array.fromNullishOr(error),
-                                ...Record.toEntries(series).flatMap(([metric, samples]) => (samples.length === expected ? [] : [`${metric}: got ${samples.length}, expected ${expected} actual workload samples${suffix}`])),
-                            ];
+                            return [...Array.fromNullishOr(error), ...Record.toEntries(series).flatMap(([metric, samples]) => (samples.length === expected ? [] : [`${metric}: got ${samples.length}, expected ${expected} actual workload samples${suffix}`]))];
                         }),
                         ...(invalid ? ['Actual workload measurements contain duplicate indices or invalid operations or nanoseconds'] : []),
                     ];

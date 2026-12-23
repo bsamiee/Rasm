@@ -6,13 +6,13 @@ import { SubsetSets } from 'harfbuzzjs/constants';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
 import { SubsetFace, SubsetInput, SubsetPlan, Subsetter } from 'harfbuzzjs/subset';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SOURCE = syntheticFont();
 const instantiate = Effect.promise(() => Subsetter.instantiate(subsetModule));
 const owned = <A extends { readonly destroy: () => void }>(acquire: () => A | undefined) => Effect.acquireRelease(Effect.flatMap(Effect.sync(acquire), Effect.fromNullishOr), ({ destroy }) => Effect.sync(destroy));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'maps glyphs 0 and 3 of a plan keeping é to 0 and 1, and é to source glyph 3, as hb-subset does',

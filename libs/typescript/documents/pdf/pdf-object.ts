@@ -26,8 +26,6 @@ const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.emp
         : [];
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const PdfObject = {
     elements,
     items: (value: PDFObject): readonly PDFObject[] => present(value).pipe(Option.match({ onNone: Array.empty, onSome: (held) => (held.isArray() ? elements(held) : [held]) })),

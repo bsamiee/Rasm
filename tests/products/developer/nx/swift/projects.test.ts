@@ -9,15 +9,11 @@ import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const library = (name: string) => `let package = Package(name: "${name}", targets: [.target(name: "Lib")])\n`;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const linked = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test
     .extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm }) =>
@@ -44,6 +40,8 @@ const it = test
         shim('first');
         return { shim, calls: () => (existsSync(join(folder, 'calls.log')) ? readFileSync(join(folder, 'calls.log'), 'utf-8').split('\n').filter(Boolean) : []) };
     });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('projects from SwiftPM manifests', () => {
     it('reads a package with a remote dependency and no resolved file without resolving or fetching it', ({ graph, fileWorkspace }) => {

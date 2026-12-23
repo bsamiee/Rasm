@@ -8,14 +8,12 @@ import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
 const GRAPH = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: 'apps/Arches', release: { version: { versionActionsOptions: { manifests: ['Arches.csproj'] } } } } } }, dependencies: {} } satisfies ProjectGraph;
 const MANIFEST = posix.join(GRAPH.nodes.Arches.data.root, ...GRAPH.nodes.Arches.data.release.version.versionActionsOptions.manifests);
 const LISTED = Formatter.formatJson(['0.9.0', '0.10.0', '0.10.1-rc.1'].map((version) => ({ version, distributions: [{ filename: `arches-${version}-rh9_0-mac.yak` }] })));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const actionsOf = async (text: string, graph: ProjectGraph = GRAPH) => {
     const tree = createTreeWithEmptyWorkspace();
@@ -23,7 +21,7 @@ const actionsOf = async (text: string, graph: ProjectGraph = GRAPH) => {
     return { tree, actions: await Workspace.versionActions(RhinoVersionActions, { tree, graph, project: 'Arches' }) };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Version in the project file', () => {
     it('rewrites the Version element alone, keeping a byte order mark, and reads it back', async () => {

@@ -15,11 +15,14 @@ import { Recognizer } from '#/ocr/recognizer';
 import { TextLayer } from '#/ocr/text-layer';
 import { PdfObject } from '#/pdf-object';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
+const MALFORMED = { _tag: 'Malformed' } as const satisfies PdfError['reason'];
+const STANDARD = new Set(['http://iso.org/pdf/ssn', 'http://iso.org/pdf2/ssn']);
+const TEXTS = { title: 'T', alt: 'Alt', actualText: 'ActualText', expansion: 'E', language: 'Lang', id: 'ID' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Value = null | number | boolean | string | Name | Dictionary | readonly Value[];
-
-type Node = Element | Content | Referenced;
 
 type Own = Omit<Element, 'kids'>;
 
@@ -35,15 +38,6 @@ type Walk = { readonly cursor: number; readonly depth: number; readonly sequence
 
 type Step = (walk: Walk, operation: ContentOperation, end: number) => readonly [Walk, Option.Option<Span>];
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
-const MALFORMED = { _tag: 'Malformed' } as const satisfies PdfError['reason'];
-const STANDARD = new Set(['http://iso.org/pdf/ssn', 'http://iso.org/pdf2/ssn']);
-const TEXTS = { title: 'T', alt: 'Alt', actualText: 'ActualText', expansion: 'E', language: 'Lang', id: 'ID' } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Name extends Schema.Opaque<Name>()(Schema.TaggedStruct('Name', { name: Schema.String })) {}
 
 class Dictionary extends Schema.Opaque<Dictionary>()(
@@ -54,6 +48,8 @@ class Dictionary extends Schema.Opaque<Dictionary>()(
         ),
     }),
 ) {}
+
+type Value = null | number | boolean | string | Name | Dictionary | readonly Value[];
 
 const Value: Schema.Codec<Value> = Schema.Union([Schema.Null, Schema.Finite, Schema.Boolean, Schema.String, Name, Dictionary, Schema.Array(Schema.suspend((): Schema.Codec<Value> => Value))]);
 
@@ -70,6 +66,8 @@ class Element extends Schema.Opaque<Element>()(
 class Content extends Schema.Opaque<Content>()(Schema.TaggedStruct('Content', { page: Schema.Natural, mcid: Schema.Natural, stream: Schema.Option(Schema.Natural) })) {}
 
 class Referenced extends Schema.Opaque<Referenced>()(Schema.TaggedStruct('Object', { page: Schema.Natural, object: Schema.Natural })) {}
+
+type Node = Element | Content | Referenced;
 
 const Node = Schema.Union([Element, Content, Referenced]).pipe(Schema.toTaggedUnion('_tag'));
 
@@ -566,8 +564,6 @@ const mark = Effect.fnUntraced(function* (document: PDFDocument, { index, bytes 
         catch: PdfError.from(ENGINE, subject),
     });
 }, Effect.scoped);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Structure = {
     Element,

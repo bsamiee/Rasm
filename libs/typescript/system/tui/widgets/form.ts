@@ -22,8 +22,6 @@ interface Column extends Struct.Lambda {
     readonly '~lambda.out': this['~lambda.in'] extends { readonly required: string } ? Concealed<this['~lambda.in']> : Schema.OptionFromOptionalKey<Concealed<this['~lambda.in']>>;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Message = UiSchema.TaggedEnum({ Edited: { name: Schema.String, value: Schema.String }, Blurred: { name: Schema.String }, Focused: { index: Schema.Int }, Submitted: {}, Cancelled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,8 +34,6 @@ const column = Struct.lambda<Column>(({ required, secret, schema = Schema.String
 });
 
 const blank = Struct.lambda<Struct.Lambda & { (field: Field): Schema.optionalKey<Schema.String>; readonly '~lambda.out': Schema.optionalKey<Schema.String> }>(() => Schema.optionalKey(Schema.String));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, options?: Validation.Options) => {
     const record = Schema.Struct(Struct.map(fields, column));

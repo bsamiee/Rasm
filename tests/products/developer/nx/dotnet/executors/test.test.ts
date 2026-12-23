@@ -8,7 +8,7 @@ import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const RELEASE_TEST = { project: 'Application.Tests', target: 'test', configuration: 'release' };
 const PROJECT = join('tests', 'application', `${RELEASE_TEST.project}.csproj`);
@@ -30,12 +30,12 @@ public sealed class Tests {
 }`,
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => {
     execFileSync(...fileWorkspace.write(FIXTURE).spawned('dotnet', ['msbuild', PROJECT, '-restore', '-p:Configuration=Release'], { stdio: 'inherit' }));
     return { workspace: fileWorkspace, graph: await fileWorkspace.graph(plugin) };
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('enforces the minimum in each MTP module when forwarding module arguments', async ({ built: { workspace, graph } }) => {
     const words = ['--', '--filter-method', '*OnlyInEleven'];

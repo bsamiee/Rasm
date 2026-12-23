@@ -4,13 +4,13 @@ import { Schema } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "benchmarks/*"] }' };
 const A = { 'libs/a/package.json': '{ "name": "a", "type": "module" }' };
 const browserProject = (configuration: string) => `import { playwright } from '@vitest/browser-playwright';\n\nconst browser = () => ({ enabled: true, provider: playwright(), instances: [{ browser: 'chromium' }] });\n\nexport default { test: ${configuration} };\n`;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('caches for each suite the screenshot folder of its own project alone, and for no suite the report the whole run writes', async ({ workspace }) => {
     const graph = await workspace

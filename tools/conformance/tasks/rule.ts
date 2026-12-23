@@ -12,16 +12,14 @@ import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[\/\\]|\\\\)/v;
 const CLEANER = `${NxWorkspace.library.name}:clean`;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeCwd = Schema.decodeUnknownOption(Schema.Struct({ cwd: Schema.String }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const collectStrings = (value: unknown, at: string): readonly (readonly [at: string, text: string])[] =>
     Match.value(value).pipe(

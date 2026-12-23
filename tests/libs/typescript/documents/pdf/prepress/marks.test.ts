@@ -6,7 +6,7 @@ import { Effect, Result } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe("printer's marks", () => {
     it.effect(

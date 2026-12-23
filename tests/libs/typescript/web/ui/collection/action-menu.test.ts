@@ -4,7 +4,7 @@ import { Effect, Schema } from 'effect';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const menuItems = [
     { value: 17, label: 'Duplicate', disabled: true },
@@ -12,11 +12,9 @@ const menuItems = [
     { value: 81, label: 'Archive', tone: 'danger' as const },
 ] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Menu = ActionMenu.of(Schema.Int);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'opens a named action menu with shortcuts and danger tone, marks disabled rows and emits the typed selected value',

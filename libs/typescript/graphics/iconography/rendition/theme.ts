@@ -2,17 +2,15 @@ import { Color } from '@rasm/color/color';
 import { Array, Effect, Number, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
 import { type CssNodePlain, fromPlainObject, generate, parse } from '#css-tree';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Serialize = (value: Color | number) => Option.Option<string>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PAINTS = { fill: ['opacity', 'fillOpacity'], stroke: ['opacity', 'strokeOpacity'], color: ['opacity'], stopColor: [], floodColor: [], lightingColor: [] } as const;
 const OPACITIES = Array.dedupe(Object.values(PAINTS).flat());
 const WIDE_GAMUT = parse('(color-gamut:p3)', { context: 'mediaQueryList', list: false });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Serialize = (value: Color | number) => Option.Option<string>;
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v));

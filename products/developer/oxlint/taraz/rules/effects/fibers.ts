@@ -6,7 +6,7 @@ import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EFFECTS = { Effect: ['fail', 'forkScoped', 'never', 'promise', 'sleep', 'succeed', 'suspend', 'sync', 'try', 'tryPromise', 'void'], Stream: /^(?:mk(?:ArrayBuffer|String|Uint8Array)|run(?:Collect|Count|Drain|Fold|ForEach|Head|Last))$/v };
 const DEFERRED = new Set(['forkChild', 'forkDetach', 'forkIn', 'forkScoped']);

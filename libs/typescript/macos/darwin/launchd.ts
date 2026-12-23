@@ -9,7 +9,7 @@ import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Info = Schema.Struct({ identifier: Schema.String, version: Schema.String }).pipe(Schema.encodeKeys({ identifier: sdk.strings.CFBundle.kCFBundleIdentifierKey, version: 'CFBundleShortVersionString' }));
 class Agent extends Schema.Opaque<Agent>()(
@@ -40,10 +40,6 @@ class Agent extends Schema.Opaque<Agent>()(
         }),
     ),
 ) {}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const decodeAgent = Schema.decodeUnknownEffect(Agent);
 
 class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
     make: Effect.gen(function* () {
@@ -173,6 +169,10 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
         };
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAgent = Schema.decodeUnknownEffect(Agent);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

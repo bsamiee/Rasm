@@ -6,7 +6,7 @@ import type { Digest, Mac, Signature } from 'effect/crypto';
 import { HttpClientRequest, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TOLERANCE = Duration.minutes(5);
 const RFC_CREATED = 1_618_884_473;
@@ -104,11 +104,9 @@ const REQUEST_SIGNATURES = [
     },
 ] as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const refusal = (scheme: MessageSignature, keys: Parameters<MessageSignature['verify']>[0], message: Parameters<MessageSignature['verify']>[1]) => scheme.verify(keys, message, TOLERANCE).pipe(Effect.unwrapReason('HttpSecurityError'), Effect.flip);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest>) => {
     layer(crypto, { buildPerTest: true })((it) => {

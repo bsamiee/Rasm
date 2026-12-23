@@ -5,7 +5,7 @@ import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
 import { FakePremierePro, premiereProTestLayer } from '#/fake-premiere-pro';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(premiereProTestLayer, { buildPerTest: true })('events', (it) => {
     it.effect(

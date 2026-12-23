@@ -12,16 +12,16 @@ import { Table } from '@rasm/database/schema/table';
 import { Array, Duration, Effect, ErrorReporter, Layer, Redacted, Schema, SchemaAST } from 'effect';
 import type { SqlClient, SqlError } from 'effect/sql';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const people = Table.make('people', { id: Schema.String, label: Schema.String, rank: Schema.Int });
+const slugs = Table.make('slugs', { body: Schema.fromJsonString(Schema.Struct({ slug: Schema.String })), slug: Schema.String }, { key: ['slug'], generated: { slug: { from: 'body', path: ['slug'] } } });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const sqlite: Layer.Layer<Engine | SqlClient.SqlClient, SqlError.SqlError> = SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer));
 const postgres: Layer.Layer<Engine | SqlClient.SqlClient, SqlError.SqlError> = Pg.layer({ url: Redacted.make('postgres://127.0.0.1:1/unreachable') });
 const clickhouse: Layer.Layer<Engine | SqlClient.SqlClient, SqlError.SqlError> = Clickhouse.layer({ url: 'http://127.0.0.1:1', disableInitialPing: true });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const people = Table.make('people', { id: Schema.String, label: Schema.String, rank: Schema.Int });
-const slugs = Table.make('slugs', { body: Schema.fromJsonString(Schema.Struct({ slug: Schema.String })), slug: Schema.String }, { key: ['slug'], generated: { slug: { from: 'body', path: ['slug'] } } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

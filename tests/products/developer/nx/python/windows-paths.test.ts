@@ -4,12 +4,14 @@ import { Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');
     return win32Path(await actual());
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('hands Nx forward-slash roots, inputs, outputs, and folders for nested members of two uv workspaces', async ({ workspace, lock, member }) => {
     lock(

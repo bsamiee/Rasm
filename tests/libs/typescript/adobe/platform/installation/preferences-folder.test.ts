@@ -4,14 +4,14 @@ import { assert, describe, it } from '@effect/vitest';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { Effect, FileSystem, Option, Path } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const RELEASE = 'Adobe Sketch [Lab] 31.0 Settings/en_US/Beta/.runConfig';
 const BETA = 'Adobe Sketch [Lab] 31.1 Beta Settings/en_US/Beta/.runConfig';
 const BUNDLE_BETA = 'Adobe Paint [Lab] (Beta) 31.1 Beta Settings/en_US/Beta/.runConfig';
 const WRITTEN = [RELEASE, BETA, BUNDLE_BETA, 'Adobe Sketch L 31.0 Settings/en_US/Beta/.runConfig'];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('PreferencesFolder.findFiles', () => {
     it.effect.each([

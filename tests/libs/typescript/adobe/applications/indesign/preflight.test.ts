@@ -4,7 +4,7 @@ import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(inDesignTestLayer, { buildPerTest: true })('preflight', (it) => {
     it.effect(

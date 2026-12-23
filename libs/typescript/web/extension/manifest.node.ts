@@ -3,11 +3,9 @@ import { Effect, Schema } from 'effect';
 import { ExtensionError } from '#/errors';
 import { Manifest } from '#/manifest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeEffect(Manifest.Json);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readManifest = Effect.fnUntraced(function* (archive: string) {
     const subject = `${archive}/${Manifest.file}`;

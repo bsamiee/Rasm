@@ -7,7 +7,17 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { Array, Cause, Effect, HashSet, Layer, Logger, Option, Queue, Record, References, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { RpcGroup, RpcTest } from 'effect/rpc';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const lookupRpcs = RpcGroup.make(...Array.filter(AutomationClient.Rpcs.requests.values(), (rpc) => rpc._tag === 'installations' || rpc._tag === 'installation'));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const location = Schema.decodeSync(ApplicationCatalog.Location);
+const readLocation = Schema.decodeUnknownResult(ApplicationCatalog.Location);
+const warning = (log: Logger.Options<unknown>) => ({ severity: log.logLevel, message: log.message, failure: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('message'))) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const installed = (name: string, identifier: string, options: Partial<Pick<Installation, 'bundleName' | 'activationPolicy' | 'claim'>> & { readonly folder?: string; readonly bundleFile?: string } = {}) =>
     Installation.make({ url: new URL(`file:///Applications/${options.folder === undefined ? '' : `${options.folder}/`}${options.bundleFile ?? name}.app/`), identifier, name, ...Struct.pick(options, ['bundleName', 'activationPolicy', 'claim']), activationPolicy: options.activationPolicy ?? 'regular' });
@@ -15,10 +25,6 @@ const installed = (name: string, identifier: string, options: Partial<Pick<Insta
 const application = (installation: Installation, product = installation.identifier) => ApplicationCatalog.Application.make({ ...Struct.pick(installation, Struct.keys(Installation.fields)), product, channel: Option.none(), drivenBy: Option.none() });
 
 const listing = (installations: readonly Installation[], unreadable: readonly AutomationError[] = []): typeof Installation.Listing.Type => ({ installations, unreadable });
-const lookupRpcs = RpcGroup.make(...Array.filter(AutomationClient.Rpcs.requests.values(), (rpc) => rpc._tag === 'installations' || rpc._tag === 'installation'));
-const location = Schema.decodeSync(ApplicationCatalog.Location);
-const readLocation = Schema.decodeUnknownResult(ApplicationCatalog.Location);
-
 const catalogService = Effect.fnUntraced(function* <E extends Error = never>(
     initial: typeof Installation.Listing.Type,
     options: { readonly additional?: readonly Installation[]; readonly instances?: readonly Instance[]; readonly lister?: (offered: SubscriptionRef.SubscriptionRef<typeof Installation.Listing.Type>) => Parameters<typeof ApplicationCatalog.make<E, never>>[0] } = {},
@@ -42,9 +48,7 @@ const catalogService = Effect.fnUntraced(function* <E extends Error = never>(
     return { service, offered, logs };
 });
 
-const warning = (log: Logger.Options<unknown>) => ({ severity: log.logLevel, message: log.message, failure: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('message'))) });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('ApplicationCatalog.Location', () => {
     it.each([

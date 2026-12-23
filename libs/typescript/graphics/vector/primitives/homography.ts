@@ -6,29 +6,23 @@ import { Point } from '#/primitives/point';
 import { Quad } from '#/primitives/quad';
 import { Transform } from '#/primitives/transform';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BASIS = { x: { x: 1, y: 0, w: 0 }, y: { x: 0, y: 1, w: 0 }, w: { x: 0, y: 0, w: 1 } } as const satisfies Matrix;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Homogeneous = { readonly x: number; readonly y: number; readonly w: number };
 
 type Matrix = Record.ReadonlyRecord<keyof Homogeneous, Homogeneous>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BASIS = { x: { x: 1, y: 0, w: 0 }, y: { x: 0, y: 1, w: 0 }, w: { x: 0, y: 0, w: 1 } } as const satisfies Matrix;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Homography extends Schema.Class<Homography, { readonly brand: unique symbol }>('Homography')({ a: Schema.Finite, b: Schema.Finite, c: Schema.Finite, d: Schema.Finite, e: Schema.Finite, f: Schema.Finite, g: Schema.Finite, h: Schema.Finite, i: Schema.Finite }) {
-    // --- [CONSTRUCTORS]
-
     static readonly between = (from: Quad, to: Quad): Option.Option<Homography> =>
         square(from).pipe(
             Option.flatMap((unit) => unit.inverse()),
             Option.zipWith(square(to), (back, forth) => back.compose(forth)),
         );
     static readonly fromTransform = (transform: Transform): Homography => Homography.make({ ...Struct.pick(transform, Struct.keys(Transform.fields)), g: 0, h: 0, i: 1 });
-
-    // --- [OPERATIONS]
 
     inverse(): Option.Option<Homography> {
         const matrix = columns(this);

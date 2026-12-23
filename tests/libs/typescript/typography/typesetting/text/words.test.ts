@@ -4,7 +4,7 @@ import { Span } from '@rasm/typography/text/span';
 import { Words } from '@rasm/typography/text/words';
 import { Effect, Option } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { text: "can't stop", words: [Words.Word.Letter({ span: Span.make({ start: 0, end: 5 }) }), Words.Word.Letter({ span: Span.make({ start: 6, end: 10 }) })] },

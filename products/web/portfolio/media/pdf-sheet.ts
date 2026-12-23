@@ -9,7 +9,7 @@ import '#/media/pdf-sheet.css';
 import { MediaStatus } from '#/media/status';
 import { Asset } from '#/model/asset';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const SheetState = Schema.TaggedUnion({ Loading: {}, Ready: {}, Failed: { reason: Schema.Union([PdfError.fields.reason, Schema.TaggedStruct('Render', {})]) } });
 

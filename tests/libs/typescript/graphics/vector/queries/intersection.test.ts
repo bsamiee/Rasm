@@ -3,7 +3,7 @@ import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Intersection } from '@rasm/vector/queries/intersection';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const line = (x1: number, y1: number, x2: number, y2: number) => Path.fromShape({ _tag: 'Line', x1, y1, x2, y2 });
 

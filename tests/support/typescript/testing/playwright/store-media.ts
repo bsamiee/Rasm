@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 import { type Array, Option, Record, Schema } from 'effect';
 import { ChromeExtension } from '#/playwright/chrome-extension';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MESSAGE_KEY = /^__MSG_(?<key>\w+)__$/v;
 const TILES = [
@@ -13,11 +13,9 @@ const TILES = [
     { name: 'marquee-promo-tile', width: 1400, height: 560, axis: 'row', markScale: 1 / 2 },
 ] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeMessages = Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ message: Schema.String }))));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const onDisk = ({ pathname }: URL) => fileURLToPath(new URL(pathname, 'file:///'));
 
@@ -48,8 +46,6 @@ const painted = (page: Page) =>
             }),
         ),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const storeMedia = (
     { color, font }: { readonly color: string; readonly font: string },

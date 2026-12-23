@@ -1,7 +1,7 @@
 import { Effect, Schema, Struct } from 'effect';
 import { AutomationError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const optional = <S extends Schema.Constraint>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 const namedCode = { name: Schema.String, code: Schema.String };

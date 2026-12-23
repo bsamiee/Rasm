@@ -11,13 +11,15 @@ import { WebStore } from '@rasm/web-extension/web-store';
 import { Array, Cause, Console, Effect, Equal, FileSystem, Formatter, Function, Match, Option, Pull, Record, Schema, String } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const IMAGES = { 'Store icon': { drop: 'Store icon', many: false }, Screenshot: { drop: 'Global screenshots', many: true }, 'Small promo tile': { drop: 'Small promo tile', many: false }, 'Marquee promo tile': { drop: 'Marquee promo tile', many: false } } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const isListingDatum = Schema.is(Listing.fields.data.value);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const pixels = Effect.fnUntraced(function* <E, R>(bytes: Effect.Effect<ArrayBuffer | Uint8Array, E, R>, source: string) {
     const [{ default: sharp }, held] = yield* Effect.all([Effect.tryPromise({ try: () => import('sharp'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load sharp image decoder') }), bytes]);
@@ -31,7 +33,7 @@ const resolveUrls = Effect.fnUntraced(function* (cwd: string) {
     return { repository, homepage, privacy };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const deploy = executor(
     Schema.Struct({ dryRun: executor.dryRun, outputsOf: Schema.String.annotate({ description: 'Target whose dependency outputs on disk the run reads in place of its own, so a preview runs no build' }).pipe(Schema.optionalKey) }).annotate({

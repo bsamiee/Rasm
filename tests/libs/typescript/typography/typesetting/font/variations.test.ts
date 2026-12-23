@@ -7,7 +7,7 @@ import { CharacterStyle } from '@rasm/typography/style/character';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const INTER = Face.Source.make({ data: readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'))) });
 const GOOGLE_SANS_FLEX = Face.Source.make({ data: readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2'))) });
@@ -22,7 +22,7 @@ const AXIS_VALUES = Face.Source.make({
 });
 const FACE_LAYER = Layer.provideMerge(Face.layer(3), Digest.layerWebCrypto);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Variations', (methods) => {
     methods.effect.prop(

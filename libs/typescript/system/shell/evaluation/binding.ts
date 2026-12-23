@@ -1,11 +1,11 @@
 import { Data, HashSet, Option, UndefinedOr } from 'effect';
 import { Origin } from '#/evaluation/origin';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const literal = HashSet.make(Origin.Literal());
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Binding = Data.TaggedEnum<{ Unset: object; Known: { readonly value: string }; Listed: { readonly items: readonly string[] }; Unknown: { readonly origins: HashSet.HashSet<Origin> } }>;
 const { Unset, Known, Listed, Unknown, $is, $match } = Data.taggedEnum<Binding>();

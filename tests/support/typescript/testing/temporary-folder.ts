@@ -1,6 +1,6 @@
 import { Effect, FileSystem, Path, Record } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const temporaryFolder = Effect.fnUntraced(function* (contents: Record.ReadonlyRecord<string, string | Uint8Array>) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);

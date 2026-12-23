@@ -6,7 +6,7 @@ import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('upgraded', ({ workspace }) => async (stated: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
     const graph = await workspace.write({ 'package.json': '{ "name": "repo", "nx": {} }', 'sub/kept.txt': '', 'store/stale.bin': 'stale', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.SCOPE ?? 'unset'}|${process.argv.slice(3).join(',')}`);\n" }).graph({});
@@ -16,6 +16,8 @@ const test = Workspace.it.extend('upgraded', ({ workspace }) => async (stated: (
         .then(() => undefined)
         .catch((error: unknown) => error);
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('upgrade executor', () => {
     test('uses each command’s own folder and variables and forwards no argument', async ({ workspace, upgraded }) => {

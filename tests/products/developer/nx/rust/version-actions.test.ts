@@ -10,7 +10,7 @@ import { Arbitrary, Effect, Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
 const crate = (name: string, version = '1.0.0') => {
@@ -21,8 +21,6 @@ const app = crate('app');
 const kit = crate('kit');
 const GRAPH: ProjectGraph = { nodes: Record.fromIterableWith([app, kit], ({ name, root }) => [name, { name, type: 'lib', data: { root, release: { version: { versionActionsOptions: { workspace: 'Cargo.toml' } } } } }]), dependencies: {} };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const written = (files: Readonly<Record<string, string>>) => {
     const tree = createTreeWithEmptyWorkspace();
     Record.toEntries({ 'Cargo.toml': WORKSPACE, [kit.path]: kit.text, ...files }).forEach(([file, text]) => tree.write(file, text));
@@ -32,7 +30,7 @@ const written = (files: Readonly<Record<string, string>>) => {
 const actionsOf = (tree: Tree, project: string, preserveMatchingDependencyRanges?: NonNullable<NonNullable<NxJsonConfiguration['release']>['version']>['preserveMatchingDependencyRanges']) =>
     Workspace.versionActions(RustVersionActions, { tree, graph: GRAPH, project, release: { projects: ['app', 'kit'], projectsRelationship: 'independent', ...(preserveMatchingDependencyRanges !== undefined && { version: { preserveMatchingDependencyRanges } }) } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('dependency requirements', () => {
     const tree = written({ [app.path]: app.text });

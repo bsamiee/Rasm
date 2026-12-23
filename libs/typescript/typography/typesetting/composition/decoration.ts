@@ -13,12 +13,7 @@ import { ShapedText } from '#/shaping/shaped-text';
 import { CharacterStyle } from '#/style/character';
 import { ScriptRun } from '#/text/script';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Kind = Data.TaggedEnum<{ Underline: { readonly position: keyof typeof UNDERLINES; readonly offset: number }; Overline: { readonly offset: number }; LineThrough: { readonly offset: number } }>;
-type Row = { readonly anchor: number; readonly stroke: number; readonly weight: number };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MARK = 0.5;
 const UNMARKED = /^[\p{Cc}\p{Cf}\p{Cn}\p{P}\p{Z}]$/v;
@@ -30,7 +25,10 @@ const PLACEMENTS = { over: (metrics) => Math.min(metrics.extents.horizontal.asce
     (metrics: Metrics) => number
 >;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Row = { readonly anchor: number; readonly stroke: number; readonly weight: number };
+type Kind = Data.TaggedEnum<{ Underline: { readonly position: keyof typeof UNDERLINES; readonly offset: number }; Overline: { readonly offset: number }; LineThrough: { readonly offset: number } }>;
 
 const Kind = Data.taggedEnum<Kind>();
 

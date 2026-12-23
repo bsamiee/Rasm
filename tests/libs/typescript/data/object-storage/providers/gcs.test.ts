@@ -14,19 +14,19 @@ import { GenericContainer, Wait } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
 import { storageCases } from '#/storage-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const { GetObject, PutObject, UploadPart } = Presigned.Request.cases;
 const BUCKET = 'objects';
 const PROJECT = { projectId: 'test-project' };
 const PORT = 4443;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const { GetObject, PutObject, UploadPart } = Presigned.Request.cases;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const anonymous = (apiEndpoint: string): StorageOptions => ({ ...PROJECT, apiEndpoint, authClient: new PassThroughClient(), retryOptions: { autoRetry: false } });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const gcs = Layer.unwrap(
     Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(

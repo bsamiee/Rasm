@@ -7,7 +7,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const manifestActions = versionActions({
     options: Schema.Struct({ file: Schema.optionalKey(Schema.NonEmptyString) }),
@@ -16,14 +16,13 @@ const manifestActions = versionActions({
 });
 const writeVersion = ({ text }: { readonly text: string }, next: string) => Effect.succeed(text.replace(/(?<="version": ")[^"]+/v, next));
 const JsonActions = manifestActions({ readVersion: ({ manifest }) => Effect.succeed(manifest.version), writeVersion });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const test = Workspace.it.extend('opened', ({ workspace }) => async (files: Readonly<Record<string, string>>, { Actions = JsonActions, versionActionsOptions = {} }: { readonly Actions?: versionActions['Class']; readonly versionActionsOptions?: Record<string, unknown> } = {}) => {
     const tree = new FsTree(workspace.write(files).root, false);
     const graph = { nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg', release: { version: { versionActionsOptions } } } } }, dependencies: {} };
     return { tree, actions: await Workspace.versionActions(Actions, { tree, graph, project: 'pkg' }) };
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(versionActions.updateLocks, () => {
     test.for([

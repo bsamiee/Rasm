@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Duration, Result, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each<{ readonly header: string; readonly directives: CacheControl }>([
     { header: 'PUBLIC, Max-Age=3600, stale-while-revalidate=30, immutable, no-cache="Set-Cookie, authorization"', directives: { public: true, 'max-age': Duration.seconds(3600), 'stale-while-revalidate': Duration.seconds(30), immutable: true, 'no-cache': ['set-cookie', 'authorization'] } },

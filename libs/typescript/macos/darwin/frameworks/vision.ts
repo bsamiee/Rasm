@@ -10,7 +10,7 @@ import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Pair = Schema.Tuple([Schema.Finite, Schema.Finite]);
 
@@ -65,9 +65,6 @@ const Failure = Schema.Struct({
     $error: Schema.TaggedStruct('DarwinExportsError', { reason: Schema.Literals(['malformed', 'unsupported', 'cancelled', 'vision', 'encoding']), values: Schema.Array(Schema.String), message: Schema.String, recoverySuggestion: Schema.optionalKey(Schema.String), cause: Schema.optionalKey(Schema.Unknown) }),
 });
 
-const decodeVisionReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-const isFailure = Schema.is(Failure);
-
 const DocumentSuccess = Schema.Struct({ documents: Schema.Array(DocumentContainer) });
 const TextSuccess = Schema.Array(Line);
 const decodeLocale = Schema.decodeEffect(Schema.toCodecJson(Locale));
@@ -84,8 +81,6 @@ const RequestFields = {
 const DocumentRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, minimumTextHeightFraction: Unit.pipe(Schema.NullOr, Schema.optionalKey), maximumCandidateCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))), detectsBarcodes: Schema.optionalKey(Schema.Boolean) }));
 
 const TextRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, minimumTextHeightFraction: Schema.optionalKey(Unit), level: Schema.Literals(['Accurate', 'Fast']) }));
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision', {
     make: Effect.gen(function* () {
@@ -161,6 +156,11 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision',
         };
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeVisionReply = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const isFailure = Schema.is(Failure);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

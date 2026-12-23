@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter, type LogLevel } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class MediaError extends ReasonError.tagged<MediaError>()('MediaError', { Unreadable: {}, Unsupported: {}, Unavailable: {} }) {
     override get [ErrorReporter.severity](): LogLevel.Severity {

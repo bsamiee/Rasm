@@ -5,7 +5,7 @@ import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { Raster } from '#/image/raster';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
     input: Color.fields.space,
@@ -13,8 +13,6 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
     lattice: Schema.declare((value: unknown): value is LutTable => Predicate.hasProperty(value, 'data') && value.data instanceof Float64Array),
     deviation: Schema.Struct({ median: Schema.Finite, max: Schema.Finite }),
 }) {
-    // --- [CONSTRUCTORS]
-
     static readonly of = (transform: (color: Color) => Color, { input, output, ...sampling }: Pick<NonNullable<Parameters<typeof table>[2]>, 'size' | 'shaper'> & { readonly input: RGBColorSpace; readonly output: RGBColorSpace }): Result.Result<Lut, ColorError> =>
         Result.try({
             try: () => {
@@ -34,8 +32,6 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
             },
             catch: ColorError.from({ _tag: 'Domain' }, `${input.id} to ${output.id}`),
         });
-
-    // --- [CONVERSIONS]
 
     apply(input: Color): Color;
     apply(input: Raster): Raster;

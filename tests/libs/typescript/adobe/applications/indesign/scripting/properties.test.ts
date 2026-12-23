@@ -5,7 +5,7 @@ import { Cause, Effect, Exit, Function, Option, Schema } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { kind: 'FindChangeInnerShadowSetting', held: {}, field: 'distance', access: 'write', blocked: true },

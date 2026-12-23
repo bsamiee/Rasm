@@ -7,6 +7,10 @@ import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerR
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const refusals = new Map([
     ['overloaded.docx', { status: 503, expected: 'Unavailable' }],
     ['broken.docx', { status: 400, expected: 'Malformed' }],
@@ -25,9 +29,8 @@ const peer = HttpRouter.add(
     }),
 );
 const gotenberg = HttpServer.addressFormattedWith((address) => Office.make(new URL(address)));
-const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.provideMerge(HttpRouter.serve(peer, { disableListenLog: true, disableLogger: true }), Layer.merge(layer(createServer, { port: 0, host: '127.0.0.1' }), FetchHttpClient.layer)), { excludeTestServices: true })('office conversion', (suite) => {
     suite.effect.each([

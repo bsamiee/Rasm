@@ -6,19 +6,16 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Array, HashMap, Option, Record, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OPENED = { locator: '["AXFloatingWindow","Object inspector"]', title: 'Object inspector' };
 const CLOSED = { locator: '["AXDialog","Document properties"]', title: 'Document properties' };
 const STATS = { seen: 1, missed: 0, first: '2026-12-01T10:00:00.000Z', last: '2026-12-01T10:00:00.000Z', revision: '2026-12-01T10:00:00.000Z', persistent: true, unexplained: [] };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const control = (index: number) => ({ kind: 'text', label: { text: `Field ${index}` }, section: `Panel ${Math.floor(index / 50)}` }) as const;
 
 const pathOf = (title: string, index: number) => `${title} > ${control(index).section} > ${control(index).label.text}`;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/automation-tools', () => {
     it('locator lookup and recall over a captured interface', async ({ bench }) => {

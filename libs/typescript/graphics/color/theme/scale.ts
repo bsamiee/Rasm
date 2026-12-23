@@ -3,11 +3,9 @@ import { constrain } from 'colorjs.io/src/angles.js';
 import { Array, Function, Number, Option, Order, Record, Schema, pipe } from 'effect';
 import { Color } from '#/color';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scale')({ backdrops: Schema.NonEmptyArray(Color), stops: Schema.NonEmptyArray(Color) }) {
-    // --- [CONSTRUCTORS]
-
     static readonly solve = (
         seed: Color,
         {
@@ -66,8 +64,6 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
                       ),
         });
     };
-
-    // --- [QUERIES]
 
     at(level: typeof Color.Contrast.Type): Option.Option<Color> {
         return Array.findFirst(this.stops, (color) => color.meetsMinimum(this.backdrops, level));

@@ -5,7 +5,7 @@ import { DevTools } from '@rasm/web-extension/devtools.node';
 import { Manifest } from '@rasm/web-extension/manifest';
 import { Array, Cause, Console, Effect, FileSystem, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const install = executor(Schema.Struct({}).annotate({ description: 'Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools' }), function* (_options, { files, project, root, targetName = 'install' }) {
     const fs = yield* FileSystem.FileSystem;

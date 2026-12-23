@@ -9,22 +9,22 @@ import { Server } from '@rasm/mcp/server';
 import { DateTime, Deferred, Effect, Fiber, PubSub, Schema, Struct, SubscriptionRef } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const { container, installation, instance, open, supervised, target } = SyntheticApplication;
 const { Launching, Quitting } = Target.Hold;
-const UNREAD: typeof Element.InterfaceTree.Type = { sequence: 1, elements: [] };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Notice = Schema.Struct({ application: Schema.String, ...Struct.pick(Event.InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
-const decodeNotice = Schema.decodeUnknownEffect(Schema.toCodecJson(Notice), { onExcessProperty: 'error' });
-const decodeHeard = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeNotice = Schema.decodeUnknownEffect(Schema.toCodecJson(Notice), { onExcessProperty: 'error' });
+const decodeHeard = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
 const held = Server.Handle.use((handle) => handle.get(Target));
 const heard = ({ result }: { readonly result: { readonly structuredContent?: unknown } }) => Effect.flatMap(decodeHeard(result.structuredContent), ({ notices = [] }) => Effect.forEach(notices, (each) => decodeNotice(each)));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { container, installation, instance, open, supervised, target } = SyntheticApplication;
+const UNREAD: typeof Element.InterfaceTree.Type = { sequence: 1, elements: [] };
 const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({ application: installation.name, instance: instance.instance, change, ...(unresponsiveSince !== undefined && { unresponsiveSince }) });
 const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, shown = UNREAD) {
     const { run, events, running } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? shown : { ...shown, elements: [] }) });
@@ -44,7 +44,7 @@ const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, shown
     return { run, running, happen, holding, next: Effect.flatMap(run(Effect.void), heard) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('reports a dialog opened after the last read, and neither a window that read covers nor a toolbar', () =>
     supervised(

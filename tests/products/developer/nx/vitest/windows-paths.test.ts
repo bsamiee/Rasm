@@ -4,12 +4,14 @@ import { Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/vitest-workspace';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');
     return win32Path(await actual());
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('keeps forward slashes in the roots, inputs, and outputs Nx receives for listed, nested, and parent-relative paths', async ({ workspace }) => {
     const graph = await workspace

@@ -2,13 +2,7 @@ import { Array, ByteSize, Context, Effect, Function, Number, Option, Predicate, 
 import { MediaError } from '#/errors';
 import { Rendition } from '#/rendition';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type TargetOptions = { readonly colorSpace?: PredefinedColorSpace | undefined; readonly surface?: Surface | undefined; readonly subject: string };
-
-type EncodeOptions = (typeof Rendition.Ladder.Type)['formats'][number] & TargetOptions & { readonly width: number; readonly crop?: { readonly aspect: number; readonly focus?: typeof Rendition.Focus.Type } | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EXTENT_KEYS = [
     ['naturalWidth', 'naturalHeight'],
@@ -17,7 +11,11 @@ const EXTENT_KEYS = [
     ['width', 'height'],
 ] as const;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type TargetOptions = { readonly colorSpace?: PredefinedColorSpace | undefined; readonly surface?: Surface | undefined; readonly subject: string };
+
+type EncodeOptions = (typeof Rendition.Ladder.Type)['formats'][number] & TargetOptions & { readonly width: number; readonly crop?: { readonly aspect: number; readonly focus?: typeof Rendition.Focus.Type } | undefined };
 
 class Surface {
     readonly colorSpace: PredefinedColorSpace;

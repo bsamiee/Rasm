@@ -4,7 +4,7 @@ import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend(
     'configured',

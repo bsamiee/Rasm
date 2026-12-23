@@ -7,8 +7,6 @@ import type { App } from '#/app';
 
 const afterAge = (age: Duration.Duration) => ({ condition: { type: 'Age', maxAge: Math.ceil(Duration.toSeconds(age)) } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const createR2BucketRules = (
     name: string,
     { accountId, name: bucketName, jurisdiction }: R2Bucket,

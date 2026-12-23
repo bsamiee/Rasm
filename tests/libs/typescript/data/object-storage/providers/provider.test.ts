@@ -4,11 +4,11 @@ import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Array, Effect, Layer, Predicate, Record, Schema, Stream } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Key = Schema.NonEmptyArray(Schema.Literals(['a', 'b', '/'])).check(Schema.isMaxLength(6));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const holding = (initial: Record.ReadonlyRecord<string, string>) => Memory.layer(initial).pipe(Layer.provide(Digest.layerWebCrypto));
 

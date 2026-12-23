@@ -8,7 +8,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Effect, Layer, Option, Result, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WHITE = Color.of(Color.gamuts.sRGB.space, [1, 1, 1]);
 const EXACT = Frame.Fit.cases.Exact.make({});

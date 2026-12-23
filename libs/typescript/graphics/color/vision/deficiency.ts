@@ -6,13 +6,7 @@ import { Array, Function, Number, Option, Order, Record, Schema, Struct, Undefin
 import { Color } from '#/color';
 import { Raster } from '#/image/raster';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Deficiency = (typeof Condition)['Type'];
-
-type Cone = keyof typeof CONES;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONES = { L: { anchors: [475, 575], machado: Option.some(filterDeficiencyProt) }, M: { anchors: [475, 575], machado: Option.some(filterDeficiencyDeuter) }, S: { anchors: [485, 660], machado: Option.none() } } as const satisfies Record<
     string,
@@ -24,8 +18,6 @@ const REDISTRIBUTION = [
     [0.7, 1, 0],
     [0.7, 0, 1],
 ];
-
-// --- [SPACES] --------------------------------------------------------------------------
 
 const FUNDAMENTALS = Array.chunksOf(lms.matrix.SS2000, Struct.keys(CONES).length);
 const FUNDAMENTALS_INV = inv(FUNDAMENTALS);
@@ -47,13 +39,17 @@ const LMS = new ColorSpace({
         ),
 });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Cone = keyof typeof CONES;
 
 const Cone = Schema.Literals(Struct.keys(CONES));
 
 const Severity = Schema.Literals([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]);
 
 const Condition = Schema.TaggedUnion({ Dichromacy: { cone: Cone }, Anomaly: { cone: Cone, severity: Severity }, Monochromacy: {} });
+
+type Deficiency = (typeof Condition)['Type'];
 
 const Deficiency = Object.assign(Condition, {
     Severity,

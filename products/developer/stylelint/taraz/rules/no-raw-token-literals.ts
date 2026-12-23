@@ -4,11 +4,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Kind = ReturnType<typeof Value.colorKind>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const COLOR = 'color';
 const EASING = 'easing-function';
@@ -17,7 +13,11 @@ const BLOCK_DELIMITER = /[\[\]\{\}]/v;
 const fallbacks = (fn: FunctionNode): readonly (readonly ComponentValue[])[] => Value.args(fn).slice(1);
 const OPAQUE: Record.ReadonlyRecord<string, (fn: FunctionNode) => readonly (readonly ComponentValue[])[]> = { attr: fallbacks, env: fallbacks, if: (fn) => Value.branches(fn).map(({ value }) => value), url: () => [], var: fallbacks };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Kind = ReturnType<typeof Value.colorKind>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeTypes = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.ArrayEnsure(Schema.String)]), [Schema.Unknown]));
 

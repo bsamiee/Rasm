@@ -10,18 +10,16 @@ import { NetAddress } from 'effect/net';
 import { OpenRpc, Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Item = Schema.Struct({ id: Schema.String, count: Schema.Int });
 const Catalog = RpcGroup.make(Rpc.make('find', { payload: { id: Schema.String }, success: Item, error: RpcError }), Rpc.make('watch', { payload: { count: Schema.Int }, success: Item, stream: true }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const handlers = Catalog.toLayer({ find: ({ id }) => (id === 'missing' ? RpcError.of({ _tag: 'NotFound', resource: id }, 'find') : Effect.succeed({ id, count: 3 })), watch: ({ count }) => Stream.range(1, count).pipe(Stream.map((index) => ({ id: `item-${index}`, count: index }))) });
 
 const serve = (routes: ReturnType<Endpoint<RpcGroup.Rpcs<typeof Catalog>>['serveHttp']>) => HttpRouter.serve(routes.pipe(Layer.provide(handlers)), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { schema: 'RpcError', error: RpcError, documented: RpcError.openRpcErrors },

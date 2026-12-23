@@ -2,7 +2,7 @@ import { analyze } from '@rasm/nx-metal/executors/analyze/executor';
 import { expect } from 'vitest';
 import { test } from '#/shader-package';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('assigns linked shaders and their include paths to one analysis group, with loose shaders grouped at the workspace root', async ({ workspace, graphed }) => {
     const graph = await graphed();

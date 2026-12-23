@@ -6,7 +6,7 @@ import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const LocalizedAvatar = Html.component({ name: 'LocalizedAvatar', props: Schema.Struct({ name: Schema.String, locale: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
@@ -14,7 +14,7 @@ const LocalizedAvatar = Html.component({ name: 'LocalizedAvatar', props: Schema.
     view: (h) => Messages.Locale(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: (locale) => h.div.attrs(locale).children(DisplayAvatar(h, { props: { name: h.props.name } })) }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { name: 'ipek yılmaz', locale: 'tr', initials: 'İY', dir: 'ltr' },

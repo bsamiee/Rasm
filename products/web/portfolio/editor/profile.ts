@@ -12,14 +12,14 @@ import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const profileFields = { name: { label: 'Display name', placeholder: 'Name or studio' }, introduction: { label: 'Introduction', placeholder: 'Optional', type: 'textarea' }, email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' } } as const satisfies Record.ReadonlyRecord<
     typeof EditorState.ProfileField.Type,
     { readonly label: string; readonly placeholder: string; readonly type?: string }
 >;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Profile = <Msg>(
     h: Html.H<Msg>,

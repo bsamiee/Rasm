@@ -18,7 +18,7 @@ const printed = (args: readonly string[], address: Option.Option<Host.HostPort> 
         Effect.provide([Stdio.layerTest({ args: Effect.succeed(args) }), TestConsole.layer, TestTerminal.layer()]),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('call command', (methods) => {
     methods.effect(

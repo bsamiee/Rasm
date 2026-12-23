@@ -4,11 +4,11 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Option, Schema } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const line = (...words: Array.NonEmptyReadonlyArray<string>) => Recognition.Line.make({ confidence: 1, words: Array.map(words, (text) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(Box.make({ x: 0, y: 0, width: 20, height: 10 })) })) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('recognized text', () => {
     it.for([

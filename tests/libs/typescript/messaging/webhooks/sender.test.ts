@@ -15,7 +15,7 @@ import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { webHandlerClient } from '#/web-handler-client';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const url = new URL('https://hooks.test/sender');
 const origin = 'events.sender.example';
@@ -25,19 +25,17 @@ const secondarySecret = Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD');
 const ed25519Private = Redacted.make('whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=');
 const ed25519Public = Redacted.make('whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=');
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const TypedEvent = Schema.Struct({ type: Schema.Literals(['order.created', 'order.cancelled']), id: Schema.String });
 const typedEndpoint = Endpoint.make({ protocol: Scheme.standard, payload: TypedEvent, eventType: Struct.get('type') });
 const jsonEndpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
 const asymmetricEndpoint = Endpoint.make({ protocol: Scheme.standardAsymmetric('endpoint-123'), payload: Schema.Json });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientResponse, E>) => Result.match(result, { onSuccess: ({ status }) => ['Delivered', status], onFailure: (error) => (HttpClientError.isHttpClientError(error) ? [error.reason._tag, error.response?.status] : error) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DELIVERY]
 
 it.effect.each([
     { status: 299, early: 1, attempts: 1, outcome: ['Delivered', 299], timestamps: ['0'] },
@@ -167,6 +165,8 @@ it.effect(
     }, Effect.provide(layer)),
 );
 
+// --- [TRANSPORT]
+
 it.effect(
     'rejects a destination outside the configured egress policy before transport',
     Effect.fnUntraced(function* () {
@@ -295,6 +295,8 @@ it.effect(
     }, Effect.provide(layer)),
 );
 
+// --- [PREFLIGHT]
+
 it.effect.each([
     { rate: 60, granted: Option.some(60) },
     { rate: 200, granted: Option.some(120) },
@@ -348,6 +350,8 @@ it.effect(
         assert.strictEqual(error._tag, 'IllegalArgumentError');
     }, Effect.provide(layer)),
 );
+
+// --- [CHALLENGES]
 
 it.effect.each([
     { version: 'WEV-v1', pair: Effect.all([Sender.make({ endpoint: jsonEndpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint: jsonEndpoint, secrets: [primarySecret] })]) },

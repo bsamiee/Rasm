@@ -8,7 +8,7 @@ import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep44
 import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
 const SEPARATORS = /[\-._]+/gv;
@@ -18,7 +18,7 @@ const EXACT_OPERATORS = new Set(['==', '===']);
 const LOWER_BOUNDS = EXACT_OPERATORS.union(new Set(['~=', '>=']));
 const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'beta', rc: 'rc' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Table = Schema.Record(Schema.String, Schema.Unknown);
 const Strings = Schema.Array(Schema.String);
@@ -53,7 +53,7 @@ const parseRequirement = (row: string) => {
     return { head, name: normalize(parsed?.groups?.['name'] ?? ''), specifier, marker, bounded: clauses.length > 0, pinned };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const PythonVersionActions: versionActions['Class'] = versionActions({
     manifests: [MANIFEST],

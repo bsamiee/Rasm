@@ -3,11 +3,9 @@ import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlHydrate } from 'effect/ui/html';
 import { HostingError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeState = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hydrate = Effect.fn('hydrate')(function* <Name extends string, Props, EProps, Model, Msg, Events, R, V extends View.Elements, L = unknown, RF = never, RP = never, EP = never>(
     component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & BrowserHost.HtmlRoot<V> & { readonly props: Schema.Codec<Props, EProps> },

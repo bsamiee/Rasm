@@ -4,11 +4,11 @@ import { Html, HtmlCommand } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation, Typeahead } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const OptionRef = Html.ref('ListboxOption', 'div');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Model = Schema.Struct({ active: Schema.Option(Schema.Int), typeahead: Typeahead.State });
 
@@ -31,8 +31,6 @@ const matchKeydown = Match.type<{ readonly event: Html.KeyPayload; readonly orie
     ),
     Match.orElse(() => undefined),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Listbox = {
     of: <A, I>(item: Schema.Codec<A, I>) => {

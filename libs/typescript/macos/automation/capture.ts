@@ -4,7 +4,7 @@ import { Instance } from '#/application/instance';
 import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class RecognizedText extends Schema.Opaque<RecognizedText>()(Schema.Struct({ text: Schema.String, frame: Element.Frame, imageFrame: Element.Frame, enabled: Schema.Boolean })) {}
 class RecognizedBarcode extends Schema.Opaque<RecognizedBarcode>()(Schema.Struct({ payload: Schema.optionalKey(Schema.String), symbology: Schema.String, frame: Element.Frame })) {}

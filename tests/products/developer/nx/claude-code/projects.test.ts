@@ -4,13 +4,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const PACKAGE = { 'plugins/delegate/package.json': '{ "name": "@acme/delegate", "private": true }' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { plugin: 'a plugin its manifest versions', project: 'delegate', files: { 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }' }, tags: ['release'], targets: ['attach', 'check', 'clean', 'install', 'pack'] },

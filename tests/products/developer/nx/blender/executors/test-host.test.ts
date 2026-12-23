@@ -9,21 +9,17 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
 
 const ARCHIVE = 'apps/marker/marker_tools-1.2.3.zip';
 const SUPPORT = 'tests/support/python/blender_host';
 const SCRIPT = 'rasm-blender-pytest';
 const CASE = 'tests/apps/marker/bench_render.py::test_render';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const decodeArguments = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
@@ -84,7 +80,7 @@ exec node --input-type=module -e '
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('session', () => {
     test('opens the packed archive in the chosen Blender and hands forwarded words to pytest alone', async ({ workspace, suites }) => {

@@ -4,7 +4,7 @@ import { MIMEType } from 'whatwg-mimetype';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Extent = Schema.Struct({ width: Positive, height: Positive });
@@ -20,7 +20,7 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeOptions = Schema.decodeEffect(Options);
 const isRefusal = Schema.is(Refusal);

@@ -3,15 +3,13 @@ import { Array, Cause, Data, Duration, Effect, Formatter, Option, Schema, String
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { ExtensionError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Want = Data.TaggedEnum<{ Said: { readonly value: string }; Present: { readonly value: string }; Absent: { readonly value: string }; Item: { readonly value: string } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LOAD = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Want = Data.TaggedEnum<{ Said: { readonly value: string }; Present: { readonly value: string }; Absent: { readonly value: string }; Item: { readonly value: string } }>;
 
 class Control extends Schema.Opaque<Control>()(
     Schema.Struct({
@@ -26,19 +24,6 @@ class Control extends Schema.Opaque<Control>()(
         children: Schema.suspend((): Schema.Codec<Control> => Control).pipe(Schema.Array, Schema.optionalKey),
     }),
 ) {}
-
-const decodeAnswer = Schema.decodeEffect(
-    Schema.fromJsonString(
-        Schema.Struct({
-            extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-            pages: Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
-            extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-            snapshot: Schema.optionalKey(Control),
-        }),
-    ),
-);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
     static readonly Control = Control;
@@ -159,6 +144,19 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         return Effect.flatMap(this.read, (controls) => Effect.fromOption(select(controls), () => new Cause.NoSuchElementError(`${this.url} ${missing}`)));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAnswer = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+            pages: Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
+            extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+            snapshot: Schema.optionalKey(Control),
+        }),
+    ),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -9,14 +9,14 @@ import { Array, Effect, Equal, FileSystem, Match, Option, type PlatformError, Pr
 import { CMakeLists } from '#/cmake-lists';
 import type { CMakeTree } from '#/cmake-tree';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SOURCES = ['default', '^default'] as const;
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'metal', CUDA: 'metal', OpenCL: 'metal', OpenGL: 'metal' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '-framework\\s+(?:Metal(?:FX)?|AppKit|UIKit)\\b|\\.app/Contents/+(?:Frameworks|MacOS)(?:[/;"]|$)': 'metal' };
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
@@ -56,17 +56,26 @@ const declareMembers = (workspaceRoot: string, lists: CMakeLists, binary = '.', 
     );
 };
 
-const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: string, source: CMakeTree, testable: ReadonlySet<string>, hostPackages: Record.ReadonlyRecord<string, string>, hostLinks: Record.ReadonlyRecord<string, string>, context: Plugin<Options>['Context']) {
+const readPreset = Effect.fnUntraced(function* (
+    preset: string,
+    binaryDir: string,
+    environment: (key: string) => string | undefined,
+    source: CMakeTree,
+    testable: ReadonlySet<string>,
+    hostPackages: Record.ReadonlyRecord<string, string>,
+    hostLinks: Record.ReadonlyRecord<string, string>,
+    context: Plugin<Options>['Context'],
+) {
     const fs = yield* FileSystem.FileSystem;
     const { workspaceRoot } = context;
     const reply = yield* source.reply(binaryDir);
-    const [tested, vcpkg] = yield* Effect.all([reply.failed === undefined && testable.has(preset) ? reply.tested : Effect.succeed(new Map<string, boolean>()), reply.vcpkg], UNBOUNDED);
+    const [tested, vcpkg] = yield* Effect.all([reply.failed === undefined && testable.has(preset) ? reply.tested : Effect.succeed(new Map<string, boolean>()), reply.vcpkg(environment)], UNBOUNDED);
     const { ports, triplets, tripletRoots } = Option.getOrElse(vcpkg, () => ({ ports: [], triplets: [], tripletRoots: [] }));
     const selectedTriplets = new Set(triplets);
     const overlayRoots = new Set(tripletRoots);
     const rooted = [
         ...reply.projects.map(({ directories, ...p }) => ({ ...p, manifest: posix.join(p.root, CMakeLists.filename), artifacts: Array.empty<string>(), tested: directories.some(({ directory }) => tested.has(directory)), appRuntimeTests: directories.some(({ directory }) => tested.get(directory) === true) })),
-        ...ports.map((port) => ({ ...port, manifest: posix.join(port.root, 'vcpkg.json'), install: false, tested: false, appRuntimeTests: false })),
+        ...ports.map((port) => ({ ...port, install: false, tested: false, appRuntimeTests: false })),
     ];
     const folder = reply.built('.');
     const targets = [...reply.targets, ...reply.imported];
@@ -180,7 +189,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const { configures, planned } = presets;
     const testable = new Set(planned.filter(({ test }) => test !== undefined).map(Struct.get('configure')));
     const hostPackages: Record.ReadonlyRecord<string, string> = { ...DEFAULT_HOST_PACKAGES, ...options.hostPackages };
-    const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => presets.replyFolder(preset).pipe(Effect.flatMap((folder) => readPreset(preset, folder, source, testable, hostPackages, options.hostLinks, context))), UNBOUNDED));
+    const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => presets.replyFolder(preset).pipe(Effect.flatMap((folder) => readPreset(preset, folder, (key) => presets.environmentValue(preset, key), source, testable, hostPackages, options.hostLinks, context))), UNBOUNDED));
     const byPreset = new Map(readings.map((r) => [r.preset, r] as const));
     const caches = readings.flatMap(({ folder, cachePatterns }) => [folder, ...cachePatterns]);
     const claimed = new Set([...caches, ...configures.map((name) => NxWorkspace.relativize(workspaceRoot, presets.binaryDir(name)))].flatMap(NxWorkspace.ancestorsOrSelf));
@@ -496,7 +505,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             '.gitignore',
             ...listed.map(({ lists }) => lists.file),
             ...[...ports.values()].flatMap(Struct.get('sources')).filter(NxWorkspace.isContained),
-            ...[...overlays.keys()].map((root) => posix.join(root, 'vcpkg.json')),
+            ...[...ports.values()].flatMap(({ members }) => members.map(Struct.get('manifest'))),
             ...readings.flatMap(({ members }) => members.map(Struct.get('manifest'))),
             ...graphInputs.filter(NxWorkspace.isContained),
         ]),

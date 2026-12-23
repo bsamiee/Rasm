@@ -6,6 +6,6 @@ import hosting from '#/hosting.config';
 import { app } from '#/server/app';
 import { Tables } from '#/server/tables';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 export default serve(hosting, ({ DB, BUCKET }) => Catalog.layer(Tables.catalog, DB).pipe(Layer.merge(BUCKET), app, Identity.provide(hosting.access, { development: import.meta.env.DEV })));

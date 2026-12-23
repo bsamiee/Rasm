@@ -1,4 +1,4 @@
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PASSAGES = {
     latin: '“The architectural archive records detailed specifications for clerestory glazing, thermal bridges, and daylight studies. Office fit-outs require flexible furniture layouts and precise typographic hierarchy. AVATAR lettering and efficient floor plans illustrate the brief.” ',

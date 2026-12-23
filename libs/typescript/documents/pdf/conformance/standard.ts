@@ -2,19 +2,7 @@ import { Array, DateTime, Equal, Option, pipe, Record, Schema, String, Struct, U
 import type { CheckOnlyLevel, Level } from 'kura-pdf-wasm';
 import type { ValidationProfile } from '#/conformance/page-validation';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Standard = typeof Standard.Type;
-
-type Levels = Exclude<Level, 'none'> | CheckOnlyLevel | `${ValidationProfile}` | 'ua2';
-
-type Families = Record.ReadonlyRecord<string, { readonly spelling: string; readonly parts: Record.ReadonlyRecord<string, readonly string[]> }>;
-
-type Facts<F extends Families> = {
-    readonly [K in keyof F & string as { readonly [P in keyof F[K]['parts'] & (string | number)]: `${F[K]['spelling']}${P}${F[K]['parts'][P][number]}` }[keyof F[K]['parts'] & (string | number)]]: { readonly family: K; readonly part: number; readonly conformance: Option.Option<string> };
-};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ROLES = {
     Part: { valueType: 'Integer', noun: 'part', value: ({ part }) => Option.some(`${part}`) },
@@ -52,7 +40,15 @@ const FAMILIES = {
     UA: { spelling: 'ua', parts: { 1: [''], 2: [''] }, namespace: 'http://www.aiim.org/pdfua/ns/id/', prefix: 'pdfuaid', properties: { part: 'Part', rev: 'Revision' }, modified: Option.none<string>(), editions: new Map([[2, 2024]]), extended: [] },
 } as const satisfies Record<string, Families[string] & { readonly namespace: string; readonly prefix: string; readonly properties: Record.ReadonlyRecord<string, keyof typeof ROLES>; readonly modified: Option.Option<string>; readonly editions: ReadonlyMap<number, number>; readonly extended: readonly number[] }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Levels = Exclude<Level, 'none'> | CheckOnlyLevel | `${ValidationProfile}` | 'ua2';
+
+type Families = Record.ReadonlyRecord<string, { readonly spelling: string; readonly parts: Record.ReadonlyRecord<string, readonly string[]> }>;
+
+type Facts<F extends Families> = {
+    readonly [K in keyof F & string as { readonly [P in keyof F[K]['parts'] & (string | number)]: `${F[K]['spelling']}${P}${F[K]['parts'][P][number]}` }[keyof F[K]['parts'] & (string | number)]]: { readonly family: K; readonly part: number; readonly conformance: Option.Option<string> };
+};
 
 const { levels, facts } = pipe(
     FAMILIES,
@@ -73,12 +69,7 @@ const designation = (standard: typeof Literals.Type) => {
     return Record.values<string, keyof typeof ROLES>(properties).includes('Revision') ? name : UndefinedOr.match(editions.get(part), { onUndefined: () => name, onDefined: (year) => `${name}:${year}` });
 };
 
-const identification = (standard: typeof Literals.Type) => {
-    const { family, part, conformance } = facts[standard];
-    const { namespace, prefix, properties, editions } = FAMILIES[family];
-    const identified = { part, conformance, designation: designation(standard), edition: Option.fromUndefinedOr(editions.get(part)) };
-    return { namespace, prefix, properties: Record.map<string, keyof typeof ROLES, Option.Option<string>>(properties, (role) => ROLES[role].value(identified)) };
-};
+type Standard = typeof Standard.Type;
 
 const Standard = Object.assign(Literals, {
     facts,
@@ -119,6 +110,15 @@ const Standard = Object.assign(Literals, {
         );
     },
 });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const identification = (standard: typeof Literals.Type) => {
+    const { family, part, conformance } = facts[standard];
+    const { namespace, prefix, properties, editions } = FAMILIES[family];
+    const identified = { part, conformance, designation: designation(standard), edition: Option.fromUndefinedOr(editions.get(part)) };
+    return { namespace, prefix, properties: Record.map<string, keyof typeof ROLES, Option.Option<string>>(properties, (role) => ROLES[role].value(identified)) };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

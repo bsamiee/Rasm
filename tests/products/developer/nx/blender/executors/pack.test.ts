@@ -15,11 +15,11 @@ import { Zip } from 'effect/encoding';
 import { HttpRouter, HttpServer, HttpStaticServer } from 'effect/http';
 import { vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
 
 const it = makeMethods(Workspace.it);
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLUGIN = import.meta.resolve('@rasm/nx-blender/package.json');
 const IGNORED = 'node_modules\ncache\nindex\npacked\n';
@@ -27,8 +27,6 @@ const SOURCES = { 'blender_manifest.toml': 'schema_version = "1.0.0"\nid = "mark
 const LINUX = 'shapes-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl';
 const MACOS = 'shapes-1.0.0-cp313-cp313-macosx_11_0_arm64.whl';
 const BUNDLED = 'numpy_core-2.0.0-py3-none-any.whl';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const pyproject = (name: string, dependencies: readonly string[] = [], python = '==3.13.*') => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "${python}"\ndependencies = ${Formatter.formatJson(dependencies)}\n`;
 const extension = (root: string, project?: string) => ({ ...Record.mapEntries(SOURCES, (content, path) => [join(root, path), content]), ...(project !== undefined && { [join(root, 'pyproject.toml')]: project }) });
@@ -90,7 +88,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('archive', () => {
     it('holds the sources of an extension whose folder is also a glob, at the one path its target declares', async ({ workspace }) => {

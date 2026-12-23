@@ -7,19 +7,17 @@ import { Array, Data, Effect, Option, Order, Predicate, Record, Schema, String, 
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const extensions = { project: 'uproject', plugin: 'uplugin' };
+const descriptorGlob = `**/*.{${Object.values(extensions).join(',')}}`;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Descriptor = Data.TaggedEnum<{
     Project: { readonly file: string; readonly root: string; readonly name: string; readonly manifest: Manifest; readonly probe: Effect.Success<ReturnType<typeof Engine.probe>> };
     Plugin: { readonly file: string; readonly root: string; readonly name: string; readonly manifest: Manifest };
 }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const extensions = { project: 'uproject', plugin: 'uplugin' };
-const descriptorGlob = `**/*.{${Object.values(extensions).join(',')}}`;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Descriptor = Data.taggedEnum<Descriptor>();
 
@@ -29,7 +27,7 @@ const folders = ({ AdditionalPluginDirectories }: Manifest) => ['Plugins', ...Ad
 
 const majorMinor = (version: string | undefined) => Array.fromNullishOr(/^(?:UE_)?(?<release>\d+\.\d+)/v.exec(version?.trim() ?? '')?.groups?.['release']);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

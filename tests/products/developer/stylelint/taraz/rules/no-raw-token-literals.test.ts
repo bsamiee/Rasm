@@ -1,6 +1,6 @@
 import { testRule } from '#/test-rule';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 testRule('no-raw-token-literals', {
     setting: [true, { types: ['string'] }],

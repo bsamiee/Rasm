@@ -9,9 +9,11 @@ import { Span } from '@rasm/typography/text/span';
 import { Array, Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STACK = Face.open(Face.Source.make({ data: syntheticFont() })).pipe(Effect.map((face) => FontStack.of([face])));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto), { excludeTestServices: true })('text-transform', (methods) => {
     methods.effect.each([

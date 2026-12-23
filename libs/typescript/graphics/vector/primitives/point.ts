@@ -1,17 +1,13 @@
 import { Number, Option, pipe, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })) {
-    // --- [CONSTRUCTORS]
-
     static readonly zero: Point = { x: 0, y: 0 };
     static readonly of = (x: number, y: number): Point => ({ x, y });
     static readonly polar = (angle: number, radius: number): Point => ({ x: radius * Math.cos(angle), y: radius * Math.sin(angle) });
     static readonly fromTuple = ([x = 0, y = 0]: readonly number[]): Point => ({ x, y });
     static readonly toTuple = ({ x, y }: Point): [number, number] => [x, y];
-
-    // --- [ALGEBRA]
 
     static readonly add = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
     static readonly subtract = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });

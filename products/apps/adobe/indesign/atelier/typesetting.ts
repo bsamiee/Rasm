@@ -13,16 +13,12 @@ import { Array, Cause, Effect, flow, Match, Number, Option, Predicate, Record, S
 
 type Requested = Option.Option<Parameters<typeof TextSettings.change>[1]>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Steps extends Schema.Opaque<Steps>()(Schema.Struct({ kerning: TextSettings.thousandths, baselineShift: Schema.Finite })) {}
 const isElongated = ParagraphStyle.fields.kashida.schema.elongated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const typesetSelection = (settings: Requested) => Effect.flatMap(InDesign.selection.pipe(Effect.flatMap(InDesign.textOf)), (text) => Option.match(settings, { onNone: () => TextSettings.read(text), onSome: (requested) => TextSettings.change(text, requested) }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const typesetting = (dialogs: Effect.Effect<void, ObjectModelError, Scope.Scope | InDesign>) =>
     Effect.fnUntraced(function* (root: HTMLElement, fork: <A, E extends Error>(work: Effect.Effect<A, E, InDesign>) => void) {

@@ -10,7 +10,7 @@ import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
 import { Effect, Option, Result, Schema, SchemaIssue } from 'effect';
 import { memoryRegistry } from '#/memory-registry';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const fieldOptions = (rule: MessageInitShape<typeof FieldRulesSchema>) => {
     const options = create(FieldOptionsSchema);
@@ -51,7 +51,7 @@ const validatedFile = createFileRegistry(
 const Inventory = Option.fromUndefinedOr(validatedFile.getMessage('audit.inventory.Inventory')).pipe(Option.getOrThrow);
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'refuses a message of another type whose fields look the same',

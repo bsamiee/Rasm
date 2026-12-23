@@ -9,7 +9,17 @@ import { Array, Cause, Effect, Formatter, HashMap, Option, Order, Ref, Result, S
 import { RpcTest } from 'effect/rpc';
 import { TestConsole } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeLocator = Schema.encodeSync(InterfaceDescription.LocatorPath);
+const decodeTree = Schema.decodeUnknownSync(Element.InterfaceTree);
+const encodeTree = Schema.encodeSync(Element.InterfaceTree);
+const stated = (failure: unknown) => {
+    assertInstanceOf(failure, SearchError);
+    return Struct.pick(failure, ['subject', 'reason', 'query', 'candidates']);
+};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TOOLBAR = [['toolbar', 'tool']] as const;
 const CHOICE = Array.append(TOOLBAR, ['choice', 'tool'] as const);
@@ -26,20 +36,7 @@ const TOOLS = [
     { id: 'pen', label: 'Pen', shortcut: { key: 'p', modifiers: [] }, help: 'Draw a path' },
     { id: 'hand', label: 'Hand', shortcut: { key: 'h', modifiers: [] }, help: 'Pan the view' },
 ] as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodeLocator = Schema.encodeSync(InterfaceDescription.LocatorPath);
-const decodeTree = Schema.decodeUnknownSync(Element.InterfaceTree);
-const encodeTree = Schema.encodeSync(Element.InterfaceTree);
-
 const interning = (refs: HashMap.HashMap<string, number>) => (locators: readonly string[]) => Effect.forEach(locators, (locator) => refs.pipe(HashMap.get(locator), Effect.fromOption));
-
-const stated = (failure: unknown) => {
-    assertInstanceOf(failure, SearchError);
-    return Struct.pick(failure, ['subject', 'reason', 'query', 'candidates']);
-};
-
 const toolbarSource = Effect.fnUntraced(function* (script: readonly (typeof TOOLS)[number][] = []) {
     const held = yield* Ref.make<(typeof TOOLS)[number]>(TOOLS[0]);
     return {
@@ -64,7 +61,7 @@ const recordingSource = (root: typeof InterfaceDescription.LocatorPath.Type, kin
     operate: (operation: typeof InterfaceDescription.Operation.Type) => Ref.update(operated, Array.append(operation)),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('InterfaceDescription schema', () => {
     it('writes a locator as the role and identifier of each segment, outermost first', () => {

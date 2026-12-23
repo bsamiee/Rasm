@@ -8,11 +8,7 @@ import { ColorError } from '#/errors';
 import { Lut } from '#/image/lut';
 import { Raster } from '#/image/raster';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Cube = readonly [path: string, text: string];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PIXELS = Float64Array.from(Raster.ramps.flat());
 
@@ -20,9 +16,9 @@ const BARS = Array.flatMap(Raster.ramps, () => colorSpace['lab-d65'].range.map((
 
 const NATIVE = Record.keys(colorSpace).filter((id) => Predicate.isNotNull(colorspace(id)));
 
-const isRgb = Schema.is(Schema.instanceOf(RGBColorSpace));
+// --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [MODELS] --------------------------------------------------------------------------
+type Cube = readonly [path: string, text: string];
 
 const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
 
@@ -81,6 +77,8 @@ class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isRgb = Schema.is(Schema.instanceOf(RGBColorSpace));
 
 const native = (space: ColorSpace) => {
     const held = Array.zip(

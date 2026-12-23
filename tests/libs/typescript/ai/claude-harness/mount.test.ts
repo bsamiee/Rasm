@@ -7,7 +7,7 @@ import type { Args, EngineInterface, EventName, EventResult, Frozen, ModelComple
 import { Array, Channel, Chunk, Context, Effect, Fiber, FiberDiagnostics, Formatter, Layer, Match, MutableRef, Number, Option, Predicate, Record, Result, Schema, Stream } from 'effect';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const meta = <N extends EventName>(event: N, plugin: string) => ({ event, signal: new AbortController().signal, origin: { plugin, tier: 'core' as const }, budget: { ms: 0, remainingMs: Infinity }, trace: [], is: (name: string) => event === name });
 const promptInput = (text: string): Args<'prompt.submit'> => ({ text, wait: true, origin: { kind: 'composer' } });
@@ -136,7 +136,7 @@ const registry = () => {
     return { host, registered, disposed };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('mounted lifecycle', () => {
     it.effect('starts its layer at the first dispatch, once for dispatches at the same time', () =>

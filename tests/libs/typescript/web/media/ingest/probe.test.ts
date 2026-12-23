@@ -5,11 +5,11 @@ import { Rendition } from '@rasm/web-media/rendition';
 import { Duration, Effect, Option } from 'effect';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 4, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] }), concurrency: 1, buckets: 4 } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { signal: 'signed PCM frames, scaled to the loudest', samples: [0, 8192, -32_768, 0, 16_384, -8192, 0, 0], peaks: [64, 255, 128, 0] },

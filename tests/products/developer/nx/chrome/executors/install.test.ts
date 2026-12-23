@@ -6,7 +6,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('installs', ({ workspace }) => async (build?: { readonly folder: string; readonly manifest?: object }) => {
     vi.spyOn(console, 'log').mockReturnValue(undefined);
@@ -24,7 +24,7 @@ const test = Workspace.it.extend('installs', ({ workspace }) => async (build?: {
     return readFileSync(join(workspace.root, 'devtools.txt'), 'utf-8').trimEnd().split('\n');
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { extension: 'the build output containing spaces', build: { folder: '.artifacts/clipper build' }, folder: '.artifacts/clipper build' },

@@ -3,7 +3,7 @@ import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const row = (find: string, replace: string) => ({ message: 'rejected', find, replace }) as const;
 const short = Template.table([

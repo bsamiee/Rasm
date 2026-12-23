@@ -3,11 +3,11 @@ import { Array } from 'effect';
 import { CodePointSetBuilder, CodePointSetData, GraphemeClusterSegmenter, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, SentenceSegmenter, WordSegmenter } from 'icu';
 import { dictionaries } from 'icu/dictionaries';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const NORMAL = { strictness: LineBreakStrictness.Normal, wordOption: LineBreakWordOption.Normal } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('icu', () => {
     it('answers static, instance, and getter predicates with booleans', () => {

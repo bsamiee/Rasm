@@ -7,7 +7,7 @@ import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { Spectrum } from '#/spectral/spectrum';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('Pigment')(
     Schema.Struct({ absorption: Spectrum, scattering: Spectrum }).check(
@@ -16,13 +16,9 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
         }),
     ),
 ) {
-    // --- [SCHEMAS]
-
     static readonly Mixture = Schema.NonEmptyArray(Schema.Tuple([Pigment, Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))]))
         .check(Schema.makeFilter((stops) => Number.sumAll(stops.map(([, concentration]) => concentration)) > 0 || 'concentrations total above zero'))
         .pipe(Schema.brand('Mixture'));
-
-    // --- [CONSTRUCTORS]
 
     static readonly fromReflectance = (reflectance: Spectrum): Pigment => Pigment.#scattered(reflectance, 1);
 

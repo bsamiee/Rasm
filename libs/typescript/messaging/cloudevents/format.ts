@@ -2,7 +2,7 @@ import { Data, Function, Option, Result } from 'effect';
 import { CloudEventError } from '#/errors';
 import type { CloudEvent } from '#/event';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class EventFormat<A = CloudEvent, W extends string | Uint8Array = string | Uint8Array> extends Data.Class<{
     readonly mediaType: string;

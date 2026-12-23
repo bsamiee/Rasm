@@ -6,14 +6,14 @@ import { Formatter, Predicate, Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/playwright-workspace';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = test.extend('counter', ({ scratch }) => {
     const file = join(scratch('playwright-config-'), 'loads');
     return { loads: () => (existsSync(file) ? readFileSync(file, 'utf-8').length : 0), source: `require('node:fs').appendFileSync(${Formatter.formatJson(file)}, 'x');\n` };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('makes a project of a config in each module format beside a project.json or a package.json the workspaces list, and of no other', async ({ workspace }) => {
     const graph = await workspace

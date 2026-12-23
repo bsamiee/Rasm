@@ -7,11 +7,11 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Record, Result, Schema, Struct } from 'effect';
 import { Metal } from '#/metal';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) })) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

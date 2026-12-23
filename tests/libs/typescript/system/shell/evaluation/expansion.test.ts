@@ -6,7 +6,7 @@ import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, R
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const anyUnknown = { prefix: '', suffix: '' };
 const values = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals(['a', 'b c', ' ', '*', ':', '/', '.txt', '', '\n', '-'])), { maxLength: 3 }), (parts) => parts.join(''));
@@ -67,8 +67,6 @@ const words = Arbitrary.map(
 );
 const segment = Arbitrary.schema(Schema.Literals(['a', 'b', 'dir', '.', '..', 'a[1]', 'space name']));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const shapeOf = Match.typeTags<ReturnType<Script['expand']>['expansion']>()({
     Refused: ({ origin }) => ({ refused: origin._tag }),
     Expanded: ({ fields }) =>
@@ -115,7 +113,7 @@ const fieldOf = Effect.fnUntraced(function* (word: string, startup?: string) {
     return Option.getOrThrow(expansion._tag === 'Expanded' ? Array.head(expansion.fields) : Option.none());
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(installedDialects.layer, { excludeTestServices: true })('expansion', (it) => {
     it.effect.each<{ readonly shell: string; readonly word: string; readonly shape: unknown; readonly exact: boolean; readonly lacking?: { readonly feature: Parameters<Script['dialect']['supports']>[0]; readonly shape: unknown; readonly exact?: boolean } } & Parameters<typeof expandBesideRun>[2]>([

@@ -9,26 +9,6 @@ import { Array, Effect, Match, Option, Predicate, Schema, Struct } from 'effect'
 
 type Expression = string | { readonly op: '||' | '&&'; readonly left: Expression; readonly right: Expression } | { readonly test: Expression; readonly consequent: Expression; readonly alternate: Expression };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BOUND = { a: 'ink', b: 'paper', c: 'bleed', d: 'slug' } as const;
-const BINDINGS = Struct.keys(BOUND).reduce<readonly Readonly<Record<string, 0 | string>>[]>(
-    (rows, key) =>
-        rows.flatMap((row) => [
-            { ...row, [key]: 0 },
-            { ...row, [key]: BOUND[key] },
-        ]),
-    [{}],
-);
-const MODERN = [
-    { named: 'reserved words as member names', code: 'const preferences = {default: {delete: (a,b) => a-b}}; const style = {class: 12, new: 5}; preferences.default.delete(style.class, style.new);', expected: 7 },
-    { named: 'reserved member name after comment holding dot', code: 'const preset = {default: "high"}; preset./* from a.b */default;', expected: 'high' },
-    { named: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; row.default + 10 * row.new + 100 * row.in;', expected: 321 },
-    { named: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; override || preset && preset.default;', expected: 'print' },
-] as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Expression: Schema.Codec<Expression> = Schema.Union([
     Schema.Literals(['a', 'b', 'c', 'd']),
     Schema.Struct({ op: Schema.Literals(['||', '&&']), left: Schema.suspend(() => Expression), right: Schema.suspend(() => Expression) }),
@@ -52,7 +32,25 @@ const printed: (expression: Expression) => string = Match.type<Expression>().pip
 );
 const evaluated = (code: string) => Array.map(BINDINGS, (bound): unknown => runInNewContext(`var x;\n${code}\nx;`, { ...bound }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const BOUND = { a: 'ink', b: 'paper', c: 'bleed', d: 'slug' } as const;
+const BINDINGS = Struct.keys(BOUND).reduce<readonly Readonly<Record<string, 0 | string>>[]>(
+    (rows, key) =>
+        rows.flatMap((row) => [
+            { ...row, [key]: 0 },
+            { ...row, [key]: BOUND[key] },
+        ]),
+    [{}],
+);
+const MODERN = [
+    { named: 'reserved words as member names', code: 'const preferences = {default: {delete: (a,b) => a-b}}; const style = {class: 12, new: 5}; preferences.default.delete(style.class, style.new);', expected: 7 },
+    { named: 'reserved member name after comment holding dot', code: 'const preset = {default: "high"}; preset./* from a.b */default;', expected: 'high' },
+    { named: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; row.default + 10 * row.new + 100 * row.in;', expected: 321 },
+    { named: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; override || preset && preset.default;', expected: 'print' },
+] as const;
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ExtendScript.lower, () => {
     it.effect.each(MODERN)(

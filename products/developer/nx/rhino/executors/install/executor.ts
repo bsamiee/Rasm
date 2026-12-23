@@ -10,7 +10,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Cause, Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Predicate, Schema, String, UndefinedOr } from 'effect';
 import { Yaml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const APPLICATION_SUPPORT = join('Library', 'Application Support');
 const MANIFEST = 'manifest.yml';
@@ -19,12 +19,12 @@ const RHINO_PLUGINS = PathFilter.select('**/*.rhp');
 const GH2_COMPLIANCE_CACHES = ['RhinoPluginExclude.txt', 'RhinoPluginInclude.txt'] as const;
 const NEWLINE = /\r?\n/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String.check(Schema.isPattern(/^[\w\-]+$/v)) }));
 const decodeVersion = Schema.decodeEffect(Schema.Trim.check(Schema.isPattern(/^[0-9A-Za-z][+\-.0-9A-Za-z]*$/v)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const installYak = executor(Schema.Struct({ name: Schema.NonEmptyString.annotate({ description: 'Name of the Rhino package being installed' }) }).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ name, __unparsed__ }, { files, root }) {
     const host = platform === 'darwin' || platform === 'win32' ? platform : yield* new Cause.IllegalArgumentError(`Yak packages install on darwin or win32, not ${platform}`);

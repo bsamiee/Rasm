@@ -3,11 +3,11 @@ import { bundleScript } from '@rasm/extendscript/vite';
 import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
 import { Cause, Context, Effect, Function, Layer, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REACHED = 'reached Acrobat';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class Acrobat extends Context.Service<Acrobat>()('@rasm/test-acrobat/suppress-dialogs.test/Acrobat', {
     make: Effect.map(
@@ -45,7 +45,7 @@ class Acrobat extends Context.Service<Acrobat>()('@rasm/test-acrobat/suppress-di
     ),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Acrobat, Acrobat.make))('suppressDialogs', (it) => {
     it.effect.each([

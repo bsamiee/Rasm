@@ -9,14 +9,14 @@ import { McpSchema, Tool, Toolkit } from 'effect/ai';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 import { SampleServer } from '#/sample-server';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Event extends Schema.Opaque<Event>()(Schema.Struct({ name: Schema.String, target: Schema.OptionFromOptionalKey(Schema.String), detail: Schema.OptionFromOptionalKey(Schema.Json) })) {}
 const EventRpcs = RpcGroup.make(Rpc.make('events', { success: Event, error: Schema.ErrorInstance(), stream: true }));
 const Plugin = Toolkit.make(Tool.make('unique', { description: 'Plugin-only tool', parameters: Schema.Struct({ destination: Schema.optionalKey(Schema.String) }), success: Schema.String }), Tool.make('ask_peer', { description: 'Requests more input', success: Schema.String, failure: McpSchema.InputRequired }));
 const Notice = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ upstream: Schema.String, event: Schema.String, target: Schema.String, detail: Schema.Json })) }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const linked = Effect.fnUntraced(function* ({ silent = [], route = (offered) => Effect.succeed(Array.headNonEmpty(offered)) }: { readonly silent?: readonly Stream.Stream<readonly Upstream<string>[]>[]; readonly route?: Parameters<typeof Upstream.serve<[string], never>>[1]['route'] } = {}) {
     const [calls, events] = yield* Effect.all([Ref.make(Array.empty<string>()), Queue.unbounded<Event>()]);
@@ -55,7 +55,7 @@ const linked = Effect.fnUntraced(function* ({ silent = [], route = (offered) => 
     return { client, handle: yield* Effect.fromOption(SampleServer.issued(line)), calls, peers, connect, events };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('linked plugin', () => {
     it.live(

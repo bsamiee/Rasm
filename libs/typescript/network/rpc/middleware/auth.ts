@@ -3,17 +3,17 @@ import { Headers } from 'effect/http';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BEARER_PATTERN = /^[\t ]*bearer[\t ]+(?<token>[\u{21}-\u{7E}]+)[\t ]*$/iv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ServerContext = Parameters<RpcMiddleware.RpcMiddleware<never, RpcError, never>>[1];
 
 type AuthId<I, Name extends string> = RpcMiddleware.ServiceClass<never, Name, I, typeof RpcError, never, never, false> extends abstract new (_: never) => infer Id ? Id : never;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BEARER_PATTERN = /^[\t ]*bearer[\t ]+(?<token>[\u{21}-\u{7E}]+)[\t ]*$/iv;
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Auth = <I, S, const Name extends string>(tag: Context.Key<I, S>, id: Name) => {
     const middleware = RpcMiddleware.Service<AuthId<I, Name>, { readonly provides: I }>()(id, { error: RpcError });

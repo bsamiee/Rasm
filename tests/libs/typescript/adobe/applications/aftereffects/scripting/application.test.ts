@@ -6,7 +6,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Effect, Option, Struct } from 'effect';
 import { FakeAfterEffects, afterEffectsTestLayer } from '#/fake-after-effects';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(afterEffectsTestLayer, { buildPerTest: true })('AfterEffects', (it) => {
     it.effect(

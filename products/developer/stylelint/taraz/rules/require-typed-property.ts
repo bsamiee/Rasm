@@ -5,7 +5,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DEPENDENT_UNIT = /^(?:r?(?:cap|ch|em|ex|ic|lh)|cq(?:[bhiw]|max|min))$/iv;
 const KEYWORD = /^[\-a-z]+$/iv;

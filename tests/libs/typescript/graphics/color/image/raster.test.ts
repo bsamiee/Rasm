@@ -4,15 +4,14 @@ import { spaces } from 'colorjs.io/fn';
 import { Option, Result } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const RGB = Opaque.make({ order: ['r', 'g', 'b'] });
 const RGBA = Straight.make({ order: ['r', 'g', 'b', 'a'] });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const pixel = (channels: Raster['channels'], data: Raster['data'], space: Raster['space'] = spaces.sRGB) => Raster.make({ width: 1, height: 1, space, channels, data });
 
 // --- [TESTS] ---------------------------------------------------------------------------

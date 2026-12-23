@@ -7,7 +7,7 @@ import shSyntax from 'sh-syntax/package.json' with { type: 'json' };
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const BrowserLoad = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schema.String), left: Schema.Array(Schema.String), syntax: Schema.Unknown }));
 const unit = Arbitrary.schema(
@@ -28,7 +28,7 @@ const heredocs = [
     { opening: "<<$'EOF'", closing: 'EOF', prefix: '', source: (held: string) => template`rec <<$'EOF'\n<${held}>\nEOF\n` },
 ] as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(installedDialects.layer, { excludeTestServices: true })('shell', (it) => {
     it.effect.prop(

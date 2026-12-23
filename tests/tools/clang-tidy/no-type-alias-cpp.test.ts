@@ -5,17 +5,15 @@ import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Array, Effect, Schema, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CONFIG = fileURLToPath(new URL('../../../sgconfig.yml', import.meta.url));
 const RULES = fileURLToPath(new URL('../../../tools/ast-grep/rules/cpp/no-type-alias-cpp.yml', import.meta.url));
 const MARKER = /\/\/ (?<ruleId>no-[\w\-]+)$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const decodeFindings = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ ruleId: Schema.String, range: Schema.Struct({ start: Schema.Struct({ line: Schema.Int }) }) }))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('native alias rules under the workspace scan configuration', (methods) => {
     methods.effect.each([

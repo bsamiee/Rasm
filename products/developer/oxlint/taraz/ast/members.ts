@@ -1,16 +1,16 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Member = { readonly module: string; readonly name: string; readonly source: string };
-type Selector = Readonly<Record<string, readonly string[] | RegExp>>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FAMILY = /^(?:effect|@effect\/[^\/]+)(?:\/|$)/v;
 const MODULE = /^[A-Z]/v;
 const indexes = new WeakMap<ESTree.Program, { readonly nodes: ReadonlyMap<ESTree.Node, Member>; readonly modules: ReadonlyMap<string, readonly (readonly [ESTree.Node, Member])[]> }>();
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Member = { readonly module: string; readonly name: string; readonly source: string };
+type Selector = Readonly<Record<string, readonly string[] | RegExp>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,8 +35,6 @@ const isSelected = (member: Member | undefined, selector: Selector): boolean => 
     const names = member === undefined ? undefined : selector[member.module];
     return member !== undefined && names !== undefined && (names instanceof RegExp ? names.test(member.name) : names.includes(member.name));
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Members = {
     imports: ({ ast, getDeclaredVariables }: SourceCode) =>

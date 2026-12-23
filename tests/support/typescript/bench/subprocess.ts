@@ -3,12 +3,12 @@ import process from 'node:process';
 import { Hyperfine } from '@rasm/benchmark/hyperfine';
 import { Array, Cause, Effect, FileSystem, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const KEPT = /^(?:HOME|PATH|USER|UV_[A-Z_]+|CARGO_HOME|RUSTUP_HOME)$/v;
 const WARMUP = 3;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const measureCommands = Effect.fnUntraced(function* <E, R, E2, R2>(
     { mode, profiles }: { readonly mode: string; readonly profiles: string },

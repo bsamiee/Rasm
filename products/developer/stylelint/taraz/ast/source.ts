@@ -7,10 +7,8 @@ import type { FixObject } from 'stylelint';
 type Span = { readonly start: number; readonly end: number };
 type Edit = Span & { readonly text: string };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 abstract class Source<N extends AtRule | Declaration | Rule> extends Data.Class<{ readonly node: N; readonly source: string }> {
-    // --- [PARSING]
+    #applied: readonly Edit[] = [];
 
     static cached<N extends AtRule | Declaration | Rule, S extends Source<N>>(read: (node: N) => string, make: (fields: { readonly node: N; readonly source: string }) => S): (node: N) => S {
         const held = new WeakMap<N, S>();
@@ -52,8 +50,6 @@ abstract class Source<N extends AtRule | Declaration | Rule> extends Data.Class<
     }
 
     // --- [FIXES]
-
-    #applied: readonly Edit[] = [];
 
     protected abstract write(text: string): void;
 

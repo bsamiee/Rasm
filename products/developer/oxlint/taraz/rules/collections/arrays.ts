@@ -5,7 +5,7 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EQUALITY = new Set(['==', '===']);
 const IDENTITY = new Set(['indexOf', 'lastIndexOf']);

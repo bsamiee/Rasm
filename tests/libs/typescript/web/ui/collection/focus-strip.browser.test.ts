@@ -9,12 +9,10 @@ import { Effect, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const layout = FocusStrip.Layout.make({ heroWidth: 160, neighborScale: 0.8, heroGap: 12, outerGap: 8, mode: 'spatial-anchor', slots: 3 });
 const tab = (id: string) => page.getByRole('option', { name: `Tab ${id}` });
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Strip = FocusStrip.of(Schema.String);
 
@@ -43,7 +41,7 @@ const OpenTabs = Html.component({ name: 'OpenTabs', props: Schema.Struct({ local
         }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { locale: 'en', orientation: 'horizontal', next: 'ArrowRight', edge: 'left', order: ['A', 'B', 'C'] },

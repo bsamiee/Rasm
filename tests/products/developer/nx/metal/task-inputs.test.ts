@@ -1,7 +1,7 @@
 import { expect } from 'vitest';
 import { test } from '#/shader-package';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { file: 'libs/swift/ui/Effects/Metal/demo.metal', rehashed: true },

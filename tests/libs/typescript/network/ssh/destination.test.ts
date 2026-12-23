@@ -8,16 +8,12 @@ import { Host } from 'effect/net';
 import { ChildProcess } from 'effect/process';
 import { controlMaster } from '#/protocol/control-master';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
 const baseHost = { name: 'somehost', host: '192.0.2.7', port: 2222, user: 'remuser', identity: { _tag: 'Agent', socket: '/run/agent.sock' }, trust: { _tag: 'HostKeys', keys: [key] }, route: { _tag: 'Direct', preferred: [] }, persist: 90_000 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Expanded = Schema.Literals(['%', '$', '"', "'", '\\', '\n', '\r', '\0']);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const resolveConfig = Effect.fnUntraced(function* (words: readonly string[]) {
     const handle = yield* ChildProcess.make('ssh', ['-G', ...words], { stdin: 'ignore' });

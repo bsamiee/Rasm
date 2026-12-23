@@ -7,7 +7,7 @@ import { Effect, Redacted } from 'effect';
 import { Mac } from 'effect/crypto';
 import { Headers, HttpBody, HttpClientRequest, HttpServerRequest, Url, UrlParams } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const providerBody = '{"fixture": "café", "count": 17}\n';
@@ -17,12 +17,10 @@ const twilioJsonUrl = new URL('https://hooks.example.com/twilio/events?bodySHA25
 const twilioUrl = new URL('/twilio/sms', twilioJsonUrl);
 const twilioSecret = 'twilio-fixture-secret';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const form = (target: string | URL, body: string, contentType = HttpBody.urlParams(UrlParams.empty).contentType) => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyText(body, contentType));
 const jsonPost = (target: string | URL, body: string) => HttpClientRequest.post(target).pipe(HttpClientRequest.bodyText(body, 'application/json'));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'Twilio SHA1 refuses a key of the wrong HMAC algorithm',

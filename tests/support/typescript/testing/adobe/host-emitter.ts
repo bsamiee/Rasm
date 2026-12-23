@@ -1,7 +1,7 @@
 import { getEventListeners } from 'node:events';
 import { Effect, Number } from 'effect';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class HostEmitter extends EventTarget {
     readonly #events: ReadonlyMap<string, PromiseWithResolvers<void>>;

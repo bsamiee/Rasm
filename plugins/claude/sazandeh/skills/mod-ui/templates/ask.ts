@@ -4,11 +4,11 @@ import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
 import { Cause, Context, Duration, Effect, Layer, Option, Stream, SubscriptionRef } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const WAIT = Duration.minutes(2);
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Asking extends Context.Service<Asking>()('@rasm/sazandeh/skills/mod-ui/templates/ask/Asking', { make: SubscriptionRef.make(Option.none<string>()) }) {}
 
@@ -19,6 +19,8 @@ const held = (url: Option.Option<string>) => Asking.use(SubscriptionRef.set(url)
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layer = Layer.effect(Asking, Asking.make);
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {

@@ -7,7 +7,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Effect, Stream } from 'effect';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('page text', () => {
     it.effect(

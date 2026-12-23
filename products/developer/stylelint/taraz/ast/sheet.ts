@@ -9,7 +9,7 @@ import type { PostcssResult } from 'stylelint';
 import { Selector } from '#/ast/selector';
 import { Value } from '#/ast/value';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/iv;
 const SUBSTITUTIONS = new Set(['var', 'env', 'attr', 'if']);
@@ -17,15 +17,13 @@ const POSSIBLY_DISCRETE = new Set(['allow-discrete', 'inherit', 'revert', 'rever
 const IMPORT_CONDITIONS = new Set(['layer', 'supports']);
 const CONDITIONAL = new Set(['media', 'supports', 'container', 'starting-style']);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const union = <A>(): Reducer.Reducer<HashSet.HashSet<A>> => Reducer.make<HashSet.HashSet<A>>(HashSet.union, HashSet.empty());
 
 const registries = Struct.makeReducer({ customProperties: union<string>(), typedProperties: union<string>(), customMedia: union<string>(), containerTypes: union<string>(), layers: union<readonly string[]>(), layerScopes: union<readonly string[]>() });
 
 class Sheet extends Data.Class<{ readonly root: Root; readonly nodes: readonly ChildNode[]; readonly revision: number }> {
-    // --- [INDEX]
-
     static readonly #held = new WeakMap<Root, Sheet>();
     static readonly #calls = Function.memoize(({ nodes }: Sheet) =>
         Map.groupBy(

@@ -6,9 +6,11 @@ import { pack } from '@rasm/nx-typescript/executors/pack/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { manager: 'pnpm', archive: 'lib.tgz', files: { 'package.json': '{"name":"root"}', 'pnpm-lock.yaml': '', 'pnpm-workspace.yaml': 'packages:\n    - libs/*\n' }, neighbors: [] },

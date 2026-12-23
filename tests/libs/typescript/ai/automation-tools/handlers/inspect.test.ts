@@ -15,16 +15,13 @@ import { DateTime, Deferred, Duration, Effect, Fiber, Match, Number, PubSub, Ref
 import { TestClock } from 'effect/testing';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, control, entry, installation, instance, open, remembered, target } = SyntheticApplication;
 const pasteboard = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const swatches = (children: readonly ReturnType<typeof control>[]) => container(1, 'main', { title: 'Canvas', children: [control(5, 'palette', { text: 'Swatches', kind: 'collection', total: 29, children })] });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('returns the clipboard under the reference its locator takes in the target', () =>
     Effect.gen(function* () {

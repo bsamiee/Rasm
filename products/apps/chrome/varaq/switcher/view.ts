@@ -15,7 +15,7 @@ import { Defaults } from '#/defaults';
 import { Message } from '#/message';
 import { Rank } from '#/rank';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STRIP = { heroWidth: 224, neighborScale: 0.825, heroGap: 14, outerGap: 10, coupledGap: 4, defaultWidth: 1040, padding: 32, popupSlots: 200, bounds: { minimum: 1, maximum: 5 } } as const;
 const SESSION_OPTIONS = KeyboardSession.Options.make({ armDelay: Duration.millis(1) });
@@ -26,15 +26,16 @@ const PRINTABLE = /^[\p{L}\p{Nd}\-.\/:_]$/v;
 const BARE_MODIFIERS = new Set(['Alt', 'Control', 'Meta', 'Shift']);
 const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
 const HIDDEN = { 'aria-hidden': 'true' } as const;
+
+const ACTION_SHORTCUTS = { switch: '⏎', restore: '⏎', split: '⌥⏎', unsplit: '⌥⏎', mute: '^M', pin: '^P', duplicate: '^D', freeze: '^S', copy: '⌘C', close: '^W' } as const;
+
 const QueryInputRef = Html.ref('VaraqQuery', 'input');
 const ActionInputRef = Html.ref('VaraqActions', 'input');
 const CardRef = Html.ref('VaraqCard', 'div');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const ACTION_SHORTCUTS = { switch: '⏎', restore: '⏎', split: '⌥⏎', unsplit: '⌥⏎', mute: '^M', pin: '^P', duplicate: '^D', freeze: '^S', copy: '⌘C', close: '^W' } as const;
 const ActionId = Schema.Literals(Record.keys(ACTION_SHORTCUTS));
-const ActionCombobox = makeCombobox({ value: ActionId });
 
 const Model = Schema.Struct({
     mode: Message.Mode,
@@ -69,16 +70,22 @@ const Msg = UiSchema.TaggedEnum({
     RanAction: { action: ActionId },
 });
 
-// --- [SERVICES] ------------------------------------------------------------------------
+const isTabAction = Schema.is(Message.ActionKind);
 
 class VaraqPort extends Context.Service<VaraqPort, { readonly incoming: Stream.Stream<typeof Message.ViewIn.Type>; readonly send: (payload: typeof Message.ViewOut.Type) => Effect.Effect<void>; readonly closed: Deferred.Deferred<void> }>()('@rasm/varaq/switcher/view/VaraqPort') {}
 class SendOut extends Command.Service<SendOut>()('Varaq.sendOut', { args: { payload: Message.ViewOut } }) {}
 class ResolveKey extends Command.Service<ResolveKey>()('Varaq.resolveKey', { args: { code: Schema.String }, success: Schema.Option(Schema.String) }) {}
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COMMANDS]
+
 const closeSelf = Command.make('Varaq.closeSelf', { args: {} }, () => Effect.sync(() => globalThis.close()).pipe(Effect.as(Component.noop)));
 const copyUrl = Command.make('Varaq.copyUrl', { args: { url: Schema.String } }, ({ url }) => Effect.tryPromise({ try: () => navigator.clipboard.writeText(url), catch: Function.constVoid }).pipe(Effect.ignore, Effect.as(Component.noop)));
 const focusQuery = HtmlCommand.focus(QueryInputRef, () => Component.noop);
 const focusActions = HtmlCommand.focus(ActionInputRef, () => Component.noop);
+
+// --- [SUBSCRIPTIONS]
 
 const ObserveMonolith = Mount.makeStream('VaraqMonolithObserver', { args: { mode: Message.Mode } }, (node: HTMLDivElement, { mode }) =>
     Stream.unwrap(
@@ -96,15 +103,16 @@ const ObserveMonolith = Mount.makeStream('VaraqMonolithObserver', { args: { mode
 
 const PortSubscription = Subscription.make('varaq-port', Stream.unwrap(VaraqPort.pipe(Effect.map(({ incoming }) => incoming.pipe(Stream.map((event) => Msg.Incoming({ event })))))));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SEARCH]
 
 const indexOf = Function.memoize(Rank.index);
 const searchModel = (m: (typeof Model)['Type']) => Rank.query(indexOf(m.pool), m.query);
-const msg = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
-const slotsFor = (mode: typeof Message.Mode.Type, w: number): number => (mode === 'popup' ? STRIP.popupSlots : FocusStrip.slotsFor({ availableWidth: w, heroWidth: STRIP.heroWidth, neighborScale: STRIP.neighborScale, padding: STRIP.padding, gap: STRIP.outerGap, bounds: STRIP.bounds }));
 const targetOf = Rank.Entry.match({ Open: ({ tab }) => Message.Target.cases.Tab.make({ tabId: tab.id, windowId: tab.windowId }), Closed: ({ closed }) => Message.Target.cases.Closed.make({ sessionId: closed.sessionId }) });
 const splitIdOf = Rank.Entry.match({ Open: ({ tab }) => tab.splitViewId, Closed: () => Rank.SPLIT_VIEW_ID_NONE });
 const urlOf = Rank.Entry.match({ Open: ({ tab }) => tab.url, Closed: ({ closed }) => closed.url });
+
+// --- [SESSION]
+
 const isHeldState = KeyboardSession.State.isAnyOf(['Holding', 'Arming']);
 const stepSession = (state: typeof KeyboardSession.State.Type, event: typeof KeyboardSession.Event.Type): typeof KeyboardSession.State.Type => KeyboardSession.transition(state, event, SESSION_OPTIONS).state;
 
@@ -112,9 +120,14 @@ const initSession = Match.type<typeof Message.Phase.Type>().pipe(
     Match.literalsExhaustive({ Arming: () => stepSession(KeyboardSession.initial, INVOKED), Holding: () => stepSession(stepSession(KeyboardSession.initial, INVOKED), REVEALED), Latched: () => stepSession(KeyboardSession.initial, KeyboardSession.Event.cases.LatchedExplicitly.make({})) }),
 );
 
+// --- [STRIP]
+
+const slotsFor = (mode: typeof Message.Mode.Type, w: number): number => (mode === 'popup' ? STRIP.popupSlots : FocusStrip.slotsFor({ availableWidth: w, heroWidth: STRIP.heroWidth, neighborScale: STRIP.neighborScale, padding: STRIP.padding, gap: STRIP.outerGap, bounds: STRIP.bounds }));
 const reduceStrip = (m: (typeof Model)['Type'], action: typeof FocusStrip.Action.Type, wrap = true) => FocusStrip.reduce(m.strip, action, { ids: searchModel(m).map(({ entry }) => Rank.entryKey(entry)), slots: slotsFor(m.mode, m.stripWidth), mode: 'spatial-anchor', wrap });
 
 const scrollIfPopup = (mode: typeof Message.Mode.Type, activeId: Option.Option<string>) => (mode === 'popup' ? Option.match(activeId, { onNone: () => [], onSome: (key) => [HtmlCommand.ScrollIntoView.make({ ref: CardRef.at(key), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop)] }) : []);
+
+// --- [KEYBOARD]
 
 const ACTIONS_KEYS = HtmlKeyboard.shortcuts(
     ([false, true] as const).flatMap((alt) => [
@@ -137,9 +150,11 @@ const BASE_KEYS = HtmlKeyboard.shortcuts([
     { key: 'Backspace', meta: true, whileTyping: true, message: Msg.RanAction({ action: 'close' }) },
 ]);
 
-const isTabAction = Schema.is(Message.ActionKind);
+// --- [COMPONENT]
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const msg = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
+
+const ActionCombobox = makeCombobox({ value: ActionId });
 
 const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Struct({ mode: Message.Mode, rtl: Schema.Boolean }), model: Model, message: Msg }).make({
     init: ($) => ({

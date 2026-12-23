@@ -4,16 +4,14 @@ import type { Face } from 'harfbuzzjs';
 import { ColorPaletteFlags } from 'harfbuzzjs/constants';
 import type { Names } from '#/font/names';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Selection = { readonly base?: number | keyof typeof USABLE; readonly overrides?: ReadonlyMap<number, Color>; readonly mix?: never } | { readonly mix: Array.NonEmptyReadonlyArray<{ readonly palette: Selection; readonly weight?: number }>; readonly method?: Omit<NonNullable<Parameters<Color['mix']>[1]>, 'ratio'> };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const USABLE = { light: ColorPaletteFlags.USABLE_WITH_LIGHT_BACKGROUND, dark: ColorPaletteFlags.USABLE_WITH_DARK_BACKGROUND } as const;
 const CHANNEL = 0xff;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Selection = { readonly base?: number | keyof typeof USABLE; readonly overrides?: ReadonlyMap<number, Color>; readonly mix?: never } | { readonly mix: Array.NonEmptyReadonlyArray<{ readonly palette: Selection; readonly weight?: number }>; readonly method?: Omit<NonNullable<Parameters<Color['mix']>[1]>, 'ratio'> };
 
 class Palettes extends Schema.Class<Palettes, { readonly brand: unique symbol }>('Palettes')({
     palettes: Schema.Array(Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String), colors: Schema.Array(Color), usable: Schema.Struct(Record.map(USABLE, () => Schema.Boolean)) })),

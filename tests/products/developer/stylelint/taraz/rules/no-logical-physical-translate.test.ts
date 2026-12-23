@@ -1,6 +1,6 @@
 import { testRule } from '#/test-rule';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 testRule('no-logical-physical-translate', {
     accept: {

@@ -11,7 +11,7 @@ import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ SetOpen: { open: Schema.Boolean } });
 
@@ -28,7 +28,7 @@ const ExportDialog = Html.component({ name: 'ExportDialog', model: Schema.Struct
         ),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'closes on Escape and returns focus to the button that opened it',

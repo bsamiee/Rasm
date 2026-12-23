@@ -7,13 +7,11 @@ import { ByteSize, ConfigProvider, DateTime, Deferred, Duration, Effect, FileSys
 import { Ndjson } from 'effect/encoding';
 import { TestClock, TestConsole } from 'effect/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Line = Schema.Struct({ severity_text: Schema.String, body: Schema.String, attributes: Schema.Record(Schema.String, Schema.Unknown) });
 const decode = Ndjson.decodeSchema(Line);
 const decodeLine = Schema.decodeUnknownEffect(Schema.fromJsonString(Line));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const temporaryLog = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -25,7 +23,7 @@ const temporaryLog = Effect.gen(function* () {
 const logger = (options: Partial<Parameters<typeof NodeTelemetry.layerFromConfig>[0]>, log: Readonly<Record<string, string>> = {}) =>
     NodeTelemetry.layerFromConfig({ resource: { serviceName: 'ingest' }, metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [] }, target: 'file', ...options }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ log }))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { size: '256', rotated: ['before'], current: ['x'.repeat(300)] },

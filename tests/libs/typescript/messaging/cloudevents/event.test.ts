@@ -5,18 +5,16 @@ import { SecureRandom } from 'effect/crypto';
 import { HttpTraceContext } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const required = { id: 'A234-1234-1234', source: '/mycontext', type: 'com.example.someevent' };
 const parent = Tracer.externalSpan({ traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true });
 const traced = CloudEvent.make({ ...required, subject: 'order/7', extensions: { traceparent: `00-${parent.traceId}-${parent.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' } });
 const encoder = new TextEncoder();
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { field: 'id', value: '' },

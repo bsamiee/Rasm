@@ -6,17 +6,8 @@ import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-
 import { HttpSecurityError } from '#/errors';
 import { Content } from '#/message/content';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-type KeyInput<Material> = Material | { readonly keyid?: string | undefined; readonly key: Material };
-type SignOptions = { readonly nonce?: string | undefined; readonly request?: HttpServerRequest.HttpServerRequest | undefined };
-type Verifier = { readonly keyid: string | undefined; readonly algorithm: MessageSignature['algorithm']; readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>; readonly digest: Digest.Digest['Service'] };
-type Key = Data.TaggedEnum<{ Signing: Verifier & { readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> }; Verifying: Verifier }>;
-const Key = Data.taggedEnum<Key>();
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const isDigestAlgorithm = (value: keyof typeof digestAlgorithms | false): value is keyof typeof digestAlgorithms => value !== false;
 const encoder = new TextEncoder();
 const asymmetricAlgorithms = { ed25519: Signature.ed25519, 'ecdsa-p256-sha256': Signature.ecdsaP256, 'ecdsa-p384-sha384': Signature.ecdsaP384, 'ml-dsa-44': Signature.mlDsa44, 'rsa-pss-sha512': Signature.rsaPssSha512, 'rsa-v1_5-sha256': Signature.rsaPkcs1v15Sha256 } as const;
 const digestAlgorithms = { 'sha-256': Digest.sha256, 'sha-512': Digest.sha512 } as const;
@@ -29,7 +20,13 @@ const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, tex
     'EC PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.sec1), spec, text),
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type KeyInput<Material> = Material | { readonly keyid?: string | undefined; readonly key: Material };
+type SignOptions = { readonly nonce?: string | undefined; readonly request?: HttpServerRequest.HttpServerRequest | undefined };
+type Verifier = { readonly keyid: string | undefined; readonly algorithm: MessageSignature['algorithm']; readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>; readonly digest: Digest.Digest['Service'] };
+type Key = Data.TaggedEnum<{ Signing: Verifier & { readonly sign: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError> }; Verifying: Verifier }>;
+const Key = Data.taggedEnum<Key>();
 
 class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: unique symbol }>('MessageSignature')({
     algorithm: Schema.Literals([...Record.keys(asymmetricAlgorithms), 'hmac-sha256']),
@@ -43,11 +40,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     tag: Schema.String.pipe(Schema.optionalKey),
     expires: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })).pipe(Schema.optionalKey),
 }) {
-    // --- [CONSTRUCTORS]
-
     readonly #covered = Array.dedupeWith([...this.components, ...(this.contentDigest === false || this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: this.contentDigest }))) ? [] : ['content-digest'])], Equivalence.mapInput(Equivalence.String, componentIdentity));
-
-    // --- [KEYS]
 
     loadKey(input: KeyInput<Signature.PrivateKey | Mac.Key>): Effect.Effect<Data.TaggedEnum.Value<Key, 'Signing'>, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest>;
     loadKey(input: KeyInput<Signature.PublicKey>): Effect.Effect<Data.TaggedEnum.Value<Key, 'Verifying'>, CryptoError.CryptoError, Mac.Mac | Signature.Signature | Digest.Digest>;
@@ -106,8 +99,6 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
         );
     }
 
-    // --- [SIGNING]
-
     sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, message: HttpClientRequest.HttpClientRequest, options?: SignOptions): Effect.Effect<HttpClientRequest.HttpClientRequest, CryptoError.CryptoError | Cause.IllegalArgumentError>;
     sign(keys: Array.NonEmptyReadonlyArray<Data.TaggedEnum.Value<Key, 'Signing'>>, message: HttpServerResponse.HttpServerResponse, options?: SignOptions): Effect.Effect<HttpServerResponse.HttpServerResponse, CryptoError.CryptoError | Cause.IllegalArgumentError>;
     sign(
@@ -152,8 +143,6 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             return HttpClientRequest.isHttpClientRequest(message) ? HttpClientRequest.setHeaders(message, added) : HttpServerResponse.setHeaders(message, added);
         });
     }
-
-    // --- [VERIFICATION]
 
     verify(
         keys: Array.NonEmptyReadonlyArray<Key>,
@@ -237,6 +226,8 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isDigestAlgorithm = (value: keyof typeof digestAlgorithms | false): value is keyof typeof digestAlgorithms => value !== false;
 
 const invalidKey = (module: 'Mac' | 'Signature', expected: string, actual: string, cause?: unknown) => new CryptoError.CryptoError({ module, method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${expected} key, received ${actual}`, cause }) });
 

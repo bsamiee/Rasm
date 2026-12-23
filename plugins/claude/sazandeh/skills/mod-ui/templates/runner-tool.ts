@@ -4,24 +4,24 @@ import { Engine } from '@rasm/claude-harness/session/engine';
 import type { AgentReportInput, On } from 'claude-code';
 import { Context, Effect, Layer, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NAMES = { tool: 'survey', agent: 'surveyor' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Dispatch = Schema.Struct({ subagent_type: Schema.String });
 const Survey = Schema.Struct({ question: Schema.String });
 const decodeDispatch = Schema.decodeUnknownOption(Dispatch);
 const decodeLaunched = Schema.decodeUnknownOption(Engine.Launched);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/runner-tool/Runs', { make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly status: 'running' | AgentReportInput['status'] }>>({}) }) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layer = Layer.effect(Runs, Runs.make);
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {

@@ -3,7 +3,12 @@ import { HttpClient } from 'effect/http';
 import { MediaError } from '#/errors';
 import { Metadata } from '#/metadata';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const permit = Semaphore.makeUnsafe(1);
+const WASM = { folder: 'exiftool', file: 'zeroperl.wasm' } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const tag = Schema.optionalKey(Schema.String).pipe(Schema.decodeTo(Schema.optionalKey(Schema.NonEmptyString), SchemaTransformation.transformOptional({ decode: Option.filter(String.isNonEmpty), encode: Function.identity })));
 const stamp = Schema.optionalKey(Schema.String).pipe(
@@ -13,10 +18,6 @@ const stamp = Schema.optionalKey(Schema.String).pipe(
     ),
 );
 const Tags = Schema.Struct({ DateTimeOriginal: stamp, CreateDate: stamp, Creator: tag, Copyright: tag, Make: tag, Model: tag, LensModel: tag, ProfileDescription: tag });
-const exiftool = () => import('@uswriting/exiftool');
-
-const permit = Semaphore.makeUnsafe(1);
-const WASM = { folder: 'exiftool', file: 'zeroperl.wasm' } as const;
 const readArgs = ['-json', '-n', '-q', '-q', '-use', 'MWG', '-sep', ', ', '-api', 'StructFormat=JSONQ', '-api', 'QuickTimeUTC', ...Struct.keys(Tags.fields).map((name) => `-${name}`)];
 const Output = Schema.fromJsonString(
     Schema.Tuple([
@@ -32,9 +33,6 @@ const Output = Schema.fromJsonString(
         ),
     ]),
 );
-const decodeOutput = Schema.decodeEffect(Output);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class MetadataEngine extends Context.Service<MetadataEngine>()('@rasm/web-media/ingest/file-metadata/MetadataEngine', {
     make: (base: URL) =>
@@ -71,6 +69,11 @@ class MetadataEngine extends Context.Service<MetadataEngine>()('@rasm/web-media/
 }) {
     static readonly wasm = WASM;
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const exiftool = () => import('@uswriting/exiftool');
+const decodeOutput = Schema.decodeEffect(Output);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

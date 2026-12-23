@@ -17,16 +17,17 @@ import { Rank } from '#/rank';
 import { Tabs } from '#/tabs';
 import surfaceCss from '#/overlay/surface.css?inline';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DIRECTIONS = { 'cycle-forward': 1, 'cycle-backward': -1 } as const satisfies Record<keyof typeof manifest.commands, number>;
 const PORT_MODES: Record.ReadonlyRecord<string, typeof Message.Mode.Type> = Record.mapEntries(Defaults.ports, (port, mode) => [port, mode]);
 const BACKDROPS = [Color.of(Color.gamuts.sRGB.space, [0, 0, 0]), Color.of(Color.gamuts.sRGB.space, [1, 1, 1])] as const;
-const SyncChanges = Schema.Record(Schema.String, Schema.Unknown);
-const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease);
 const UNBOUNDED = { concurrency: 'unbounded', discard: true } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const SyncChanges = Schema.Record(Schema.String, Schema.Unknown);
+const decodeSubframeRelease = Schema.decodeUnknownOption(Message.SubframeRelease);
 
 type Channel<A> = { readonly send: (message: A) => Effect.Effect<void>; readonly close: Effect.Effect<void> };
 
@@ -56,7 +57,7 @@ const openMissingShortcuts = ExtensionError.call('extension commands', () => bro
     Effect.flatMap((cmds) => (cmds.some(({ name = '', shortcut }) => shortcut === '' && Record.has<string, number>(DIRECTIONS, name)) ? ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })) : Effect.void)),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
     const scope = yield* Effect.scope;

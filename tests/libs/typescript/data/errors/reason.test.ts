@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { ReasonError } from '@rasm/errors/reason';
 import { ByteSize, Cause, Duration, Effect, ErrorReporter, Match, Option, Queue, Schema } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class UploadError extends ReasonError.tagged<UploadError>()('UploadError', { Cancelled: {}, SizeExceeded: { byteLimit: Schema.Int, partCount: Schema.Int }, Rejected: { detail: Schema.Unknown, hint: Schema.Unknown }, Refused: { subject: Schema.String, reason: Schema.String } }) {
     static override describe(value: unknown) {

@@ -8,7 +8,7 @@ import { TerminalCapabilities } from 'effect/cli';
 import { AtomRegistry } from 'effect/reactivity';
 import { vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const make = (options: Partial<Parameters<typeof Theme.of>[0]> = {}) => Result.getOrThrow(Theme.of({ terminal: Option.none(), colors: { defaultBackground: '#000000', defaultForeground: '#ffffff' }, ...options }));
 

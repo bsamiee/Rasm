@@ -6,9 +6,11 @@ import { spaces } from 'colorjs.io/fn';
 import { Result } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SIZE = 5;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const HALF_GREEN = Lut.of(({ space, coords: [red, green, blue] }) => Color.of(space, [red, (green ?? 0) / 2, blue]), { input: spaces.sRGB, output: spaces.sRGB, size: SIZE }).pipe(Result.getOrThrow);
 

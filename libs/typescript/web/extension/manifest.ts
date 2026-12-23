@@ -1,6 +1,6 @@
 import { Array, Effect, Order, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     manifest_version: Schema.Literal(3),

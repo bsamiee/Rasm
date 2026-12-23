@@ -1,6 +1,6 @@
 import { Data, type HashSet, type Option } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Origin = Data.TaggedEnum<{
     Variable: { readonly name: string; readonly origins: HashSet.HashSet<Origin> };

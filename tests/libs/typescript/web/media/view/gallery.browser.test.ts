@@ -5,7 +5,7 @@ import { Effect } from 'effect';
 import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'hydrates server-rendered tiles without replacing them',

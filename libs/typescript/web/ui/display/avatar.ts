@@ -4,7 +4,7 @@ import { AvatarProps, Avatar } from 'effect/ui/kit';
 import { BoundedCache } from '#/cache';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SEGMENTER_CACHE_LIMIT = 32;
 
@@ -14,8 +14,6 @@ const segmentersFor = BoundedCache.make(SEGMENTER_CACHE_LIMIT, (tag: string) => 
     const resolved = tag === '' ? undefined : tag;
     return { grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }), word: new Intl.Segmenter(resolved, { granularity: 'word' }) };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const DisplayAvatar = Html.component({ name: 'DisplayAvatar', props: Schema.Struct({ ...AvatarProps.fields, name: Schema.String }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
     init: () => null,

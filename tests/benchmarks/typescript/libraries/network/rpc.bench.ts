@@ -5,16 +5,16 @@ import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SERIALIZATIONS = { ndjson: RpcSerialization.layerNdjson, 'schema-binary': RpcSerialization.layerSchemaBinary() };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Artifacts = RpcGroup.make(Rpc.make('stat', { payload: { path: Schema.String, revision: Schema.Int }, success: Schema.Struct({ path: Schema.String, size: Schema.Int, digest: Schema.String }) }));
 const Builds = RpcGroup.make(Rpc.make('notify', { payload: { stage: Schema.String }, success: Schema.Void }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const statOf = ({ path, revision }: { readonly path: string; readonly revision: number }) => ({ path, size: revision * 4096, digest: `sha256-${revision.toString(16).padStart(8, '0')}` });
 
@@ -26,7 +26,7 @@ const socket = (incoming: Queue.Queue<Uint8Array | string, Cause.Done>, outgoing
     });
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/rpc', () => {
     it.for(Record.toEntries(SERIALIZATIONS))('%s calls over an in-memory socket pair', ([format, serialization], { bench, random }) =>
@@ -40,9 +40,7 @@ describe('@rasm/rpc', () => {
                 return [count, Array.makeBy(count, (revision) => ({ path: `/artifacts/component-${draw.int(0, 999)}.tar`, revision }))] as const;
             });
             yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('duplex.client concurrent calls', { work: (requests) => run(Effect.forEach(requests, (request) => client.stat(request), { concurrency: 'unbounded' })), verify: (replies, requests) => assert.deepStrictEqual(replies, requests.map(statOf)) }),
-                ]),
+                Workload.measure(bench, inputs, (workload) => [workload('duplex.client concurrent calls', { work: (requests) => run(Effect.forEach(requests, (request) => client.stat(request), { concurrency: 'unbounded' })), verify: (replies, requests) => assert.deepStrictEqual(replies, requests.map(statOf)) })]),
             );
         }).pipe(Effect.scoped, Effect.runPromise),
     );

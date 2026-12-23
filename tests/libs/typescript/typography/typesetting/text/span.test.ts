@@ -2,11 +2,13 @@ import { assert, it } from '@effect/vitest';
 import { Span } from '@rasm/typography/text/span';
 import { Array, Option, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const POSITIONS = '0123456789';
 const Offset = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: POSITIONS.length }));
 const Bounds = Schema.Tuple([Offset, Offset]);
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { start: 3, end: 3, decoded: Option.some(Span.make({ start: 3, end: 3 })) },

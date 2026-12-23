@@ -6,11 +6,11 @@ import { HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Scene, Story } from 'effect/ui/testing';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const still = { image: { mime: 'image/jpeg', width: 1200, height: 800 }, src: '/full.jpg', sources: [], alt: { _tag: 'Described', text: 'Courtyard' } } as const satisfies typeof Picture.Still.Type;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('reveals a model poster at measured width and supports camera controls, AR and reduced motion', () => {
     const props = { model: MediaAsset.cases.model.make({ mime: 'model/gltf-binary', poster: [] }), src: '/model.glb', poster: still, alt: 'Museum', ar: true };

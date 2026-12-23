@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
 import { Element } from '#/interface/element';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Reference = Schema.Struct({ session: Schema.String.check(Schema.isUUID()), slot: Schema.Natural });
 const Root = Schema.TaggedUnion({ application: {}, window: { id: Element.WindowNumber }, focused: {}, point: { at: Element.Point, window: Schema.optionalKey(Element.WindowNumber) }, element: { ref: Reference } });

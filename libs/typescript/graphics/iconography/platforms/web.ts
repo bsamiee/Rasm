@@ -7,16 +7,15 @@ import { Frame } from '#/rendition/frame';
 import { Renderer } from '#/rendition/renderer';
 import { Theme } from '#/rendition/theme';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MASKABLE_SAFE_ZONE = 2 / 5;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Size = Schema.Int.check(Schema.isGreaterThan(0));
 const Sizes = Schema.Struct({ favicon: Schema.NonEmptyArray(Size), touch: Size, any: Schema.NonEmptyArray(Size), maskable: Schema.Array(Size), monochrome: Schema.Array(Size) });
 const Purpose = Schema.Literals(['any', 'maskable', 'monochrome']);
-const isTheme = Schema.is(Theme);
 
 class WebIcons extends Schema.Class<WebIcons, { readonly brand: unique symbol }>('WebIcons')({
     files: Schema.Record(Schema.String, Schema.Struct({ bytes: Schema.Uint8Array, type: Schema.NonEmptyString })),
@@ -73,6 +72,8 @@ class WebIcons extends Schema.Class<WebIcons, { readonly brand: unique symbol }>
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isTheme = Schema.is(Theme);
 
 const dimensions = (sizes: readonly number[]): string => sizes.map((size) => `${size}x${size}`).join(' ');
 

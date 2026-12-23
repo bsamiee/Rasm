@@ -9,13 +9,16 @@ import { Encoder } from '#/ingest/encoder';
 import { Placeholder } from '#/placeholder';
 import { Rendition } from '#/rendition';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LOUDEST = 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { High, Standard } = MediaAsset.cases.video.fields.dynamicRange.cases;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const isHighTransfer = Schema.is(High.fields.transfer);
 const isImageMime = Schema.is(MediaAsset.cases.image.fields.mime);
 const isVideoMime = Schema.is(MediaAsset.cases.video.fields.mime);

@@ -8,8 +8,6 @@ import { ExitError } from '#/errors';
 
 const display = (command: ChildProcess.Command): string => Match.valueTags(command, { StandardCommand: (stage) => CommandLine.display([stage.command, ...stage.args]), PipedCommand: (piped) => `${display(piped.left)} | ${display(piped.right)}` });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const run = Effect.fn('run')(function* (target: readonly [program: string, ...args: readonly CommandLine.Word[]] | ChildProcess.Command, { within = Duration.infinity, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined } = {}) {
     const subject = ChildProcess.isCommand(target) ? display(target) : CommandLine.display(target);
     const limit = Duration.fromInputUnsafe(within);

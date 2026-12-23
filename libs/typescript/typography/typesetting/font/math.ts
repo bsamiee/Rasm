@@ -3,14 +3,14 @@ import type { GlyphExtents } from 'harfbuzzjs';
 import { Direction, MathConstant, MathKernCorner } from 'harfbuzzjs/constants';
 import type { Face } from '#/font/face';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const AXES = {
     horizontal: { direction: Direction.LTR, reach: ({ advance }) => advance, start: Function.constant(0), lift: Function.constant(0), advance: ({ size }) => size },
     vertical: { direction: Direction.BTT, reach: ({ ink }) => -ink.height, start: ({ yBearing, height }) => yBearing + height, lift: Function.identity, advance: ({ widest }) => widest },
 } as const satisfies Record.ReadonlyRecord<string, { readonly direction: Direction; reach(base: { readonly ink: GlyphExtents; readonly advance: number }): number; start(ink: GlyphExtents): number; lift(offset: number): number; advance(extent: Record<'size' | 'widest', number>): number }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Record.ReadonlyRecord<keyof typeof MathConstant, number> }> {
     static readonly of = (face: Face) =>

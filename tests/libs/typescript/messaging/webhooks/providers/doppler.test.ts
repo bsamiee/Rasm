@@ -6,18 +6,16 @@ import { Receiver } from '@rasm/webhooks/receiver';
 import { DateTime, Effect, Redacted, SchemaIssue } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const timestamp = DateTime.makeUnsafe('2023-11-14T22:13:20.000Z');
 const wire =
     '{"type":"config.secrets.update","config":{"name":"prd","root":true,"locked":false,"initial_fetch_at":null,"last_fetch_at":"2023-11-14T22:13:20.000Z","created_at":"2023-11-14T22:13:20.000Z","environment":"prd","project":"app","slug":"slug"},"project":{"id":"app","slug":"app","name":"App","description":null,"created_at":"2023-11-14T22:13:20.000Z"},"workplace":{"id":"wp_1","name":"Workspace"},"diff":{"added":["NEW_KEY"],"removed":["OLD_KEY"],"updated":["API_URL"]}}';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'accepts a secrets update under its signature (independent Python hmac) and keeps the diff',

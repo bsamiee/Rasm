@@ -6,7 +6,7 @@ import { Effect, Formatter, Option, Redactable, Redacted, Schema, Struct } from 
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(installedDialects.layer, { excludeTestServices: true })('script', (it) => {
     it.effect(

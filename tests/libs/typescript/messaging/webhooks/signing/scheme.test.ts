@@ -14,7 +14,7 @@ import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { Webhook, WebhookAsymmetric, WebhookAsymmetricSigner } from 'standardwebhooks';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const url = 'https://hooks.example.com/in';
@@ -34,8 +34,6 @@ const providerAt = 1_731_705_121;
 const providerId = 'fixture-message-17';
 const endpointId = 'ep_interoperability_1';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const postBytes = (bytes: Uint8Array) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(bytes, 'application/json'));
 const crowdKeyed = (signed: string) => `${signed.replace(',', ',v1=00ff,v0=abcd,')},v1=abcd`;
 const asSigning = <K extends { readonly _tag: 'Signing' | 'Verifying' }, E, R>(loaded: Effect.Effect<K, E, R>) =>
@@ -45,7 +43,7 @@ const asSigning = <K extends { readonly _tag: 'Signing' | 'Verifying' }, E, R>(l
         () => new Cause.IllegalArgumentError('expected Signing key'),
     ).pipe(Effect.orDie);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { name: 'Standard Webhooks HMAC-SHA256', source: 'https://github.com/standard-webhooks/standard-webhooks/blob/main/libraries/javascript/src/webhook.test.ts', scheme: Scheme.standard, secret: standardSecret, signed: standardSigned },

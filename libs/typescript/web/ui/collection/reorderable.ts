@@ -6,18 +6,19 @@ import { Indexed } from '#/collection/indexed';
 import { SpatialNavigation } from '#/interaction/spatial-navigation';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const roles = { list: { row: 'listitem', cell: undefined }, grid: { row: 'row', cell: 'gridcell' } } as const;
 const arrows: Record.ReadonlyRecord<string, 'moveUp' | 'moveDown' | 'moveLeft' | 'moveRight'> = { ArrowUp: 'moveUp', ArrowDown: 'moveDown', ArrowLeft: 'moveLeft', ArrowRight: 'moveRight' };
-const sameOrder = Array.makeEquivalence(Equivalence.String);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Model = Schema.Struct({ selected: Schema.Array(Schema.String), moved: Schema.String.pipe(Schema.Array, Schema.Option), focused: Schema.Option(Schema.Struct({ key: Schema.String, column: Schema.Int })) });
 const Message = UiSchema.TaggedEnum({ Selected: { keys: Schema.Array(Schema.String) }, Reordered: { from: Schema.Int, to: Schema.Int }, Moved: { at: Schema.Int }, Picked: {}, Navigated: { index: Schema.Int }, Reconciled: {} });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const sameOrder = Array.makeEquivalence(Equivalence.String);
 
 const Reorderable = {
     of: <A, I>({ item, key, label }: { readonly item: Schema.Codec<A, I>; readonly key: (item: A) => string; readonly label: (item: A) => string }) => {

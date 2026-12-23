@@ -4,7 +4,7 @@ import { Html } from 'effect/ui/html';
 import { NavigationLinks, NavigationLinksProps } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const isScrolling = Schema.is(Schema.Literals(['auto', 'scroll']));
 
@@ -69,8 +69,6 @@ const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArra
         }),
     ),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SectionNav = Html.component({
     name: 'SectionNav',

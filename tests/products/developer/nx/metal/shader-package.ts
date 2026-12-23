@@ -3,7 +3,7 @@ import metal from '@rasm/nx-metal';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PACKAGE = {
     'package.json': Formatter.formatJson({ name: 'workspace-root' }),
@@ -36,8 +36,6 @@ let package = Package(
 )
 `,
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it.extend('graphed', ({ workspace }) => {
     workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json')).write(PACKAGE);

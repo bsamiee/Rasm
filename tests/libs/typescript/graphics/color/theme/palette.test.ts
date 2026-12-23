@@ -6,7 +6,13 @@ import { spaces } from 'colorjs.io/fn';
 import { Formatter, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const channels = ({ value }: Palette['swatches'][number]) => Palette.Swatch.fields.value.match(value, { Color: ({ color }) => color.coords, Cmyk: ({ c, m, y, k }) => [c, m, y, k], Gray: ({ gray }) => [gray] });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const bigEndian = (words: readonly number[]) => Uint8Array.from(words.flatMap((word) => [word >> 8, word & 0xff]));
 
 const PALETTE = Palette.make({
     name: 'Studio',
@@ -20,12 +26,6 @@ const PALETTE = Palette.make({
 });
 
 const ORANGE = Palette.make({ swatches: [Palette.Swatch.make({ name: 'A', value: { _tag: 'Color', color: Color.of(spaces.sRGB, [1, 0.5, 0]) }, kind: 'spot' })] });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const bigEndian = (words: readonly number[]) => Uint8Array.from(words.flatMap((word) => [word >> 8, word & 0xff]));
-
-const channels = ({ value }: Palette['swatches'][number]) => Palette.Swatch.fields.value.match(value, { Color: ({ color }) => color.coords, Cmyk: ({ c, m, y, k }) => [c, m, y, k], Gray: ({ gray }) => [gray] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

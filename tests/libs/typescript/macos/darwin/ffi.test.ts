@@ -5,11 +5,11 @@ import { Ffi } from '@rasm/darwin/ffi';
 import { sdk } from '@rasm/darwin/sdk';
 import { Effect } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CALL = { module: 'darwin', method: 'read', pathOrDescriptor: 17 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Ffi, () => {
     it('decodes unaligned native scalars and a bounded UTF-8 C string from a sliced view', () => {

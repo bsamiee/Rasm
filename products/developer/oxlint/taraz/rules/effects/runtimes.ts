@@ -5,12 +5,13 @@ import { Scopes } from '#/ast/scopes';
 import { Templates } from '#/ast/templates';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RUNNER = /^run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?)$/v;
-const isExport = Nodes.is('ExportAllDeclaration', 'ExportDefaultDeclaration', 'ExportNamedDeclaration', 'TSExportAssignment');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isExport = Nodes.is('ExportAllDeclaration', 'ExportDefaultDeclaration', 'ExportNamedDeclaration', 'TSExportAssignment');
 
 const isEntry = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
     const { parent } = node;

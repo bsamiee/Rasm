@@ -7,7 +7,7 @@ import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
 import { rustfs } from '#/rustfs';
 import { storageCases } from '#/storage-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { AbortMultipartUpload, CreateMultipartUpload, GetObject, ListParts, PutObject } = Presigned.Request.cases;
 

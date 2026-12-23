@@ -3,7 +3,7 @@ import { Bidi, BidiClass } from 'icu';
 import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BIDI = new Bidi();
 const UTF8 = new TextEncoder();
@@ -14,7 +14,7 @@ const ISOLATES = new Map([...[BidiClass.LeftToRightIsolate, BidiClass.RightToLef
 const STRONG = new Map([[BidiClass.LeftToRight, 0], ...[BidiClass.RightToLeft, BidiClass.ArabicLetter].map((kind) => [kind, 1] as const)]);
 const TRAILING = new Set([BidiClass.WhiteSpace, ...ISOLATES.keys(), ...REMOVED]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class BidiInfo extends Data.Class<{ readonly text: string; readonly levels: readonly number[]; readonly paragraphs: Array.NonEmptyReadonlyArray<{ readonly span: Span; readonly level: number }> }> {
     static readonly of = (text: string, base: Option.Option<TextDirection>, overrides: readonly { readonly span: Span; readonly direction: TextDirection }[] = []): BidiInfo => {

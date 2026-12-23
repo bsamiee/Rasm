@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import { Option } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Ui, () => {
     it('encodes raster cells as little-endian row-major glyph and color triplets', () => {

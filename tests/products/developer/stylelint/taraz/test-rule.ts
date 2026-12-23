@@ -2,11 +2,11 @@ import stylelint, { type Config } from 'stylelint';
 import plugin from 'stylelint-taraz';
 import { describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MARKS = /[«»]/gv;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const testRule = (
     name: string,

@@ -4,7 +4,7 @@ import { TextSettings } from '@rasm/indesign/text/settings';
 import { Effect, Option, Record, Schema } from 'effect';
 import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const readTarget = (fields: object = {}, side = 'SINGLE_SIDED') =>
     Option.liftPredicate(
@@ -57,7 +57,7 @@ const readTarget = (fields: object = {}, side = 'SINGLE_SIDED') =>
         InDesign.text,
     ).pipe(Option.getOrThrow);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(inDesignTestLayer, { buildPerTest: true })('TextSettings', (it) => {
     it.effect.each([

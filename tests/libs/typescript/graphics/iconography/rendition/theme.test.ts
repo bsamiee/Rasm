@@ -4,13 +4,6 @@ import { Theme } from '@rasm/iconography/rendition/theme';
 import { Match, Option, Result, Schema } from 'effect';
 import { type ChildNode, parse } from 'postcss';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WHITE = Color.of(Color.gamuts.sRGB.space, [1, 1, 1]);
-const BLACK = Color.of(Color.gamuts.sRGB.space, [0, 0, 0]);
-const BLUE = Color.of(Color.gamuts.sRGB.space, [0.2, 0.4, 0.8]);
-const THEME = Schema.decodeSync(Theme)({ color: '#888888', parts: { accent: { fill: '#2266cc', stroke: '#003388', opacity: 0.5, fillOpacity: 0.5, strokeOpacity: 0.8 }, shared: { color: '#334455', opacity: 0.5 } } });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declarations = (nodes: readonly ChildNode[], scope = ''): readonly string[] =>
@@ -22,6 +15,13 @@ const declarations = (nodes: readonly ChildNode[], scope = ''): readonly string[
             Match.orElse(() => []),
         ),
     );
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const WHITE = Color.of(Color.gamuts.sRGB.space, [1, 1, 1]);
+const BLACK = Color.of(Color.gamuts.sRGB.space, [0, 0, 0]);
+const BLUE = Color.of(Color.gamuts.sRGB.space, [0.2, 0.4, 0.8]);
+const THEME = Schema.decodeSync(Theme)({ color: '#888888', parts: { accent: { fill: '#2266cc', stroke: '#003388', opacity: 0.5, fillOpacity: 0.5, strokeOpacity: 0.8 }, shared: { color: '#334455', opacity: 0.5 } } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

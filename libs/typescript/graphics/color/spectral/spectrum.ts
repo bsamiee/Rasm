@@ -4,22 +4,16 @@ import jsColorEngine from 'jscolorengine';
 import spectral from 'spectral.js';
 import { Color } from '#/color';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>('Spectrum')({ start: Schema.Finite.check(Schema.isGreaterThan(0)), step: Schema.Finite.check(Schema.isGreaterThan(0)), values: Schema.NonEmptyArray(Schema.Finite) }) {
-    // --- [SCHEMAS]
-
     static readonly #engine = new jsColorEngine.Spectral();
 
     static readonly Illuminant = Schema.Literals(Spectrum.#engine.getIlluminants().map(({ name }) => name));
 
     static readonly Observer = Schema.Literals(Spectrum.#engine.getObservers().map(({ name }) => name));
 
-    // --- [CONSTRUCTORS]
-
     static readonly fromColor = (color: Color): Spectrum => Spectrum.make({ start: 380, step: 10, values: new spectral.Color(color.toGamut({ space: spaces.sRGB }).coords.map((channel) => (channel ?? 0) * 255)).R });
-
-    // --- [TRANSITIONS]
 
     resample({ start, step, count }: Pick<Spectrum, 'start' | 'step'> & { readonly count: number }): Spectrum {
         const last = this.values.length - 1;
@@ -34,8 +28,6 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
             }),
         });
     }
-
-    // --- [MEASUREMENTS]
 
     color({ illuminant = 'D65', observer = '2', adaptation }: { readonly illuminant?: typeof Spectrum.Illuminant.Type | undefined; readonly observer?: typeof Spectrum.Observer.Type | undefined; readonly adaptation?: typeof Color.Adaptation.Type | undefined } = {}): Color {
         const light = Spectrum.#engine.getIlluminant(illuminant);

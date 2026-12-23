@@ -3,12 +3,12 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
 import { Bytes, DateTime, Option, Result } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const minimal = { specversion: '1.0', id: 'i', source: '/', type: 't' } as const;
 const requiredFields = Uint8Array.fromHex('0a016912012f1a03312e30220174');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { label: 'absent data', hex: '', expected: Option.none() },

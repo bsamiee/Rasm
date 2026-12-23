@@ -12,11 +12,9 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { PeerRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const socks = { greeting: Uint8Array.fromHex('050100'), accepted: '\u0005\u0000' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const opened = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
     const first = yield* Deferred.make<Option.Option<string>>();

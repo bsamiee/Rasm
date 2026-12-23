@@ -4,11 +4,9 @@ import { Icon } from '#/icon';
 import type { Master } from '#/source/master';
 import { SpriteSheet } from '#/sprite/sheet';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Catalog extends Schema.Class<Catalog, { readonly brand: unique symbol }>('Catalog')({ icons: Schema.Record(Schema.NonEmptyString, Icon) }) {
-    // --- [CONSTRUCTORS]
-
     static readonly fromDirectory = Effect.fn('Catalog.fromDirectory')(function* (directory: string) {
         return Catalog.make({
             icons: yield* Effect.all(
@@ -17,8 +15,6 @@ class Catalog extends Schema.Class<Catalog, { readonly brand: unique symbol }>('
             ),
         });
     });
-
-    // --- [OPERATIONS]
 
     names(): readonly string[] {
         return Array.sort(Record.keys(this.icons), Order.String);

@@ -9,12 +9,12 @@ import { Array, Effect, Layer, Number, Record, Schema } from 'effect';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINES: Record.ReadonlyRecord<'sqlite' | 'pglite', Layer.Layer<Engine | typeof Engine.Writes.Identifier | SqlClient.SqlClient, SqlError.SqlError>> = { sqlite: SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), pglite: Pglite.layer({}) };
 const LEVELS = [6, 13] as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/database', () => {
     it.for(Record.toEntries(ENGINES))('%s plan of one new index per live table', { timeout: 900_000 }, ([, engine], { bench }) =>

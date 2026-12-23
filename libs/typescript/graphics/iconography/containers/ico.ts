@@ -4,14 +4,13 @@ import { encode, hasPngSignature } from 'fast-png';
 import { readPng } from '#/containers/read-png';
 import { IconographyError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Byte = getU8Codec();
 const Word = getU16Codec();
 const Dword = getU32Codec();
 const Long = getI32Codec();
 const span = 2 ** (8 * Byte.fixedSize);
-const isDimension = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: span })));
 const DimensionByte = transformCodec(
     Byte,
     (dimension: number) => dimension % span,
@@ -41,13 +40,15 @@ const DibHeader = getStructCodec([
     ['colorsUsed', Dword],
     ['colorsImportant', Dword],
 ]);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isDimension = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: span })));
 const channelWidth = Match.type<number>().pipe(
     Match.when(16, () => 5),
     Match.whenOr(1, 2, 4, 8, 24, 32, () => 8),
     Match.option,
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const uniqueSizes = (subject: string) => (entries: readonly { readonly width: number; readonly height: number }[]) => {
     const packed = ({ width, height }: (typeof entries)[number]) => (width - 1) * span + height;
@@ -57,8 +58,6 @@ const uniqueSizes = (subject: string) => (entries: readonly { readonly width: nu
         Effect.transposeOption,
     );
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Ico = {
     encode: Effect.fn('Ico.encode')(function* (images: Array.NonEmptyReadonlyArray<Uint8Array>, subject: string = 'ico') {

@@ -15,7 +15,7 @@ import { Settings } from '#/hooks/state/settings';
 
 const runs = (line: Parameters<typeof Activity.plain>[0], tone: Omit<Extract<Element, { readonly _tag: 'Text' }>, '_tag' | 'children'>): readonly Element[] => line.map((run): Element => (Predicate.isString(run) ? { _tag: 'Text', ...tone, children: run } : { _tag: 'Text', color: run.color, children: run.text }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On, options?: PluginOptions) {
     mount(

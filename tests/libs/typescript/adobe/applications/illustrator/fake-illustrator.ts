@@ -3,7 +3,7 @@ import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Document {
     readonly fullName: string;
@@ -22,8 +22,6 @@ class Document {
         return this.pageItems.find((item) => item.uuid === uuid);
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-illustrator/fake-illustrator/FakeIllustrator', {
     make: Effect.sync(() => {
@@ -47,6 +45,8 @@ class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-ill
         return { app, documents };
     }),
 }) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const illustratorTestLayer = Layer.effect(Illustrator, Illustrator.make).pipe(Layer.provideMerge(Layer.effect(FakeIllustrator, FakeIllustrator.make)));
 

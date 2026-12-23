@@ -5,11 +5,11 @@ import { Region } from '@rasm/vector/region';
 import { Array, Effect, Number, Option, Schema, Struct } from 'effect';
 import { Ink } from '#/rendition/ink';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const USVG_ARC_TOLERANCE = 0.1;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Opacity = Ink.Layer.cases.Fill.fields.opacity;
@@ -29,13 +29,9 @@ class Grid extends Schema.Class<Grid, { readonly brand: unique symbol }>('Grid')
     paint: Paint,
     keylines: Schema.Array(Keyline).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
 }) {
-    // --- [SCHEMAS]
-
     static readonly Paint = Paint;
     static readonly Keyline = Keyline;
     static readonly Finding = Finding;
-
-    // --- [OPERATIONS]
 
     audit(ink: Ink): readonly (typeof Finding.Type)[] {
         const roundoff = Path.Tolerance.binary32(ink.canvas.reach);

@@ -4,17 +4,15 @@ import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/dec
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Effect, Formatter, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f' };
 const RENDER = { render_ns: 1_250_000_000, render_sample_ns: 20_000_000, render_peak_bytes: 268_959_744 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const decoded = ({ verdict = VERDICT, render = {} }: { readonly verdict?: object; readonly render?: object }) =>
     decodeBlenderBenchmark({ benchmarkText: Formatter.formatJson({ benchmarks: [{ name: 'test_mesh', stats: { data: [0.01, 0.011, 0.012] } }] }), verdictText: Formatter.formatJson(verdict), metricsText: Formatter.formatJson({ render }), suiteName: 'darkroom', subject: 'session', gpu: 'metal' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(decodeBlenderBenchmark, () => {
     it.effect(

@@ -4,7 +4,7 @@ import { HttpClient, HttpClientError, HttpClientRequest } from 'effect/http';
 import { HttpApiSchema } from 'effect/http-api';
 import { MIMEType } from 'whatwg-mimetype';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Events = HttpApiSchema.StreamSse({ events: Sse.Event });
 

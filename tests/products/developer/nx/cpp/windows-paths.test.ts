@@ -3,12 +3,14 @@ import { Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/configured-tree';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');
     return win32Path(await actual());
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('states roots, inputs, outputs, and working folders as workspace-relative posix paths, and keeps the static edge a list file states', async ({ configured }) => {
     const graph = await configured(

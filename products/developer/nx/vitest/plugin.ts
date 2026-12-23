@@ -6,7 +6,7 @@ import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, HashMap, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ProjectSettings = Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString) })), implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const PackageSettings = Schema.Struct({ nx: ProjectSettings });
@@ -32,7 +32,7 @@ const Reply = Schema.Struct({
     ),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

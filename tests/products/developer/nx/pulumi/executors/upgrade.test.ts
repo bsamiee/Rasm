@@ -6,9 +6,9 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const RANDOM = {
     'repos/pulumi/pulumi-random/releases': [
@@ -37,14 +37,10 @@ const HOSTINGER = {
 
 const Upgrade = Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ executor: Schema.Literal('@rasm/nx-pulumi:upgrade'), options: Schema.Record(Schema.String, Schema.Unknown) })]) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const serializeServed = Record.map((listed: readonly object[]) => listed.map((document) => Formatter.formatJson(document)).join('\n'));
 
 const manifest = (metadata: string) => `{\n  "name": "infra", "bin": "./stacks.mjs",\n  "nx": { "metadata": { "pulumi": ${metadata} } }\n}\n`;
 const project = (packages: string) => `{ "name": "infra", "runtime": "nodejs", "packages": ${packages} }\n`;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
@@ -69,6 +65,8 @@ const test = it
                 return { ...ended, written: { project: readFileSync(join(workspace.root, 'packages/infra/Pulumi.json'), 'utf-8'), manifest: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') } };
             },
     );
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('pulumi upgrade', () => {
     test.for([

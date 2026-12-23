@@ -3,7 +3,7 @@ import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { Context, Effect, Layer, Option, Struct } from 'effect';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript-declarations.test/Press', {
     make: Effect.gen(function* () {
@@ -16,7 +16,7 @@ class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript
     static readonly document = Press.definition('Document').pipe(Effect.filterOrFail(Declaration.guards.Class));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
     it.effect(

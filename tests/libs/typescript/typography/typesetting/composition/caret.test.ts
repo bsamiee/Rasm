@@ -10,7 +10,7 @@ import { Span } from '@rasm/typography/text/span';
 import { Effect, Layer, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const GLYPHS = [
     { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
@@ -27,8 +27,6 @@ const GLYPHS = [
 const LIGATURE_SUBSTITUTION = [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff, 1, 0, 1, 'liga', 8, 0, 1, 0, 1, 4, 4, 0, 1, 8, 1, 8, 1, 14, 1, 1, 7, 1, 4, 9, 2, 8];
 const LIGATURE_CARET = [1, 0, 0, 0, 12, 0, 6, 1, 12, 1, 1, 9, 1, 4, 1, 250];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const caretOf = Effect.fnUntraced(function* (text: string, options?: Parameters<typeof syntheticFont>[1]) {
     const face = yield* Face.open(Face.Source.make({ data: syntheticFont({ glyphs: GLYPHS }, options) }));
     const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 8 }), font: FontStack.of([face]) })]);
@@ -36,7 +34,7 @@ const caretOf = Effect.fnUntraced(function* (text: string, options?: Parameters<
     return Caret.of(paragraph, line);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Caret', (methods) => {
     methods.effect.each([

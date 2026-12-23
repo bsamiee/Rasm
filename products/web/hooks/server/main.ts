@@ -6,7 +6,7 @@ import { Duration, Effect, Layer, Option, Record, Schema } from 'effect';
 import { PersistedQueue } from 'effect/persistence';
 import hosting from '#/hosting.config';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const IDLE = Duration.seconds(5);
 
@@ -15,7 +15,7 @@ const IDLE = Duration.seconds(5);
 const encodeTailscaleEvent = Schema.encodeEffect(Tailscale.payload.value);
 const isTailscaleWarning = Tailscale.payload.value.isAnyOf(['KeyExpiry', 'Policy', 'Misconfiguration']);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 export default serve(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET }) =>
     Receiver.layerRouter([

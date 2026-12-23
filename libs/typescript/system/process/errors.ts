@@ -3,15 +3,11 @@ import { ATTR_PROCESS_COMMAND_LINE, ATTR_PROCESS_EXIT_CODE } from '@opentelemetr
 import { Array, ErrorReporter, Option, Record, Schema, String, Struct } from 'effect';
 import { Signal } from '#/posix/signal';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique symbol }>()('ExitError', { reason: Schema.TaggedUnion({ Exited: { code: Schema.Int }, Signaled: { signal: Signal } }), subject: Schema.String, stdout: Schema.String, stderr: Schema.String, message: Schema.String }) {
-    // --- [CONSTRUCTORS]
-
     static readonly of = (exited: Pick<ExitError, 'subject' | 'reason' | 'stdout' | 'stderr'>) =>
         ExitError.make({ ...exited, message: [[exited.subject, String.toLowerCase(exited.reason._tag), ...Record.values(Struct.omit(exited.reason, ['_tag']))].join(' '), ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') });
-
-    // --- [REPORTING]
 
     static readonly attributes = ExitError.fields.reason.match({ Exited: ({ code }) => ({ [ATTR_PROCESS_EXIT_CODE]: code }), Signaled: ({ signal }) => ({ [ATTR_ERROR_TYPE]: signal }) });
 

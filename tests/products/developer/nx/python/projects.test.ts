@@ -7,14 +7,14 @@ import { Record, Schema, Struct } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const EXITED = { errors: [{ reason: { _tag: 'Exited', code: 1 } }] };
 const VERSION = { version: '0.1.0' };
 const VIRTUAL = { 'pyproject.toml': { tool: { uv: { workspace: { members: ['library'] } } } }, 'library/pyproject.toml': { project: { name: 'library', ...VERSION, 'requires-python': '>=3.13' } } };
 const SOURCED = { tool: { uv: { sources: { library: { workspace: true } } } } };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { root: 'a nested folder, by the folder', folder: 'nested/proj', files: {}, name: 'proj' },

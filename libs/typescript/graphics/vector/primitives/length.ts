@@ -1,13 +1,13 @@
 import { Array, Effect, Option, Record, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
 import type { Box } from '#/primitives/box';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CENTIMETERS_PER_INCH = 2.54;
 const PER_INCH = { cm: CENTIMETERS_PER_INCH, mm: CENTIMETERS_PER_INCH * 10, Q: CENTIMETERS_PER_INCH * 40, in: 1, pc: 6, pt: 72, px: 96 } as const;
 const GRAMMAR = new RegExp(String.raw`^[\t\n\f\r ]*([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(?:(${Struct.keys(PER_INCH).join('|')})|(%))?[\t\n\f\r ]*$`, 'iu');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Unit = Schema.Literals(Struct.keys(PER_INCH));
 

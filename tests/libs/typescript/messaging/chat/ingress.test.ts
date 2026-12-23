@@ -4,7 +4,7 @@ import { Array, Cause, Chunk, Effect, Exit, Fiber, Logger, Metric, MutableRef, R
 import { ChatEvent, ChatTest } from 'effect/chat';
 import { TestClock } from 'effect/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(ChatTest.layer(), { buildPerTest: true })('Ingress', (it) => {
     it.effect(

@@ -7,17 +7,15 @@ import { Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/playwright-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' };
 const CI = { CI: 'true' };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const hashed = (workspace: Workspace, graph: ProjectGraph, variables: NodeJS.ProcessEnv = CI, versions: Record.ReadonlyRecord<string, string> = INSTALLED) =>
     workspace.hashed({ graph: { ...graph, externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]) }, project: 'e2e', target: 'test' }, variables);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.beforeEach(({ workspace }) => {
     workspace.write({

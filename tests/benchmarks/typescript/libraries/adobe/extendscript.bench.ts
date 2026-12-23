@@ -9,7 +9,20 @@ import { parse } from 'acorn';
 import { Array, Effect, FileSystem, Option, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeJson = Schema.encodeSync(Json);
+const decodeJson = Schema.decodeUnknownSync(Json);
+const decodeText = Schema.decodeUnknownSync(Schema.String);
+const bundle = (entry: string, name?: string) => bundleScript.call({ id: import.meta.filename }, entry, name);
+
+const parseEs3 = (code: string) => parse(code, { ecmaVersion: 3, allowReserved: 'never', preserveParens: true }).body;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SUMMARY = [
     'pages.map((page) => {',
@@ -21,20 +34,7 @@ const SUMMARY = [
     '});',
 ].join('\n');
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
-const encodeJson = Schema.encodeSync(Json);
-const decodeJson = Schema.decodeUnknownSync(Json);
-const decodeText = Schema.decodeUnknownSync(Schema.String);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const bundle = (entry: string, name?: string) => bundleScript.call({ id: import.meta.filename }, entry, name);
-
-const parseEs3 = (code: string) => parse(code, { ecmaVersion: 3, allowReserved: 'never', preserveParens: true }).body;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/extendscript', () => {
     it('TypeScript lowered to ES3 and bundled', ({ bench, random }) =>

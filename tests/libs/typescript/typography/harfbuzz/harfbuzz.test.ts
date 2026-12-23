@@ -4,15 +4,13 @@ import { Array, Option, Record } from 'effect';
 import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
 import { MathConstant } from 'harfbuzzjs/constants';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const openFace = (...font: Parameters<typeof syntheticFont>) => new Face(new Blob(syntheticFont(...font)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('splits the legacy kern adjustment of -120 units across A and B only in that order', () => {
     const font = new Font(openFace({}, { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -120] } }));

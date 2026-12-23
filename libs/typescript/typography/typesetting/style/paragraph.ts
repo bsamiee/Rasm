@@ -5,11 +5,11 @@ import { initial } from '#/style/initial';
 import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TEX = { ...defaultBuildOptions, ...defaultBreakOptions };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));

@@ -3,7 +3,7 @@ import { Csv } from 'effect/encoding';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Character = Schema.String.check(Schema.isPattern(/^(?:(?:0x|u\+)?[\da-f]{1,6}(?: |$))+$/iv)).pipe(
     Schema.decodeTo(Schema.NonEmptyString.check(Schema.makeFilter((text: string) => text.isWellFormed(), { expected: 'well-formed Unicode string' })), {

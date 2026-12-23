@@ -9,12 +9,10 @@ import { BrowserHost } from 'effect/ui/html';
 import { vi } from 'vitest';
 import { page } from 'vitest/browser';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const alt = Alt.cases.Described.make({ text: 'Tab preview' });
 const canvas = page.getByRole('img', { name: 'Tab preview' });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const solidImage = Effect.fnUntraced(function* (width: number, height: number, fill: string) {
     const context = yield* Effect.fromNullishOr(new OffscreenCanvas(width, height).getContext('2d'));
@@ -33,7 +31,7 @@ const shownImage = Effect.gen(function* () {
 
 const hasStatus = (status: string) => Effect.promise(() => expect.element(canvas).toHaveAttribute('data-status', status));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'paints an image file, then the buffer replacing it, at their own dimensions',

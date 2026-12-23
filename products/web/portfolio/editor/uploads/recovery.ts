@@ -8,7 +8,7 @@ import { EditorState } from '#/editor/state';
 import type { Api } from '#/model/api';
 import { Labels } from '#/model/labels';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const actions = {
     incomplete: { label: 'Discard incomplete upload', description: 'Deletes partial upload data. Add original file again to upload it' },
@@ -16,7 +16,7 @@ const actions = {
     removing: { label: 'Finish removal', description: 'Deletes remaining upload data of removed file' },
 } as const satisfies Record<(typeof Api.Recovery.Type)['status'], { readonly label: string; readonly description: string }>;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const UploadRecovery = <Msg>(
     h: Html.H<Msg>,

@@ -2,7 +2,7 @@ import { Array, Effect, Option, Record, Schema, Struct, UndefinedOr } from 'effe
 import { Finding } from '#/conformance/finding';
 import { Kura } from '#/conformance/kura';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
 const Condition = Schema.StructWithRest(Schema.Struct({ check: Schema.NonEmptyString, op: Schema.NonEmptyString }), Rest);
@@ -36,7 +36,7 @@ class Report extends Schema.Class<Report, { readonly brand: unique symbol }>('Re
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeProfile = Schema.encodeEffect(Profile.json);
 

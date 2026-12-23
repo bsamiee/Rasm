@@ -5,7 +5,7 @@ import { PdfError } from '@rasm/pdf/errors';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Effect } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('PDF errors', () => {
     it('spells a suggested standard by its ISO designation', () => {

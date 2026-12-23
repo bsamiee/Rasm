@@ -7,15 +7,13 @@ import { Array, Cause, Deferred, Effect, Ref, Result, Schema, Stream } from 'eff
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import { ChildProcess } from 'effect/process';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LISTENING = /Listening on https?:\/\/[^\s"'\\]+:(?<port>\d+)/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRouted = Schema.decodeUnknownResult(Schema.Struct({ options: Schema.Struct({ outputPath: Schema.NonEmptyString }) }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const startApp = Effect.fnUntraced(function* ({ product, entry, readiness, env }: { readonly product: string; readonly entry: string; readonly readiness: string; readonly env: Readonly<Record<string, string>> }) {
     const candidates = Array.filterMap(readNxJsonFromDisk().plugins ?? [], (row) => Result.map(decodeRouted(row), ({ options }) => join(workspaceRoot, interpolate(options.outputPath, { projectName: product }), entry)));

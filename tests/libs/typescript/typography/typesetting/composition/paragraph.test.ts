@@ -10,18 +10,16 @@ import { Span } from '@rasm/typography/text/span';
 import { Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const INTER = Face.open(Face.Source.make({ data: readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'))) }));
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const PROSE = 'Typography is the art and technique of arranging type to make written language legible, readable, and appealing when displayed.';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const makeParagraph = (text: string, face: Face, options: { readonly paragraph?: ParagraphStyle; readonly character?: CharacterStyle } = {}) =>
     Paragraph.of(text, options.paragraph ?? ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: options.character ?? CharacterStyle.make({ size: 16, language: Option.some('en') }), font: FontStack.of([face]) })]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (methods) => {
     methods.effect.each([

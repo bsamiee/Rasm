@@ -1,7 +1,7 @@
 import { Array, Number, Option, Record, Schema, Struct } from 'effect';
 import { calculateClamp, calculateTypeScale, type UtopiaTypeConfig } from 'utopia-core';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));

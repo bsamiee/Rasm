@@ -8,31 +8,9 @@ import { SqlClient, SqlError, SqlSchema } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const postgres = {
-    tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' ORDER BY c.relname`, Array.map(Struct.get('name')))),
-    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
-    check: '23514',
-    unique: '23505',
-    reference: '23503',
-    command: Function.identity,
-    isolated: 1,
-};
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const measured = Table.make('measured', { id: Schema.String, ratio: Schema.Finite, amount: Schema.BigDecimalFromString, at: Schema.DateTimeUtcFromString });
-const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };
-const unbounded = [
-    { field: 'ratio', refused: 'NaN' },
-    { field: 'ratio', refused: 'Infinity' },
-    { field: 'ratio', refused: '-Infinity' },
-    { field: 'amount', refused: 'NaN' },
-    { field: 'amount', refused: 'Infinity' },
-    { field: 'at', refused: 'infinity' },
-    { field: 'at', refused: '-infinity' },
-] as const;
 const handles = Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
 const indexed = Table.make(
     'indexed',
@@ -80,6 +58,28 @@ const mapped = SqlSchema.findAll({
                 JOIN ts_token_type(c.cfgparser) t ON t.tokid = m.maptokentype WHERE c.cfgnamespace = current_schema()::regnamespace AND t.alias = 'word' ORDER BY m.mapseqno`,
         ),
 })(undefined);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const postgres = {
+    tables: SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' ORDER BY c.relname`, Array.map(Struct.get('name')))),
+    fault: (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error),
+    check: '23514',
+    unique: '23505',
+    reference: '23503',
+    command: Function.identity,
+    isolated: 1,
+};
+const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };
+const unbounded = [
+    { field: 'ratio', refused: 'NaN' },
+    { field: 'ratio', refused: 'Infinity' },
+    { field: 'ratio', refused: '-Infinity' },
+    { field: 'amount', refused: 'NaN' },
+    { field: 'amount', refused: 'Infinity' },
+    { field: 'at', refused: 'infinity' },
+    { field: 'at', refused: '-infinity' },
+] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

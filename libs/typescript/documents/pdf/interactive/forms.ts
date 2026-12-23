@@ -11,17 +11,6 @@ import { PdfObject } from '#/pdf-object';
 
 type Placed<Options, Placement = Widget> = Options & { readonly name: string; readonly widgets: Array.NonEmptyReadonlyArray<Placement> };
 
-type FieldSpec = Data.TaggedEnum<{
-    Text: Placed<TextFieldOptions>;
-    Checkbox: Placed<CheckboxOptions>;
-    Radio: Placed<Omit<RadioGroupOptions, 'options'>, Widget & { readonly option: string }>;
-    ComboBox: Placed<DropdownOptions>;
-    ListBox: Placed<ListboxOptions>;
-    Signature: SignatureFieldOptions & { readonly name: string };
-}>;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Widget extends Schema.Opaque<Widget>()(Schema.Struct({ page: Schema.Natural, bounds: Box })) {}
 
 class Item extends Schema.Opaque<Item>()(Schema.Struct({ value: Schema.String, label: Schema.String })) {}
@@ -37,6 +26,15 @@ const Field = Schema.TaggedUnion({
     Signature: { ...Common, signed: Schema.Boolean },
     Button: Common,
 });
+
+type FieldSpec = Data.TaggedEnum<{
+    Text: Placed<TextFieldOptions>;
+    Checkbox: Placed<CheckboxOptions>;
+    Radio: Placed<Omit<RadioGroupOptions, 'options'>, Widget & { readonly option: string }>;
+    ComboBox: Placed<DropdownOptions>;
+    ListBox: Placed<ListboxOptions>;
+    Signature: SignatureFieldOptions & { readonly name: string };
+}>;
 
 const FieldSpec = Data.taggedEnum<FieldSpec>();
 
@@ -118,8 +116,6 @@ const collect = Effect.fnUntraced(function* (document: PDFDocument) {
     });
     return yield* Effect.forEach(read, ({ widgets, facts }) => decodeField(facts).pipe(Effect.mapBoth({ onSuccess: (field) => ({ field, widgets }), onFailure: PdfError.from({ _tag: 'Malformed' }, `field ${facts.name}`) })));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Forms = {
     Widget,

@@ -6,7 +6,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const OVERFLOW = new Set(['all', 'overflow', 'overflow-inline', 'overflow-block', 'overflow-x', 'overflow-y']);
 const MODE = new Set(['all', 'writing-mode']);

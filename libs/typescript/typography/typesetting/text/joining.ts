@@ -3,7 +3,7 @@ import { CodePointMapData8, CodePointSetData, GeneralCategoryGroup, JoiningGroup
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const JOINS = { following: new Set([JoiningType.DualJoining, JoiningType.LeftJoining, JoiningType.JoinCausing]), preceding: new Set([JoiningType.DualJoining, JoiningType.RightJoining, JoiningType.JoinCausing]) } as const;
 const JOINING = JOINS.following.union(JOINS.preceding);
@@ -16,8 +16,6 @@ const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: Option.Option<number> }): Option.Option<Span> => Option.map(open, (start) => Span.make({ start, end: offset }));
 const codePoints = Function.memoize((type: JoiningType): readonly number[] => Array.fromIterable(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue())));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Joining = {
     Group: Schema.String.pipe(

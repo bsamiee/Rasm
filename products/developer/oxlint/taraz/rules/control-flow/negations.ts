@@ -4,13 +4,14 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STATEMENT_STARTS = /^(?:\{|(?:async )?function\b|class\b|let \[)/v;
-const isBooleanParent = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'LogicalExpression', 'UnaryExpression', 'WhileStatement');
-const isControl = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'WhileStatement');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isBooleanParent = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'LogicalExpression', 'UnaryExpression', 'WhileStatement');
+const isControl = Nodes.is('ConditionalExpression', 'DoWhileStatement', 'ForStatement', 'IfStatement', 'WhileStatement');
 
 const isNot = (node: ESTree.Node): node is ESTree.UnaryExpression => node.type === 'UnaryExpression' && node.operator === '!';
 
@@ -23,8 +24,6 @@ const testsTruth = (node: ESTree.Node): boolean => {
 };
 
 const mixed = (node: ESTree.Expression): boolean => node.type === 'LogicalExpression' && (node.start === node.parent.start || node.end === node.parent.end) && (node.operator !== '||' || mixed(node.left) || mixed(node.right));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const distribution = (operator: '&&' | '||') =>
     ({
@@ -53,6 +52,8 @@ const distribution = (operator: '&&' | '||') =>
             },
         },
     }) as const;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const negations = Rule.family(import.meta.url, { 'no-negated-conjunction': distribution('&&'), 'no-negated-disjunction': { ...distribution('||'), schema: [{ type: 'object', properties: { enforceForMixedOperators: { type: 'boolean' } }, additionalProperties: false }] } });
 

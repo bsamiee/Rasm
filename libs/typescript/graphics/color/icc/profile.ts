@@ -9,11 +9,11 @@ import { ColorError } from '#/errors';
 import { GamutBoundary } from '#/icc/gamut-boundary';
 import { Raster } from '#/image/raster';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RGB_SPACES = Record.values(spaces).filter(Schema.is(Schema.instanceOf(RGBColorSpace)));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Space = Schema.Literals(['XYZ', 'LAB', 'LUV', 'YCBR', 'YXY', 'RGB', 'GRAY', 'HSV', 'HLS', 'CMYK', 'CMY', '2CLR', '3CLR', '4CLR', '5CLR', '6CLR', '7CLR', '8CLR', '9CLR', 'ACLR', 'BCLR', 'CCLR', 'DCLR', 'ECLR', 'FCLR']);
 
@@ -27,8 +27,6 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
     fingerprint: Schema.OptionFromUndefinedOr(Schema.String),
     space: Schema.OptionFromUndefinedOr(Color.fields.space),
 }) {
-    // --- [CONSTRUCTORS]
-
     static readonly decode = (bytes: Uint8Array) => described(Source.cases.Bytes.make({ bytes: bytes.slice() }));
 
     static readonly extract = (container: Uint8Array) =>
@@ -69,8 +67,6 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
             }),
             IccProfile.decode,
         );
-
-    // --- [OPERATIONS]
 
     engine() {
         return load(this.source);

@@ -9,7 +9,7 @@ import { Formatter, Record, Schema, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const BUILD_CHECK = {
     '.editorconfig': [
@@ -20,8 +20,6 @@ const BUILD_CHECK = {
             .filter((row) => /^build_check\.\w+\.severity\s*=\s*none\b/v.test(row)),
     ].join('\n'),
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const project = (stated: string, references: readonly string[] = []) =>
     `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n${stated}  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference.replaceAll('&', '&amp;').replaceAll("'", '&apos;')}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
@@ -34,7 +32,7 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
     ]),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('configurations and outputs', () => {
     test('builds a reference with XML punctuation in its own default configuration and caches both intermediate folders', async ({ workspace }) => {

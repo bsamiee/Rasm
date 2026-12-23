@@ -5,14 +5,12 @@ import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const repeated = Template.table([
     { message: 'repeatedFallback', find: 'var(@custom-property-name, var(@custom-property-name))', replace: 'var(@custom-property-name)' },
     { message: 'repeatedFallback', find: 'var(@custom-property-name, var(@custom-property-name, @declaration-value))', replace: 'var(@custom-property-name, @declaration-value)' },
 ]);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = (node: ComponentValue | undefined) => (isFunctionNode(node) && Value.isCall('var')(node) ? Value.variable(node) : undefined);
 

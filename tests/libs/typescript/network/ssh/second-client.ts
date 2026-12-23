@@ -5,11 +5,11 @@ import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';
 import { Array, Console, Effect, Layer, Option, Schema, Stdio } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PeerRequest = Object.assign(Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Destination, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) })), { response: Schema.String.pipe(Schema.Array, Schema.fromJsonString) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const program = Effect.gen(function* () {
     const args = yield* Effect.flatMap(Stdio.Stdio, (stdio) => stdio.args);

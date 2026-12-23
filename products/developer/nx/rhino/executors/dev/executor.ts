@@ -6,14 +6,14 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Predicate, Schema, String, UndefinedOr } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MANIFEST = 'manifest.yml';
 const RHINO_PLUGINS = PathFilter.select('**/*.rhp');
 const GH2_COMPLIANCE_CACHES = ['RhinoPluginExclude.txt', 'RhinoPluginInclude.txt'] as const;
 const NEWLINE = /\r?\n/v;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const devRhino = executor(
     Schema.Struct({ source: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: `Published project directory containing ${MANIFEST} and plug-in outputs, relative to the workspace root; inferred from build outputs when omitted` }) }).annotate({

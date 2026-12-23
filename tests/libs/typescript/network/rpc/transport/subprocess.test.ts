@@ -6,12 +6,10 @@ import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Worker = RpcGroup.make(Rpc.make('run', { success: Schema.Int }), Rpc.make('crash'));
 const Request = Schema.TaggedStruct('Request', { id: Schema.Int, tag: Schema.String });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const connect = <E>(spawn: Parameters<typeof Subprocess.layerProtocol<E, never>>[0]) =>
     Subprocess.layerProtocol(spawn).pipe(
@@ -38,7 +36,7 @@ const worker = Effect.fnUntraced(function* (generation: number) {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { child: 'cannot start', spawned: Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcessSpawner', method: 'spawn' })) },

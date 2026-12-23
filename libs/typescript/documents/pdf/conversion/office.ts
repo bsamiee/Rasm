@@ -3,22 +3,9 @@ import { HttpClient, type HttpClientError, HttpClientRequest } from 'effect/http
 import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Conformance = Schema.TaggedUnion({ Archive: { standard: Standard.pick(['1b', '2b', '3b', '4']) }, Accessible: { archive: Schema.Option(Standard.pick(['1b', '2b', '3b'])) } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const formats = Conformance.match({ Archive: ({ standard }) => ({ nativePdfa: Standard.designation(standard) }), Accessible: ({ archive }) => ({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }) });
-
-const reason = Match.type<HttpClientError.HttpClientError>().pipe(
-    Match.withReturnType<PdfError['reason']>(),
-    Match.when(HttpClient.isTransientError, () => ({ _tag: 'Unavailable' })),
-    Match.when({ reason: { _tag: 'StatusCodeError' } }, () => ({ _tag: 'Malformed' })),
-    Match.orElse(() => ({ _tag: 'Engine', engine: 'gotenberg' })),
-);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Office extends Context.Service<Office>()('@rasm/pdf/conversion/office', {
     make: Effect.fnUntraced(function* (service: URL) {
@@ -36,6 +23,17 @@ class Office extends Context.Service<Office>()('@rasm/pdf/conversion/office', {
 }) {
     static readonly Conformance = Conformance;
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formats = Conformance.match({ Archive: ({ standard }) => ({ nativePdfa: Standard.designation(standard) }), Accessible: ({ archive }) => ({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }) });
+
+const reason = Match.type<HttpClientError.HttpClientError>().pipe(
+    Match.withReturnType<PdfError['reason']>(),
+    Match.when(HttpClient.isTransientError, () => ({ _tag: 'Unavailable' })),
+    Match.when({ reason: { _tag: 'StatusCodeError' } }, () => ({ _tag: 'Malformed' })),
+    Match.orElse(() => ({ _tag: 'Engine', engine: 'gotenberg' })),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

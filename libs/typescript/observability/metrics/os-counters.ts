@@ -1,31 +1,17 @@
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, ByteSize, Context, Effect, FileSystem, Iterable, Number, Option, type PlatformError, Predicate, Record, Result, Schema, String, UndefinedOr, flow } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Digits = Schema.String.check(Schema.isPattern(/^\d+$/v));
 const Count = Digits.pipe(Schema.decodeTo(Schema.FiniteFromString));
 const Size = Digits.pipe(Schema.decodeTo(Schema.BigIntFromString));
 const Bytes = Size.pipe(Schema.decodeTo(Schema.ByteSizeFromBigInt));
 const Transfer = Schema.Tuple([Bytes, Count, Count, Count, Digits, Digits, Digits, Digits]);
-const traffic = Schema.decodeUnknownResult(Schema.Tuple([Schema.NonEmptyString, Transfer, Transfer]));
 const Memory = Schema.Struct({ MemAvailable: Size });
 const Status = Schema.Struct({ Threads: Schema.optionalKey(Count), VmSize: Schema.optionalKey(Size) });
 const Paging = Schema.Struct({ faults: Count, pageins: Count, pageouts: Count, swapins: Count, swapouts: Count }).pipe(Schema.encodeKeys({ faults: 'pgfault', pageins: 'pgpgin', pageouts: 'pgpgout', swapins: 'pswpin', swapouts: 'pswpout' }));
 const Disk = Schema.Struct({ [DISK_IO_DIRECTION_VALUE_READ]: Bytes, [DISK_IO_DIRECTION_VALUE_WRITE]: Bytes }).pipe(Schema.encodeKeys({ [DISK_IO_DIRECTION_VALUE_READ]: 'read_bytes', [DISK_IO_DIRECTION_VALUE_WRITE]: 'write_bytes' }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const transfer = ([bytes, packets, errors, dropped]: typeof Transfer.Type) => ({ bytes, packets, errors, dropped });
-const network = (content: string) =>
-    Array.filterMap(String.linesIterator(content), (line) => {
-        const [device, ...values] = line.trim().split(/:\s*|\s+/v);
-        return traffic([device, ...Array.chunksOf(values, Transfer.elements.length)]).pipe(Result.map(([name, received, sent]) => ({ name, traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: transfer(received), [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: transfer(sent) } })));
-    });
-
-const read = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>): Effect.Effect<Option.Option<A>, PlatformError.PlatformError> => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class OsCounters extends Context.Service<
     OsCounters,
@@ -64,6 +50,18 @@ class OsCounters extends Context.Service<
             };
         }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const traffic = Schema.decodeUnknownResult(Schema.Tuple([Schema.NonEmptyString, Transfer, Transfer]));
+const transfer = ([bytes, packets, errors, dropped]: typeof Transfer.Type) => ({ bytes, packets, errors, dropped });
+const network = (content: string) =>
+    Array.filterMap(String.linesIterator(content), (line) => {
+        const [device, ...values] = line.trim().split(/:\s*|\s+/v);
+        return traffic([device, ...Array.chunksOf(values, Transfer.elements.length)]).pipe(Result.map(([name, received, sent]) => ({ name, traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: transfer(received), [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: transfer(sent) } })));
+    });
+
+const read = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>): Effect.Effect<Option.Option<A>, PlatformError.PlatformError> => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

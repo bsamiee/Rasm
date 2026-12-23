@@ -3,7 +3,7 @@ import { HttpServerResponse } from 'effect/http';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Payload = Schema.Union([
     Schema.Struct({ _tag: Schema.tagDefaultOmit('Ping'), type: Schema.Literal(0) }),

@@ -7,6 +7,8 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema } from 'effect';
 import { expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const homes = join(tmpdir(), 'uxp-home-');
 const it = Workspace.it
     .extend('home', { scope: 'file' }, ({}, { onCleanup }) => {
@@ -22,17 +24,13 @@ const it = Workspace.it
 
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const FILES = { 'panel/manifest.json': '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }', 'panel/main.js': 'module.exports = 1;\n' };
 
 const SUITE = { 'suite/manifest.json': '{ "manifestVersion": 6, "id": "com.example.suite", "name": "Suite", "version": "2.0.0", "host": [{ "app": "ID", "minVersion": "20.0.0" }, { "app": "AI", "minVersion": "31.0.0" }] }', 'suite/main.js': 'module.exports = 2;\n' };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Registry = Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ pluginId: Schema.String, path: Schema.String, status: Schema.String, versionString: Schema.String, hostMinVersion: Schema.String })) }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('installs the plugin, registers it with each host it names that UXP serves, and removes its earlier UXP and CEP folders', async ({ workspace, adobe }) => {
     vi.spyOn(console, 'log').mockReturnValue(undefined);

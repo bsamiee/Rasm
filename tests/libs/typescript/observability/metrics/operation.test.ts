@@ -3,13 +3,13 @@ import { Operation } from '@rasm/metrics/operation';
 import { Cause, Effect, Exit, Fiber, Layer, Metric, Stream, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const query = Operation.make({ duration: Operation.duration('query.duration', { min: '100 millis', max: '1 second', precision: 0.35 }), count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }) }, { limits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
 
 const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { failure: 'a tagged error', cause: Cause.fail({ _tag: 'NotFound' }), options: undefined, expected: 'NotFound' },

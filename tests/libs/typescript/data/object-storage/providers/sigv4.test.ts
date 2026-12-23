@@ -5,13 +5,13 @@ import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Duration, Effect, Option, Redacted } from 'effect';
 import { HttpServerRequest } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CONFIG = { bucket: 'media', endpoint: 'https://internal.s3.test/base', publicEndpoint: Option.none(), region: 'eu-west-1', accessKeyId: Redacted.make('access'), secretAccessKey: Redacted.make('secret'), sessionToken: Option.none() };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sign = (options?: Parameters<ObjectStorage['Service']['sign']>[1]) => ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key: 'a/b.bin' }), options)).pipe(Effect.map(({ url }) => new URL(url)));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CONFIG = { bucket: 'media', endpoint: 'https://internal.s3.test/base', publicEndpoint: Option.none(), region: 'eu-west-1', accessKeyId: Redacted.make('access'), secretAccessKey: Redacted.make('secret'), sessionToken: Option.none() };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

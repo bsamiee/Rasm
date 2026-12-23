@@ -7,7 +7,7 @@ import { Record, Schema } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/uv-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' };
 const BENCHED = {
@@ -20,7 +20,7 @@ const SUPPORT = [{ project: { 'entry-points': { pytest11: { bench_support: 'benc
 const RESTORED = { npm: 'exit 0', npx: 'exit 0' };
 const GROUPS = { test: ['pytest>=9', 'pytest-timeout'], bench: [{ 'include-group': 'test' }, 'pytest-benchmark==5.3.1', 'bench-support'] };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { folder: '.', overrides: {}, received: '1|1|1|0|' },

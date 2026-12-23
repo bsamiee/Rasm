@@ -14,19 +14,21 @@ import { McpSchema } from 'effect/ai';
 import { TestClock } from 'effect/testing';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const state = Server.Handle.use((handle) => handle.get(Target));
+const decodeLaunched = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ launched: Schema.JsonObject })));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, installation, instance, open, supervised } = SyntheticApplication;
 const plain = { channel: Option.none(), drivenBy: Option.none() };
 const nested = ApplicationCatalog.Application.make({ ...plain, url: new URL('file:///Applications/Sketchbook.app/Contents/Helpers/Updater.app/'), identifier: 'test.updater', name: 'Updater', product: 'Updater', activationPolicy: 'accessory' });
 const gallery = ApplicationCatalog.Application.make({ ...plain, url: new URL('file:///Applications/Gallery.app/'), identifier: 'test.gallery', name: 'Gallery', product: 'Gallery', activationPolicy: 'regular' });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-const state = Server.Handle.use((handle) => handle.get(Target));
-const decodeLaunched = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ launched: Schema.JsonObject })));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPENING]
 
 it.effect('refuses to open documents whose default applications differ, naming the defaults and every application that opens them all', () =>
     Effect.gen(function* () {
@@ -165,6 +167,8 @@ it.effect.each([false, true])('shows that an application was replaced on disk si
     }),
 );
 
+// --- [CLOSING]
+
 it.effect('refuses to close when this handle opened nothing', () =>
     Effect.gen(function* () {
         const { run } = yield* open();
@@ -224,6 +228,8 @@ it.effect('returns from close once the process that answered its quit leaves the
     ),
 );
 
+// --- [LISTING]
+
 it.effect('counts top-level installations and lists unregistered helpers only while they present a window', () =>
     Effect.gen(function* () {
         const bundles = yield* SubscriptionRef.make({ [installation.url.href]: installation, [nested.url.href]: nested, [gallery.url.href]: gallery });
@@ -274,6 +280,8 @@ it.effect('lists the applications that open a document, and refuses a document n
         assertTrue(Predicate.isTagged(refused.value, 'SearchError'));
     }),
 );
+
+// --- [DESCRIBING]
 
 it.effect('describes the parameters the open command of an application takes', () =>
     Effect.gen(function* () {

@@ -5,12 +5,10 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { TYPE_INT32, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptorProto.FieldDescriptorProto_Type;
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptorProto.FieldDescriptorProto_Label;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const LogsData = Schema.Struct({ resourceLogs: Schema.Array(Schema.Struct({ scopeLogs: Schema.Array(Schema.Struct({ logRecords: Schema.Array(Schema.Struct({ severityNumber: Schema.Int, body: Schema.Struct({ stringValue: Schema.String }) })) })) })) });
 
@@ -36,8 +34,6 @@ const protocol = ProtobufDescriptor.make([
     },
 ]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const collected = Effect.gen(function* () {
     const requests = yield* Queue.unbounded<Request>();
     const client = HttpClient.make((request) =>
@@ -55,7 +51,7 @@ const fromProtobuf = Effect.fnUntraced(function* (body: Uint8Array) {
     return yield* ProtobufMessage.decode(message)(body).pipe(Effect.fromResult, Effect.flatMap(Schema.decodeUnknownEffect(LogsData)));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { configured: 'http/json', contentType: 'application/json', decode: (body: Uint8Array) => Schema.decodeEffect(Schema.fromJsonString(LogsData))(new TextDecoder().decode(body)) },

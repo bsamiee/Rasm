@@ -4,11 +4,11 @@ import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DIGITS = { minimum: 1, maximum: 9 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Gap = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -167,8 +167,6 @@ const reduce = (state: State, action: typeof Action.Type, { ids, slots, mode, wr
         ActivatedCurrent: () => state,
     });
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const FocusStrip = {
     Layout,

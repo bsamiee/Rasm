@@ -7,7 +7,7 @@ import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { expect } from 'vitest';
 import { test } from '#/import-closure';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
 const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
@@ -23,7 +23,7 @@ const PROGRAM = {
 const RELEASED = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0', '@typescript/native': '7.0.0' };
 const BUILT = { command: 'true', cache: true, inputs: ['{workspaceRoot}/shared/runtime.json'], outputs: ['{projectRoot}/dist'] };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { file: 'an input of its build', build: { build: BUILT }, touched: 'shared/runtime.json', affected: ['site:deploy'] },

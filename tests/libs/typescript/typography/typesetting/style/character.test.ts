@@ -3,12 +3,12 @@ import { Digits } from '@rasm/format/digits';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { Array, Effect, Option, Schema, SchemaIssue } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
 const decodeChange = Schema.decodeUnknownEffect(CharacterStyle.Partial);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'overlays a change on a style, keeping nested keys the change omits and dropping features and variations it sets to null',

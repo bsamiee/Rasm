@@ -3,10 +3,16 @@ import { assertNone } from '@effect/vitest/utils';
 import { Digits } from '@rasm/format/digits';
 import { Effect, Option, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ZEROS = { latn: 0x30, arab: 0x6_60, arabext: 0x6_f0, deva: 0x9_66, beng: 0x9_e6, thai: 0xe_50, mathmono: 0x1_d7_f6 } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const System = Schema.Literals(Struct.keys(ZEROS));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeSystem = Schema.decodeUnknownSync(Digits.System);
 const decodeNumeral = Schema.decodeUnknownSync(Digits.Numeral);
 

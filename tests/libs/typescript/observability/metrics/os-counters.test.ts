@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { OsCounters } from '@rasm/metrics/os-counters';
 import { ByteSize, Effect, FileSystem, Option, PlatformError, Result } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const unreadable = (_tag: 'NotFound' | 'PermissionDenied' | 'Unknown') => PlatformError.systemError({ _tag, module: 'FileSystem', method: 'readFileString' });
 
@@ -12,7 +12,7 @@ const read = (counter: 'interfaces' | 'memory' | 'process', files: Parameters<ty
         return yield* counters[counter];
     }).pipe(Effect.provide(FileSystem.layerNoop(files)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     {

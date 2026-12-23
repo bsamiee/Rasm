@@ -4,7 +4,7 @@ import { Effect, Option } from 'effect';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'tracks rested section changes, encodes fragments and maintains exactly one current location',

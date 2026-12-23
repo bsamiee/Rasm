@@ -8,7 +8,7 @@ import { Effect, Layer, Number, Ref, Tuple } from 'effect';
 import { HttpClient, HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { Dns, IpNetwork, NetAddress } from 'effect/net';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'NodeEgress connects to the admitted address of a mixed answer and refuses the host once it resolves to blocked addresses alone',

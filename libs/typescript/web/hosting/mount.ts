@@ -13,6 +13,10 @@ import { App } from '#/app';
 import { HostingError } from '#/errors';
 import type { Renderer } from '#/html/renderer';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const STATUSES = { Unavailable: 'ServiceUnavailable', Unconfigured: 'ServiceUnavailable', Missing: 'InternalServerError', Invalid: 'InternalServerError', Unsupported: 'InternalServerError', Limited: 'TooManyRequests' } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Binding = App['env'][string];
@@ -33,65 +37,13 @@ type Options<ReadinessErr = never> = {
     readonly worker?: { readonly disableLogger?: boolean; readonly passThroughOnException?: boolean; readonly flushTimeout?: Duration.Input };
 };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const STATUSES = { Unavailable: 'ServiceUnavailable', Unconfigured: 'ServiceUnavailable', Missing: 'InternalServerError', Invalid: 'InternalServerError', Unsupported: 'InternalServerError', Limited: 'TooManyRequests' } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const boundSchemas = <TImages extends { readonly input: (...args: never[]) => unknown }>() =>
-    ({
-        Sqlite: Schema.declare((value): value is Layer.Layer<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier | typeof Engine.Search.Identifier, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
-        Postgres: Schema.Redacted(Schema.String),
-        Bucket: Schema.declare((value): value is Layer.Layer<ObjectStorage, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
-        Kv: Schema.declare((value): value is Layer.Layer<KeyValueStore.KeyValueStore, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
-        Secret: Schema.Redacted(Schema.String),
-        Webhook: Schema.Redacted(Schema.String),
-        Text: Schema.String,
-        Json: Schema.Json,
-        Queue: Schema.declare((value): value is Layer.Layer<PersistedQueue.PersistedQueueFactory, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
-        Workflow: Schema.declare((value): value is Layer.Layer<WorkflowEngine.WorkflowEngine> => Layer.isLayer(value)),
-        DurableObject: Schema.declare((value): value is Layer.Layer<Sharding.Sharding | WorkflowEngine.WorkflowEngine | PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
-        Images: Schema.declare((value): value is TImages => Predicate.hasProperty(value, 'input') && Predicate.isFunction(value.input), { expected: 'ImagesBinding' }),
-        RateLimit: Schema.declare((value): value is (key: string) => Effect.Effect<void, HostingError> => Predicate.isFunction(value)),
-    }) as const satisfies Record<Binding['_tag'], Schema.Top>;
 const JsonString = Schema.fromJsonString(Schema.Json);
-const encodeCacheControl = Schema.encodeEffect(CacheControl);
-
-const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto, Aead.layerWebCrypto, Cipher.layerWebCrypto, Kdf.layerWebCrypto, KeyAgreement.layerWebCrypto, KeyWrap.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Untraced extends Context.Service<Untraced, FindMyWay.Router<true>>()('@rasm/web-hosting/mount/Untraced') {}
 
 class Schedules extends Context.Service<Schedules, Ref.Ref<Record.ReadonlyRecord<string, Effect.Effect<void>>>>()('@rasm/web-hosting/mount/Schedules') {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>, prefix: Option.Option<string>): HttpRouter.HttpRouter => {
-    const addAll: HttpRouter.HttpRouter['addAll'] = (added) =>
-        Effect.andThen(
-            Effect.forEach(added, (route) => Effect.sync(() => routes.all(Option.match(prefix, { onNone: () => route.path, onSome: (held) => HttpRouter.prefixRoute(route, held).path }), true)), { discard: true }),
-            router.addAll(added),
-        );
-    return HttpRouter.HttpRouter.of({
-        ...router,
-        prefixed: (next) => recording(router.prefixed(next), routes, prefix.pipe(Option.match({ onNone: () => next, onSome: (held) => HttpRouter.prefixPath(next, held) }), Option.some)),
-        addAll,
-        add: (method, path, handler, options) => addAll([HttpRouter.route(method, path, handler, options)]),
-    });
-};
-
-const problems = HttpRouter.middleware(
-    Problem.middleware((error) => Filter.instanceOf(HostingError)(error).pipe(Result.map((held) => Problem.blank(STATUSES[held.reason._tag])))),
-    { global: true },
-);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.Effect<void>; readonly purge?: (tags: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<void, HostingError> }>()('@rasm/web-hosting/mount') {
-    // --- [MOUNTING]
-
     static readonly make =
         <R, RServices, RRouter, ERouter, TImages extends { readonly input: (...args: never[]) => unknown } = never>(
             bindings: (context: {
@@ -202,8 +154,6 @@ class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: 
             };
         };
 
-    // --- [SCHEDULES]
-
     static readonly schedule = Effect.fnUntraced(function* <A, E, R>(name: string, task: Effect.Effect<A, E, R>) {
         const [registry, services] = yield* Effect.all([Schedules, Effect.context<Exclude<R, Scope.Scope>>()]);
         yield* Ref.update(registry, Record.set(name, task.pipe(Effect.scoped, Effect.provide(services), Effect.ignore({ log: 'Error' }), Effect.annotateLogs({ 'schedule.name': name }), Effect.withSpan(`schedule ${name}`))));
@@ -215,6 +165,50 @@ class Mount extends Context.Service<Mount, { readonly waitUntil: <A, E>(effect: 
             Effect.flatMap((tasks) => Effect.forEach(names, (name) => Option.getOrElse(Record.get(tasks, name), () => Effect.fail(HostingError.of({ _tag: 'Missing' }, `schedules.${name}`))), { concurrency: 'unbounded', discard: true })),
         );
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const boundSchemas = <TImages extends { readonly input: (...args: never[]) => unknown }>() =>
+    ({
+        Sqlite: Schema.declare((value): value is Layer.Layer<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier | typeof Engine.Search.Identifier, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+        Postgres: Schema.Redacted(Schema.String),
+        Bucket: Schema.declare((value): value is Layer.Layer<ObjectStorage, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+        Kv: Schema.declare((value): value is Layer.Layer<KeyValueStore.KeyValueStore, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+        Secret: Schema.Redacted(Schema.String),
+        Webhook: Schema.Redacted(Schema.String),
+        Text: Schema.String,
+        Json: Schema.Json,
+        Queue: Schema.declare((value): value is Layer.Layer<PersistedQueue.PersistedQueueFactory, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+        Workflow: Schema.declare((value): value is Layer.Layer<WorkflowEngine.WorkflowEngine> => Layer.isLayer(value)),
+        DurableObject: Schema.declare((value): value is Layer.Layer<Sharding.Sharding | WorkflowEngine.WorkflowEngine | PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
+        Images: Schema.declare((value): value is TImages => Predicate.hasProperty(value, 'input') && Predicate.isFunction(value.input), { expected: 'ImagesBinding' }),
+        RateLimit: Schema.declare((value): value is (key: string) => Effect.Effect<void, HostingError> => Predicate.isFunction(value)),
+    }) as const satisfies Record<Binding['_tag'], Schema.Top>;
+
+const encodeCacheControl = Schema.encodeEffect(CacheControl);
+
+const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>, prefix: Option.Option<string>): HttpRouter.HttpRouter => {
+    const addAll: HttpRouter.HttpRouter['addAll'] = (added) =>
+        Effect.andThen(
+            Effect.forEach(added, (route) => Effect.sync(() => routes.all(Option.match(prefix, { onNone: () => route.path, onSome: (held) => HttpRouter.prefixRoute(route, held).path }), true)), { discard: true }),
+            router.addAll(added),
+        );
+    return HttpRouter.HttpRouter.of({
+        ...router,
+        prefixed: (next) => recording(router.prefixed(next), routes, prefix.pipe(Option.match({ onNone: () => next, onSome: (held) => HttpRouter.prefixPath(next, held) }), Option.some)),
+        addAll,
+        add: (method, path, handler, options) => addAll([HttpRouter.route(method, path, handler, options)]),
+    });
+};
+
+const problems = HttpRouter.middleware(
+    Problem.middleware((error) => Filter.instanceOf(HostingError)(error).pipe(Result.map((held) => Problem.blank(STATUSES[held.reason._tag])))),
+    { global: true },
+);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto, Aead.layerWebCrypto, Cipher.layerWebCrypto, Kdf.layerWebCrypto, KeyAgreement.layerWebCrypto, KeyWrap.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

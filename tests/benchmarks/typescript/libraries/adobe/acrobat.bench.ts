@@ -5,7 +5,11 @@ import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { Array, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeReply = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const readFields = compileFunction(
     `var fields = [];
@@ -14,17 +18,11 @@ return { result: { alert: host.app.alert('Inspect fields', 0, 2), fields: fields
     ['host', 'doc'],
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeReply = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const openDialog = () => {
     throw new Error('Acrobat opened a dialog');
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/acrobat', () => {
     it('form fields read by a script with dialogs suppressed', async ({ bench, random }) => {

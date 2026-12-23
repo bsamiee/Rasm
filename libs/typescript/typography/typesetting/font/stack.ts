@@ -5,16 +5,7 @@ import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Range = { readonly min: number; readonly max: number };
-type Search = { readonly from: number; readonly up: boolean; readonly bound: number; readonly open: boolean };
-type Descriptor = { readonly face: Face; readonly width: Range; readonly weight: Range; readonly italic: Option.Option<Range>; readonly oblique: Option.Option<Range>; readonly lean: number };
-type Stage = { readonly read: (descriptor: Descriptor) => Option.Option<Range>; readonly search: Search; readonly sloped: boolean };
-type Presentation = NonNullable<Parameters<Face['covers']>[1]>;
-type Matched = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.Type };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const THRESHOLDS = { weight: { min: 400, max: 500 }, width: 100, oblique: 11, bold: 600 } as const;
 const SHEARS = { auto: { Normal: false, Italic: true, Oblique: true }, 'oblique-only': { Normal: false, Italic: false, Oblique: true }, none: { Normal: false, Italic: false, Oblique: false } } as const satisfies Record<CharacterStyle['synthesis']['style'], Record<CharacterStyle['slope']['_tag'], boolean>>;
@@ -25,7 +16,14 @@ const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Prese
     text: { presented: 'text', pictographic: Option.some('text') },
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Range = { readonly min: number; readonly max: number };
+type Search = { readonly from: number; readonly up: boolean; readonly bound: number; readonly open: boolean };
+type Descriptor = { readonly face: Face; readonly width: Range; readonly weight: Range; readonly italic: Option.Option<Range>; readonly oblique: Option.Option<Range>; readonly lean: number };
+type Stage = { readonly read: (descriptor: Descriptor) => Option.Option<Range>; readonly search: Search; readonly sloped: boolean };
+type Presentation = NonNullable<Parameters<Face['covers']>[1]>;
+type Matched = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.Type };
 
 class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<Face>> }> {
     static readonly of = (...families: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<Face>>) => new FontStack({ families });

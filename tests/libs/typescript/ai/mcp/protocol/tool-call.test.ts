@@ -5,7 +5,22 @@ import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Asked = Schema.Struct({ result: Schema.Struct({ resultType: Schema.Literal('input_required'), requestState: Schema.String }) });
+const Refused = Schema.Struct({ error: Schema.Struct({ code: Schema.Int }) });
+const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.optionalKey(Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) })) })) }) });
+const Opening = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), failure: Schema.optionalKey(Schema.String) }));
+const Weather = Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), temperature: Schema.Finite, conditions: Schema.String });
+const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ item: Schema.Union([Schema.Struct({ name: Schema.String }), Schema.Struct({ label: Schema.String, count: Schema.Int })]) }), success: Schema.String }));
+const Pair = Toolkit.make(Tool.make('described', { description: 'Own words', success: Schema.String }), Tool.make('plain', { description: 'Own words', success: Schema.String }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeCall = Schema.decodeUnknownEffect(Schema.Struct({ result: McpSchema.CallToolResult }));
+const decodeWire = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ content: Schema.Array(Schema.Struct({ type: Schema.String, data: Schema.optionalKey(Schema.String) })) }) }));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CALLS = [
     { name: 'test_error_handling', isError: true, failure: 'This tool intentionally returns an error for testing', binary: undefined, blocks: [] },
@@ -22,19 +37,7 @@ const CALLS = [
     },
 ] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Asked = Schema.Struct({ result: Schema.Struct({ resultType: Schema.Literal('input_required'), requestState: Schema.String }) });
-const Refused = Schema.Struct({ error: Schema.Struct({ code: Schema.Int }) });
-const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.optionalKey(Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) })) })) }) });
-const decodeCall = Schema.decodeUnknownEffect(Schema.Struct({ result: McpSchema.CallToolResult }));
-const decodeWire = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ content: Schema.Array(Schema.Struct({ type: Schema.String, data: Schema.optionalKey(Schema.String) })) }) }));
-const Opening = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), failure: Schema.optionalKey(Schema.String) }));
-const Weather = Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), temperature: Schema.Finite, conditions: Schema.String });
-const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ item: Schema.Union([Schema.Struct({ name: Schema.String }), Schema.Struct({ label: Schema.String, count: Schema.Int })]) }), success: Schema.String }));
-const Pair = Toolkit.make(Tool.make('described', { description: 'Own words', success: Schema.String }), Tool.make('plain', { description: 'Own words', success: Schema.String }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('results', () => {
     it.live(

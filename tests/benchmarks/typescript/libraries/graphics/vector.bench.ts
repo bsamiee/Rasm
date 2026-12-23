@@ -12,7 +12,7 @@ import { Region } from '@rasm/vector/region';
 import { Array, Number, Option, Predicate, Result, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TOLERANCE = Schema.decodeSync(Path.Tolerance)(0.05);
 const TRANSFORM = Schema.decodeSync(Transform.Svg)('translate(12,-8) rotate(20) scale(1.25,.85)');
@@ -21,18 +21,6 @@ const RADIUS = 10;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const segmentCount = (path: Path) => Number.sumAll(path.contours.map(({ segments }) => segments.length));
-
-const plan = (rooms: number) =>
-    Array.makeBy(rooms, (index) => {
-        const x = (index % 25) * 28;
-        const y = Math.floor(index / 25) * 22;
-        return `M ${x} ${y} h 18 q 6 0 6 6 v 8 c 0 4 -2 4 -6 4 h -18 q -2 0 -2 -4 v -10 q 0 -4 2 -4 z M ${x + 6} ${y} v 7 q 7 0 7 -7`;
-    }).join(' ');
-
-const rect = (x: number, y: number, size: { readonly width: number; readonly height: number }) => Path.fromShape({ _tag: 'Rect', x, y, ...size });
-
-const diskField = (count: number) => Array.makeBy(count, (index) => Region.of(Path.fromShape({ _tag: 'Circle', cx: (index % 5) * 15 + (Math.floor(index / 5) % 20) * 100, cy: Math.floor(index / 100) * 50, r: RADIUS })));
-
 const bounds = (path: Path) => Option.getOrThrow(path.bounds());
 const boxValues = ({ x, y, width, height }: Box) => [x, y, width, height];
 const close = (actual: number, expected: number, tolerance = 1e-5) => Math.abs(actual - expected) <= tolerance;
@@ -46,7 +34,20 @@ const lensArea = (a: number, b: number, distance: number) => a ** 2 * Math.acos(
 
 const chordPrimitive = (radius: number, x: number) => x * Math.sqrt(radius ** 2 - x ** 2) + radius ** 2 * Math.asin(x / radius);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const plan = (rooms: number) =>
+    Array.makeBy(rooms, (index) => {
+        const x = (index % 25) * 28;
+        const y = Math.floor(index / 25) * 22;
+        return `M ${x} ${y} h 18 q 6 0 6 6 v 8 c 0 4 -2 4 -6 4 h -18 q -2 0 -2 -4 v -10 q 0 -4 2 -4 z M ${x + 6} ${y} v 7 q 7 0 7 -7`;
+    }).join(' ');
+
+const rect = (x: number, y: number, size: { readonly width: number; readonly height: number }) => Path.fromShape({ _tag: 'Rect', x, y, ...size });
+
+const diskField = (count: number) => Array.makeBy(count, (index) => Region.of(Path.fromShape({ _tag: 'Circle', cx: (index % 5) * 15 + (Math.floor(index / 5) % 20) * 100, cy: Math.floor(index / 100) * 50, r: RADIUS })));
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/vector', () => {
     it.for([

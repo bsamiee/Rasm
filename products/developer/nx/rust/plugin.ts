@@ -11,7 +11,7 @@ import { Toml } from 'effect/encoding';
 import { CargoConfig } from '#/cargo-config';
 import type { runCargo } from '#/executors/cargo/executor';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
 const FEATURES = ['--all-features'] as const;
@@ -34,7 +34,7 @@ const BUILTIN_PARENTS: Record.ReadonlyRecord<string, string> = { test: 'dev', be
 const README_NAMES = ['README.md', 'README.txt', 'README'] as const;
 const DEP_TABLES = { dependencies: null, 'dev-dependencies': 'dev', dev_dependencies: 'dev', 'build-dependencies': 'build', build_dependencies: 'build' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const OptStr = Schema.optionalKey(Schema.String);
 const OptBool = Schema.optionalKey(Schema.Boolean);

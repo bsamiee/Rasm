@@ -8,12 +8,7 @@ import { Array, Option, Predicate, pipe, Record, Result } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { Source } from '#/ast/source';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Visit<A> = { readonly emit?: readonly A[]; readonly recurse?: boolean };
-type Read = { readonly name: string; readonly span: ReturnType<typeof Value.span> };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BLANK = /^\s+$/v;
 const MAGNITUDE = /^[^%]*/v;
@@ -27,11 +22,12 @@ const COLOR_KINDS = {
     keyword: new Set([SyntaxFlag.ColorKeyword]),
 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Visit<A> = { readonly emit?: readonly A[]; readonly recurse?: boolean };
+type Read = { readonly name: string; readonly span: ReturnType<typeof Value.span> };
 
 class Value extends Source<AtRule | Declaration> {
-    // --- [PARSING]
-
     static readonly #read = (node: AtRule | Declaration): string => (node.type === 'decl' ? Source.verbatim(node.value, node.raws.value) : Source.verbatim(node.params, node.raws.params));
     static readonly of = Source.cached(Value.#read, (fields): Value => new Value(fields));
 
@@ -141,6 +137,13 @@ class Value extends Source<AtRule | Declaration> {
         return new Set(this.nodes.flatMap((node) => Array.fromOption(Value.ident(node))));
     }
 
+    dimensions(units: ReadonlySet<string>): readonly { readonly unit: string; readonly span: Read['span'] }[] {
+        return Value.collect(this.nodes, (node) => {
+            const unit = isTokenNode(node) && isTokenDimension(node.value) ? node.value[4].unit.toLowerCase() : '';
+            return { emit: units.has(unit) ? [{ unit, span: Value.span(node) }] : [], recurse: !Value.isCall('url')(node) };
+        });
+    }
+
     // --- [READS]
 
     static variable(fn: FunctionNode): { readonly name: readonly ComponentValue[]; readonly target: Option.Option<Read>; readonly fallback: readonly ComponentValue[] | undefined } {
@@ -194,15 +197,6 @@ class Value extends Source<AtRule | Declaration> {
 
     static colorKind({ syntaxFlags }: ColorData) {
         return Array.findFirst(Record.keys(COLOR_KINDS), (kind) => !syntaxFlags.isDisjointFrom(COLOR_KINDS[kind])).pipe(Option.getOrElse(() => 'literal' as const));
-    }
-
-    // --- [UNITS]
-
-    dimensions(units: ReadonlySet<string>): readonly { readonly unit: string; readonly span: Read['span'] }[] {
-        return Value.collect(this.nodes, (node) => {
-            const unit = isTokenNode(node) && isTokenDimension(node.value) ? node.value[4].unit.toLowerCase() : '';
-            return { emit: units.has(unit) ? [{ unit, span: Value.span(node) }] : [], recurse: !Value.isCall('url')(node) };
-        });
     }
 
     // --- [GRAMMAR]

@@ -1,13 +1,11 @@
 import { Predicate, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isAggregate = Schema.is(Schema.Struct({ errors: Schema.Array(Schema.Unknown) }));
 const isFiled = Schema.is(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown]));
 const isCaused = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
 const isStated = Schema.is(Schema.Struct({ message: Schema.String }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const matchError = (pattern: RegExp | Schema.Constraint) => {
     const matches = Predicate.isRegExp(pattern) ? (error: unknown) => isStated(error) && error.message.search(pattern) !== -1 : Schema.is(pattern);

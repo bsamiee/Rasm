@@ -12,13 +12,7 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Role } from '#/interchange/role';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Format = 'html' | 'xhtml' | 'text' | 'csv';
-
-type Source = { readonly document: PDFDocument; readonly index: number } | DisplayList;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STEXT = { character: { Strikeout: 1, Underline: 2, Synthetic: 4, Bold: 8, Filled: 16, Stroked: 32, Clipped: 64, UnicodeIsCid: 128, UnicodeIsGid: 256, SyntheticLarge: 512, Highlight: 1024 }, joined: 1, visual: 3 } as const;
 const MARK = /\p{M}/v;
@@ -26,7 +20,11 @@ const MARKS = new RegExp(MARK, 'gv');
 const SPACE = /\s+/v;
 const AXIS = { rows: ({ minY, maxY }: Box) => ({ start: minY, end: maxY }), columns: ({ minX, maxX }: Box) => ({ start: minX, end: maxX }) } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Format = 'html' | 'xhtml' | 'text' | 'csv';
+
+type Source = { readonly document: PDFDocument; readonly index: number } | DisplayList;
 
 const Bounds = Schema.TemplateLiteralParser([Schema.Finite, ' ', Schema.Finite, ' ', Schema.Finite, ' ', Schema.Finite]).pipe(
     Schema.decodeTo(Box, SchemaTransformation.transform({ decode: ([minX, , minY, , maxX, , maxY]) => Struct.pick(Box.fromBounds({ minX, minY, maxX, maxY }), ['x', 'y', 'width', 'height']), encode: ({ x, y, width, height }) => [x, ' ', y, ' ', x + width, ' ', y + height] as const })),
@@ -197,8 +195,6 @@ const Block = Schema.TaggedUnion({
     Table: { bounds: Box, columns: Schema.NonEmptyArray(Boundary), rows: Schema.NonEmptyArray(Boundary), cells: Schema.Array(Cell), structure: Structure },
 });
 
-const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly Line[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, (): readonly (readonly Line[])[] => []);
-
 const StextNode = Schema.TaggedUnion({
     page: { children: Schema.Array(Schema.Unknown) },
     struct: {
@@ -308,6 +304,8 @@ class StextOptions extends Schema.Opaque<StextOptions>()(
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...StextOptions.fields, direction: Schema.optionalKey(TextDirection), order: Schema.optionalKey(ReadingOrder), locale: Schema.optionalKey(Locale) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly Line[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, (): readonly (readonly Line[])[] => []);
 
 const decodeStextNode = Schema.decodeUnknownEffect(StextTree);
 
@@ -484,8 +482,6 @@ const extract = Effect.fn('Text.extract')(function* (source: Source, { direction
 
 const pages = (document: PDFDocument, { pages: selected, ...options }: Options & { readonly pages?: readonly number[] } = {}): Stream.Stream<{ readonly page: number; readonly layout: Layout }, PdfError | Cause.NoSuchElementError> =>
     Stream.fromIterable(selected ?? Document.indices(document)).pipe(Stream.mapEffect((page) => Effect.map(extract({ document, index: page }, options), (layout) => ({ page, layout }))));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Text = {
     Options,

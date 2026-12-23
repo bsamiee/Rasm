@@ -2,12 +2,12 @@ import { assert, it } from '@effect/vitest';
 import { Rank } from '@rasm/varaq/rank';
 import { Array, Option, Schema, Struct } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const tab = ({ id, url = `https://tab-${id}.test/`, ...fields }: Pick<typeof Rank.Tab.Type, 'id'> & Partial<typeof Rank.Tab.Type>) =>
     Rank.Tab.make({ windowId: 1, index: id, title: `Tab ${id}`, pinned: false, audible: false, muted: false, asleep: false, active: false, groupId: Rank.TAB_GROUP_ID_NONE, groupTitle: '', splitViewId: Rank.SPLIT_VIEW_ID_NONE, lastAccessed: 0, id, url, ...Rank.parseUrl(url), ...fields });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [URLS]
 

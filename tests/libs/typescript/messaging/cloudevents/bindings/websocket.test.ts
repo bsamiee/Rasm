@@ -9,7 +9,7 @@ import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
 import { Array, Effect, Option, Queue, Schema, Stream } from 'effect';
 import { Socket } from 'effect/socket';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const data = { quantity: 12, sku: 'SKU-3' };
@@ -19,15 +19,13 @@ const parseFrame = Schema.decodeUnknownSync(Json);
 const encodeFrame = Schema.encodeSync(Json);
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const open = Effect.fnUntraced(function* (pull: Socket.Reader['pull']) {
     const sent = yield* Queue.unbounded<string | Uint8Array | Socket.CloseEvent>();
     const socket = Socket.make({ reader: Effect.succeed({ pull, upgrade: Socket.SocketUpgradeError.unsupported }), writer: Effect.succeed({ write: (frame) => Queue.offer(sent, frame).pipe(Effect.asVoid), writeAll: (frames) => Queue.offerAll(sent, frames).pipe(Effect.asVoid) }) });
     return { socket, sent };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { offered: 'other, cloudevents.proto, cloudevents.json', supported: undefined, expected: Option.some(ProtobufFormat.event) },

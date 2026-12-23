@@ -11,6 +11,12 @@ import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerEr
 import type { Endpoint } from '#/endpoint';
 import { WebhookError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const problemStatus = { UnsupportedMediaType: 'UnsupportedMediaType', DisallowedOrigin: 'Forbidden', DisallowedRate: 'Forbidden', DisallowedCallback: 'Forbidden', DisallowedMethod: 'Forbidden' } as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>;
+
+const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Verified = Effect.Success<ReturnType<Endpoint['protocol']['verify']>>;
@@ -41,34 +47,18 @@ interface ReceiverConfig<E, R> {
     readonly abuseProtection: (typeof AbuseProtection)['Type'] | undefined;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const problemStatus = { UnsupportedMediaType: 'UnsupportedMediaType', DisallowedOrigin: 'Forbidden', DisallowedRate: 'Forbidden', DisallowedCallback: 'Forbidden', DisallowedMethod: 'Forbidden' } as const satisfies Record<WebhookError['reason']['_tag'], HttpStatus.Literal>;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const AbuseProtection = Schema.Struct({
     allowedOrigins: Schema.Union([Schema.Literal('*'), Schema.NonEmptyArray(HttpBinding.Origin)]),
     allowedRate: HttpBinding.AllowedRate.pipe(Schema.toType, Schema.optional),
     requireOriginHeader: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
     callbacks: Egress.pipe(Schema.toType, Schema.optional),
 });
-const decodeAbuseProtection = Schema.decodeEffect(AbuseProtection);
-const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
-const encodeValidationResponse = Schema.encodeEffect(HttpBinding.ValidationResponse);
-const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
-    // --- [METRICS]
-
     static readonly metrics = Operation.make(
         { duration: Operation.duration(METRIC_MESSAGING_PROCESS_DURATION, { min: '5 millis', max: '10 seconds', precision: 0.35 }), count: Metric.counter(METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
         { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_RECEIVE } },
     );
-
-    // --- [CONSTRUCTORS]
 
     static make<KeyInput, Key, ELoad, RLoad, EVerify, Payload extends Schema.Top, ESec = never, RSec = never, A extends AbuseProtectionOptions | undefined = undefined>(
         options: ReceiverOptions<A> & {
@@ -137,7 +127,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
         return HttpRouter.addAll(Effect.all(mounts), options);
     }
 
-    // --- [OPERATIONS]
+    // --- [DELIVERY]
 
     verify(request: HttpServerRequest.HttpServerRequest) {
         return Receiver.metrics
@@ -242,6 +232,12 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
         });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAbuseProtection = Schema.decodeEffect(AbuseProtection);
+const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
+const encodeValidationResponse = Schema.encodeEffect(HttpBinding.ValidationResponse);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

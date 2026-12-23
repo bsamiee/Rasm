@@ -8,14 +8,14 @@ import { BuildEnvironment, build, createIdResolver, normalizePath, type Plugin, 
 import { ExtensionError } from '#/errors';
 import { Manifest } from '#/manifest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LAYOUT = { locales: '_locales', messages: 'messages.json', icons: 'icons', mark: 'mark', package: 'package.json' } as const;
 const LEADING_SLASHES = /^\/+/v;
 const HTML_RESOURCE = /^[^*]+\.html$/v;
 const SOURCE_EXT = /\.[cm]?[jt]sx?$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ManifestPath = Schema.NonEmptyString.pipe(Schema.decode({ decode: SchemaGetter.transform((path) => posix.normalize(path.replace(LEADING_SLASHES, ''))), encode: SchemaGetter.passthrough() }));
 const Chunk = Schema.Struct({ id: Schema.NonEmptyString });
@@ -24,8 +24,6 @@ const Worker = ManifestPath.pipe(Schema.decodeTo(Schema.Struct({ ...Chunk.fields
 const Resource = ManifestPath.pipe(Schema.decodeTo(Schema.Option(Chunk), { decode: SchemaGetter.transform((resource) => Option.liftPredicate({ id: resource }, ({ id }) => HTML_RESOURCE.test(id))), encode: SchemaGetter.forbiddenEncoding }));
 const Icons = Schema.Record(Schema.String, ManifestPath).check(Schema.isMinProperties(1));
 const PackageBrand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.NonEmptyString }) }));
-const decodePackageBrand = Schema.decodeEffect(PackageBrand);
-const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 class BuildManifest extends Schema.Class<BuildManifest, { readonly brand: unique symbol }>('Manifest')({
     manifest_version: Manifest.fields.manifest_version,
@@ -75,6 +73,9 @@ class BuildManifest extends Schema.Class<BuildManifest, { readonly brand: unique
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodePackageBrand = Schema.decodeEffect(PackageBrand);
+const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 const compileIife = (
     context: { readonly environment: { readonly config: { readonly root: string; readonly build: { readonly target: NonNullable<UserConfig['build']>['target'] } } }; readonly addWatchFile: (id: string) => void; readonly error: (message: string) => never },
@@ -129,8 +130,6 @@ const SCRIPT_MODES = {
 
 const scriptModes = Struct.keys(SCRIPT_MODES);
 const scriptQuery = new RegExp(`\\?(?:${scriptModes.map(RegExp.escape).join('|')})$`, 'v');
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const chromeExtension = Object.assign(
     ({ plugins = [] }: { readonly plugins?: readonly PluginOption[] } = {}): UserConfig => {

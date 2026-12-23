@@ -8,7 +8,7 @@ import { Table } from '@rasm/database/schema/table';
 import { Array, DateTime, Effect, Order, Record, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
 const people = Table.make('people', person);
@@ -24,6 +24,45 @@ const renoted = Table.make('people', { ...person, note: Schema.NullOr(Schema.Int
 const denoted = Table.make('people', person, { retired: ['note'] });
 const relabeled = Table.make('people', { ...person, label: Schema.Int });
 const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
+const kinds = {
+    text: Schema.String,
+    count: Schema.Int,
+    ratio: Schema.Finite,
+    flag: Schema.BooleanFromBit,
+    at: Schema.DateTimeUtcFromString,
+    uuid: Column.Uuid,
+    body: Schema.fromJsonString(Schema.Struct({ camelKey: Schema.Finite })),
+    amount: Schema.BigDecimalFromString,
+    wide: Schema.BigIntFromString,
+    bytes: Column.Bytes,
+    state: Schema.Literals(['open', 'closed']),
+    code: Schema.String.check(Schema.isBetweenCodePoints(1, 2)),
+} as const;
+const Sketches = Schema.NonEmptyArray(Schema.Struct({ columns: Schema.Array(Schema.Struct({ kind: Schema.Literals(Record.keys(kinds)), nullable: Schema.Boolean, indexed: Schema.Boolean })).check(Schema.isMaxLength(5)) })).check(Schema.isMaxLength(3));
+const bounded = Table.make('bounded', {
+    id: Schema.String,
+    ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+    positive: Schema.Finite.check(Schema.isGreaterThan(0)),
+    code: Schema.String.check(Schema.isBetweenCodePoints(1, 2)),
+    nonEmpty: Schema.NonEmptyString,
+    asciiTag: Schema.String.check(Schema.isAscii(), Schema.isMaxLength(3)),
+    state: Schema.Literals(['open', 'closed']),
+    level: Schema.Literals([1, 2]),
+    step: Schema.Int.check(Schema.isMultipleOf(5)),
+    slug: Schema.String.check(Schema.isLowercased()),
+    shout: Schema.String.check(Schema.isUppercased()),
+    count: Schema.Int,
+    since: Schema.DateFromString.check(DateTime.makeUnsafe('2026-01-01T00:00:00.000Z').pipe(DateTime.toDateUtc, Schema.isGreaterThanOrEqualToDate)),
+    wide: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum: -7n, maximum: 7n })),
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const stored = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * FROM ${sql(table)} ORDER BY 1`);
+const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const seeded = {
     declared: [people, pets],
     written: {
@@ -115,37 +154,6 @@ const refusals = [
     { label: 'a required column without default on a table holding rows', declared: [owned, pets], findings: [{ table: 'people', columns: ['owner'], reason: { _tag: 'Required' } }] },
     { label: 'a changed column definition not declared for retype', declared: [relabeled, pets], findings: [{ table: 'people', columns: ['label'], reason: { _tag: 'Retype' } }] },
 ] as const;
-const kinds = {
-    text: Schema.String,
-    count: Schema.Int,
-    ratio: Schema.Finite,
-    flag: Schema.BooleanFromBit,
-    at: Schema.DateTimeUtcFromString,
-    uuid: Column.Uuid,
-    body: Schema.fromJsonString(Schema.Struct({ camelKey: Schema.Finite })),
-    amount: Schema.BigDecimalFromString,
-    wide: Schema.BigIntFromString,
-    bytes: Column.Bytes,
-    state: Schema.Literals(['open', 'closed']),
-    code: Schema.String.check(Schema.isBetweenCodePoints(1, 2)),
-} as const;
-const Sketches = Schema.NonEmptyArray(Schema.Struct({ columns: Schema.Array(Schema.Struct({ kind: Schema.Literals(Record.keys(kinds)), nullable: Schema.Boolean, indexed: Schema.Boolean })).check(Schema.isMaxLength(5)) })).check(Schema.isMaxLength(3));
-const bounded = Table.make('bounded', {
-    id: Schema.String,
-    ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-    positive: Schema.Finite.check(Schema.isGreaterThan(0)),
-    code: Schema.String.check(Schema.isBetweenCodePoints(1, 2)),
-    nonEmpty: Schema.NonEmptyString,
-    asciiTag: Schema.String.check(Schema.isAscii(), Schema.isMaxLength(3)),
-    state: Schema.Literals(['open', 'closed']),
-    level: Schema.Literals([1, 2]),
-    step: Schema.Int.check(Schema.isMultipleOf(5)),
-    slug: Schema.String.check(Schema.isLowercased()),
-    shout: Schema.String.check(Schema.isUppercased()),
-    count: Schema.Int,
-    since: Schema.DateFromString.check(DateTime.makeUnsafe('2026-01-01T00:00:00.000Z').pipe(DateTime.toDateUtc, Schema.isGreaterThanOrEqualToDate)),
-    wide: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum: -7n, maximum: 7n })),
-});
 const valid = { ratio: 0.5, positive: 1, code: 'ab', nonEmpty: 'a', asciiTag: 'abc', state: 'open', level: 1, step: 5, slug: 'abc', shout: 'ABC', count: 1, since: '2026-06-01T00:00:00.000Z', wide: 0 };
 const bounds = [
     { field: 'ratio', accepted: 1, refused: 1.5 },
@@ -167,10 +175,8 @@ const bounds = [
     { field: 'wide', accepted: -7, refused: -8 },
 ] as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-const stored = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * FROM ${sql(table)} ORDER BY 1`);
-const pending = (catalog: Catalog) => Effect.map(Catalog.plan(catalog), Struct.pick(['statements', 'concurrent']));
 const reconciliationCases = (
     it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>,
     dialect: { readonly tables: Effect.Effect<readonly unknown[], SqlError.SqlError, SqlClient.SqlClient>; readonly fault: (error: unknown) => unknown; readonly check: unknown; readonly command: <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>; readonly isolated: number; readonly runs?: number },

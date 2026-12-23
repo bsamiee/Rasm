@@ -9,12 +9,10 @@ import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Display = RpcGroup.make(Rpc.make('show', { payload: { text: Schema.String }, success: Schema.String }));
 const Catalog = RpcGroup.make(Rpc.make('find', { payload: { name: Schema.String }, success: Schema.String }), Rpc.make('wait'), Rpc.make('watch', { success: Schema.Int, stream: true }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const link = () => {
     const sent = new TransformStream<Uint8Array, Uint8Array>();
@@ -41,7 +39,7 @@ const catalog = Effect.fnUntraced(function* (end: Socket.InputTransformStream, w
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { format: 'NDJSON', serialization: RpcSerialization.layerNdjson },

@@ -7,13 +7,13 @@ import { Array, Effect, Number, Option, Result, Schema } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const SIDE = Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 200 }));
 const GAP = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 }));
 const SLACK = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000 }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('sheet imposition', () => {
     it.prop('fits as many trims as the sheet holds, turned when that holds more', { trim: Schema.Struct({ width: SIDE, height: SIDE }), slack: Schema.Struct({ width: SLACK, height: SLACK }), spacing: Schema.Struct({ bleed: GAP, gutter: GAP, margin: GAP }) }, ({ trim, slack, spacing }) => {

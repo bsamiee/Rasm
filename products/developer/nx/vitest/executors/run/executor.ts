@@ -15,7 +15,7 @@ import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shar
 import type { SerializedError } from 'vitest';
 import type { CliOptions, parseCLI, Vitest } from 'vitest/node';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({
     config: Schema.String.annotate({ description: 'Vitest configuration relative to the workspace root, its folder the working directory' }),
@@ -141,8 +141,6 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
     return { success: lines.length === 0 && testModules.every((mod) => mod.ok()), terminalOutput: lines.join('\n'), ...(benchmark && { benchmarks, host: { platform, arch, ...host, toolchain: `node-${versions.node}-v8-${versions.v8}-vitest-${node.version}` } }), ...span.combineAll(times) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environment?: ChildProcess.CommandOptions['env']) {
     const encoded = yield* Schema.encodeEffect(Request)(request);
     const folder = dirname(resolve(request.root, request.config));
@@ -162,6 +160,8 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
     const outcome = yield* Effect.try({ try: (): unknown => deserialize(Buffer.concat(chunks)), catch: (cause) => new Cause.UnknownError(cause, exited ? 'Vitest runner did not return a readable result' : exitMessage) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Outcome)));
     return exited || !outcome.success ? outcome : { ...outcome, success: false, terminalOutput: exitMessage };
 }, Effect.scoped);
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const run = Object.assign(
     executor.batch(Options.annotate({ description: 'Runs each Nx task in its own Vitest process with a shared worker budget across the batch' }), (tasks, { root, nxJsonConfiguration, taskGraph }) => {

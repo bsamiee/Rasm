@@ -8,12 +8,10 @@ import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "packages/*"] }' };
 const LIB = { ...ROOT, 'libs/lib/package.json': '{ "name": "lib", "type": "module" }' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const it = test.extend('counter', ({ scratch }) => {
     const file = join(scratch('vitest-config-'), 'loads');
@@ -23,7 +21,7 @@ const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => dat
 const released = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Record.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
 const planned = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned({ graph: released(graph), project, target: 'test' }).then(({ files }) => files);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     {

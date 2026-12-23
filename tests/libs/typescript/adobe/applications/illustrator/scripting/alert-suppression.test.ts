@@ -5,7 +5,7 @@ import { AlertSuppression } from '@rasm/illustrator/scripting/alert-suppression.
 import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
 import { Effect } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('AlertSuppression', () => {
     it.effect(

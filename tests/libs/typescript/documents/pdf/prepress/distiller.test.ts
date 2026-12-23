@@ -7,7 +7,7 @@ import { Effect } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('PDF distillation', () => {
     it.effect.each([1.4, 1.7] as const)(

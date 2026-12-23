@@ -2,7 +2,7 @@ import { versionActions } from '@rasm/nx/version-actions';
 import { Effect, Schema } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const CppVersionActions: versionActions['Class'] = versionActions({ options: Schema.Struct({}), manifests: [CMakeLists.filename], decode: (source) => new CMakeLists(source).version })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.value),

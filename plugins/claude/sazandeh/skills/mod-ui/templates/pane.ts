@@ -4,15 +4,13 @@ import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
 import { Context, Data, Duration, Effect, Exit, Layer, Option, Predicate, Record, Schema, Stream, SubscriptionRef } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Drawn = Element<Calls | Ui>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PANES = { list: 'calls', form: 'forget' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Drawn = Element<Calls | Ui>;
 
 const Status = Schema.Literals(['running', 'refused', 'failed', 'ended']);
 const decodeStatus = Schema.decodeUnknownOption(Status);
@@ -26,8 +24,6 @@ class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forget
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/pane/Calls', { make: SubscriptionRef.make(new Held({ calls: [], forgets: 'ended', tool: Option.none() })) }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,6 +35,8 @@ const summary = (held: Held) => held.counts.map(([status, calls]) => `${calls.le
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layer = Layer.effect(Calls, Calls.make);
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {

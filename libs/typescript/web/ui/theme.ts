@@ -8,7 +8,7 @@ import { Array, Duration, Effect, Function, Number, Option, Record, Result, Sche
 import { createGeneratorEasing, generateLinearEasing, spring } from 'motion-dom';
 import { calculateSpaceScale } from 'utopia-core';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STACKING = ['raised', 'sticky'] as const;
 
@@ -18,7 +18,7 @@ const SPACE_LABELS = ['xs', 's', 'm', 'l', 'xl'] as const;
 
 const ESCAPE_CSS_STRING = /[\n\f\r"\\]/gv;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
 

@@ -7,7 +7,7 @@ import { Scopes } from '#/ast/scopes';
 import type { Captures } from '#/ast/templates';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENDS = new Map<number | string, 'first' | 'last'>([
     [0, 'first'],

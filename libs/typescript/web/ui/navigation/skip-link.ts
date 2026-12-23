@@ -2,7 +2,7 @@ import { Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { Messages } from '#/messages';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const SkipLink = Html.component({ name: 'SkipLink', props: Schema.Struct({ target: Schema.String }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
     init: () => null,

@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter, Schema } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ColorError extends ReasonError.tagged<ColorError>()('ColorError', { Parse: {}, Profile: {}, Transform: {}, Range: { expected: Schema.Int, received: Schema.Int }, Domain: {}, Unsolved: { residual: Schema.Finite }, Codec: {} }) {
     override get [ErrorReporter.severity]() {

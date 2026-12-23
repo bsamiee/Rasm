@@ -11,6 +11,8 @@ import { Effect, Layer } from 'effect';
 
 const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar(toolbar));
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 UxpPlugin.serve({
     layer: Layer.effect(AfterEffects, AfterEffects.make),
     connect: (manifest) =>

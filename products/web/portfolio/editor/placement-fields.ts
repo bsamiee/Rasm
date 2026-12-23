@@ -10,7 +10,7 @@ import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const roles = [
     { value: 'drawing', label: 'Drawing (full sheet)' },
@@ -25,9 +25,6 @@ const framings = [
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const present = <K extends 'caption' | 'alt' | 'description'>(key: K, input: string) => (String.isNonEmpty(input) ? Record.singleton(key, input) : undefined);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const SheetMenu = ActionMenu.of(Asset.Sheet);
 
 const PosterMenu = ActionMenu.of(Asset.cases.image);

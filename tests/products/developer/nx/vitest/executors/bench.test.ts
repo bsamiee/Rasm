@@ -8,13 +8,13 @@ import { Schema } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "benchmarks/*"] }' };
 const RESTORED = { npm: 'exit 0', npx: 'exit 0' };
 const OUTPUT = { outputPath: '.artifacts/vitest/{projectName}' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('runs the benchmarks of the selected package alone, named by their file and test, under a shared configuration', { timeout: 120_000 }, async ({ workspace }) => {
     const graph = await workspace

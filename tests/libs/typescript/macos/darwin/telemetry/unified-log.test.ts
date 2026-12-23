@@ -5,12 +5,10 @@ import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { Context, Effect, Layer } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const HANDLE = 27n;
 const { darwin_unified_log_privacy_private } = sdk.enumerations.darwin_unified_log_privacy;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const listening = Effect.gen(function* () {
     const { functions } = yield* Ffi;
@@ -21,7 +19,7 @@ const listening = Effect.gen(function* () {
     return { log: Context.get(yield* UnifiedLog.pipe(Layer.fresh, Layer.build), SystemLog), opened, enabled, written, closed };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Ffi, Ffi.make))('UnifiedLog', (suite) => {
     suite.effect.each([

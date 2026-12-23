@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const still = {
     image: { mime: 'image/jpeg', width: 1200, height: 800, dynamicRange: { _tag: 'High', transfer: 'pq' }, color: '#011c30' },
@@ -22,7 +22,7 @@ const still = {
 } as const satisfies typeof Picture.Still.Type;
 const picture = { ...still, priority: 'critical', sizes: '60vw' } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('prioritizes HDR JPEG under a high dynamic-range condition, then preferred SDR-compatible renditions with original fallback', () => {
     const scene = HtmlScene.start(Picture, picture);

@@ -7,13 +7,11 @@ import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Effect, FileSystem, Formatter, Option, Schema } from 'effect';
 import { sample } from '#/sampler';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HEAP_PROFILE = { sampleInterval: 1, forceGC: true, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeBatches = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0)))));
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Frame')({ id: Schema.Int, callFrame: Schema.Struct({ url: Schema.String }), children: Schema.Array(Schema.suspend((): Schema.Codec<Frame, unknown> => Frame)) }) {
     static readonly #harness = [import.meta.dirname, dirname(fileURLToPath(import.meta.resolve('tinybench')))].map((folder) => `${folder}${sep}`);
@@ -29,9 +27,9 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
     }
 }
 
-const decodeProfile = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Frame, samples: Schema.Array(Schema.Struct({ nodeId: Schema.Int, size: Schema.Finite, isLive: Schema.Boolean })) })));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeProfile = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Frame, samples: Schema.Array(Schema.Struct({ nodeId: Schema.Int, size: Schema.Finite, isLive: Schema.Boolean })) })));
 
 const heap = async (work: () => Promise<unknown>) => {
     globalThis.gc?.();
@@ -48,7 +46,7 @@ const heap = async (work: () => Promise<unknown>) => {
     return { ...totals, external: getHeapStatistics().external_memory - before };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const decodeBatches = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0)))));
 
 const nodeProvider = (probe: Parameters<typeof sample>[1]['probe'] = async ({ time }) => ({ ...(await time()), metrics: {} })) => ({
     run: (group: Parameters<typeof sample>[0]) =>

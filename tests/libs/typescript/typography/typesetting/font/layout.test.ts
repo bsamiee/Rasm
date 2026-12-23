@@ -4,7 +4,7 @@ import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Option, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FACE_LAYER = Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto);
 const SUBSTITUTIONS = syntheticFont(
@@ -114,11 +114,9 @@ const SUBSTITUTIONS = syntheticFont(
 );
 const BOUNDS_EXAMPLE = syntheticFont({}, { tables: { opbd: [1, 0, 0, 0, 0, 16, 24, 0, -50, 5, 55, -5, -10, 15, 0, 0], lcar: [1, 0, 0, 8, 1, 1, 16, 0, 2, 250, 500] } });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const opened = (data: Uint8Array) => Face.open(Face.Source.make({ data }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
     methods.effect(

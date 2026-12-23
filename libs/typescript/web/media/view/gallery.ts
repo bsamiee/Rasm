@@ -6,11 +6,11 @@ import { Html } from 'effect/ui/html';
 import { Alt } from '#/view/alt';
 import { Picture } from '#/view/picture';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Events = UiSchema.TaggedEnum({ Opened: { index: Schema.Int } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Gallery = Html.component({
     name: 'MediaGallery',

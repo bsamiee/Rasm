@@ -10,14 +10,12 @@ import { Formatter } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/import-closure';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
 const INFRA = { name: 'infra', bin: './stacks.mjs' };
 const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
 const SITE = { 'packages/site/package.json': '{ "name": "site" }', 'packages/site/hosting.config.ts': 'export default {};\n' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stacks = (root: string, manifest: { readonly name: string; readonly bin: string; readonly nx?: object }, source = 'export {};\n', packages?: object) => ({
     [posix.join(root, 'package.json')]: Formatter.formatJson(manifest),
@@ -33,7 +31,7 @@ const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0])
         .taskGraph?.dependencies[`${task.project}:${task.target}`]?.map(({ id }) => id)
         .toSorted();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { run: 'dry-run of a program', files: recorded({ ...INFRA, ...HOSTING }), project: 'infra', target: 'dry-run', argv: ['deploy', '--operation=preview'] },

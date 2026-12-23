@@ -8,17 +8,17 @@ import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const manifest = (name: string, version: string) => `name: ${name}\nversion: ${version}\nauthors:\n- Suite\ndescription: '${name} plug-in'\nkeywords:\n- guid:a0000000-0000-4000-8000-000000000001\n`;
 const arches = manifest('Arches', '0.1.0');
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = Workspace.it.extend('pack', ({ workspace }) => {
     const graph = { nodes: { Arches: { name: 'Arches', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
     return (platform = 'any') => packYak({ source: 'out/publish', outputPath: 'out/package', platform }, workspace.context({ graph, project: 'Arches', target: 'pack' }));
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('pack executor', () => {
     it('builds the archive from the publish folder without its old archives, and replaces only the earlier archives of the same package', async ({ workspace, pack }) => {

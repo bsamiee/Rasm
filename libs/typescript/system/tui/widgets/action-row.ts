@@ -4,11 +4,11 @@ import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Theme } from '#/theme';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Event = UiSchema.TaggedEnum({ Pressed: { index: Schema.Int } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ActionRow = OpenTui.component({ name: 'ActionRow', props: Schema.Struct({ labels: Schema.NonEmptyArray(Schema.String), selected: Schema.Int, focused: Schema.Boolean, ground: Schema.optional(ColorScheme.Ground) }), model: Schema.Null, message: Event, events: Event, reads: { theme: Theme.shared } }).make({
     init: () => null,

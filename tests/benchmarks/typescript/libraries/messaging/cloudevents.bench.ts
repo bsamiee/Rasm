@@ -5,7 +5,7 @@ import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
 import { Array, DateTime, Effect, Option, Result, Schema, Stream } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CHUNK = 64 * 1024;
 
@@ -13,6 +13,9 @@ const CHUNK = 64 * 1024;
 
 const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const received = (events: readonly CloudEvent[]) => events.map(({ specversion, id, source, type, subject, time, datacontenttype, data }) => ({ specversion, id, source, type, subject, time: time && DateTime.formatIso(time), datacontenttype, data: Option.getOrNull(data) }));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const builds = (count: number, draw: { readonly int: (minimum: number, maximum: number) => number }) =>
     Array.makeBy(count, (index) => ({
@@ -26,9 +29,7 @@ const builds = (count: number, draw: { readonly int: (minimum: number, maximum: 
         data: { step: index, artifact: `component-${draw.int(0, 999)}.tar`, percent: draw.int(0, 100) },
     }));
 
-const received = (events: readonly CloudEvent[]) => events.map(({ specversion, id, source, type, subject, time, datacontenttype, data }) => ({ specversion, id, source, type, subject, time: time && DateTime.formatIso(time), datacontenttype, data: Option.getOrNull(data) }));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/cloudevents', () => {
     it('batches of structured events', async ({ bench, random }) => {
@@ -56,9 +57,7 @@ describe('@rasm/cloudevents', () => {
                 const bytes = new TextEncoder().encode(encodeJson(records));
                 return [count, { records, chunks: Array.makeBy(Math.ceil(bytes.length / CHUNK), (index) => bytes.subarray(index * CHUNK, (index + 1) * CHUNK)) }] as const;
             }),
-            (workload) => [
-                workload('JsonFormat.decodeStream events', { work: ({ chunks }) => Effect.runPromise(JsonFormat.decodeStream(Stream.fromIterable(chunks)).pipe(Stream.runCollect)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received }),
-            ],
+            (workload) => [workload('JsonFormat.decodeStream events', { work: ({ chunks }) => Effect.runPromise(JsonFormat.decodeStream(Stream.fromIterable(chunks)).pipe(Stream.runCollect)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received })],
         );
     });
 });

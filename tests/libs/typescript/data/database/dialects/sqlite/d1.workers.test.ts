@@ -9,15 +9,11 @@ import { Array, Effect, Function, Layer, Number, Predicate, Ref, Result, Schema,
 import { SqlClient, SqlError } from 'effect/sql';
 import { relationalCases } from '#/relational-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const failed = /(?<kind>CHECK|FOREIGN KEY|UNIQUE) constraint failed/v;
-const parent = { id: 'p', label: 'Parent' };
-const second = { id: 'q', label: 'Second' };
-const written = Array.make(parent, second);
-const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const people = Table.make('people', { id: Schema.String, label: Schema.String });
 const persons = Table.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', renamed: { title: 'label' } });
@@ -28,8 +24,15 @@ const entries = Table.make('entries', { id: Schema.String });
 
 const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? failed.exec(error.reason.cause.message)?.groups?.['kind'] : error);
 const tableNames = SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name`, Array.map(Struct.get('name'))));
-const seeded = Effect.andThen(Catalog.reconcile(Catalog.make({ tables: [people] })), Table.insert(people, written));
 const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const parent = { id: 'p', label: 'Parent' };
+const second = { id: 'q', label: 'Second' };
+const written = Array.make(parent, second);
+const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
+const seeded = Effect.andThen(Catalog.reconcile(Catalog.make({ tables: [people] })), Table.insert(people, written));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

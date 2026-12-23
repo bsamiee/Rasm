@@ -21,7 +21,7 @@ runners=.github/workflows/runners.json
 }`;
 const RELOCK = { apply: ['gh-actions-lock', '--no-narrow', '--no-interactive'], preview: ['gh-actions-lock', '--no-fix', '--no-narrow', '--no-interactive'] } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

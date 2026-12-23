@@ -5,12 +5,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const BROKEN = '[[kernel]] void broken(device float* output [[buffer(0)]]) { output[0] = undeclared; }\n';
 const RECURSIVE = 'static int depth(device const int* tree, int node) { return node < 0 ? 0 : 1 + depth(tree, tree[node]) + depth(tree, tree[node + 1]); }\n[[kernel]] void walk(device const int* tree [[buffer(0)]], device int* output [[buffer(1)]]) { output[0] = depth(tree, 0); }\n';
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = Workspace.it.extend('analyzing', ({ workspace }) => async (files: Readonly<Record<string, string>>, overrides: { readonly dryRun?: boolean } = {}) => {
     const graph = await workspace
@@ -19,6 +17,8 @@ const it = Workspace.it.extend('analyzing', ({ workspace }) => async (files: Rea
         .graph(metal, { checks: ['shaders/**/*.metal'] });
     return workspace.execute(analyze, { graph, project: 'shaders', target: 'check' }, overrides);
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('analyze executor', () => {
     it.for([

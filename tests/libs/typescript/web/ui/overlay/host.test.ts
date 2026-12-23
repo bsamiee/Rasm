@@ -8,9 +8,11 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Toaster } from 'effect/ui/kit';
 import { Locator, TestHost } from 'effect/ui/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const runtime = Overlay.make.pipe(Layer.effectContext, Layer.merge(Toaster.layer), Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { action: 'Delete', expected: true },

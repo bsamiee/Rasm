@@ -5,11 +5,11 @@ import { run } from '@rasm/process/child/run';
 import { Effect } from 'effect';
 import { suites } from '#/suites';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const modes = ['profile'] as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 (import.meta.main ? runMain : undefined)?.(runBenchmarks({ project: import.meta.dirname, ecosystem: 'shell', modes, suites, prepare: (tree) => run(['uv', 'sync', '--locked', '--offline'], { cwd: tree }) }).pipe(Effect.provide(layer)));
 

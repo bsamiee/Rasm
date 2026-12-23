@@ -5,11 +5,7 @@ import type { ColorSpace, ColorSpaceType, DisplayList, PageBox, PDFDocument, Pix
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Page = { readonly document: PDFDocument; readonly index: number; readonly box?: PageBox; readonly usage?: 'View' | 'Print' | 'Export'; readonly annotations?: boolean };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SPACES = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, BGR: ({ DeviceBGR }) => DeviceBGR, CMYK: ({ DeviceCMYK }) => DeviceCMYK, Lab: ({ Lab }) => Lab } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const RGBA = ['red', 'green', 'blue', 'alpha'] as const;
@@ -17,7 +13,9 @@ const OPAQUE = 2 ** (8 * Uint8ClampedArray.BYTES_PER_ELEMENT) - 1;
 const STRAIGHT_ALPHA = Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => Number.divide(OPAQUE, opacity).pipe(Option.getOrElse(() => 0)));
 const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Page = { readonly document: PDFDocument; readonly index: number; readonly box?: PageBox; readonly usage?: 'View' | 'Print' | 'Export'; readonly annotations?: boolean };
 
 const Resolution = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -31,7 +29,7 @@ class Bitmap extends Schema.Opaque<Bitmap>()(
 
 const Format = Schema.TaggedUnion({ Png: {}, Jpeg: { quality: Schema.Finite }, Pam: {} });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeOptions = Schema.decodeEffect(Options);
 

@@ -11,13 +11,13 @@ import { Array, Effect, Option, Schema } from 'effect';
 import { HttpClient } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CODEC_OPTIONS = { autoRegisterSchemas: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC };
 const ID_BYTES = 5;
 const FIRST_MESSAGE = Uint8Array.of(0);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Stock = Schema.Struct({ sku: Schema.String, count: Schema.Int, warehouse: Schema.String });
 const StockMessage = Option.getOrThrow(
@@ -47,7 +47,7 @@ const StockMessage = Option.getOrThrow(
 
 const bodies = (encoded: readonly { readonly payload: Uint8Array }[]) => Buffer.concat(encoded.map(({ payload }) => payload.subarray(ID_BYTES))).toString('hex');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/schema-registry', () => {
     it('Avro and Protobuf records framed with registered schemas', ({ bench, random }) =>

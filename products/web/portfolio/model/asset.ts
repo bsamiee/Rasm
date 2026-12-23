@@ -1,8 +1,11 @@
 import { Array, ByteSize, Context, type Record, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const limit = ByteSize.fromInputUnsafe('100 MB');
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const Id = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('AssetId'));
 const extent = Schema.Finite.check(Schema.isGreaterThan(0));
 const dimensions = { width: extent, height: extent };
@@ -25,13 +28,9 @@ class PdfAsset extends Schema.Class<PdfAsset, { readonly brand: unique symbol }>
 }
 const kinds = Schema.Union([ImageAsset, VideoAsset, PdfAsset]).pipe(Schema.toTaggedUnion('kind'));
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Library extends Context.Service<Library, Record.ReadonlyRecord<typeof Id.Type, typeof kinds.Type>>()('@rasm/portfolio/model/asset/Library') {
     static readonly schema = Schema.Record(Id, kinds);
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Asset = Object.assign(kinds, {
     Id,

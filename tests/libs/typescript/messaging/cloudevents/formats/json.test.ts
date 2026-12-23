@@ -4,7 +4,7 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { DateTime, Effect, Option, Result, Schema, Stream } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const context = { specversion: '1.0', id: 'A234-1234-1234', source: '/mycontext', type: 'com.example.someevent', time: '2018-04-05T17:31:00Z' } as const;
 const minimal = { specversion: '1.0', id: 'i', source: '/', type: 't' } as const;
@@ -12,7 +12,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const Json = Schema.fromJsonString(Schema.Json);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.prop('reads CNCF JSON context extensions and writes an equivalent envelope with canonical time', { count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })), active: Schema.Boolean }, ({ count, active }) => {
     const wire = { ...context, time: '2018-04-05T19:01:00+01:30', datacontenttype: 'application/json', comexampleextension1: 'value', data: { count, active } };

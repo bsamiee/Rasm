@@ -8,13 +8,13 @@ import { Formatter, Record } from 'effect';
 import type { UserConfig } from 'vite';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const library = (options: UserConfig = {}) => Formatter.formatJson({ build: { lib: { entry: 'index.ts', name: 'lib' } }, ...options } satisfies UserConfig);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json')).write({ 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["apps/*"] }', 'package-lock.json': '{}' });

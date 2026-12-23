@@ -12,7 +12,7 @@ import { Effect, Layer, Option, Record, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const REQUEST = { theme: Schema.decodeSync(Theme.Schemes)({ light: { color: '#000000' }, dark: { color: '#ffffff' } }), background: Color.of(Color.gamuts.sRGB.space, [1, 1, 1]), base: '/static/', sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [64], monochrome: [192] } } as const;
 const MARK = Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>').pipe(Effect.map((master) => Icon.of(master)));

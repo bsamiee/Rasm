@@ -10,22 +10,7 @@ import { RpcSchema, RpcSerialization } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 import messages from '#/server-messages.json' with { type: 'json' };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const INSTANCE_42 = Schema.decodeSync(Instance.fields.instance)('42@100');
-const INSTANCE_81 = Schema.decodeSync(Instance.fields.instance)('81@300');
-const APP = { name: 'Canvas', identifier: 'example.canvas', url: 'file:///Applications/Canvas.app/', activationPolicy: 'regular' } as const;
-const RUNNING = { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] } as const;
-const PROCESS = { ...Struct.pick(APP, ['identifier', 'url']), instance: INSTANCE_42, state: RUNNING, listeningPorts: [] } as const;
-const LISTED = { _tag: 'installations', installations: [APP], unreadable: [] } as const;
-const INSTANCES = { _tag: 'instances', read: [PROCESS] } as const;
-const READY = [LISTED, INSTANCES] as const;
-const MALFORMED = { _tag: 'instances', read: 'not an instance snapshot' } as const;
-const LAUNCHED = { _tag: 'launched', instance: PROCESS.instance, identifier: APP.identifier, created: true } as const;
-const FAILURE = { _tag: 'AutomationError', reason: 'notOpen', values: ['document'], message: 'document not open', recoverySuggestion: 'choose a sample', cause: { name: 'TestDomain', message: 'sandbox denied' } } as const;
-const SECOND_FAILURE = { _tag: 'AutomationError', reason: 'noChangeSeen', values: [], message: 'palette unchanged' } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Request = Schema.TaggedStruct('Request', { id: Schema.Union([Schema.String, Schema.Finite]), tag: Schema.String, payload: Schema.Unknown });
 
@@ -40,6 +25,20 @@ const rewritten = <S extends Schema.Top & { readonly DecodingServices: never; re
     return Schema.encodeSync(codec)(Schema.decodeUnknownSync(codec, { onExcessProperty: 'error' })(message));
 };
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const INSTANCE_42 = Schema.decodeSync(Instance.fields.instance)('42@100');
+const INSTANCE_81 = Schema.decodeSync(Instance.fields.instance)('81@300');
+const APP = { name: 'Canvas', identifier: 'example.canvas', url: 'file:///Applications/Canvas.app/', activationPolicy: 'regular' } as const;
+const RUNNING = { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] } as const;
+const PROCESS = { ...Struct.pick(APP, ['identifier', 'url']), instance: INSTANCE_42, state: RUNNING, listeningPorts: [] } as const;
+const LISTED = { _tag: 'installations', installations: [APP], unreadable: [] } as const;
+const INSTANCES = { _tag: 'instances', read: [PROCESS] } as const;
+const READY = [LISTED, INSTANCES] as const;
+const MALFORMED = { _tag: 'instances', read: 'not an instance snapshot' } as const;
+const LAUNCHED = { _tag: 'launched', instance: PROCESS.instance, identifier: APP.identifier, created: true } as const;
+const FAILURE = { _tag: 'AutomationError', reason: 'notOpen', values: ['document'], message: 'document not open', recoverySuggestion: 'choose a sample', cause: { name: 'TestDomain', message: 'sandbox denied' } } as const;
+const SECOND_FAILURE = { _tag: 'AutomationError', reason: 'noChangeSeen', values: [], message: 'palette unchanged' } as const;
 const makeServerProcess = Effect.gen(function* () {
     const [requests, output, exit] = yield* Effect.all([Queue.unbounded<typeof Request.Type>(), Queue.unbounded<string, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
     const parser = RpcSerialization.ndJsonRpc().makeUnsafe();
@@ -111,7 +110,7 @@ const launched = Effect.fnUntraced(function* (...events: readonly Schema.Json[])
     return { request, result, notified: yield* Ref.get(notified) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('AutomationClient.Rpcs', () => {
     const responses = messages.responses.map(({ method, result }) => {

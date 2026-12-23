@@ -3,7 +3,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Effect, Schema, SemVer } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const UxpVersionActions: versionActions['Class'] = versionActions({ options: Schema.Struct({}), manifests: [UxpManifest.file], decode: ({ text, file }) => NxWorkspace.decode(UxpManifest.Package, file)(text) })({
     readVersion: ({ manifest }) => manifest.version.pipe(SemVer.format, Effect.succeed),

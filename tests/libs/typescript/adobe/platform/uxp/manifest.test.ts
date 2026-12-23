@@ -2,17 +2,20 @@ import { assert, describe, it } from '@effect/vitest';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Result, Schema, SemVer } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ADOBE = { toolbar: 23, pluginList: 24 } as const;
-const STATED = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
-const ADDON = { addon: { name: 'Typesetting' } } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Side = Schema.Union([Schema.Literals([ADOBE.toolbar, ADOBE.pluginList]), Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const STATED = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
+const ADDON = { addon: { name: 'Typesetting' } } as const;
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(UxpManifest, () => {
     it('refuses a square generic icon whose side is zero', () => {

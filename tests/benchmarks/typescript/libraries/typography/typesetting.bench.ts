@@ -19,7 +19,7 @@ import { Digest } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';
 import { passage } from '#/passage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FONTS = Record.map(
     {
@@ -40,8 +40,6 @@ const WORD = /(?<initial>\P{White_Space})(?<rest>\P{White_Space}*\p{White_Space}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const opened = Effect.all(Record.map(FONTS, (data) => Face.open(Face.Source.make({ data })))).pipe(Effect.provide(FACES));
-
 const layout = (paragraphs: readonly (readonly Line[])[]) => paragraphs.map((lines) => lines.map((line) => [line.advance(), line.hang.start, line.hang.end, line.runs.length]));
 
 const assertComposed = (paragraphs: readonly (readonly Line[])[], texts: readonly string[]) => {
@@ -54,7 +52,11 @@ const assertComposed = (paragraphs: readonly (readonly Line[])[], texts: readonl
     assert.isTrue(paragraphs.flat().some(({ addedWidths }) => addedWidths.kashida > 0));
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const opened = Effect.all(Record.map(FONTS, (data) => Face.open(Face.Source.make({ data })))).pipe(Effect.provide(FACES));
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/typography', () => {
     it('bidirectional shaping over fallback faces', { timeout: 300_000 }, async ({ bench }) => {

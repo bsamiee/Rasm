@@ -3,7 +3,7 @@ import { argv, pid, stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const names = ['ada', 'grace', 'linus'];
 const paced = argv.includes('--paced');

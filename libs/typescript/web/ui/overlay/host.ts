@@ -7,17 +7,15 @@ import { BoundedCache } from '#/cache';
 import { FormField } from '#/form/field';
 import { Messages } from '#/messages';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const REGEX_CACHE_LIMIT = 32;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Spec<A, P, E> = { readonly kind: (typeof Kind)['Type']; readonly result: Schema.Codec<A, unknown>; readonly content: Component.Mountable<P, E, AtomRegistry.AtomRegistry>; readonly props: P; readonly resolve: (event: E) => Option.Option<A> };
 
 type LayerEntry = Pick<Spec<unknown, unknown, unknown>, 'kind'> & { readonly id: number; readonly open: boolean; readonly done: Deferred.Deferred<Option.Option<unknown>>; readonly draw: (h: Html.H<(typeof Outcome)['Type']>) => View.Child<(typeof Outcome)['Type'], AtomRegistry.AtomRegistry> };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REGEX_CACHE_LIMIT = 32;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const OptStr = Schema.optionalKey(Schema.String);
 
@@ -40,8 +38,6 @@ const ConfirmArgs = Schema.Struct({ title: Schema.String, ...ConfirmProps.fields
 const PromptArgs = Schema.Struct({ title: Schema.String, ...PromptProps.fields });
 
 const ChooseArgs = Schema.Struct({ title: Schema.String, ...ChooseProps.fields });
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Complete extends Command.Service<Complete>()('@rasm/web-ui/overlay/host/Complete', { args: { outcome: Outcome } }) {}
 

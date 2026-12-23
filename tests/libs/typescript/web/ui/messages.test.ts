@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Messages } from '@rasm/web-ui/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const messages = Messages.make(
     'en',
@@ -9,7 +9,7 @@ const messages = Messages.make(
     { 'zh-Hant': { heading: 'Traditional', items: { other: (count) => count }, summary: ({ list }) => list }, 'zh-TW': { heading: 'Taiwan', items: { other: (count) => count }, summary: ({ list }) => list }, zh: { heading: 'Chinese', items: { other: (count) => count }, summary: ({ list }) => list } },
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     ['zh-TW-u-nu-latn', 'Taiwan'],

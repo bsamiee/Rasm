@@ -7,23 +7,7 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Mupdf = Effect.Success<typeof Document.mupdf>;
-
-interface Access<A> {
-    read(annotation: PDFAnnotation, engine: Mupdf): Option.Option<A>;
-    write(annotation: PDFAnnotation, value: A, engine: Mupdf): void;
-}
-
-interface Optional extends Struct.Lambda {
-    <const Row extends { readonly schema: Schema.Top }>(row: Row): Schema.optionalKey<Row['schema']>;
-    readonly '~lambda.out': this['~lambda.in'] extends { readonly schema: infer S extends Schema.Top } ? Schema.optionalKey<S> : never;
-}
-
-type Values = { readonly [K in keyof typeof FIELDS]: (typeof FIELDS)[K]['schema']['Type'] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const;
 const ENDINGS = { None: true, Square: true, Circle: true, Diamond: true, OpenArrow: true, ClosedArrow: true, Butt: true, ROpenArrow: true, RClosedArrow: true, Slash: true } as const satisfies Record<PDFAnnotationLineEndingStyle, true>;
@@ -61,7 +45,19 @@ const LINE_ART = { None: ({ REDACT_LINE_ART_NONE }) => REDACT_LINE_ART_NONE, Cov
 const TEXT = { Remove: ({ REDACT_TEXT_REMOVE }) => REDACT_TEXT_REMOVE, None: ({ REDACT_TEXT_NONE }) => REDACT_TEXT_NONE } satisfies Record<string, (statics: typeof PDFPage) => number>;
 const SPACES = { 1: ({ DeviceGray }) => DeviceGray, 3: ({ DeviceRGB }) => DeviceRGB, 4: ({ DeviceCMYK }) => DeviceCMYK } satisfies Record<(typeof Color.Type)['length'], (spaces: typeof ColorSpace) => ColorSpace>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Mupdf = Effect.Success<typeof Document.mupdf>;
+
+interface Access<A> {
+    read(annotation: PDFAnnotation, engine: Mupdf): Option.Option<A>;
+    write(annotation: PDFAnnotation, value: A, engine: Mupdf): void;
+}
+
+interface Optional extends Struct.Lambda {
+    <const Row extends { readonly schema: Schema.Top }>(row: Row): Schema.optionalKey<Row['schema']>;
+    readonly '~lambda.out': this['~lambda.in'] extends { readonly schema: infer S extends Schema.Top } ? Schema.optionalKey<S> : never;
+}
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
@@ -75,11 +71,8 @@ const Content = Schema.TaggedUnion({ Image: { bytes: Schema.Uint8Array }, Text: 
 
 class Stamping extends Schema.Opaque<Stamping>()(Schema.Struct({ content: Content, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit) })) {}
 
-// --- [CODECS] --------------------------------------------------------------------------
-
 const isColor = Schema.is(Color);
 const isCalloutLine = Schema.is(CalloutLine);
-const decodeStamping = Schema.decodeEffect(Schema.toType(Stamping));
 
 const quadPoints = ({ upperLeft, upperRight, lowerLeft, lowerRight }: Quad): Parameters<PDFAnnotation['setQuadPoints']>[0][number] => [...Point.toTuple(upperLeft), ...Point.toTuple(upperRight), ...Point.toTuple(lowerLeft), ...Point.toTuple(lowerRight)];
 
@@ -200,6 +193,8 @@ const FIELDS = {
     modified: field(Schema.DateTimeUtc, { read: (annotation) => dated(annotation, 'M', () => annotation.getModificationDate()), write: (annotation, value) => annotation.setModificationDate(DateTime.toDateUtc(value)) }),
 } as const;
 
+type Values = { readonly [K in keyof typeof FIELDS]: (typeof FIELDS)[K]['schema']['Type'] };
+
 const ACCESS: { readonly [K in keyof Values]: Access<Values[K]> } = FIELDS;
 
 const optional = Struct.lambda<Optional>((row) => Schema.optionalKey(row.schema));
@@ -248,9 +243,11 @@ const SHAPES: Partial<Record<PDFAnnotationType, Schema.Struct.Fields>> = CASES;
 
 const Annotation = Schema.TaggedUnion(CASES);
 
-const decoded = Schema.decodeUnknownEffect(Schema.toType(Annotation));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeStamping = Schema.decodeEffect(Schema.toType(Stamping));
+
+const decoded = Schema.decodeUnknownEffect(Schema.toType(Annotation));
 
 const entries = Effect.fnUntraced(function* (page: PDFPage, index: number, engine: Mupdf) {
     const held = yield* Effect.try({ try: () => page.getAnnotations(), catch: PdfError.from(ENGINE, `page ${index + 1} annotations`) });
@@ -274,8 +271,6 @@ const entries = Effect.fnUntraced(function* (page: PDFPage, index: number, engin
         }),
     );
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Annotations = {
     Annotation,

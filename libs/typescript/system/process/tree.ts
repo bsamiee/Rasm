@@ -1,22 +1,15 @@
 import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
 import { run } from '#/child/run';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PS_ROWS = /^[\t ]*(?<pid>\d+)[\t ]+(?<parent>\d+)[\t ](?<command>.*)$/gmv;
 const PS_STARTS = /^[\t ]*(?<pid>\d+)[\t ]+(?<start>\S.*\S)[\t ]*$/gmv;
 const PS_TIMES = /^[\t ]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmv;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeRusage = Schema.decodeEffect(Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) }).pipe(Schema.fromJsonString));
-const decodeLsof = Schema.decodeUnknownOption(
-    Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' })),
-);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly pid: number; readonly parent: number; readonly command: string }[] }> {
-    // --- [CONSTRUCTION]
-
     static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,args='], { env: { LC_ALL: 'C' } }).pipe(
         Effect.map(
             ({ stdout }) =>
@@ -55,8 +48,6 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
         const existing = yield* Effect.filter(Array.dedupe(paths), fs.exists, { concurrency: 'unbounded' });
         return yield* readOpenWrites(existing, Array.prepend('--'));
     });
-
-    // --- [QUERIES]
 
     openWrites() {
         return readOpenWrites(this.processes, (processes) => ['-b', '-p', processes.map(Struct.get('pid')).join(',')]).pipe(Effect.withSpan('ProcessTree.openWrites'));
@@ -119,6 +110,11 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeRusage = Schema.decodeEffect(Schema.Struct({ timebase: Schema.Uint8ArrayFromBase64, usage: Schema.Uint8ArrayFromBase64.pipe(Schema.NullOr, Schema.Array) }).pipe(Schema.fromJsonString));
+const decodeLsof = Schema.decodeUnknownOption(
+    Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' })),
+);
 
 const query = (...command: Parameters<typeof run>) => run(...command).pipe(Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stderr === '' ? Effect.succeed(exited) : exited)));
 

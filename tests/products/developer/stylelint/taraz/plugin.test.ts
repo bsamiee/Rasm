@@ -3,19 +3,17 @@ import stylelint from 'stylelint';
 import plugin from 'stylelint-taraz';
 import { describe, expect, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CUSTOM_PROPERTY = /--[a-z]+/v;
 const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint.config.ts', import.meta.url));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inWorkspace = async (code: string, fix = false) => {
     const { code: output, results } = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG, fix });
     return { output: output ?? code, rules: results.flatMap(({ warnings, invalidOptionWarnings }) => [...warnings.map(({ rule }) => rule), ...invalidOptionWarnings.map(({ text }) => text)]) };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('stylelint plugin configuration', () => {
     it.for([

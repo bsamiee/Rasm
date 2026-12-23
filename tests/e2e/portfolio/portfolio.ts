@@ -11,7 +11,7 @@ import { Effect, FileSystem, Function, Layer, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { CorePaths, Miniflare } from 'miniflare';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FORWARDED = { id: 'x-forwarded-user', email: 'x-forwarded-email' } as const;
 const identities = { owner: { [FORWARDED.id]: 'owner', [FORWARDED.email]: 'owner@portfolio.test' }, guest: { [FORWARDED.id]: 'guest', [FORWARDED.email]: 'guest@portfolio.test' }, sameOrigin: { 'sec-fetch-site': 'same-origin' } } as const;
@@ -58,12 +58,13 @@ const content = {
     },
 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String })) });
-const decodeDelete = Schema.decodeUnknownEffect(Schema.Struct({ script: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeDelete = Schema.decodeUnknownEffect(Schema.Struct({ script: Schema.String }));
 
 const publish = Effect.fnUntraced(function* (origin: string, { files, portfolio }: { readonly files: readonly { readonly asset: { readonly id: string; readonly mime: string }; readonly bytes: Uint8Array }[]; readonly portfolio: object }) {
     const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
@@ -127,7 +128,7 @@ const serve = Effect.gen(function* () {
     return { origin, reset: () => run(reset), publish: (shown: Parameters<typeof publish>[1]) => run(publish(origin, shown)), content, headers: identities };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const portfolio = test.extend<{ readonly owner: Page }, { readonly site: Effect.Success<typeof serve> }>({
     site: [

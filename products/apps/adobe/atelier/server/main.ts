@@ -22,11 +22,11 @@ import { Declarations } from '#/declarations';
 import manifest from '#/package.json' with { type: 'json' };
 import { makeScriptRunner } from '#/script-runner';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Cli.run(
     AutomationTools.serve({

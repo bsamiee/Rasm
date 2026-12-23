@@ -10,7 +10,7 @@ import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from
 import which from 'which';
 import { runSanitized } from '#/run-sanitized';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
@@ -21,7 +21,7 @@ const TOOLS_RELEASE = /^\/\/ ?swift-tools-version: ?(?<major>\d+)\.(?<minor>\d+)
 const BUILD_CACHING = { subject: 'swift build --enable-build-caching', text: '6.5', rank: 6005 } as const;
 const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
@@ -67,25 +67,9 @@ class NewerToolsError extends Schema.TaggedError<NewerToolsError, { readonly bra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TOOLCHAIN]
+
 const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
-
-const resolveTargetPath = Effect.fnUntraced(function* (workspaceRoot: string, folder: string, target: { readonly name: string; readonly type: string; readonly path?: string | null }, singleRegular: boolean) {
-    const fs = yield* FileSystem.FileSystem;
-    const special = SPECIAL_DIRS[target.type];
-    const candidates: Array.NonEmptyReadonlyArray<string> = special === undefined ? [`Sources/${target.name}`, ...DEFAULT_SOURCE_DIRS.slice(1).map((dir) => `${dir}/${target.name}`), ...(singleRegular ? DEFAULT_SOURCE_DIRS : [])] : [`${special}/${target.name}`, special];
-    return target.path ?? (yield* Effect.findFirst(candidates, (candidate) => fs.exists(resolve(workspaceRoot, folder, candidate))).pipe(Effect.map(Option.getOrElse(() => candidates[0]))));
-});
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const buildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
-    const xcconfig = yield* Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE'));
-    const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => Xcconfig.setting(workspaceRoot, at, 'COMPILATION_CACHE_LIMIT_SIZE') });
-    return (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, ...Option.toArray(limit).flatMap((size) => ['--build-cache-size-limit', size]), '--enable-build-cache-prefix-mapping'];
-});
-
-const scratch = (cacheRoot: string) => (folder: string) => join(cacheRoot, 'swiftpm', folder, '.build');
-const manifestSources = (file: string) => [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift')];
 
 const toolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -109,6 +93,25 @@ const toolchain = Effect.gen(function* () {
     );
     const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
     return { developer, installed, compiler: Option.flatMap(compilerVersion, released(COMPILER_RELEASE)), stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ...Record.toEntries(Record.map(selection, Option.getOrNull))]) };
+});
+
+const buildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
+    const xcconfig = yield* Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE'));
+    const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => Xcconfig.setting(workspaceRoot, at, 'COMPILATION_CACHE_LIMIT_SIZE') });
+    return (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, ...Option.toArray(limit).flatMap((size) => ['--build-cache-size-limit', size]), '--enable-build-cache-prefix-mapping'];
+});
+
+const scratch = (cacheRoot: string) => (folder: string) => join(cacheRoot, 'swiftpm', folder, '.build');
+
+// --- [PACKAGES]
+
+const manifestSources = (file: string) => [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift')];
+
+const resolveTargetPath = Effect.fnUntraced(function* (workspaceRoot: string, folder: string, target: { readonly name: string; readonly type: string; readonly path?: string | null }, singleRegular: boolean) {
+    const fs = yield* FileSystem.FileSystem;
+    const special = SPECIAL_DIRS[target.type];
+    const candidates: Array.NonEmptyReadonlyArray<string> = special === undefined ? [`Sources/${target.name}`, ...DEFAULT_SOURCE_DIRS.slice(1).map((dir) => `${dir}/${target.name}`), ...(singleRegular ? DEFAULT_SOURCE_DIRS : [])] : [`${special}/${target.name}`, special];
+    return target.path ?? (yield* Effect.findFirst(candidates, (candidate) => fs.exists(resolve(workspaceRoot, folder, candidate))).pipe(Effect.map(Option.getOrElse(() => candidates[0]))));
 });
 
 const SwiftPackage = {

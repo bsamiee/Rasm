@@ -3,7 +3,7 @@ import { RateLimiter } from 'effect/persistence';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class RateLimit extends RpcMiddleware.Service<RateLimit>()('@rasm/rpc/middleware/rate-limit/RateLimit', { error: RpcError }) {
     static readonly make = ({ key, ...limiterOptions }: Omit<Parameters<RateLimiter.RateLimiter['consume']>[0], 'key'> & { readonly key?: ((context: Parameters<RateLimit['Service']>[1]) => string) | undefined }): Effect.Effect<RateLimit['Service'], never, RateLimiter.RateLimiter> =>

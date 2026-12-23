@@ -3,7 +3,7 @@ import { ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
 import { HttpStatus } from 'effect/http';
 import type { OpenRpc } from 'effect/rpc';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique symbol }>()('RpcError', {
     reason: Schema.TaggedUnion({
@@ -19,8 +19,6 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
     message: Schema.String,
     code: Schema.Int,
 }) {
-    // --- [DESCRIPTORS]
-
     static readonly #byReason = {
         Unauthorized: { code: -32_001, status: 'Unauthorized' },
         Forbidden: { code: -32_003, status: 'Forbidden' },
@@ -33,13 +31,9 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
 
     static readonly openRpcErrors: readonly OpenRpc.OpenRPCError[] = Record.collect(RpcError.#byReason, (tag, { code }) => ({ code, message: String.noCase(tag, { transform: String.capitalize }) }));
 
-    // --- [CONSTRUCTORS]
-
     static readonly of = (reason: RpcError['reason'], subject: string): RpcError => RpcError.make({ reason, subject, message: ReasonError.format(reason, subject), code: RpcError.#byReason[reason._tag].code });
 
     static readonly from = (reason: RpcError['reason'], subject: string) => () => RpcError.of(reason, subject);
-
-    // --- [REPORTING]
 
     override get [ErrorReporter.ignore](): boolean {
         return HttpStatus.fromLiteral(this.status) < 500;
@@ -52,8 +46,6 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
     override get [ErrorReporter.attributes]() {
         return { ...ReasonError.attributes(this), code: this.code };
     }
-
-    // --- [HTTP]
 
     get status(): HttpStatus.Literal {
         return RpcError.#byReason[this.reason._tag].status;

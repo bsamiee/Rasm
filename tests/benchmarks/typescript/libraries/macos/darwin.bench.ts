@@ -13,15 +13,17 @@ import { Array, Effect, Layer, Option, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LANGUAGES = [new Intl.Locale('en-US')];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ffi = Layer.effect(Ffi, Ffi.make);
 const coreFoundation = Layer.effect(CoreFoundation, CoreFoundation.make);
 const processes = Layer.effect(Processes, Processes.make).pipe(Layer.provide([coreFoundation, Layer.effect(Notifications, Notifications.make)]));
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/darwin', () => {
     it('unified log writes through darwin_unified_log_write', ({ bench }) =>

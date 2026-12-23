@@ -12,7 +12,7 @@ import { Arbitrary, Array, Effect, Schema, Struct } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/uv-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const GRAPH = { nodes: { 'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActionsOptions: { lock: 'uv.lock' } } } } }, dependency: { name: 'dependency', type: 'lib', data: { root: 'packages/dependency' } } }, dependencies: {} } satisfies ProjectGraph;
 const MANIFEST = posix.join(GRAPH.nodes['my-lib'].data.root, 'pyproject.toml');
@@ -22,8 +22,6 @@ const RELEASES = Arbitrary.schema(Schema.Struct({ release: Schema.Tuple([Schema.
     Arbitrary.map(({ release, pre }) => ({ semver: [release.join('.'), ...Array.fromNullishOr(pre).map((held) => held.join('.'))].join('-'), pep440: [release.join('.'), ...Array.fromNullishOr(pre).map(([id, number]) => `${SPELLED[id]}${number}`)].join('') })),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const versioned = async (manifest: string, preserveMatchingDependencyRanges?: NonNullable<NonNullable<NxJsonConfiguration['release']>['version']>['preserveMatchingDependencyRanges']) => {
     const tree = createTreeWithEmptyWorkspace();
     tree.write(MANIFEST, manifest);
@@ -31,7 +29,7 @@ const versioned = async (manifest: string, preserveMatchingDependencyRanges?: No
     return { tree, actions: await Workspace.versionActions(PythonVersionActions, { tree, graph: GRAPH, project: 'my-lib', release: preserveMatchingDependencyRanges === undefined ? undefined : { projects: ['my-lib'], projectsRelationship: 'independent', version: { preserveMatchingDependencyRanges } } }) };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.prop(
     'writes any SemVer release or alpha, beta, or rc prerelease in PEP 440 spelling into the version field alone and reads the SemVer back',

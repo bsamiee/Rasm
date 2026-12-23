@@ -9,7 +9,7 @@ import { isExportDeclaration, isImportDeclaration, isVariableDeclaration, Syntax
 import { API, type Checker, ModuleKind, type Symbol, SymbolFlags } from '@typescript/native/sync';
 import { Array, Console, Effect, FileSystem, Filter, Function, Match, Number, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Arguments = Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]);
 const decodePattern = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '*', Schema.String]));
@@ -17,8 +17,6 @@ const Subpaths = Schema.Record(Schema.TemplateLiteral(['.', Schema.String]), Sch
 const Manifest = Schema.fromJsonString(Schema.Struct({ type: Schema.Union([Schema.Literal('module').transform(ModuleKind.ESNext), Schema.Literal('commonjs').transform(ModuleKind.CommonJS)]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('commonjs'))), exports: Schema.optionalKey(Schema.Unknown) }));
 const decodeManifest = Schema.decodeEffect(Manifest);
 const decodeSubpaths = Schema.decodeUnknownOption(Subpaths);
-
-// --- [ERRORS] --------------------------------------------------------------------------
 
 class ExportsError extends Schema.TaggedError<ExportsError, { readonly brand: unique symbol }>()('ExportsError', { reason: Schema.TaggedUnion({ Unresolved: {}, Empty: {} }), subject: Schema.String, message: Schema.String }) {
     static readonly of = (reason: ExportsError['reason'], subject: string) => () => ExportsError.make({ reason, subject, message: `${subject} ${String.toLowerCase(reason._tag)}` });
@@ -84,7 +82,7 @@ const walk = (
         },
     });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain(
     Effect.gen(function* () {

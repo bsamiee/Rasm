@@ -5,47 +5,17 @@ import { Cause, ConfigProvider, Context, DateTime, Deferred, Duration, Effect, E
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SYNC = Context.make(Scheduler.Scheduler, new Scheduler.MixedScheduler('sync'));
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Pending extends Context.Service<Pending, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/Pending') {}
 
 class FetchHandler extends Context.Service<FetchHandler, ReturnType<typeof HttpEffect.toWebHandler>>()('@rasm/web-hosting/cloudflare/worker/FetchHandler') {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [RUNTIME]
-
-const SYNC = Context.make(Scheduler.Scheduler, new Scheduler.MixedScheduler('sync'));
-
-// --- [CONFIG]
-
-const ENV_CONFIG = ConfigProvider.layer(
-    Effect.sync(() => {
-        const bindings: Record.ReadonlyRecord<string, unknown> = { ...env };
-        const secrets = Record.filter(
-            bindings,
-            (value): value is SecretsStoreSecret => Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && ['put', 'head', 'delete', 'list', 'idFromName', 'create', 'fetch', 'connect', 'send', 'prepare'].every((member) => !(member in value)),
-        );
-        return ConfigProvider.fromEnvRecord(Record.filter(bindings, Predicate.isString)).pipe(
-            ConfigProvider.orElse(ConfigProvider.fromUnknown(Record.filter(bindings, (value) => Predicate.isNumber(value) || Predicate.isBoolean(value) || (Predicate.isObjectOrArray(value) && [Object.prototype, Array.prototype, null].includes(Reflect.getPrototypeOf(value)))))),
-            ConfigProvider.orElse(
-                ConfigProvider.make((path) => {
-                    const key = path.join('_');
-                    return Option.match(Record.get(secrets, key), {
-                        onNone: () => Effect.undefined,
-                        onSome: (secret) => Effect.tryPromise({ try: () => secret.get(), catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }) }).pipe(Effect.map(ConfigProvider.makeValue)),
-                    });
-                }),
-            ),
-        );
-    }),
-);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-hosting/cloudflare/worker') {
-    // --- [ENTRY]
-
     static readonly make = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(
         services: Layer.Layer<R, E>,
         handlers: {
@@ -166,8 +136,6 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
         };
     };
 
-    // --- [TASKS]
-
     static readonly waitUntil = Effect.fnUntraced(function* <A, E, R = never>(effect: Effect.Effect<A, E, R | Worker | Scope.Scope>) {
         const services = yield* Effect.context<Exclude<R, Scope.Scope> | Worker>();
         const task = effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), Effect.runPromiseWith(services));
@@ -175,6 +143,30 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
         Context.get(services, Worker).waitUntil(task);
     });
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const ENV_CONFIG = ConfigProvider.layer(
+    Effect.sync(() => {
+        const bindings: Record.ReadonlyRecord<string, unknown> = { ...env };
+        const secrets = Record.filter(
+            bindings,
+            (value): value is SecretsStoreSecret => Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && ['put', 'head', 'delete', 'list', 'idFromName', 'create', 'fetch', 'connect', 'send', 'prepare'].every((member) => !(member in value)),
+        );
+        return ConfigProvider.fromEnvRecord(Record.filter(bindings, Predicate.isString)).pipe(
+            ConfigProvider.orElse(ConfigProvider.fromUnknown(Record.filter(bindings, (value) => Predicate.isNumber(value) || Predicate.isBoolean(value) || (Predicate.isObjectOrArray(value) && [Object.prototype, Array.prototype, null].includes(Reflect.getPrototypeOf(value)))))),
+            ConfigProvider.orElse(
+                ConfigProvider.make((path) => {
+                    const key = path.join('_');
+                    return Option.match(Record.get(secrets, key), {
+                        onNone: () => Effect.undefined,
+                        onSome: (secret) => Effect.tryPromise({ try: () => secret.get(), catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }) }).pipe(Effect.map(ConfigProvider.makeValue)),
+                    });
+                }),
+            ),
+        );
+    }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

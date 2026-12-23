@@ -66,21 +66,13 @@ const overrides = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileUR
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const stylelintConfig: Config = {
-    // --- [DEFAULTS]
-
     ignoreDisables: true,
     languageOptions: { ...taraz.languageOptions, directionality: { block: 'top-to-bottom', inline: 'left-to-right' } },
 
-    // --- [INPUTS]
-
     ignoreFiles: IGNORED.map((glob) => join(WORKSPACE_ROOT, glob)),
-
-    // --- [DEPENDENCIES]
 
     extends: ['stylelint-config-standard', '@double-great/stylelint-a11y/strict', taraz],
     plugins: [...rulePlugins, '@csstools/stylelint-no-invalid-at-import-rules-when-bundling', '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-gamut', 'stylelint-high-performance-animation', 'stylelint-order'],
-
-    // --- [RULES]
 
     rules: {
         // --- [PLUGIN_RULES]
@@ -154,8 +146,6 @@ const stylelintConfig: Config = {
         'value-keyword-layout-mappings': 'flow-relative',
         'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', new RegExp(`^(?:${systemColors}|${easings})$`, 'iu')] }],
     },
-
-    // --- [OVERRIDES]
 
     overrides,
 };

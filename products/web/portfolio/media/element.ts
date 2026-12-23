@@ -9,7 +9,7 @@ import type { ImageAsset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const variants = { expandable: { expands: true }, expanded: { expanded: true }, full: {}, preview: { still: true }, thumbnail: { decorative: true, still: true } };
 const Presentation = Schema.Literals(Record.keys(variants));

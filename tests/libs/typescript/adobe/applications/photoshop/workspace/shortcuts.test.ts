@@ -9,13 +9,6 @@ import { Effect, Option, Path, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toolbarFile = (signature: string, groups: readonly (readonly number[])[]) => {
-    const writer = createWriter();
-    writeSignature(writer, signature);
-    writeUint16(writer, 1);
-    writeVersionAndDescriptor(writer, '', 'null', { tlst: groups.map((group) => group.map((toolKey) => ({ _classID: 'tool', toolKey }))) });
-    return getWriterBufferNoCopy(writer);
-};
 const readInstalled = Effect.fnUntraced(function* (settings: Parameters<typeof temporaryFolder>[0]) {
     const path = yield* Path.Path;
     const preferences = yield* temporaryFolder(settings);
@@ -23,7 +16,17 @@ const readInstalled = Effect.fnUntraced(function* (settings: Parameters<typeof t
     return yield* readPhotoshopShortcuts({ url, channel: Option.some('beta') }).pipe(Effect.provideService(PreferencesFolder, preferences));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const toolbarFile = (signature: string, groups: readonly (readonly number[])[]) => {
+    const writer = createWriter();
+    writeSignature(writer, signature);
+    writeUint16(writer, 1);
+    writeVersionAndDescriptor(writer, '', 'null', { tlst: groups.map((group) => group.map((toolKey) => ({ _classID: 'tool', toolKey }))) });
+    return getWriterBufferNoCopy(writer);
+};
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('readPhotoshopShortcuts', (suite) => {
     suite.effect(

@@ -18,6 +18,16 @@ type ProtobufOptions = ConfluentCodec & {
     readonly jsonWriteOptions?: Partial<JsonWriteOptions>;
 };
 
+const fileRegistry: Schema.Codec<FileRegistry, Uint8Array> = Schema.Uint8Array.pipe(
+    Schema.decodeTo(
+        Schema.declare((value): value is FileRegistry => Predicate.hasProperty(value, 'files') && Predicate.hasProperty(value, 'getFile'), { identifier: 'FileRegistry' }),
+        {
+            decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes))),
+            encode: ConfluentCodec.tryTransform((registry: FileRegistry) => toBinary(FileDescriptorSetSchema, create(FileDescriptorSetSchema, { file: Array.fromIterable(registry.files).map(({ proto }) => proto) }))),
+        },
+    ),
+);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const filesOf = (file: DescFile): readonly DescFile[] => [file, ...file.dependencies.flatMap(filesOf)];
@@ -54,16 +64,6 @@ const message = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufO
         Option.match({ onNone: () => declared, onSome: (validator) => declared.check(Schema.makeFilter((value) => violations(validator.validate(descMessage, value)))) }),
     );
 };
-
-const fileRegistry: Schema.Codec<FileRegistry, Uint8Array> = Schema.Uint8Array.pipe(
-    Schema.decodeTo(
-        Schema.declare((value): value is FileRegistry => Predicate.hasProperty(value, 'files') && Predicate.hasProperty(value, 'getFile'), { identifier: 'FileRegistry' }),
-        {
-            decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes))),
-            encode: ConfluentCodec.tryTransform((registry: FileRegistry) => toBinary(FileDescriptorSetSchema, create(FileDescriptorSetSchema, { file: Array.fromIterable(registry.files).map(({ proto }) => proto) }))),
-        },
-    ),
-);
 
 const ProtobufFormat = {
     message,

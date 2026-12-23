@@ -2,9 +2,7 @@ import { expect, type Frame, type Locator, type Page, type Worker } from '@playw
 import { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { Formatter, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeGlass = Schema.decodeUnknownPromise(Schema.Struct({ backgroundColor: Schema.String, backdropFilter: Schema.String, borderStyle: Schema.String }));
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class SwitcherPage {
     static readonly test = ChromeExtension.test.extend<{ readonly switcher: SwitcherPage }>({ switcher: ({ page, extension }, use) => use(new SwitcherPage(page, extension)) });
@@ -140,6 +138,10 @@ class SwitcherPage {
             .then(decodeGlass);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeGlass = Schema.decodeUnknownPromise(Schema.Struct({ backgroundColor: Schema.String, backdropFilter: Schema.String, borderStyle: Schema.String }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

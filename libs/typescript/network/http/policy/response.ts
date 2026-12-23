@@ -5,16 +5,14 @@ import { Headers, HttpEffect, HttpMiddleware, HttpServerRequest, HttpServerRespo
 import { type InnerList, isValidKeyStr, serializeBoolean, serializeDictionary, Token } from 'structured-headers';
 import { CacheControl } from '#/message/cache-control';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Nonces = { readonly [K in keyof typeof nonceTargets]: Option.Option<typeof Nonce.Type> };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const nonceTargets = { script: { primary: 'script-src', candidates: ['script-src-elem', 'script-src'] }, style: { primary: 'style-src', candidates: ['style-src-elem'] } } as const;
 const contentSecurityHeaders = { 'Content-Security-Policy': 'contentSecurity', 'Content-Security-Policy-Report-Only': 'contentSecurityReportOnly' } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Nonces = { readonly [K in keyof typeof nonceTargets]: Option.Option<typeof Nonce.Type> };
 
 const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[,;]]+$/v)).pipe(Schema.Array, Schema.optionalKey);
 const Nonce = Schema.String.check(Schema.isPattern(/^[\w+\-\/]+={0,2}$/v)).pipe(Schema.brand('Nonce'));
@@ -58,8 +56,6 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
     contentSecurityReportOnly: Schema.optionalKey(ContentSecurity),
     nonceStyles: defaultField(Schema.Boolean, false),
 }) {
-    // --- [RESPONSES]
-
     static readonly withNoStore = HttpServerResponse.setHeader('Cache-Control', Schema.encodeSync(CacheControl)(CacheControl.noStore));
 
     static readonly withClearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
@@ -136,8 +132,6 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         )
             ? 'https'
             : 'http';
-
-    // --- [OPERATIONS]
 
     headers(scheme: NonNullable<HttpServerRequest.HttpServerRequest['protocol']>, nonces: Nonces = ResponsePolicy.#unissued): Record.ReadonlyRecord<string, string> {
         return { ...this.#headers[scheme], ...Record.getSomes(Record.map(contentSecurityHeaders, (field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces)))) };

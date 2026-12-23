@@ -8,12 +8,12 @@ import plugin from 'oxlint-plugin-taraz';
 import manifest from 'oxlint/package.json' with { type: 'json' };
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const OXLINT = join(dirname(fileURLToPath(import.meta.resolve('oxlint/package.json'))), manifest.bin.oxlint);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeReport = Schema.decodeSync(
     Schema.fromJsonString(
@@ -25,7 +25,7 @@ const decodeReport = Schema.decodeSync(
     ),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('oxlint-plugin-taraz', () => {
     it('oxlint process over pinned sources with every plugin rule and with each alone', ({ bench, signal }) =>

@@ -9,7 +9,7 @@ import { Cause, Effect, Formatter, Path, Schema } from 'effect';
 
 const bundled = (id: string, entry: string, name?: string) => Effect.tryPromise({ try: () => bundleScript.call({ id }, entry, name), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(bundleScript, () => {
     it.effect(

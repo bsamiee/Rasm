@@ -6,24 +6,25 @@ import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, Effect, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const TEST_ENVIRONMENT = ['TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
 const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Options = Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
 const projectGraphEnvironment = { NX_DOTNET_REQUIRE_PROJECT_GRAPH: Config.Boolean };
 const projectGraphRequired = Config.all(Record.map(projectGraphEnvironment, (read, key) => Config.option(read(key)))).pipe(Config.map(({ NX_DOTNET_REQUIRE_PROJECT_GRAPH }) => NX_DOTNET_REQUIRE_PROJECT_GRAPH));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Options = Schema.Struct({ ...Struct.Record(['formatTempDir', 'benchOutputPath', 'workloads'], Schema.optionalKey(Schema.NonEmptyString)), nugetCredential: Schema.NonEmptyString.check(Schema.isPattern(/^[A-Z_a-z]\w*$/v)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('NUGET_API_KEY'))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isProject = (file: string) => PROJECTS.includes(posix.extname(file).toLowerCase());
 const formatExternalName = ({ id, version }: { readonly id: string; readonly version: string }) => `nuget:${id}@${version}`;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

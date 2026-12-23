@@ -12,7 +12,7 @@ import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Scope = Html.ref('NotesScope', 'div');
 
@@ -26,7 +26,7 @@ const NotesForm = Html.component({ name: 'NotesForm', model: Schema.Struct({ not
     view: (h, { notes }) => h.div.ref(Scope).children(FormField(h, { props: { label: 'Project notes', description: 'Shown on sheet header', path: ['notes'], required: true, type: 'textarea', ref: Notes, value: notes }, onEmit: { Edited: (event) => Message.Edited(event), Left: () => undefined } })),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'focuses the field at a requested path and keeps each typed character in order',

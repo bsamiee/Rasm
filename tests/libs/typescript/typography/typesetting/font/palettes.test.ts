@@ -5,7 +5,7 @@ import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SRGB = Color.gamuts.sRGB.space;
 const RED = Color.of(SRGB, [1, 0, 0]);
@@ -22,7 +22,7 @@ const LABELLED = Face.Source.make({
 const GRAYS = Face.Source.make({ data: syntheticFont({ palettes: [['#000000'], ['#ffffff']] }) });
 const FACE_LAYER = Layer.provideMerge(Face.layer(2), Digest.layerWebCrypto);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Palettes', (methods) => {
     methods.effect(

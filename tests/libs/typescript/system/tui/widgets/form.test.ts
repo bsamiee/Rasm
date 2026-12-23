@@ -8,12 +8,10 @@ import { Effect, Option, Predicate, Redacted, Schema } from 'effect';
 import { Command, Component } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 100, height: 24, depth: 24 } as const;
 const SUBMIT = { submit: 'Apply settings' } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const field = (placeholder: string) =>
     Locator.make(`input ${placeholder}`, (root) =>
@@ -21,8 +19,6 @@ const field = (placeholder: string) =>
             .all(root)
             .filter((node) => node.props?.['placeholder'] === placeholder),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const EditorForm = Form.make({
     quantity: { label: 'Quantity', placeholder: 'Units', required: 'Quantity is required', schema: Schema.FiniteFromString },

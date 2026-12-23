@@ -6,7 +6,7 @@ import { App } from '#/app';
 import { stageAssetTree } from '#/deploy/stage-assets.node';
 import { HostingError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const VIRTUAL_ENTRY_ID = `\0@rasm/web-hosting/vite/node-server.node/${App.bundle.entry}`;
 const VIRTUAL_ENTRY_FILTER = { id: new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY_ID)}$`, 'u') };
@@ -17,10 +17,6 @@ const stageClientAssets = Effect.fnUntraced(function* (sourceDir: string, server
     const path = yield* Path.Path;
     yield* stageAssetTree(sourceDir, path.join(serverOutDir, App.bundle.assets));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const nodeServices = Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(Struct.get('layer')), Layer.unwrap);
 
 const watchStageCloseBundle: Plugin['closeBundle'] = {
     order: 'post',
@@ -128,6 +124,10 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
         },
     };
 };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const nodeServices = Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(Struct.get('layer')), Layer.unwrap);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

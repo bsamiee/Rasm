@@ -6,7 +6,7 @@ import { Mount } from '@rasm/web-hosting/mount';
 import { ConfigProvider, Duration, Effect, Layer, Ref } from 'effect';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const makeMount = Mount.make(() =>
     Effect.succeed({
@@ -22,7 +22,7 @@ const serve = ({ served, schedules }: Pick<ReturnType<typeof makeMount<App['env'
         ({ dispose }) => Effect.promise(dispose),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'keeps liveness independent from dependency failure and draining readiness',

@@ -3,7 +3,7 @@ import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Effect } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const redThenBlue = Effect.fnUntraced(function* (width: number, height: number) {
     const context = yield* Effect.fromNullishOr(new OffscreenCanvas(width, height).getContext('2d'));
@@ -25,7 +25,7 @@ const pixelAt = Effect.fnUntraced(function* (blob: Blob, x: number, y: number, c
     return { width: bitmap.width, height: bitmap.height, rgba: [...context.getImageData(x, y, 1, 1).data] };
 }, Effect.scoped);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { width: 80, height: 40, focus: { x: 0, y: 0.5 }, rgba: [255, 0, 0, 255] },

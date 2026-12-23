@@ -4,7 +4,7 @@ import { expect, type Page } from '@playwright/test';
 import { Function } from 'effect';
 import { ToastPage } from '#/toast-page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const LEDGER = 'https://page.test/articles/ledger?sort=desc#totals';
 const it = ToastPage.test.extend<{ readonly shareable: ToastPage }>({
@@ -16,7 +16,7 @@ const it = ToastPage.test.extend<{ readonly shareable: ToastPage }>({
     },
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [SHARE_BUTTON]
 

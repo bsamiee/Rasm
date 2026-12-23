@@ -8,7 +8,7 @@ import { readManifest } from '@rasm/web-extension/manifest.node';
 import { WebStore } from '@rasm/web-extension/web-store';
 import { Cause, Console, Effect, Option, Pull, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const publish = executor(
     Schema.Struct({ dryRun: executor.dryRun, ...WebStore.Names.fields, deployTarget: executor.defaulted(Schema.String, 'deploy', 'Target that creates store.json and its item ID when absent') }).annotate({

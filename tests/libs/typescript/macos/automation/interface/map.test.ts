@@ -15,7 +15,13 @@ import { Array, DateTime, Deferred, Effect, FileSystem, Formatter, Layer, Option
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeObservation = Schema.decodeSync(Element.Observation);
+const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(containers, ({ controls }) => Array.flatMap(controls, ({ options = [] }) => Array.map(options, (option) => Struct.omit(option, ['locator']))));
+const storedReads = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT locator, body ->> '$.container.stats.last' AS last FROM containers ORDER BY locator`);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TOGGLE = '["AXCheckBox","Facing Pages"]';
 const LAYOUT = '["AXWindow","Layout"]';
@@ -40,11 +46,7 @@ const TOOLBAR: typeof InterfaceDescription.LocatorPath.Type = [['toolbar', 'tool
 const RECTANGLE: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'RECTANGLE_TOOL'] as const);
 const PEN: typeof InterfaceDescription.LocatorPath.Type = Array.append(TOOLBAR, ['tool', 'PEN_TOOL'] as const);
 const DOCUMENT = '[{"key":{"document":{"type":"example.synthetic.document"}},"role":"AXWindow"}]';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
-const decodeObservation = Schema.decodeSync(Element.Observation);
 const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof Element.Observation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
     decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(opened), at: instant(at), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
 const observedMap = (reads: readonly (typeof Element.Observation.Type)[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
@@ -98,9 +100,6 @@ const toolbarDescription = (current: string, [rectangle, pen]: readonly [{ reado
             },
         ],
     });
-
-const optionFacts = ({ containers }: InterfaceDescription) => Array.flatMap(containers, ({ controls }) => Array.flatMap(controls, ({ options = [] }) => Array.map(options, (option) => Struct.omit(option, ['locator']))));
-
 const failedRoutes = (map: InterfaceMap) =>
     Record.get(map.containers, DIALOG).pipe(
         Option.flatMap(({ controls }) => Record.get(controls, UNITS)),
@@ -108,9 +107,7 @@ const failedRoutes = (map: InterfaceMap) =>
         Option.match({ onNone: (): readonly string[] => [], onSome: (route) => route.failed }),
     );
 
-const storedReads = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT locator, body ->> '$.container.stats.last' AS last FROM containers ORDER BY locator`);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('InterfaceMap.observe', () => {
     it.each(['toolbar', 'web'] as const)('remembers no %s', (kind) => {

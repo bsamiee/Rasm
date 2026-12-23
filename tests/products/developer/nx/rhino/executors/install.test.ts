@@ -7,6 +7,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 import { rhinoPlugIn } from '#/rhino-plug-in';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const host = vi.hoisted((): { platform: NodeJS.Platform } => ({ platform: 'darwin' }));
+
 vi.mock(import('node:process'), async (actual) => ({
     ...(await actual()),
     get platform() {
@@ -14,13 +18,8 @@ vi.mock(import('node:process'), async (actual) => ({
     },
 }));
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const host = vi.hoisted((): { platform: NodeJS.Platform } => ({ platform: 'darwin' }));
 const MANIFEST = 'name: Arch-Tools\nversion: 0.1.0\nauthors:\n- Suite\ndescription: Rhino arches plug-in\n';
 const PACKAGES = 'Library/Application Support/McNeel/Rhinoceros/packages/9.0';
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = Workspace.it.extend('installing', async ({ workspace }) => {
     vi.stubEnv('HOME', workspace.root);
@@ -38,6 +37,8 @@ const it = Workspace.it.extend('installing', async ({ workspace }) => {
     await workspace.zip('out/package/arch-tools-0.1.0-rh9_0-win.yak', { 'manifest.yml': MANIFEST });
     return () => workspace.execute(installYak, { graph, project: 'Arches', target: 'install' });
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('install executor', () => {
     it('installs on darwin under a scratch home, then swaps the package into the folder Rhino reads, whatever its case', async ({ workspace, installing }) => {

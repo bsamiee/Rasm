@@ -6,17 +6,24 @@ import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Effect, FileSystem, Option, Order, Path, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DRAWING = { InstallDir: '/Applications/Adobe Drawing', AppLaunch: '[InstallDir]/Adobe.app/Contents/MacOS/Adobe', BuildVersion: '30.0.0.12' };
-const PAINTING = { ...DRAWING, InstallDir: '/Applications/Adobe Painting' };
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
 const Version = Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 999 }))).check(Schema.isMaxLength(4));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const listProducts = Effect.fnUntraced(function* (registered: Parameters<typeof writeRegistry>[1], offered: readonly Installation[]) {
+    const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const registry = path.join(yield* files.makeTempDirectoryScoped(), 'hdpim.db');
+    yield* Effect.sync(() => writeRegistry(registry, registered));
+    return yield* Effect.provideService(ProductRegistry.fromInstallations(offered), ProductRegistry, registry);
+}, Effect.provide(layer));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const DRAWING = { InstallDir: '/Applications/Adobe Drawing', AppLaunch: '[InstallDir]/Adobe.app/Contents/MacOS/Adobe', BuildVersion: '30.0.0.12' };
+const PAINTING = { ...DRAWING, InstallDir: '/Applications/Adobe Painting' };
 
 const makeInstallation = (folder: string, fields: Partial<Pick<Installation, 'name' | 'version' | 'build'>> = {}) =>
     Installation.make({
@@ -39,14 +46,8 @@ const writeRegistry = (file: string, products: readonly { readonly code: string;
     database.prepare("INSERT INTO product_installation_info SELECT value ->> 'code', key, '64Bit' FROM json_each(?)").run(rows);
     database.prepare("INSERT INTO product_installation_meta_info SELECT product.value ->> 'code', product.key, '64Bit', property.key, property.value FROM json_each(?) AS product, json_each(product.value, '$.properties') AS property").run(rows);
 };
-const listProducts = Effect.fnUntraced(function* (registered: Parameters<typeof writeRegistry>[1], offered: readonly Installation[]) {
-    const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const registry = path.join(yield* files.makeTempDirectoryScoped(), 'hdpim.db');
-    yield* Effect.sync(() => writeRegistry(registry, registered));
-    return yield* Effect.provideService(ProductRegistry.fromInstallations(offered), ProductRegistry, registry);
-}, Effect.provide(layer));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('ProductRegistry.fromInstallations', () => {
     const unregistered = { product: 'com.adobe.sketch', channel: Option.none(), build: Option.some('30.0') };

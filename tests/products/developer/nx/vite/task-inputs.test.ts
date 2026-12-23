@@ -7,18 +7,16 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const INSTALLED = { vite: '8.0.0', forwarded: '1.0.0', unread: '1.0.0' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string> = INSTALLED) =>
     workspace.hashed({ graph: { ...graph, externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]) }, project: 'web', target: 'build' }, process.env);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.beforeEach(({ workspace }) => {
     workspace

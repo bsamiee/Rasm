@@ -4,12 +4,9 @@ import type { EngineInterface, Next, RenderElement, RenderInput } from 'claude-c
 import { Array, Chunk, Effect, Exit, MutableRef, Number, Option, Ref, Scope, Stream } from 'effect';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PALETTE = { question: 'Palette?', header: 'Palette', options: [{ label: 'Blue, green' }, { label: 'Red' }] } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const uiFor = (nouns: Parameters<typeof FakeEngine.make>[0], observedTheme = MutableRef.make<makeUi['ThemeObservation']>([0, Option.none()])) => Effect.map(makeUi(FakeEngine.make(nouns), { observedTheme, run: Effect.runPromise }), ({ service }) => service);
 const themed = Effect.fnUntraced(function* () {
     const scenes = MutableRef.make<readonly (string | undefined)[]>([]);
@@ -28,7 +25,7 @@ const themed = Effect.fnUntraced(function* () {
     return { ui, scenes, observed };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Ui', () => {
     it.effect.each([

@@ -2,11 +2,11 @@ import { Effect, Option, Record, Result, Schema } from 'effect';
 import { HttpMethod, HttpServerRequest, Url } from 'effect/http';
 import { HttpSecurityError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const safeMethods = Effect.succeed(['GET', 'HEAD', 'OPTIONS', 'TRACE'] as const);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Site = Schema.Literals(['same-origin', 'same-site', 'cross-site', 'none']);
 const FetchMetadata = Schema.Struct({ origin: Schema.OptionFromOptionalKey(Schema.String), 'sec-fetch-site': Schema.OptionFromOptionalKey(Site) });
@@ -17,15 +17,11 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
     safeMethods: Schema.Literals([...HttpMethod.all]).pipe(Schema.Array, Schema.withDecodingDefaultKey(safeMethods), Schema.withConstructorDefault(safeMethods)),
     hosts: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
 }) {
-    // --- [CONSTRUCTORS]
-
     readonly #trusted: ReadonlySet<string> = new Set(this.trustedOrigins.map(canonical));
 
     readonly #sites: Record<typeof Site.Type, boolean> = { 'same-origin': true, none: true, 'same-site': this.allowSameSite, 'cross-site': false };
 
     readonly #hosts: ReadonlySet<string> | undefined = this.hosts === undefined ? undefined : new Set(this.hosts);
-
-    // --- [RULES]
 
     checkCrossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(metadata, ({ method, target, origin, parsed, 'sec-fetch-site': site }) => {

@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { Array, DateTime, Duration, Effect, ErrorReporter, type LogLevel, Option, Schema } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()('HttpSecurityError', {
     Protocol: { protocol: Schema.String },
@@ -16,8 +16,6 @@ class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()('HttpSec
     Origin: { origin: Schema.optionalKey(Schema.String), site: Schema.optionalKey(Schema.String) },
     Authority: { authority: Schema.optionalKey(Schema.String) },
 }) {
-    // --- [FRESHNESS]
-
     static readonly rejectStale = (subject: string, tolerance: Duration.Duration, { issued, expires = Option.none() }: { readonly issued: Option.Option<DateTime.Utc>; readonly expires?: Option.Option<DateTime.Utc> }) =>
         Effect.flatMap(DateTime.now, (now) =>
             Array.findFirst([...Option.toArray(issued).map((at) => at.pipe(DateTime.distance(now), Duration.abs)), ...Option.toArray(expires).map(DateTime.distance(now))], Duration.isGreaterThan(tolerance)).pipe(
@@ -26,8 +24,6 @@ class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()('HttpSec
                 Effect.asVoid,
             ),
         );
-
-    // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
         return HttpSecurityError.fields.reason.isAnyOf(['Unsigned', 'Mismatch', 'Stale'])(this.reason) ? 'Info' : 'Warn';

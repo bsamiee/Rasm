@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { Array, Cause, Effect, Predicate, type Record, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const jsPlugins = Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey);
 const Settings = Schema.Struct({
@@ -25,7 +25,7 @@ const readers = {
     bench: (module, entry) => Effect.fromOption(decodeBench(module), () => new Cause.UnknownError(undefined, `${entry} exports no benchmark harness modes`)),
 } satisfies { readonly [K in keyof typeof replies]: (module: Record.ReadonlyRecord<string, unknown>, entry: string) => Effect.Effect<(typeof replies)[K]['Type'], Schema.SchemaError | Cause.UnknownError> };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const handle = Object.assign(
     ({ entry, kind }: { readonly entry: string; readonly kind: keyof typeof readers }) =>

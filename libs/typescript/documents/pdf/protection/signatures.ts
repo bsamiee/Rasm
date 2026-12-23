@@ -9,7 +9,7 @@ import { PdfError } from '#/errors';
 import { Libpdf } from '#/libpdf';
 import { PdfObject } from '#/pdf-object';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STAMPS = { 'adbe.x509.rsa_sha1': undefined, 'adbe.pkcs7.sha1': undefined, 'adbe.pkcs7.detached': 'attribute', 'ETSI.CAdES.detached': 'attribute', 'ETSI.RFC3161': 'contents' } as const satisfies Record<string, string | undefined> & Record<SubFilter, string>;
 const PERMISSIONS = [1, 2, 3] as const satisfies readonly NonNullable<SignOptions['certification']>['permissions'][];
@@ -21,7 +21,7 @@ const END_OF_FILE = /%%EOF(?:\r\n|\r|\n)?/gv;
 const MUPDF = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const PKIJS = { _tag: 'Engine', engine: 'pkijs' } as const satisfies PdfError['reason'];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
@@ -127,8 +127,6 @@ const write = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, r
     yield* Effect.forEach(warnings, ({ code, message }) => Effect.logWarning(message).pipe(Effect.annotateLogs({ code, subject })), { discard: true });
     return written;
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Signatures = {
     Field,

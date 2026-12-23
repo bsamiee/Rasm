@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { ScriptRun } from '@rasm/typography/text/script';
 import { Span } from '@rasm/typography/text/span';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { text: 'Hello', code: 'Latn', spacing: 'other' },

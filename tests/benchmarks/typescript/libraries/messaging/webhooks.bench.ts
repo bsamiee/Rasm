@@ -7,16 +7,19 @@ import { Array, Duration, Effect, Layer, Redacted, Record, Schema } from 'effect
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Delivery = Schema.Struct({ warehouse: Schema.String, items: Schema.Array(Schema.Struct({ sku: Schema.String, quantity: Schema.Int })) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeDelivery = Schema.encodeSync(Schema.fromJsonString(Delivery));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const KEYS = { hmac: Effect.map(Scheme.generateSecret(), (secret) => ({ signing: secret, verifying: secret })), ed25519: Effect.map(Scheme.generateKeyPair(), ({ privateKey, publicKey }) => ({ signing: privateKey, verifying: Redacted.make(publicKey) })) };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Delivery = Schema.Struct({ warehouse: Schema.String, items: Schema.Array(Schema.Struct({ sku: Schema.String, quantity: Schema.Int })) });
-const encodeDelivery = Schema.encodeSync(Schema.fromJsonString(Delivery));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/webhooks', () => {
     it.for(Record.toEntries(KEYS))('%s signed deliveries', ([algorithm, keys], { bench, random }) =>
@@ -39,9 +42,7 @@ describe('@rasm/webhooks', () => {
                     ),
                 };
             }).pipe(Effect.provide(context));
-            yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [workload('receiver.verify items', { work: ({ incoming }) => run(receiver.verify(incoming)), verify: ({ id, event }, { delivery }) => assert.deepStrictEqual({ id, event }, delivery), digest: ({ id, event }) => [id, event] })]),
-            );
+            yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload('receiver.verify items', { work: ({ incoming }) => run(receiver.verify(incoming)), verify: ({ id, event }, { delivery }) => assert.deepStrictEqual({ id, event }, delivery), digest: ({ id, event }) => [id, event] })]));
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 });

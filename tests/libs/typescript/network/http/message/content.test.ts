@@ -3,7 +3,7 @@ import { Content } from '@rasm/http/message/content';
 import { Effect, Stream } from 'effect';
 import { HttpBody } from 'effect/http';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'Content.bytes returns only the selected in-memory bytes and refuses a streaming body',

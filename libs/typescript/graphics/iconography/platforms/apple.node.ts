@@ -5,7 +5,7 @@ import { Icon } from '#/icon';
 import { IconComposer } from '#/platforms/apple';
 import { ResvgRenderer } from '#/rendition/renderer.node';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const AppleIcons = {
     write: Effect.fn('AppleIcons.write')(function* ({ iconsDir, stem, documents, ...options }: { readonly iconsDir: string; readonly stem: string; readonly documents: readonly string[] } & Parameters<typeof IconComposer.build>[1]) {

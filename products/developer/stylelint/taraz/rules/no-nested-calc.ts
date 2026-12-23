@@ -6,14 +6,15 @@ import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GROUP = { message: 'rejected', find: 'calc(@declaration-value)', replace: '(@declaration-value)' } as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const operand = Template.table([GROUP]);
 const argument = Template.table([{ message: 'rejected', find: 'calc(@calc-sum)', replace: '@calc-sum' }, GROUP]);
 const grouped = Template.table([{ message: 'rejected', find: 'calc(@declaration-value)', replace: '@declaration-value' }]);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const operands = (nodes: readonly ComponentValue[], sole = argument): readonly { readonly part: ComponentValue; readonly rewrite: typeof operand }[] => {
     const parts = Value.significant(nodes);

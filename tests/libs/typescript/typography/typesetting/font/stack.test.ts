@@ -6,7 +6,7 @@ import { CharacterStyle } from '@rasm/typography/style/character';
 import { Array, Effect, Layer, Option, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
 const CAPITALS = syntheticFont({
@@ -41,8 +41,6 @@ const COLORED = syntheticFont({
     ]),
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const opened = (data: Uint8Array) => Face.open(Face.Source.make({ data }));
 const TEXT_STACK = Effect.map(Effect.all([opened(CAPITALS), opened(MINUSCULES)]), ([capitals, minuscules]) => FontStack.of([capitals], [minuscules]));
 const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => syntheticFont({}, { tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
@@ -51,7 +49,7 @@ const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<
     return { face: Struct.pick(face, ['weight', 'width', 'italic']), synthesis };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     methods.effect.each([

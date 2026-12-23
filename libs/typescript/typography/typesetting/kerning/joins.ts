@@ -11,12 +11,7 @@ import { Joining } from '#/text/joining';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Subject = { readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle; readonly script: ScriptRun['code'] };
-type Pair = { readonly text: string; readonly preceding: { readonly span: Span; readonly face: Pick<Face, 'metrics'> }; readonly following: { readonly span: Span }; readonly left: Profile; readonly right: Profile; readonly side: 'left' | 'right'; readonly stated: number; readonly scale: number };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LONE_PUNCTUATION = /^\p{P}$/v;
 const ZWJ = String.fromCodePoint(...CodePointMapData8.createGraphemeClusterBreak().iterRangesForValue(GraphemeClusterBreak.Zwj.toIntegerValue()));
@@ -26,7 +21,12 @@ const BEARINGS = { left: { facing: 'right', of: ({ left }: Profile) => Number.Re
     { readonly facing: Pair['side']; readonly of: (profile: Profile) => number }
 >;
 
-// --- [MODELS] --------------------------------------------------------------------------
+const SPACINGS = new WeakMap<Face, MutableHashMap.MutableHashMap<Subject, ReturnType<typeof spacing>>>();
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Subject = { readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle; readonly script: ScriptRun['code'] };
+type Pair = { readonly text: string; readonly preceding: { readonly span: Span; readonly face: Pick<Face, 'metrics'> }; readonly following: { readonly span: Span }; readonly left: Profile; readonly right: Profile; readonly side: 'left' | 'right'; readonly stated: number; readonly scale: number };
 
 const Boundary = Schema.Struct({
     slant: Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
@@ -121,7 +121,6 @@ const spacing = (face: Face, { synthesis, style, script }: Subject) => {
             }),
     };
 };
-const SPACINGS = new WeakMap<Face, MutableHashMap.MutableHashMap<Subject, ReturnType<typeof spacing>>>();
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

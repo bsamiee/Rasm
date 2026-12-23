@@ -4,7 +4,7 @@ import { Array, Schema } from 'effect';
 import { KeyMap } from '#/keymap';
 import { Theme } from '#/theme';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const KeyHints = OpenTui.component({ name: 'KeyHints', props: Schema.Struct({ ground: Schema.optionalKey(ColorScheme.Ground) }), model: Schema.Null, message: Schema.Never, reads: { theme: Theme.shared, hints: KeyMap.shared } }).make({
     init: () => null,

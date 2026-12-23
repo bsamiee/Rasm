@@ -6,11 +6,11 @@ import { HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story } from 'effect/ui/testing';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const props = { audio: MediaAsset.cases.audio.make({ mime: 'audio/wav', duration: Duration.seconds(4), codecs: ['pcm-s16'], peaks: Uint8Array.of(0, 255, 128, 0) }), src: '/narration.wav', label: 'Narration' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('names its native player and preloads metadata once revealed', () => {
     const shown = HtmlScene.start(AudioPlayer, props).current;

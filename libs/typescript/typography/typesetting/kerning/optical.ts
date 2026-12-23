@@ -15,6 +15,12 @@ import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import { Words } from '#/text/words';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CHUNKS = /\P{White_Space}+/gv;
+const LETTER = /\p{L}/v;
+const RULES: Record<ScriptRun['spacing'], Option.Option<Rule>> = { other: Option.some(LetterKerning), cursive: Option.some(JoinKerning.kerning), block: Option.none(), clustered: Option.none() };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Run = { readonly span: Span; readonly face: Face; readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle };
@@ -27,14 +33,6 @@ type Calibrated = {
 type Rule = { readonly units: (text: string, word: Span) => readonly Span[]; readonly separators: RegExp; readonly calibrate: (context: Subject & { readonly settings: OpticalKerning }) => Effect.Effect<Calibrated, TypographyError> };
 type Chosen = { readonly rule: Rule; readonly unit: Placed; readonly script: ScriptRun };
 type Facing = { readonly preceding: Placed; readonly following: Placed; readonly point: Span; readonly direction: TextDirection; readonly chosen: Chosen };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CHUNKS = /\P{White_Space}+/gv;
-const LETTER = /\p{L}/v;
-const RULES: Record<ScriptRun['spacing'], Option.Option<Rule>> = { other: Option.some(LetterKerning), cursive: Option.some(JoinKerning.kerning), block: Option.none(), clustered: Option.none() };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 class Prior extends Schema.Opaque<Prior>()(Schema.Struct({ depth: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), scale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), residual: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)) })) {}
 

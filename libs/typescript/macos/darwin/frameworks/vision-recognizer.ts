@@ -6,6 +6,10 @@ import type { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Effect, Layer, Match, Option, Order, Schema, String } from 'effect';
 import { Vision } from '#/frameworks/vision';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ENGINE = { _tag: 'Engine', engine: 'vision' } as const satisfies PdfError['reason'];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Word = { readonly text: string; readonly quad: Quad; readonly confidence: number };
@@ -13,15 +17,12 @@ type Line = { readonly words: Array.NonEmptyReadonlyArray<Word>; readonly confid
 type Block = typeof Recognition.Block.Encoded;
 type Located = { readonly block: Block; readonly bounds: Box | undefined; readonly words: readonly Word[] };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ENGINE = { _tag: 'Engine', engine: 'vision' } as const satisfies PdfError['reason'];
 const READING = Order.combine(
     Order.mapInput(Order.Boolean, ({ bounds }: Located) => bounds === undefined),
     Order.mapInput(Option.makeOrder(Order.Struct({ minY: Order.Number, minX: Order.Number })), ({ bounds }: Located) => Option.fromUndefinedOr(bounds)),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRecognition = Schema.decodeEffect(Recognition);
 

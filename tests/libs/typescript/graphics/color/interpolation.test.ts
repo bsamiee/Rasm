@@ -6,7 +6,7 @@ import { constrain } from 'colorjs.io/src/angles.js';
 import { Array, Option } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const BLACK = Color.of(spaces.sRGB, [0, 0, 0]);
 const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);

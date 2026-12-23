@@ -10,11 +10,9 @@ import { Array, Formatter, Order, Predicate, Record, Struct } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/playwright-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OUTPUT = { outputPath: '.artifacts/playwright/{projectName}' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const drawing = (name: string) =>
     `const { mkdirSync, writeFileSync } = require('node:fs');\nconst { dirname } = require('node:path');\nconst { test } = require('@playwright/test');\n\ntest('draws', ({}, info) => {\n    const at = info.outputPath('${name}.png');\n    mkdirSync(dirname(at), { recursive: true });\n    writeFileSync(at, '${name}');\n});\n`;
@@ -34,7 +32,7 @@ const waits = ({ nodes }: ProjectGraph) =>
     );
 const pngs = (files: Iterable<string>) => [...files].filter((file) => file.endsWith('.png'));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test('runs test after the build of each project the suite depends on, and after no storybook build', async ({ workspace }) => {
     const graph = await workspace

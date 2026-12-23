@@ -4,7 +4,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it
     .extend('toolchain', { auto: true }, ({ workspace, scratch }) => {

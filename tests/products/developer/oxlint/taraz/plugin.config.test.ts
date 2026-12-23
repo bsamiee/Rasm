@@ -7,11 +7,11 @@ import { Record, Schema } from 'effect';
 import plugin from 'oxlint-plugin-taraz';
 import { expect, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OXLINT = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('loads the exported configuration and enables every plugin rule as an error', () => {
     const config = fileURLToPath(import.meta.resolve('oxlint-plugin-taraz/plugin.config'));

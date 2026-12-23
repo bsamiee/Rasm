@@ -4,7 +4,7 @@ import { Workload } from '@rasm/bench/workload';
 import { Array, identity, Number } from 'effect';
 import { assert, type BenchFnOptions, type BenchRunOptions, describe, expect, it, type TestContext } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const measuredBy =
     ({ task }: TestContext, provider = nodeProvider()) =>
@@ -12,7 +12,7 @@ const measuredBy =
 
 const samplesOf = ({ task }: TestContext, name: string, metric: string) => task.meta.benchmarks?.[name]?.metrics[metric]?.samples;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Workload, { timeout: 120_000 }, () => {
     it('charges an empty workload no allocation or retention of its own', async (context) => {

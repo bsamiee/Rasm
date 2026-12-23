@@ -14,6 +14,13 @@ import type { EventFormat } from '#/format';
 import { JsonFormat } from '#/formats/json';
 import { ProtobufFormat } from '#/formats/protobuf';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
+const batchedFormats: readonly EventFormat<readonly CloudEvent[]>[] = [JsonFormat.batch, ProtobufFormat.batch];
+const problemStatus = { Malformed: 'BadRequest', UnsupportedMediaType: 'UnsupportedMediaType', UnknownEventType: 'BadRequest', PayloadTooLarge: 'PayloadTooLarge' } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
+const eventStream = { contentType: `${HttpApiSchema.StreamSse({ events: Sse.Event }).contentType}; charset=${new TextEncoder().encoding}`, headers: { 'cache-control': Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true }) } };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Message<A> = readonly [event: CloudEvent, format?: undefined] | readonly [value: A, format: EventFormat<A>];
@@ -23,15 +30,6 @@ interface DecodeOptions {
     readonly formats?: readonly EventFormat[] | undefined;
     readonly batchFormats?: readonly EventFormat<readonly CloudEvent[]>[] | undefined;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
-const batchedFormats: readonly EventFormat<readonly CloudEvent[]>[] = [JsonFormat.batch, ProtobufFormat.batch];
-const problemStatus = { Malformed: 'BadRequest', UnsupportedMediaType: 'UnsupportedMediaType', UnknownEventType: 'BadRequest', PayloadTooLarge: 'PayloadTooLarge' } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
-const eventStream = { contentType: `${HttpApiSchema.StreamSse({ events: Sse.Event }).contentType}; charset=${new TextEncoder().encoding}`, headers: { 'cache-control': Schema.encodeSync(CacheControl)({ 'no-cache': true, 'no-transform': true }) } };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const RequestRate = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/v)).pipe(Schema.decodeTo(Schema.Int.check(Schema.isGreaterThan(0)), SchemaTransformation.numberFromString));
 const AllowedRate = Schema.Union([Schema.Literal('*'), RequestRate]);
@@ -80,8 +78,6 @@ const structured = <A, E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, f
         Option.match({ onNone: () => Effect.fail(CloudEventError.of({ _tag: 'UnsupportedMediaType', received, expected: formats.map((format) => format.mediaType) }, 'content-type')), onSome: (format) => Effect.flatMap(readBody(message, maxBodySize), (bytes) => Effect.fromResult(format.decode(bytes))) }),
     );
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HttpBinding = {
     RequestRate,

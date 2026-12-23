@@ -3,13 +3,13 @@ import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REPORTS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
 const IGNORED_ENV =
     /^(?:BABEL_|BASELINE_BROWSER_MAPPING_|BROWSERSLIST|DEBUG(?:$|_)|FORCE_COLOR$|HOME$|HOSTNAME$|JEST_WORKER_ID$|LOGNAME$|NODE_DEBUG$|NO_COLOR$|OLDPWD$|PATH$|PLAYWRIGHT_FORCE_ASYNC_LOADER$|PWD$|PWDEBUG|PW_DISABLE_TS_ESM$|PW_TEST_SOURCE_TRANSFORM|SHELL$|SSH_AUTH_SOCK$|TEMP$|TMP$|TMPDIR$|USER$|USERNAME$|USERPROFILE$|XDG_)/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Server = Schema.Struct({ command: Schema.optional(Schema.String), reuseExistingServer: Schema.optional(Schema.Boolean), env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), wait: Schema.optional(Schema.Struct(Struct.Record(['stdout', 'stderr'], Schema.optional(Schema.Unknown)))) });
 const Project = Schema.Struct({ default: Schema.Boolean, project: Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), testMatch: Schema.optionalKey(Schema.Unknown), webServer: Schema.Array(Server) }) }).pipe(Schema.is, Schema.declare);
@@ -35,7 +35,7 @@ const decodeFull = Schema.decodeUnknownEffect(
 );
 const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir', 'outputFolder'], Schema.optionalKey(Schema.String))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath, variables = {} }: { readonly workspaceRoot: string; readonly entry: string; readonly outputPath?: string; readonly variables?: Record.ReadonlyRecord<string, string> }) {
     const pwEntry = yield* Effect.try({ try: () => createRequire(entry).resolve('@playwright/test'), catch: (cause) => new Cause.UnknownError(cause, 'resolves no @playwright/test package') });

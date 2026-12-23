@@ -10,7 +10,7 @@ import { Span } from '@rasm/typography/text/span';
 import { Array, Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const GLYPHS = [
     { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
@@ -26,8 +26,6 @@ const FONT = syntheticFont(
     { tables: { hhea: [1, 0, 750, -250, 0, 1000, 0, 0, 1000, 1, new Uint8Array(14), GLYPHS.length + 1], 'OS/2': [0, 0, 400, 5, 0, new Uint8Array(16), 125, 375, new Uint8Array(28), 'NONE', 0x40, 0x20, 0x4e_00, 750, -250, 0, 750, 250], post: [3, 0, 0, 0, -125, 125, new Uint8Array(20)] } },
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<readonly [text: string, size: number]>) {
     const face = yield* Face.open(Face.Source.make({ data: FONT }));
     const [, styled] = Array.mapAccum(runs, 0, (start, [text, size]) => [start + text.length, Paragraph.Styled.Text({ span: Span.make({ start, end: start + text.length }), style: CharacterStyle.make({ size }), font: FontStack.of([face]) })] as const);
@@ -36,7 +34,7 @@ const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<re
     return { paragraph, line };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Decoration', (methods) => {
     methods.effect.each([

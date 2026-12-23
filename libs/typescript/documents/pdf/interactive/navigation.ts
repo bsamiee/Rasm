@@ -5,17 +5,13 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly children: readonly Encoded[] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const PERCENT = 100;
 const STYLES = { Decimal: 'PAGE_LABEL_DECIMAL', RomanUpper: 'PAGE_LABEL_ROMAN_UC', RomanLower: 'PAGE_LABEL_ROMAN_LC', LetterUpper: 'PAGE_LABEL_ALPHA_UC', LetterLower: 'PAGE_LABEL_ALPHA_LC' } as const satisfies Record<string, keyof typeof PDFDocument>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Coordinate = Schema.optionalKey(Schema.Finite);
 
@@ -33,6 +29,8 @@ const View = Schema.TaggedUnion({
 const Target = Schema.TaggedUnion({ External: { uri: Schema.URL }, Internal: { page: Schema.Natural, view: View } });
 
 const fields = { title: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Target), open: Schema.Boolean };
+
+type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly children: readonly Encoded[] };
 
 class Item extends Schema.Opaque<Item>()(Schema.Struct({ ...fields, children: Schema.Array(Schema.suspend((): Schema.Codec<Item, Encoded> => Item)) })) {}
 
@@ -142,8 +140,6 @@ const settle = (document: PDFDocument, owner: PDFObject, items: readonly Item[])
         settle(document, entry, children);
     });
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Navigation = {
     View,

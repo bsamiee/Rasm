@@ -8,7 +8,7 @@ import { assert, describe, it } from 'vitest';
 import { coldLoad } from '#/cold-load';
 import { passage } from '#/passage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SCRIPTS = {
     latin: { font: import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'), text: 'latin', order: Order.Number },
@@ -16,7 +16,7 @@ const SCRIPTS = {
     nastaliq: { font: import.meta.resolve('@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2'), text: 'persian', order: Order.flip(Order.Number) },
 } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('harfbuzzjs', () => {
     it('module load in a fresh worker', async ({ bench }) => {

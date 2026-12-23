@@ -7,26 +7,7 @@ import { SecureRandom } from 'effect/crypto';
 import { SshError } from '#/errors';
 import { Mux } from '#/protocol/mux';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type SubsystemChannel = Effect.Success<ReturnType<Mux['subsystem']>>;
-type SendArg = Parameters<SubsystemChannel['send']>[1];
-
-interface TransferOptions {
-    readonly followSymlinks?: boolean | undefined;
-    readonly concurrency?: number | undefined;
-}
-
-interface Attrs {
-    readonly size?: bigint | undefined;
-    readonly uid?: number | undefined;
-    readonly gid?: number | undefined;
-    readonly mode?: number | undefined;
-    readonly atime?: Date | number | undefined;
-    readonly mtime?: Date | number | undefined;
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const maxUint32 = 0xff_ff_ff_ff;
 const maxFrame = 4 * 1024 * 1024;
@@ -118,134 +99,26 @@ const fileTypes = new Map<number, FileSystem.File.Type>([
 ]);
 const statvfsFields = Struct.Record(['bsize', 'frsize', 'blocks', 'bfree', 'bavail', 'files', 'ffree', 'favail', 'fsid', 'flag', 'namemax'], undefined);
 
-// --- [CODECS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const handleBudget = (maxOpenHandles: number, cap: number) => Order.clamp(Order.Number)(cap, { minimum: 1, maximum: Math.max(1, maxOpenHandles - 2) });
-const appends = (flag: FileSystem.OpenFlag) => (openFlags[flag] & flags.append) !== 0;
+type SubsystemChannel = Effect.Success<ReturnType<Mux['subsystem']>>;
+type SendArg = Parameters<SubsystemChannel['send']>[1];
 
-const readHeader = (frame: Uint8Array) => {
-    const reader = new SshReader(frame);
-    const type = reader.readUint8();
-    const id = reader.readUint32();
-    return { id, type, payload: frame.subarray(reader.getOffset()) };
-};
+interface TransferOptions {
+    readonly followSymlinks?: boolean | undefined;
+    readonly concurrency?: number | undefined;
+}
 
-const toUnixSeconds = (value: Date | number) =>
-    (Predicate.isNumber(value) ? Option.some(Math.floor(value)) : Option.map(DateTime.make(value), DateTime.toEpochSeconds)).pipe(
-        Option.filter(Order.isBetween(Order.Number)({ minimum: 0, maximum: maxUint32 })),
-        Option.map((seconds) => seconds >>> 0),
-    );
-
-const readAttrs = (reader: SshReader): FileSystem.File.Info => {
-    const mask = reader.readUint32();
-    const read = <A>(flag: number, fallback: A, decode: () => A) => ((mask & flag) === 0 ? fallback : decode());
-    const readPair = <A>(flag: number, decode: () => A): readonly [Option.Option<A>, Option.Option<A>] => ((mask & flag) === 0 ? [Option.none(), Option.none()] : [Option.some(decode()), Option.some(decode())]);
-    const size = read(attr.size, 0n, () => reader.readUint64());
-    const [uid, gid] = readPair(attr.uidgid, () => reader.readUint32());
-    const mode = read(attr.permissions, 0, () => reader.readUint32());
-    const [atime, mtime] = readPair(attr.acmodtime, () => DateTime.toDateUtc(DateTime.fromEpochSeconds(reader.readUint32())));
-    Iterator.from(Iterable.range(0))
-        .take(2 * read(attr.extended, 0, () => reader.readUint32()))
-        .forEach(() => {
-            readBytes(reader);
-        });
-    return { type: fileTypes.get(mode & constants.S_IFMT) ?? 'Unknown', mtime, atime, birthtime: Option.none(), dev: 0n, ino: Option.none(), mode, nlink: Option.none(), uid, gid, rdev: Option.none(), size: ByteSize.bytes(size), blksize: Option.none(), blocks: Option.none() };
-};
-
-const readBytes = (reader: SshReader) => reader.readBytes(reader.readUint32());
-
-const replyCodec = <A>(type: number, detail: string, read: (reader: SshReader) => A) => ({ type, detail, decode: (reader: SshReader) => Result.try(() => read(reader)) });
-const extendedReply = <A>(name: string, read: (reader: SshReader) => A) => ({
-    type: packet.extendedReply,
-    detail: `malformed ${name} reply`,
-    decode: (reader: SshReader) =>
-        Result.try(() => read(reader)).pipe(
-            Result.filterOrFail(
-                () => reader.remaining() === 0,
-                () => `trailing ${name} bytes ${reader.remaining()}`,
-            ),
-        ),
-});
-
-const clampLimit = (value: bigint, fallback: number, bounds: { readonly minimum: number; readonly maximum: number }) => (value <= 0n ? fallback : Number(Order.clamp(Order.BigInt)(value, { minimum: BigInt(bounds.minimum), maximum: BigInt(bounds.maximum) })));
-
-const replies = {
-    status: replyCodec(packet.status, 'malformed sftp status', (reader) => ({ code: reader.readUint32(), detail: reader.remaining() > 0 ? reader.readString() : '' })),
-    handle: replyCodec(packet.handle, 'malformed handle', readBytes),
-    data: replyCodec(packet.data, 'malformed data reply', readBytes),
-    attrs: replyCodec(packet.attrs, 'malformed attrs', readAttrs),
-    name: {
-        type: packet.name,
-        detail: 'malformed name reply',
-        decode: (reader: SshReader) =>
-            Result.flatMap(
-                Result.try(() => reader.readUint32()),
-                (count) => (count < 1 ? Result.fail('empty name reply') : Result.try(() => reader.readString())),
-            ),
-    },
-    directory: replyCodec(packet.name, 'malformed readdir reply', (reader) => {
-        const count = reader.readUint32();
-        return count === 0
-            ? Option.none()
-            : Option.some(
-                  Iterator.from(Iterable.range(0))
-                      .take(count)
-                      .map(() => ({ name: reader.readString(), longname: reader.readString(), info: readAttrs(reader) }))
-                      .filter(({ name }) => name !== '.' && name !== '..')
-                      .toArray(),
-              );
-    }),
-    statvfs: extendedReply('statvfs', (reader) => Record.map(statvfsFields, () => reader.readUint64())),
-    limits: extendedReply('limits', (reader) => {
-        const maxPacketLength = clampLimit(reader.readUint64(), defaultLimits.maxPacketLength, { minimum: 32 * 1024, maximum: maxFrame });
-        const maxPayload = Order.clamp(Order.Number)(maxPacketLength - 1024, { minimum: 1024, maximum: defaultLimits.maxPacketLength });
-        const payloadLimit = (fallback: number) => clampLimit(reader.readUint64(), Math.min(fallback, maxPayload), { minimum: 1024, maximum: maxPayload });
-        return { maxPacketLength, maxReadLength: payloadLimit(defaultLimits.maxReadLength), maxWriteLength: payloadLimit(defaultLimits.maxWriteLength), maxOpenHandles: clampLimit(reader.readUint64(), defaultLimits.maxOpenHandles, { minimum: 1, maximum: 1024 }) };
-    }),
-};
-
-const readReply = <A>(response: ReturnType<typeof readHeader>, expected: ReturnType<typeof replyCodec<A>>, subject: string): Result.Result<A, SshError> => {
-    const reader = new SshReader(response.payload);
-    const decode = <Value>(contract: ReturnType<typeof replyCodec<Value>>) => contract.decode(reader).pipe(Result.mapError(SshError.from({ _tag: 'Protocol', detail: contract.detail }, subject)));
-    return Match.value(response.type).pipe(
-        Match.when(expected.type, () => decode(expected)),
-        Match.when(packet.status, () => decode(replies.status).pipe(Result.flatMap(({ code, detail }) => Result.fail(SshError.of({ _tag: 'Sftp', code, detail }, subject))))),
-        Match.orElse((actual) => Result.fail(SshError.of({ _tag: 'Protocol', detail: `expected ${expected.type}, got ${actual}` }, subject))),
-    );
-};
-
-// --- [STATUS] --------------------------------------------------------------------------
-
-const isMissingCode = (code: number) => code === sftpStatuses.noSuchFile.code || code === sftpStatuses.noSuchPath.code || code === sftpStatuses.notDirectory.code;
-
-const absentWhen =
-    (accept: Predicate.Predicate<number>) =>
-    <A, R>(effect: Effect.Effect<A, SshError, R>) =>
-        effect.pipe(
-            Effect.asSome,
-            Effect.catchReason('SshError', 'Sftp', (reason, error) => (accept(reason.code) ? Effect.succeed(Option.none<A>()) : error)),
-        );
-const endOfFile = absentWhen((code) => code === sftpStatuses.eof.code);
-
-const offsets = (chunkSize: number, length: number) =>
-    Iterable.take(
-        Iterable.makeBy((index) => index * chunkSize),
-        Math.ceil(length / chunkSize),
-    );
-
-const readChunks = (read: Effect.Success<ReturnType<Sftp['open']>>['read'], { chunkSize, start, bytesToRead }: { readonly chunkSize: number; readonly start: bigint; readonly bytesToRead?: bigint | undefined }) =>
-    Stream.unfold({ offset: start, remaining: bytesToRead }, ({ offset, remaining }) => {
-        const length = remaining === undefined ? chunkSize : Number(Order.min(Order.BigInt)(remaining, BigInt(chunkSize)));
-        return length <= 0 ? Effect.undefined : read(offset, length).pipe(Effect.map(Option.map((bytes) => [bytes, { offset: offset + BigInt(bytes.length), remaining: remaining === undefined ? undefined : remaining - BigInt(bytes.length) }] as const)), Effect.map(Option.getOrUndefined));
-    });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const sessionLink = (channel: SubsystemChannel) => ({ channel, writeLock: Semaphore.makeUnsafe(1), state: TxRef.makeUnsafe({ nextId: firstId, closed: Option.none<SshError>(), pending: HashMap.empty<number, Deferred.Deferred<ReturnType<typeof readHeader>, SshError>>() }) });
+interface Attrs {
+    readonly size?: bigint | undefined;
+    readonly uid?: number | undefined;
+    readonly gid?: number | undefined;
+    readonly mode?: number | undefined;
+    readonly atime?: Date | number | undefined;
+    readonly mtime?: Date | number | undefined;
+}
 
 class Sftp {
-    // --- [CONSTRUCTORS]
-
     static readonly open = Effect.fn('Sftp.open')(function* (mux: Mux) {
         const [channel, posix] = yield* Effect.all([mux.subsystem('sftp', maxFrame), Layer.build(layerPosix)]);
         const link = sessionLink(channel);
@@ -285,7 +158,7 @@ class Sftp {
         this.#link = link;
     }
 
-    // --- [METHODS]
+    // --- [FILES]
 
     readonly stat = (remotePath: string) => this.request(packet.stat, replies.attrs, remotePath);
     readonly lstat = (remotePath: string) => this.request(packet.lstat, replies.attrs, remotePath);
@@ -791,11 +664,134 @@ class Sftp {
     });
 }
 
-// --- [FILE_SYSTEM] ---------------------------------------------------------------------
-
 type TransferEndpoint<E> = Omit<ReturnType<typeof sftpTransferEndpoint<E>>, 'directoryKey' | 'readdir'> & { readonly readdir: (path: string) => Effect.Effect<readonly string[], E>; readonly directoryKey?: ((from: string, info: FileSystem.File.Info) => Effect.Effect<Option.Option<string>, E>) | undefined };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const sessionLink = (channel: SubsystemChannel) => ({ channel, writeLock: Semaphore.makeUnsafe(1), state: TxRef.makeUnsafe({ nextId: firstId, closed: Option.none<SshError>(), pending: HashMap.empty<number, Deferred.Deferred<ReturnType<typeof readHeader>, SshError>>() }) });
+
+// --- [PACKETS]
+
+const handleBudget = (maxOpenHandles: number, cap: number) => Order.clamp(Order.Number)(cap, { minimum: 1, maximum: Math.max(1, maxOpenHandles - 2) });
+const appends = (flag: FileSystem.OpenFlag) => (openFlags[flag] & flags.append) !== 0;
+
+const readHeader = (frame: Uint8Array) => {
+    const reader = new SshReader(frame);
+    const type = reader.readUint8();
+    const id = reader.readUint32();
+    return { id, type, payload: frame.subarray(reader.getOffset()) };
+};
+
+const toUnixSeconds = (value: Date | number) =>
+    (Predicate.isNumber(value) ? Option.some(Math.floor(value)) : Option.map(DateTime.make(value), DateTime.toEpochSeconds)).pipe(
+        Option.filter(Order.isBetween(Order.Number)({ minimum: 0, maximum: maxUint32 })),
+        Option.map((seconds) => seconds >>> 0),
+    );
+
+const readAttrs = (reader: SshReader): FileSystem.File.Info => {
+    const mask = reader.readUint32();
+    const read = <A>(flag: number, fallback: A, decode: () => A) => ((mask & flag) === 0 ? fallback : decode());
+    const readPair = <A>(flag: number, decode: () => A): readonly [Option.Option<A>, Option.Option<A>] => ((mask & flag) === 0 ? [Option.none(), Option.none()] : [Option.some(decode()), Option.some(decode())]);
+    const size = read(attr.size, 0n, () => reader.readUint64());
+    const [uid, gid] = readPair(attr.uidgid, () => reader.readUint32());
+    const mode = read(attr.permissions, 0, () => reader.readUint32());
+    const [atime, mtime] = readPair(attr.acmodtime, () => DateTime.toDateUtc(DateTime.fromEpochSeconds(reader.readUint32())));
+    Iterator.from(Iterable.range(0))
+        .take(2 * read(attr.extended, 0, () => reader.readUint32()))
+        .forEach(() => {
+            readBytes(reader);
+        });
+    return { type: fileTypes.get(mode & constants.S_IFMT) ?? 'Unknown', mtime, atime, birthtime: Option.none(), dev: 0n, ino: Option.none(), mode, nlink: Option.none(), uid, gid, rdev: Option.none(), size: ByteSize.bytes(size), blksize: Option.none(), blocks: Option.none() };
+};
+
+const readBytes = (reader: SshReader) => reader.readBytes(reader.readUint32());
+
+const replyCodec = <A>(type: number, detail: string, read: (reader: SshReader) => A) => ({ type, detail, decode: (reader: SshReader) => Result.try(() => read(reader)) });
+const extendedReply = <A>(name: string, read: (reader: SshReader) => A) => ({
+    type: packet.extendedReply,
+    detail: `malformed ${name} reply`,
+    decode: (reader: SshReader) =>
+        Result.try(() => read(reader)).pipe(
+            Result.filterOrFail(
+                () => reader.remaining() === 0,
+                () => `trailing ${name} bytes ${reader.remaining()}`,
+            ),
+        ),
+});
+
+const clampLimit = (value: bigint, fallback: number, bounds: { readonly minimum: number; readonly maximum: number }) => (value <= 0n ? fallback : Number(Order.clamp(Order.BigInt)(value, { minimum: BigInt(bounds.minimum), maximum: BigInt(bounds.maximum) })));
+
+const replies = {
+    status: replyCodec(packet.status, 'malformed sftp status', (reader) => ({ code: reader.readUint32(), detail: reader.remaining() > 0 ? reader.readString() : '' })),
+    handle: replyCodec(packet.handle, 'malformed handle', readBytes),
+    data: replyCodec(packet.data, 'malformed data reply', readBytes),
+    attrs: replyCodec(packet.attrs, 'malformed attrs', readAttrs),
+    name: {
+        type: packet.name,
+        detail: 'malformed name reply',
+        decode: (reader: SshReader) =>
+            Result.flatMap(
+                Result.try(() => reader.readUint32()),
+                (count) => (count < 1 ? Result.fail('empty name reply') : Result.try(() => reader.readString())),
+            ),
+    },
+    directory: replyCodec(packet.name, 'malformed readdir reply', (reader) => {
+        const count = reader.readUint32();
+        return count === 0
+            ? Option.none()
+            : Option.some(
+                  Iterator.from(Iterable.range(0))
+                      .take(count)
+                      .map(() => ({ name: reader.readString(), longname: reader.readString(), info: readAttrs(reader) }))
+                      .filter(({ name }) => name !== '.' && name !== '..')
+                      .toArray(),
+              );
+    }),
+    statvfs: extendedReply('statvfs', (reader) => Record.map(statvfsFields, () => reader.readUint64())),
+    limits: extendedReply('limits', (reader) => {
+        const maxPacketLength = clampLimit(reader.readUint64(), defaultLimits.maxPacketLength, { minimum: 32 * 1024, maximum: maxFrame });
+        const maxPayload = Order.clamp(Order.Number)(maxPacketLength - 1024, { minimum: 1024, maximum: defaultLimits.maxPacketLength });
+        const payloadLimit = (fallback: number) => clampLimit(reader.readUint64(), Math.min(fallback, maxPayload), { minimum: 1024, maximum: maxPayload });
+        return { maxPacketLength, maxReadLength: payloadLimit(defaultLimits.maxReadLength), maxWriteLength: payloadLimit(defaultLimits.maxWriteLength), maxOpenHandles: clampLimit(reader.readUint64(), defaultLimits.maxOpenHandles, { minimum: 1, maximum: 1024 }) };
+    }),
+};
+
+const readReply = <A>(response: ReturnType<typeof readHeader>, expected: ReturnType<typeof replyCodec<A>>, subject: string): Result.Result<A, SshError> => {
+    const reader = new SshReader(response.payload);
+    const decode = <Value>(contract: ReturnType<typeof replyCodec<Value>>) => contract.decode(reader).pipe(Result.mapError(SshError.from({ _tag: 'Protocol', detail: contract.detail }, subject)));
+    return Match.value(response.type).pipe(
+        Match.when(expected.type, () => decode(expected)),
+        Match.when(packet.status, () => decode(replies.status).pipe(Result.flatMap(({ code, detail }) => Result.fail(SshError.of({ _tag: 'Sftp', code, detail }, subject))))),
+        Match.orElse((actual) => Result.fail(SshError.of({ _tag: 'Protocol', detail: `expected ${expected.type}, got ${actual}` }, subject))),
+    );
+};
+
+// --- [READS]
+
+const isMissingCode = (code: number) => code === sftpStatuses.noSuchFile.code || code === sftpStatuses.noSuchPath.code || code === sftpStatuses.notDirectory.code;
+
+const absentWhen =
+    (accept: Predicate.Predicate<number>) =>
+    <A, R>(effect: Effect.Effect<A, SshError, R>) =>
+        effect.pipe(
+            Effect.asSome,
+            Effect.catchReason('SshError', 'Sftp', (reason, error) => (accept(reason.code) ? Effect.succeed(Option.none<A>()) : error)),
+        );
+const endOfFile = absentWhen((code) => code === sftpStatuses.eof.code);
+
+const offsets = (chunkSize: number, length: number) =>
+    Iterable.take(
+        Iterable.makeBy((index) => index * chunkSize),
+        Math.ceil(length / chunkSize),
+    );
+
+const readChunks = (read: Effect.Success<ReturnType<Sftp['open']>>['read'], { chunkSize, start, bytesToRead }: { readonly chunkSize: number; readonly start: bigint; readonly bytesToRead?: bigint | undefined }) =>
+    Stream.unfold({ offset: start, remaining: bytesToRead }, ({ offset, remaining }) => {
+        const length = remaining === undefined ? chunkSize : Number(Order.min(Order.BigInt)(remaining, BigInt(chunkSize)));
+        return length <= 0 ? Effect.undefined : read(offset, length).pipe(Effect.map(Option.map((bytes) => [bytes, { offset: offset + BigInt(bytes.length), remaining: remaining === undefined ? undefined : remaining - BigInt(bytes.length) }] as const)), Effect.map(Option.getOrUndefined));
+    });
+
+// --- [FILE_SYSTEM]
 
 const toSftpPlatformError = (error: SshError, method: string, path?: string) =>
     Mux.toPlatformError(error, {
@@ -812,6 +808,8 @@ const mapFsError = (method: string, path?: string) => Effect.mapError((error: Ss
 
 const truncateSize = (length = 0) => (Number.isInteger(length) && length >= 0 ? Effect.succeed(length) : Effect.fail(PlatformError.badArgument({ module: 'FileSystem', method: 'truncate', description: `invalid truncate length: ${length}` }))).pipe(Effect.map(BigInt));
 
+// --- [TRANSFERS]
+
 const sftpTransferEndpoint = <E>(sftp: Sftp, gate: Semaphore.Semaphore, follow: boolean, adapt: <A>(operation: Effect.Effect<A, SshError>, path: string) => Effect.Effect<A, E>) => ({
     stat: (path: string) => adapt(follow ? sftp.stat(path) : sftp.lstat(path), path),
     lstatOpt: (path: string) => adapt(absentWhen(isMissingCode)(sftp.lstat(path)), path),
@@ -824,8 +822,6 @@ const sftpTransferEndpoint = <E>(sftp: Sftp, gate: Semaphore.Semaphore, follow: 
     setMode: (path: string, mode: number) => adapt(sftp.setStat(path, { mode }), path),
     directoryKey: follow ? (path: string) => adapt(Effect.asSome(sftp.realPath(path)), path) : undefined,
 });
-
-// --- [TRANSFERS] -----------------------------------------------------------------------
 
 const permissions = ({ mode }: FileSystem.File.Info) => (mode === 0 ? Option.none() : Option.some(mode & 0o777));
 

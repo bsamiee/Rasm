@@ -8,13 +8,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Context, Effect, Layer, Queue, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Multipart } from 'effect/http';
 
-const it = makeMethods(Workspace.it.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined)));
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const it = makeMethods(Workspace.it.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined)));
 
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\nname = "Marker Tools"\ntagline = "Marks points"\nmaintainer = "Studio"\ntype = "add-on"\nblender_version_min = "5.0.0"\nlicense = ["SPDX:GPL-3.0-or-later"]\n${extra}`;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('check accepts a manifest the Blender extension builder takes and fails on one it refuses', async ({ expect, workspace }) => {
     const graph = await workspace.write({ 'apps/marker/blender_manifest.toml': manifest('1.2.3'), 'apps/marker/__init__.py': '' }).graph(blender);

@@ -5,11 +5,9 @@ import { KeyMap } from '@rasm/tui/keymap';
 import { Cause, Effect, Schema } from 'effect';
 import { Case, Locator } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 30, height: 4, depth: 24 } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Draft = OpenTui.component({ name: 'Draft', props: Schema.Struct({ label: Schema.String }), model: Schema.String, message: Schema.String }).make({
     init: () => '',

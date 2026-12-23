@@ -2,7 +2,7 @@ import { Effect, Record, Schema, SchemaGetter } from 'effect';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Table = Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
     Schema.decodeTo(Schema.Array(Schema.Tuple([LintRule.Pattern, Schema.Array(Schema.String)])), { decode: SchemaGetter.transform((table) => Record.toEntries(Record.map(table, (units) => units.map((unit) => unit.toLowerCase())))), encode: SchemaGetter.forbidden(() => 'compiled unit policies keep no source') }),

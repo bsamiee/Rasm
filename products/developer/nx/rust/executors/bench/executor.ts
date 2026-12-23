@@ -9,13 +9,23 @@ import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Number, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const P_CORE_FLOOR = 0.98;
 const INSTRUCTION_PROFILES: Record.ReadonlyRecord<string, 'counters' | 'instructions'> = { darwin: 'counters', linux: 'instructions' };
 const CALLGRIND_CASE = /^case_(?<index>\d+)$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+const COUNTER_RULES = [
+    ['instructions', 'instructions'],
+    ['cycles', 'latency'],
+    ['p_instructions', 'latency'],
+    ['p_cycles', 'latency'],
+    ['energy_nj', 'latency', 'nJ'],
+    ['cache_misses', 'latency'],
+    ['branch_misses', 'latency'],
+] as const satisfies readonly (readonly [string, Metric['budget'], string?])[];
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Metric = Suite['benchmarks'][number]['metrics'][string];
 
@@ -30,15 +40,7 @@ const CallgrindSummary = Schema.fromJsonString(
     Schema.Struct({ id: Schema.String.check(Schema.isPattern(CALLGRIND_CASE)), profiles: Schema.Array(Schema.Struct({ tool: Schema.String, data: Schema.Struct({ total: Schema.Struct({ metrics: Schema.Struct({ Ir: Schema.Struct({ values: Schema.Struct({ new: Schema.Finite }) }) }) }) }) })) }),
 );
 const CargoMetadata = Schema.fromJsonString(Schema.Struct({ build_directory: Schema.NonEmptyString }));
-const COUNTER_RULES = [
-    ['instructions', 'instructions'],
-    ['cycles', 'latency'],
-    ['p_instructions', 'latency'],
-    ['p_cycles', 'latency'],
-    ['energy_nj', 'latency', 'nJ'],
-    ['cache_misses', 'latency'],
-    ['branch_misses', 'latency'],
-] as const satisfies readonly (readonly [string, Metric['budget'], string?])[];
+
 const NativeRows = Schema.Struct({
     name: Schema.NonEmptyString,
     digest: Schema.NonEmptyString,
@@ -59,7 +61,7 @@ const globFiles = (pattern: string, directory: string) =>
         Effect.map((files) => files.toSorted().map((file) => join(directory, file))),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const bench = Object.assign(
     executor(

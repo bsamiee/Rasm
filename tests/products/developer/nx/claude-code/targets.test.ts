@@ -3,9 +3,11 @@ import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('check fails for the plugin folder Claude Code refuses alone', async ({ workspace }) => {
     workspace.commands({ claude: `[ "$1 $2 $3" = 'plugin validate --strict' ] && grep -q description "$4/.claude-plugin/plugin.json"` });

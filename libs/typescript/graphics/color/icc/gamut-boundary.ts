@@ -7,14 +7,6 @@ import { Color } from '#/color';
 
 type Coordinates = readonly [number, number, ...number[]];
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BY_LIGHTNESS = Order.mapInput(Order.Number, ([lightness]: Coordinates) => lightness);
-
-const BY_CHROMA = Order.mapInput(Order.Number, ([, chroma]: Coordinates) => chroma);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Leaf = Schema.Struct({
     hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360, exclusiveMaximum: true })),
     cusp: Color,
@@ -22,11 +14,7 @@ const Leaf = Schema.Struct({
 });
 
 class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique symbol }>('GamutBoundary')({ hues: Schema.NonEmptyArray(Leaf).check(Schema.makeFilter((hues) => Array.window(hues, 2).every(([below, above]) => below.hue < above.hue) || 'hues ascend')) }) {
-    // --- [SCHEMAS]
-
     static readonly Resolution = Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.brand('Resolution'));
-
-    // --- [CONSTRUCTORS]
 
     static readonly fromSurface = (surface: Array.NonEmptyReadonlyArray<PlainColorObject>, resolution: typeof GamutBoundary.Resolution.Type): GamutBoundary => {
         const points = Array.map(surface, (plain) => {
@@ -52,8 +40,6 @@ class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique
             }),
         });
     };
-
-    // --- [MEASUREMENTS]
 
     maxChroma(lightness: number, hue: number): number {
         return Option.getOrElse(chromaOf(this.hues, lightness, hue), () => 0);
@@ -104,6 +90,10 @@ class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const BY_LIGHTNESS = Order.mapInput(Order.Number, ([lightness]: Coordinates) => lightness);
+
+const BY_CHROMA = Order.mapInput(Order.Number, ([, chroma]: Coordinates) => chroma);
 
 const lowerBound = <A>(items: readonly A[], [low, high]: readonly [number, number], matches: (item: A) => boolean): number => {
     const middle = (low + high) >>> 1;

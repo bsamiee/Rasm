@@ -11,16 +11,12 @@ import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ORIGIN = 'http://app.example';
 const PATH = '/peers';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Device = RpcGroup.make(Rpc.make('instance', { success: Schema.String }), Rpc.make('watch', { success: Schema.String, stream: true }), Rpc.make('crash'));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const devicesByName = Peer.listen(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), peer: Schema.Struct({ name: Schema.String, instance: Schema.String }), key: Struct.get('name') });
 
@@ -61,7 +57,9 @@ const dialUnanswered = Effect.fnUntraced(function* (options: { readonly peer?: E
     return { attempts, next: Queue.take(attempts).pipe(Effect.tap(() => TestClock.adjust(Duration.zero))) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [LISTENING]
 
 it.live.each([
     { refusal: 'a foreign origin', headers: { origin: 'http://foreign.example' }, authorize: Effect.void, status: 403, retryAfter: undefined },
@@ -187,6 +185,8 @@ it.live(
         assert.strictEqual(yield* Queue.take(closes), 1001);
     }),
 );
+
+// --- [DIALING]
 
 it.live(
     'dial connects again with a new identity after a close',

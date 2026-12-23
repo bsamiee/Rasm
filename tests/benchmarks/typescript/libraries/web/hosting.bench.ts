@@ -6,11 +6,11 @@ import { SecureRandom } from 'effect/crypto';
 import { HttpServerResponse } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Sheets = Listbox.of(Schema.String);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/web-hosting', () => {
     it('server rendering of a list page', ({ bench }) =>

@@ -7,7 +7,7 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TYPES: ReadonlySet<ESTree.Node['type']> = new Set(['ClassDeclaration', 'ClassExpression', 'TSEnumDeclaration', 'TSInferType', 'TSInterfaceDeclaration', 'TSMappedType', 'TSModuleDeclaration', 'TSTypeAliasDeclaration', 'TSTypeParameter']);
 const CAMEL = /^[a-z][\dA-Za-z]*$/v;
@@ -22,14 +22,15 @@ const LOCAL = { kind: 'local', ...VALUES };
 const PRIMITIVES: ReadonlySet<ESTree.TSType['type']> = new Set(['TSBigIntKeyword', 'TSBooleanKeyword', 'TSNeverKeyword', 'TSNullKeyword', 'TSNumberKeyword', 'TSObjectKeyword', 'TSStringKeyword', 'TSSymbolKeyword', 'TSUndefinedKeyword', 'TSUnknownKeyword', 'TSVoidKeyword']);
 const SIMPLE_SCHEMAS = { Schema: ['Array', 'Literal', 'Literals', 'NonEmptyArray', 'NullOr', 'Option', 'UndefinedOr', 'optional', 'optionalKey'] };
 const TABLE_RUNNERS = new Set(['each', 'for']);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const isLoop = Nodes.is('DoWhileStatement', 'ForInStatement', 'ForOfStatement', 'ForStatement', 'WhileStatement');
 const isQuery = Nodes.is('TSTypeQuery');
 const isThis = Nodes.is('TSThisType');
 const isConditionalType = Nodes.is('TSConditionalType');
 const isAmbient = (node: ESTree.Node): node is ESTree.Node & { readonly declare: true } => 'declare' in node && node.declare;
 const isShape = Nodes.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType', 'TSUnionType', 'TSIntersectionType', 'TSTupleType', 'TSArrayType', 'TSMappedType', 'TSTemplateLiteralType');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isShorthand = ({ parent }: ESTree.Node): boolean => {
     const property = parent?.type === 'AssignmentPattern' ? parent.parent : parent;

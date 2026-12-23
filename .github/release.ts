@@ -9,15 +9,28 @@ import { Array, Effect, FileSystem, Match, Option, Predicate, Record, Result, Sc
 import { release, releaseChangelog, releaseVersion } from 'nx/release';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = process.env;
+const selection = { projects: PROJECTS?.match(/[^\s,]+/gv) ?? [], ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
+const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: false };
+const publishTargets = { attach: 'attach', publish: 'nx-release-publish' } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const NoteSchema = Schema.Struct({ project: Schema.NonEmptyString, tag: Schema.NonEmptyString, prerelease: Schema.Boolean, contents: Schema.String });
-const DispatchSchema = Schema.Struct(Struct.Record(['GITHUB_SHA', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_OUTPUT'], Schema.NonEmptyString));
 
 type Note = typeof NoteSchema.Type;
-type Dispatch = typeof DispatchSchema.Type;
 
 const noteJson = Schema.fromJsonString(NoteSchema);
+const DispatchSchema = Schema.Struct(Struct.Record(['GITHUB_SHA', 'GITHUB_REF', 'GITHUB_RUN_ID', 'GITHUB_OUTPUT'], Schema.NonEmptyString));
+type Dispatch = typeof DispatchSchema.Type;
+const Draft = Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CODECS]
+
 const readNote = Schema.decodeSync(noteJson);
 const writeNote = Schema.encodeSync(noteJson);
 const readDispatch = Schema.decodeUnknownSync(DispatchSchema);
@@ -26,10 +39,9 @@ const readNames = Schema.decodeUnknownSync(Schema.NonEmptyArray(Schema.NonEmptyS
 const readCredentials = Schema.decodeUnknownSync(Schema.Struct({ credentials: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }));
 const readBrowserPublish = Schema.decodeUnknownOption(Schema.Struct({ deployTarget: Schema.NonEmptyString }));
 const readWheelPack = Schema.decodeUnknownOption(Schema.Struct({ wheelStore: Schema.NonEmptyString }));
-const Draft = Schema.Struct({ tagName: Schema.NonEmptyString, isDraft: Schema.Boolean });
 const readDraft = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Draft) }) }) })));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMMANDS]
 
 const command = (program: 'git' | 'gh', args: readonly string[], input?: string) => run([program, ...args], { stdin: Stream.fromIterable(Array.fromNullishOr(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
 const git = (...args: readonly string[]) => command('git', args);
@@ -44,12 +56,7 @@ const output = (file: string, values: Readonly<Record<string, unknown>>) =>
         ),
     );
 
-const { PROJECTS, SPECIFIER, PREID, FIRST_RELEASE, DRY_RUN } = process.env;
-const selection = { projects: PROJECTS?.match(/[^\s,]+/gv) ?? [], ...(SPECIFIER && { specifier: SPECIFIER }), ...(PREID && { preid: PREID }), ...(FIRST_RELEASE === 'true' && { firstRelease: true }) };
-const stage = { stageChanges: true, gitCommit: false, gitTag: false, gitPush: false };
-const publishTargets = { attach: 'attach', publish: 'nx-release-publish' } as const;
-
-const hasInput = (target: TargetConfiguration | undefined, name: string) => target?.inputs?.includes(name) === true;
+// --- [RELEASES]
 
 const version = Effect.fnUntraced(function* () {
     assert.equal(yield* git('diff', '--cached', '--name-only'), '', 'The release index already contains staged changes');
@@ -121,6 +128,10 @@ const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: 
     assert.ok(existing === null || existing.tagName === tag, `GitHub returned a different release for ${tag}`);
     return yield* Option.fromNullishOr(existing).pipe(Option.match({ onSome: ({ isDraft }) => Effect.succeed(isDraft), onNone: () => command('gh', ['release', 'create', '--verify-tag', '--draft', `--prerelease=${prerelease}`, '--title', tag, '--notes-file=-', '--', tag], contents).pipe(Effect.as(true)) }));
 });
+
+// --- [JOBS]
+
+const hasInput = (target: TargetConfiguration | undefined, name: string) => target?.inputs?.includes(name) === true;
 
 const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
     const rows = notes.map(({ project, tag }) => {
@@ -216,5 +227,7 @@ const dispatch = Effect.fnUntraced(function* (inputs: Dispatch) {
     const notes = yield* resumed.pipe(Option.match({ onNone: () => version(), onSome: (commit) => recover(commit, inputs) }));
     yield* Array.match(notes, { onEmpty: () => Effect.void, onNonEmpty: (changed) => prepare(changed, inputs, resumed) });
 });
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain((DRY_RUN === 'false' ? dispatch : preview)(readDispatch(process.env)).pipe(Effect.provide(layer)));

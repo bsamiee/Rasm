@@ -10,8 +10,6 @@ type Construct<O, I> = new (client: Client, serdeType: SerdeType, conf: O, ruleR
 
 type ConfluentCodec = SerializerConfig & DeserializerConfig & Pick<SchemaInfo, 'references' | 'metadata' | 'ruleSet'> & { readonly serdeType?: SerdeType; readonly parseOptions?: SchemaAST.ParseOptions };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

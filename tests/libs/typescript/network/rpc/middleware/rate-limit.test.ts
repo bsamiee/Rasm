@@ -5,16 +5,14 @@ import { RateLimiter } from 'effect/persistence';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Catalog = RpcGroup.make(Rpc.make('read', { success: Schema.String }), Rpc.make('write', { success: Schema.String })).middleware(RateLimit);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const oncePerTenSeconds = (options?: Pick<Parameters<typeof RateLimit.make>[0], 'key' | 'onExceeded'>, store: Layer.Layer<RateLimiter.RateLimiterStore> = RateLimiter.layerStoreMemory) =>
     RpcTest.makeClient(Catalog).pipe(Effect.provide([Catalog.toLayer({ read: () => Effect.succeed('read'), write: () => Effect.succeed('written') }), Layer.effect(RateLimit, RateLimit.make({ limit: 1, window: Duration.seconds(10), ...options })).pipe(Layer.provide(RateLimiter.layer), Layer.provide(store))]));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'refuses a call over the limit for the rest of the window',

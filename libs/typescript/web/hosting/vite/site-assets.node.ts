@@ -9,21 +9,17 @@ import { normalizePath, type Plugin, type ResolvedConfig, type ViteDevServer } f
 import type { WebAppManifest } from 'web-app-manifest';
 import { HostingError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SIZES = { favicon: [48], touch: 180, any: [64, 192, 512], maskable: [512], monochrome: [512] } as const;
 const BODIES: Record.ReadonlyRecord<string, (bytes: Uint8Array) => Uint8Array | undefined> = { GET: Function.identity, HEAD: Function.constUndefined };
+const cacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => Layer.merge(layer, Digest.layerWebCrypto))));
 const parseIconName = Schema.decodeUnknownOption(MasterFile.Name);
 const decodeIconName = Schema.decodeUnknownEffect(MasterFile.Name);
-const cacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true });
 
 const siteAssets = ({
     scheme,
@@ -154,6 +150,10 @@ const siteAssets = ({
         transformIndexHtml: () => built.pipe(Effect.map(Struct.get('tags')), Effect.runPromise),
     };
 };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => Layer.merge(layer, Digest.layerWebCrypto))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

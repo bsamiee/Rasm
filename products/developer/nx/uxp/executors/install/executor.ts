@@ -8,7 +8,7 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { Array, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const install = executor(Schema.Struct({}).annotate({ description: 'Installs the unpacked Adobe UXP plugin, reconciles its per-user PluginsInfo entries, and removes earlier copies' }), function* (_options, { root, project, sources }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);

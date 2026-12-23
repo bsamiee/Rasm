@@ -5,7 +5,7 @@ import { MediaError } from '#/errors';
 import { Encoder } from '#/ingest/encoder';
 import { Alt } from '#/view/alt';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Source = Schema.Union([Schema.instanceOf(Blob), Schema.instanceOf(ArrayBuffer)]);
 
@@ -39,8 +39,6 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
         }).pipe(Effect.catch((error) => error.pipe(Cause.fail, Effect.logWarning, Effect.as(Stream.succeed(Message.FailedLoad()))))),
     ),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BitmapCanvas = Html.component({ name: 'BitmapCanvas', props: Schema.Struct({ source: Source, subject: Schema.NonEmptyString, alt: Alt }), model: Schema.Struct({ status: Schema.Literals(['pending', 'loaded', 'failed']) }), message: Message }).make({
     init: ({ props }) => {

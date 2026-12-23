@@ -5,12 +5,7 @@ import { ItalicMappings } from '#/text/italic-mappings';
 import { Span } from '#/text/span';
 import { Words } from '#/text/words';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Piece = { readonly source: Span; readonly text: string };
-type Unit = { readonly text: string; readonly span: Span; readonly locale: Locale; readonly capitals: readonly { readonly unit: Span; readonly word: Span }[] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONTEXT = /^[\p{Case_Ignorable}\p{Cased}]+$/v;
 const LETTER = /^[\p{L}\p{N}]/v;
@@ -26,7 +21,10 @@ const KANA = new Map(
     ),
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Piece = { readonly source: Span; readonly text: string };
+type Unit = { readonly text: string; readonly span: Span; readonly locale: Locale; readonly capitals: readonly { readonly unit: Span; readonly word: Span }[] };
 
 const TextTransform = {
     of: (text: string, runs: readonly { readonly span: Span; readonly style: Pick<CharacterStyle, 'transform' | 'language'> }[]) => {

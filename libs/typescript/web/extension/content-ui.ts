@@ -1,5 +1,12 @@
 import { Array, Effect, MutableRef, Option, Predicate, type Scope } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const TEARDOWN_EVENTS = ['toggle', 'transitionend', 'transitioncancel', 'animationend', 'animationcancel'] as const;
+
+const signals = new WeakMap<HTMLElement, AbortSignal>();
+const sheetText = new WeakMap<CSSStyleSheet, string>();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Options<K extends keyof HTMLElementTagNameMap> {
@@ -18,14 +25,7 @@ interface ContentUiHandle<K extends keyof HTMLElementTagNameMap = keyof HTMLElem
     readonly reveal: () => boolean;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TEARDOWN_EVENTS = ['toggle', 'transitionend', 'transitioncancel', 'animationend', 'animationcancel'] as const;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const signals = new WeakMap<HTMLElement, AbortSignal>();
-const sheetText = new WeakMap<CSSStyleSheet, string>();
 
 const isZoomMessage = Predicate.compose(Predicate.hasProperty('pageZoom'), Predicate.Struct({ pageZoom: Predicate.isNumber }));
 
@@ -136,8 +136,6 @@ const close = (surface: HTMLElement): void =>
         : Option.liftPredicate(surface.getRootNode(), (root) => root instanceof ShadowRoot)
               .pipe(Option.match({ onNone: () => surface, onSome: ({ host }) => host }))
               .remove();
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ContentUi = {
     open,

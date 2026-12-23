@@ -11,7 +11,7 @@ import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Moved: { index: Schema.Int }, Closed: {} });
 
@@ -21,12 +21,10 @@ const Slideshow = Html.component({ name: 'Slideshow', model: Schema.Struct({ ind
     view: (h, { index, open }) => Lightbox(h, { props: { items: [still('Courtyard facade'), still('South elevation')], index, open, label: 'Project gallery' }, onEmit: { Moved: (event) => Message.Moved(event), Closed: () => Message.Closed() } }),
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const still = (text: string) =>
     Picture.Still.make({ image: { mime: 'image/svg+xml', width: 240, height: 160 }, src: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="teal"/></svg>')}`, sources: [], alt: Alt.cases.Described.make({ text }) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'opens an accessible dialog that arrow keys and filmstrip clicks move through and Escape closes',

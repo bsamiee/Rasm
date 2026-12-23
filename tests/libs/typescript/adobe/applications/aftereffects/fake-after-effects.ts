@@ -3,7 +3,7 @@ import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class CompItem {
     readonly id: number;
@@ -30,8 +30,6 @@ class FootageItem {
     readonly id = 98;
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-aftereffects/fake-after-effects/FakeAfterEffects', {
     make: Effect.sync(() => {
         const comp = new CompItem(17, 25, { time: 7.5, resolution: [2, 4] });
@@ -49,6 +47,8 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
         return { app, comp, other, folder, footage };
     }),
 }) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const afterEffectsTestLayer = Layer.effect(AfterEffects, AfterEffects.make).pipe(Layer.provideMerge(Layer.effect(FakeAfterEffects, FakeAfterEffects.make)));
 

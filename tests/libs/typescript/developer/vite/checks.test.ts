@@ -7,16 +7,13 @@ import { Record } from 'effect';
 import { build, createLogger, type Plugin, type Rolldown, resolveConfig } from 'vite';
 import { assert, expect, it, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OFFENCES = [
     { code: 'EVAL', library: (folder: string) => ({ [`${folder}/index.js`]: "console.log(eval('1'));" }) },
     { code: 'MODULE_LEVEL_DIRECTIVE', library: (folder: string) => ({ [`${folder}/index.js`]: "'use client'; console.log(1);" }) },
     { code: 'CIRCULAR_DEPENDENCY', library: (folder: string) => ({ [`${folder}/index.js`]: "import { peer } from './peer.js'; export const head = 1; console.log(peer);", [`${folder}/peer.js`]: "import { head } from './index.js'; export const peer = head + 1;" }) },
 ];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const test = it.extend('workspace', async ({}, { onCleanup }) => {
     const folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-checks-'));
     onCleanup(() => folder.remove());

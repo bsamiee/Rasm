@@ -2,12 +2,9 @@ import { type AwsKmsDriver, clearKmsClients, type EncryptionExecutor, type Field
 import { Array, Clock, Context, Effect, Option, Schema } from 'effect';
 import { SchemaRegistryError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const RuleConfig = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.RedactedFromValue(Schema.String)]));
-const encodeRuleConfig = Schema.encodeEffect(RuleConfig);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Rules extends Context.Service<Rules>()('@rasm/schema-registry/rules', {
     make: Effect.fnUntraced(function* ({
@@ -53,6 +50,10 @@ class Rules extends Context.Service<Rules>()('@rasm/schema-registry/rules', {
         return { registry, ruleConfig: encoded };
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeRuleConfig = Schema.encodeEffect(RuleConfig);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

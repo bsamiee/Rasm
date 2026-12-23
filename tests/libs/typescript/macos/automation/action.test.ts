@@ -3,7 +3,13 @@ import { Action } from '@rasm/macos-automation/action';
 import { Capture } from '@rasm/macos-automation/capture';
 import { Duration, Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeStep = Schema.decodeSync(Action.Step);
+const readStep = Schema.decodeUnknownResult(Action.Step);
+const readCapture = Schema.decodeUnknownResult(Capture);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const KEY = { _tag: 'key', key: 'tab' } as const;
 const POINTER = { _tag: 'pointer', pointer: [13, -29] } as const;
@@ -17,11 +23,8 @@ const RECORDING = {
     },
     mode: { _tag: 'recording', keyFrameLimit: 3, duration: 60_000 },
 } as const;
-const decodeStep = Schema.decodeSync(Action.Step);
-const readStep = Schema.decodeUnknownResult(Action.Step);
-const readCapture = Schema.decodeUnknownResult(Capture);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Action.Step', () => {
     it.each([

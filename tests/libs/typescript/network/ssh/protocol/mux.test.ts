@@ -4,11 +4,9 @@ import { SshError } from '@rasm/ssh/errors';
 import { Array, Bytes, Deferred, Effect, Fiber, Queue, Schema, Stream } from 'effect';
 import { controlMaster } from '#/protocol/control-master';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const sent = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const windowed = Effect.gen(function* () {
     const [received, adjustments] = yield* Effect.all([Queue.unbounded<Uint8Array>(), Queue.unbounded<number>()]);

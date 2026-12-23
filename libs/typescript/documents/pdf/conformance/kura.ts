@@ -4,12 +4,7 @@ import { Finding } from '#/conformance/finding';
 import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Options = { readonly [K in keyof KuraOptions as Exclude<K, 'embedSource' | 'embedSourceMime' | 'now'>]: Exclude<KuraOptions[K], ArrayBuffer> } & { readonly embedSource?: boolean };
-type Run<O extends Options> = (input: Uint8Array, level: Option.Option<Standard | 'none'>, options: Partial<O> & { readonly check?: true }) => Effect.Effect<unknown, PdfError, Scope.Scope>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REJECTIONS = new Map(
     Record.collect(
@@ -40,46 +35,16 @@ const REJECTIONS = new Map(
     ).flat(),
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Options = { readonly [K in keyof KuraOptions as Exclude<K, 'embedSource' | 'embedSourceMime' | 'now'>]: Exclude<KuraOptions[K], ArrayBuffer> } & { readonly embedSource?: boolean };
+type Run<O extends Options> = (input: Uint8Array, level: Option.Option<Standard | 'none'>, options: Partial<O> & { readonly check?: true }) => Effect.Effect<unknown, PdfError, Scope.Scope>;
 
 const Entries = Schema.Array(Finding).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const Checked = Schema.Struct({ ok: Schema.Literal(true), compliant: Schema.Boolean, issues: Entries, analysis: Entries });
 const Converted = Schema.Struct({ ok: Schema.Literal(true), pdf: Schema.Uint8Array, issues: Entries, analysis: Entries });
 
 const Rejected = Schema.Struct({ ok: Schema.Literal(false), errorCode: Schema.NonEmptyString, error: Schema.String, suggestedLevel: Schema.String.pipe(Schema.NullOr, Schema.optionalKey), issues: Entries });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeRejected = Schema.decodeUnknownOption(Rejected);
-const decodeStandard = Schema.decodeUnknownOption(Standard);
-const decodeChecked = Schema.decodeUnknownEffect(Checked);
-const decodeConverted = Schema.decodeUnknownEffect(Converted);
-
-const wasm = Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js').then(({ default: create }) => create()), catch: PdfError.from({ _tag: 'Unavailable' }, 'kura-pdf-wasm') }).pipe(
-    Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
-    Effect.map((module): Run<Options> =>
-        Effect.fnUntraced(function* (input, level, { convertObjects, embedSource, ...options }) {
-            const engine = yield* module;
-            const now = yield* DateTime.now;
-            return yield* Effect.try({
-                try: () =>
-                    engine.convert(
-                        input,
-                        Option.getOrElse(level, () => ''),
-                        {
-                            ...options,
-                            ...Record.getSomes({ convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => (Array.isArray(objects) ? objects.join(',') : objects)) }),
-                            now: `D:${DateTime.formatIso(now).replaceAll(/[\-:T]|\.\d+/gv, '')}`,
-                            ...(embedSource === true && { embedSource: input }),
-                        },
-                    ),
-                catch: PdfError.from({ _tag: 'Engine', engine: 'kura' }, 'document'),
-            });
-        }),
-    ),
-);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Kura extends Context.Service<Kura>()('@rasm/pdf/conformance/kura', {
     make: <O extends Options = Options>(run?: Run<O>) =>
@@ -124,6 +89,37 @@ class Kura extends Context.Service<Kura>()('@rasm/pdf/conformance/kura', {
             } as const;
         }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeRejected = Schema.decodeUnknownOption(Rejected);
+const decodeStandard = Schema.decodeUnknownOption(Standard);
+const decodeChecked = Schema.decodeUnknownEffect(Checked);
+const decodeConverted = Schema.decodeUnknownEffect(Converted);
+
+const wasm = Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js').then(({ default: create }) => create()), catch: PdfError.from({ _tag: 'Unavailable' }, 'kura-pdf-wasm') }).pipe(
+    Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
+    Effect.map((module): Run<Options> =>
+        Effect.fnUntraced(function* (input, level, { convertObjects, embedSource, ...options }) {
+            const engine = yield* module;
+            const now = yield* DateTime.now;
+            return yield* Effect.try({
+                try: () =>
+                    engine.convert(
+                        input,
+                        Option.getOrElse(level, () => ''),
+                        {
+                            ...options,
+                            ...Record.getSomes({ convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => (Array.isArray(objects) ? objects.join(',') : objects)) }),
+                            now: `D:${DateTime.formatIso(now).replaceAll(/[\-:T]|\.\d+/gv, '')}`,
+                            ...(embedSource === true && { embedSource: input }),
+                        },
+                    ),
+                catch: PdfError.from({ _tag: 'Engine', engine: 'kura' }, 'document'),
+            });
+        }),
+    ),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

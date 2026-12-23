@@ -10,9 +10,9 @@ import { nxFileMap } from 'nx/src/project-graph/nx-deps-cache';
 import { expect } from 'vitest';
 import { TraceEvent } from '#/trace-event';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const checkout = { root: workspaceRoot, cache: process.env['CACHE_DIR'] };
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
@@ -20,7 +20,7 @@ const OWNERS = { GRAPH_PLUGINS: [join(checkout.root, 'products/developer/nx'), d
 const projects = Schema.decodeSync(Schema.fromJsonString(Schema.NonEmptyArray(Schema.String)));
 const events = Schema.decodeSync(Schema.Array(TraceEvent));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('starts no process or thread, reads or writes no files, and imports no heavy runtime from plugin code once warm', ({ scratch, workspace }) => {
     const runtime = scratch('nx-graph-');

@@ -12,13 +12,13 @@ import { Server } from '@rasm/mcp/server';
 import { Deferred, Effect, Fiber, HashSet, Option, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { installation, instance, open, window } = SyntheticApplication;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const state = Server.Handle.use((handle) => handle.get(Target));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { installation, instance, open, window } = SyntheticApplication;
 const application = (name: string, stated: Partial<typeof installation> = {}) =>
     ApplicationCatalog.Application.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, product: name, channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular', ...stated });
 const runs = ({ identifier, name, url }: typeof installation, id: string, shown: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
@@ -26,7 +26,9 @@ const runs = ({ identifier, name, url }: typeof installation, id: string, shown:
 const conditioned = ({ session, pressure }: { readonly session: typeof Event.Session.Type; readonly pressure: Host['Service']['pressure'] }, troubled = false) =>
     Effect.flatMap(Effect.all([AutomationClient, Host]), ([client, host]) => Target.condition([instance.instance], troubled).pipe(Effect.provideService(AutomationClient, { ...client, session: Effect.succeedSome(session) }), Effect.provideService(Host, { ...host, pressure })));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TARGETS]
 
 it.effect('names, while no target is held, the running applications that show a window or a status item', () =>
     Effect.gen(function* () {
@@ -154,6 +156,8 @@ it.effect('clears a restored target whose process is gone, and reports it gone',
         assert.deepStrictEqual(decoded.notices, [[{ application: 'Sketchbook', instance: gone, change: { _tag: 'gone' } }]]);
     }),
 );
+
+// --- [CONDITIONS]
 
 it.effect('states no condition while the target responds and the session is ordinary', () =>
     Effect.gen(function* () {

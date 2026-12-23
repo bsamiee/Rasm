@@ -6,7 +6,7 @@ import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { DateTime, Effect, Layer } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const XML = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -18,7 +18,7 @@ const XML = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
 
 const CALL = { module: 'CoreFoundation', method: 'readDictionary' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer.effect(Ffi, Ffi.make))))('CoreFoundation', (suite) => {
     suite.effect.each([

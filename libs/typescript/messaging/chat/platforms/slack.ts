@@ -24,8 +24,6 @@ const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (
 
 const loadConfig = (prefix = 'slack') => Config.all({ botToken: Config.Redacted('botToken'), teamId: Config.String('teamId'), signingSecret: Config.option(Config.Redacted('signingSecret')), appId: Config.String('appId') }).pipe(Config.nested(prefix));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Slack = {
     extractAttachFailure,
     postIdempotent: Effect.fn('Slack.postIdempotent')(function* (

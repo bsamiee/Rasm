@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { Record } from 'effect';
 import { portfolio } from '#/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DESKTOP = 1280;
 const PHONE = 390;
@@ -90,7 +90,7 @@ const openSequence = (page: Page) =>
         .click();
 const openFiles = (page: Page) => editorDialog(page).getByRole('tab', { name: 'Files' }).click();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const published = portfolio.extend<object, { readonly published: void }>({
     published: [
@@ -103,6 +103,8 @@ const published = portfolio.extend<object, { readonly published: void }>({
 });
 
 const viewers = { visitor: published.extend<{ readonly viewed: Page }>({ viewed: ({ page }, use) => use(page) }), owner: published.extend<{ readonly viewed: Page }>({ viewed: ({ owner }, use) => use(owner) }) };
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 Record.toEntries({
     visitor: {

@@ -5,12 +5,7 @@ import { Origin } from '#/evaluation/origin';
 import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Outcome = readonly [Scope, Integer];
-type Value = bigint | boolean | Integer;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const bits = 64;
 const digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@_';
@@ -19,8 +14,10 @@ const caseless = digits.indexOf('A');
 const numeral = /^(?:(?<negative>-)|\+)?(?:(?<plain>0[Xx][\dA-Fa-f]+|0|[1-9]\d*)|(?<binary>0[Bb][01]+)|(?<leading>0\d+)|(?<radix>\d+)#(?<places>[\w@]+))$/v;
 const arithmetic = Binding.Unknown({ origins: HashSet.make(Origin.Arithmetic()) });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
+type Outcome = readonly [Scope, Integer];
+type Value = bigint | boolean | Integer;
 type Integer = Data.TaggedEnum<{ Known: { readonly value: bigint }; Unknown: object; Refused: object }>;
 const { Known, Unknown, Refused, $is, $match } = Data.taggedEnum<Integer>();
 const zero = Known({ value: 0n });

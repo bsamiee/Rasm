@@ -6,7 +6,7 @@ import { Duration, Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BASE_TIMEOUT = Duration.toMillis('30 seconds');
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
@@ -23,8 +23,6 @@ const browserOutputs = (artifacts: string, declared: TestProjectInlineConfigurat
     declared.test?.browser === undefined
         ? declared
         : mergeConfig({ test: { browser: { provider: playwright(), headless: true, instances: [{ browser: 'chromium' }], locators: { errorFormat: 'aria' }, screenshotDirectory: join(artifacts, 'screenshots'), trace: { mode: 'retain-on-failure', tracesDir: join(artifacts, 'traces') } } } }, declared);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const vitestConfig = (
     folder: string,

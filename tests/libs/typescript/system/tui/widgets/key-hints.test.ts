@@ -9,15 +9,11 @@ import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 100, height: 24, depth: 24 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const HintEvent = UiSchema.TaggedEnum({ Saved: {}, Cancelled: {} });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HintCase = OpenTui.component({ name: 'HintCase', model: Schema.Null, message: HintEvent, events: HintEvent }).make({
     init: () => null,

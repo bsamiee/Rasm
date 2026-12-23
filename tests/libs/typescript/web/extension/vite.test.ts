@@ -8,17 +8,13 @@ import { Effect, FileSystem, Option, Record, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { build, mergeConfig, type PluginOption } from 'vite';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const MANIFEST = { manifest_version: 3, name: 'Drawing tools', version: '1.0.0' };
 const WORKER_MANIFEST = { ...MANIFEST, background: { service_worker: 'worker.js', type: 'module' } };
 const UNITS_MODULE: PluginOption = { name: 'units', resolveId: (id) => (id === 'virtual:units' ? '\0virtual:units' : undefined), load: (id) => (id === '\0virtual:units' ? 'export const unit = "mm";' : undefined) };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Json = Schema.fromJsonString(Schema.Unknown);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const writeExtension = Effect.fnUntraced(function* (manifest: unknown, files: Record.ReadonlyRecord<string, string> = {}) {
     const fs = yield* FileSystem.FileSystem;
@@ -47,7 +43,7 @@ const runWorker = Effect.fnUntraced(function* (outDir: string) {
     return yield* Schema.decodeEffect(Json)(output);
 }, Effect.scoped);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('chromeExtension.entries', (suite) => {
     suite.effect.each([

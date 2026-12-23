@@ -6,7 +6,7 @@ import { Html, HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ExportDialog = Html.component({ name: 'ExportDialog', props: OverlayDialog.props, model: Schema.Null, message: OverlayDialog.events, events: OverlayDialog.events }).make({
     init: () => null,
@@ -14,7 +14,7 @@ const ExportDialog = Html.component({ name: 'ExportDialog', props: OverlayDialog
     view: (h) => OverlayDialog(h, { props: h.props, onEmit: Function.identity, slots: { body: h.p('Export controls') } }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'explains refusal accessibly, marks presentation and surface, and does not emit dismissal while refused',

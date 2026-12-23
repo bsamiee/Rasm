@@ -7,12 +7,12 @@ import { ShellError } from '#/errors';
 import { Carapace } from '#/programs/carapace';
 import { Usage } from '#/programs/usage';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeKey = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const encodeUsage = Schema.encodeEffect(Schema.fromJsonString(Usage));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
     const [fs, path, { version, groups, completers }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.flatMap(Carapace.release, (installed) => Effect.fromOption(installed, () => ShellError.of({ _tag: 'Host' }, 'carapace')))]);

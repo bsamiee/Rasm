@@ -4,21 +4,17 @@ import { accessibilityViolations } from '@rasm/testing/playwright/accessibility'
 import { Array, Effect, Number, Result, Schema, Struct } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
 const COMPOSITED = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'filter', 'clip-path', 'clipPath']);
 const INK = ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip', '.card[aria-selected="true"] .card-title', '.card[aria-selected="true"] .card-meta'];
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const decodeProperties = Schema.decodeUnknownSync(Schema.Array(Schema.String));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [SESSION]
 

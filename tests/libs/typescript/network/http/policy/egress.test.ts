@@ -6,11 +6,11 @@ import { Egress } from '@rasm/http/policy/egress';
 import { Effect, Layer, Result, Schema } from 'effect';
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const RESTRICTED = Schema.decodeSync(Egress)({ protocols: ['https:', 'wss:'], ports: [443, 8443], hosts: ['.bücher.example', 'exact.example', '93.184.216.34'], blockedNetworks: ['93.184.216.0/24'] });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { target: 'a plain HTTP URL', url: 'http://hooks.example.com/in', reason: { _tag: 'Protocol', protocol: 'http:' } },

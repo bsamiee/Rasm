@@ -14,7 +14,7 @@ import { CommandLine } from 'effect/process';
 import { PerformanceAnalysis } from 'nx/src/tasks-runner/life-cycles/performance-analysis';
 import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FALLBACK_NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 const INHERITED = /^NODE_(?:DISABLE_)?COMPILE_CACHE$|^NX_(?:PERF_LOGGING$|PROFILE$|SELF_HOSTED_REMOTE_CACHE_)/v;
@@ -23,7 +23,7 @@ const PLUGIN_PATH_PREFIX = /^Load Nx Plugin: .*[\/\\]node_modules[\/\\](?:\.pnpm
 const ROLE_METRICS = { main: 'perf_wall_ns', 'plugin-worker': 'plugin_worker_wall_ns', daemon: 'daemon_wall_ns', 'task-worker': 'task_worker_wall_ns' } as const;
 const PERF_REPORT_FILE = new RegExp(`^(?:\\d+_(?:${Record.keys(ROLE_METRICS).map(RegExp.escape).join('|')})|nx-perf-.+)\\.json$`, 'v');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ServerProcess = Schema.fromJsonString(Schema.Struct({ processId: Schema.Int }));
 const ProcessReport = Schema.fromJsonString(
@@ -58,8 +58,6 @@ const wallMsOf = (entries: readonly { readonly durationMs: number; readonly star
     );
     return Option.fromUndefinedOr(Array.match(timed, { onNonEmpty: computeWallClockMs, onEmpty: () => fallback ?? Array.match(entries, { onEmpty: () => undefined, onNonEmpty: (held) => Number.sumAll(held.map(Struct.get('durationMs'))) }) }));
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const openNxSession = Effect.fnUntraced(function* (daemon: 'true' | 'false', { workspace, mode, profiles, nxJson }: { readonly workspace: string; readonly mode: 'compare' | 'profile'; readonly profiles: string; readonly nxJson?: NxJsonConfiguration }) {
     const fs = yield* FileSystem.FileSystem;

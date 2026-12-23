@@ -12,7 +12,7 @@ import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class PlaceFileProps extends Schema.Opaque<PlaceFileProps>()(Schema.Struct({ assets: Schema.toType(Asset.Library.schema), assetId: Schema.NullOr(Asset.Id) })) {}
 

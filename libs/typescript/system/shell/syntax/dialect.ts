@@ -6,15 +6,7 @@ import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 import { Scope } from '#/evaluation/scope';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Setting = Predicate.Predicate<ReadonlySet<string>>;
-type Pair = readonly [name: string, value: string];
-type ShellName = 'zsh' | 'bash' | 'sh';
-type ShellFamily = 'zsh' | 'sh';
-type Feature = 'casing' | 'steps' | 'padding' | 'unicode' | 'wide' | 'narrow' | 'negative' | 'transforms' | 'nulls' | 'leadingNulls' | 'adjacentNulls' | 'expandedNulls' | 'listNulls' | 'listSpaces' | 'ifsJoin' | 'quotedArithmetic' | 'commandQuotes' | 'parameterQuotes';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const sentinel = { format: globalThis.String.raw`\0shell-probe\n\0`, text: '\0shell-probe\n\0' } as const;
 const features: Record.ReadonlyRecord<Feature, readonly [string, string]> = {
@@ -43,7 +35,13 @@ const shells: Record.ReadonlyRecord<ShellName, { readonly variant: LangVariant; 
     sh: { variant: LangVariant.LangPOSIX, names: 'sh', implied: ['posix'] },
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Setting = Predicate.Predicate<ReadonlySet<string>>;
+type Pair = readonly [name: string, value: string];
+type ShellName = 'zsh' | 'bash' | 'sh';
+type ShellFamily = 'zsh' | 'sh';
+type Feature = 'casing' | 'steps' | 'padding' | 'unicode' | 'wide' | 'narrow' | 'negative' | 'transforms' | 'nulls' | 'leadingNulls' | 'adjacentNulls' | 'expandedNulls' | 'listNulls' | 'listSpaces' | 'ifsJoin' | 'quotedArithmetic' | 'commandQuotes' | 'parameterQuotes';
 
 class Dialect extends Data.Class<{
     readonly binary: string;
@@ -57,41 +55,6 @@ class Dialect extends Data.Class<{
     readonly variables: ReadonlyMap<string, Option.Option<string>>;
     readonly parameters: ReadonlyMap<string, ReadonlySet<string>>;
 }> {
-    // --- [READING]
-
-    get zsh(): boolean {
-        return this.variant === LangVariant.LangZsh;
-    }
-
-    supports(feature: Feature): boolean {
-        return this.features.has(feature);
-    }
-
-    exposed(parts: readonly WordPart[]): readonly { readonly quoted: DblQuoted; readonly within: (CmdSubst | ParamExp)['type'] }[] {
-        return this.options.braceexpand && (!this.supports('parameterQuotes') || !this.supports('commandQuotes')) ? parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts.flatMap((inner) => expose(inner, this)) : [])) : [];
-    }
-
-    alias(name: string, command: boolean): Option.Option<string> {
-        return this.options.aliases
-            ? pipe(
-                  Option.fromUndefinedOr(this.aliases.get(name)),
-                  Option.filter(({ global }) => global || command),
-                  Option.map(Struct.get('text')),
-                  Option.orElse(() =>
-                      command
-                          ? pipe(
-                                String.lastIndexOf(name, '.'),
-                                Option.flatMap((dot) => Option.fromUndefinedOr(this.suffixes.get(name.slice(dot + 1)))),
-                                Option.map((program) => `${program} ${name}`),
-                            )
-                          : Option.none(),
-                  ),
-              )
-            : Option.none();
-    }
-
-    // --- [CONSTRUCTION]
-
     static posix(binary: string, environment: Record.ReadonlyRecord<string, string>): Dialect {
         return new Dialect({ binary, variant: shells.sh.variant, environment, features: new Set(), options: optionsOf('sh', []), builtins: new Set(), aliases: new Map(), suffixes: new Map(), variables: new Map(), parameters: new Map() });
     }
@@ -180,6 +143,37 @@ esac`,
                 parameters: new Map(variable.flatMap(([name, kind]) => (kind === '' ? [] : [[name, new Set(kind.split('-'))] as const]))),
             });
         });
+
+    get zsh(): boolean {
+        return this.variant === LangVariant.LangZsh;
+    }
+
+    supports(feature: Feature): boolean {
+        return this.features.has(feature);
+    }
+
+    exposed(parts: readonly WordPart[]): readonly { readonly quoted: DblQuoted; readonly within: (CmdSubst | ParamExp)['type'] }[] {
+        return this.options.braceexpand && (!this.supports('parameterQuotes') || !this.supports('commandQuotes')) ? parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts.flatMap((inner) => expose(inner, this)) : [])) : [];
+    }
+
+    alias(name: string, command: boolean): Option.Option<string> {
+        return this.options.aliases
+            ? pipe(
+                  Option.fromUndefinedOr(this.aliases.get(name)),
+                  Option.filter(({ global }) => global || command),
+                  Option.map(Struct.get('text')),
+                  Option.orElse(() =>
+                      command
+                          ? pipe(
+                                String.lastIndexOf(name, '.'),
+                                Option.flatMap((dot) => Option.fromUndefinedOr(this.suffixes.get(name.slice(dot + 1)))),
+                                Option.map((program) => `${program} ${name}`),
+                            )
+                          : Option.none(),
+                  ),
+              )
+            : Option.none();
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

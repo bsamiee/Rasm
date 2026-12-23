@@ -4,7 +4,7 @@ import { Format } from '@rasm/format/format';
 import { Array, ByteSize, Duration, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/format', () => {
     it('Egyptian Arabic numbers, sizes, durations, and digits', async ({ bench, random }) => {

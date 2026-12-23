@@ -4,7 +4,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Cause, Config, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const runTests = executor(
     Schema.Struct({

@@ -4,7 +4,7 @@ import { Html } from 'effect/ui/html';
 import { Button, DialogDismissReason, DialogProps, Dialog } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Presentation = Schema.Literals(['modal', 'sheet', 'fullscreen', 'command']);
 
@@ -12,7 +12,7 @@ const Surface = Schema.Literals(['elevated', 'glass']);
 
 const Events = UiSchema.TaggedEnum({ RequestedClose: { reason: DialogDismissReason }, Settled: { open: Schema.Boolean } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const OverlayDialog = Object.assign(
     Html.component({

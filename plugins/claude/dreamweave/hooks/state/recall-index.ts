@@ -4,11 +4,7 @@ import { Yaml } from 'effect/encoding';
 import { stem } from 'porter2';
 import type { Memories } from '#/hooks/state/memories';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type TopicFile = Effect.Success<ReturnType<Memories['Service']['listFiles']>>[number];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BM25 = { k1: 1.2, b: 0.75, floor: 1.2, window: 16, stride: 4, smallCorpus: 8, weights: { stem: 3, description: 2, body: 1 } } as const;
 const FIELDS = Struct.keys(BM25.weights);
@@ -25,9 +21,47 @@ const HEADING = /^#[\t ]+(?<heading>\S.*)$/mv;
 const ZERO_COUNTS = Record.map(BM25.weights, () => 0);
 const SCORE = Struct.makeReducer({ value: Number.ReducerSum, curated: Boolean.ReducerOr });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type TopicFile = Effect.Success<ReturnType<Memories['Service']['listFiles']>>[number];
 
 const decodeFrontmatter = Schema.decodeUnknownOption(Schema.Struct({ description: Schema.Trim.check(Schema.isNonEmpty()) }));
+
+class RecallIndex extends Context.Service<RecallIndex>()('@rasm/dreamweave/hooks/state/recall-index/RecallIndex', {
+    make: Effect.gen(function* () {
+        const [fs, held] = yield* Effect.all([FileSystem.FileSystem, SynchronizedRef.make(Option.none<ReturnType<typeof buildCorpus>>())]);
+        return {
+            search: (folder: string, { files, query }: { readonly files: readonly TopicFile[]; readonly query: string }) =>
+                SynchronizedRef.modifyEffect(held, (current) => {
+                    const base = current.pipe(
+                        Option.filter((corpus) => corpus.folder === folder),
+                        Option.getOrElse(() => buildCorpus(folder, HashMap.empty())),
+                    );
+                    const sized = files.filter(({ size }) => size <= LIMITS.bytes);
+                    const eligible = sized.length <= LIMITS.files ? sized : Array.take(Array.sort(sized, Order.Struct({ mtimeMs: Order.flip(Order.Number), name: Order.String })), LIMITS.files);
+                    const listed = HashMap.fromIterable(eligible.values().map((file) => [file.stem, file] as const));
+                    const unchanged = HashMap.filter(base.files, ({ file }) =>
+                        listed.pipe(
+                            HashMap.get(file.stem),
+                            Option.exists((next) => next.size === file.size && next.mtimeMs === file.mtimeMs),
+                        ),
+                    );
+                    const changed = eligible.filter((file) => !HashMap.has(unchanged, file.stem));
+                    const next =
+                        changed.length === 0 && HashMap.size(unchanged) === HashMap.size(base.files)
+                            ? Effect.succeed(base)
+                            : Effect.filterMapEffect(changed, (file) =>
+                                  fs.readFileString(file.fullPath).pipe(
+                                      Effect.tapError((error) => Effect.logWarning('memory file unread', Cause.fail(error))),
+                                      Effect.map((raw) => [file.stem, indexFile(file, raw)] as const),
+                                      Effect.result,
+                                  ),
+                              ).pipe(Effect.map((parsed) => buildCorpus(folder, HashMap.setMany(unchanged, parsed))));
+                    return Effect.map(next, (corpus) => [corpus, Option.some(corpus)] as const);
+                }).pipe(Effect.map((corpus) => corpus.search(query))),
+        } as const;
+    }),
+}) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -178,44 +212,6 @@ const buildCorpus = (folder: string, files: HashMap.HashMap<string, ReturnType<t
         },
     };
 };
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class RecallIndex extends Context.Service<RecallIndex>()('@rasm/dreamweave/hooks/state/recall-index/RecallIndex', {
-    make: Effect.gen(function* () {
-        const [fs, held] = yield* Effect.all([FileSystem.FileSystem, SynchronizedRef.make(Option.none<ReturnType<typeof buildCorpus>>())]);
-        return {
-            search: (folder: string, { files, query }: { readonly files: readonly TopicFile[]; readonly query: string }) =>
-                SynchronizedRef.modifyEffect(held, (current) => {
-                    const base = current.pipe(
-                        Option.filter((corpus) => corpus.folder === folder),
-                        Option.getOrElse(() => buildCorpus(folder, HashMap.empty())),
-                    );
-                    const sized = files.filter(({ size }) => size <= LIMITS.bytes);
-                    const eligible = sized.length <= LIMITS.files ? sized : Array.take(Array.sort(sized, Order.Struct({ mtimeMs: Order.flip(Order.Number), name: Order.String })), LIMITS.files);
-                    const listed = HashMap.fromIterable(eligible.values().map((file) => [file.stem, file] as const));
-                    const unchanged = HashMap.filter(base.files, ({ file }) =>
-                        listed.pipe(
-                            HashMap.get(file.stem),
-                            Option.exists((next) => next.size === file.size && next.mtimeMs === file.mtimeMs),
-                        ),
-                    );
-                    const changed = eligible.filter((file) => !HashMap.has(unchanged, file.stem));
-                    const next =
-                        changed.length === 0 && HashMap.size(unchanged) === HashMap.size(base.files)
-                            ? Effect.succeed(base)
-                            : Effect.filterMapEffect(changed, (file) =>
-                                  fs.readFileString(file.fullPath).pipe(
-                                      Effect.tapError((error) => Effect.logWarning('memory file unread', Cause.fail(error))),
-                                      Effect.map((raw) => [file.stem, indexFile(file, raw)] as const),
-                                      Effect.result,
-                                  ),
-                              ).pipe(Effect.map((parsed) => buildCorpus(folder, HashMap.setMany(unchanged, parsed))));
-                    return Effect.map(next, (corpus) => [corpus, Option.some(corpus)] as const);
-                }).pipe(Effect.map((corpus) => corpus.search(query))),
-        } as const;
-    }),
-}) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

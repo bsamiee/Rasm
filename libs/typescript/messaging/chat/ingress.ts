@@ -33,8 +33,6 @@ const make = <E, R>(handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknow
     };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Ingress = { metrics, refuse, make, layer: <E, R>(handle: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>, options?: NonNullable<Parameters<typeof ChatHandler.layer>[1]> & IngressOptions) => ChatHandler.layer(make(handle, options), options) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

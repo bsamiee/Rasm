@@ -6,7 +6,7 @@ import { Duration, Effect, ErrorReporter, Layer, Schema } from 'effect';
 import { Chat, ChatError, ChatInteraction, ChatTest } from 'effect/chat';
 import { TestClock } from 'effect/testing';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const command = ChatInteraction.command('review', { description: 'Review a document' });
 const commands = ChatInteraction.group(command).toLayer({ review: (event) => Effect.succeed(ChatInteraction.defer(event, { visibility: 'public' })) });
@@ -20,7 +20,7 @@ const defer = Effect.gen(function* () {
     return yield* Schema.decodeUnknownEffect(ChatInteraction.Defer)(deferral);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'fails with Unsupported when the platform descriptor declares no follow-up age limit',

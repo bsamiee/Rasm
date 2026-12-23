@@ -12,7 +12,7 @@ import { AttributeTypeAndValue, Certificate, RelativeDistinguishedNames, Time } 
 import { assert, describe, it } from 'vitest';
 import { specSheets } from '#/spec-sheets';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SECTION = /\bS(?<page>\d+)\.\d+/gv;
 const BYTE_RANGE = /\/ByteRange\s*\[\s*0\s+\d+\s+(?<start>\d+)\s+(?<length>\d+)\s*\]/v;
@@ -28,7 +28,7 @@ const sourcePages = (engine: Effect.Success<typeof Document.mupdf>, bytes: Uint8
 
 const unchanged = (pages: number) => Array.makeBy(pages, (index) => [index + 1]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/pdf', () => {
     it('booklet imposition and merged linearized assembly', { timeout: 900_000 }, ({ bench }) =>

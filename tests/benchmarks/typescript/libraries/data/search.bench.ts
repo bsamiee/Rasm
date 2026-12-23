@@ -4,7 +4,29 @@ import { Query } from '@rasm/search/query';
 import { Array, Option, Record, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const tabIndex = (tabs: typeof TABS) =>
+    Query.default.fields(tabs, {
+        fields: { title: { value: Struct.get('title'), weight: 3 }, host: { value: Struct.get('host'), weight: 2 }, group: { value: Struct.get('group'), weight: 1 } },
+        prior: (_, index) => -index,
+        grammar: GRAMMAR,
+        matchesScope: (tab, scope) => tab[scope],
+        matchesFilter: (tab, { key, value, negated }) => (key === 'audible' ? tab.audible : tab[key].toLowerCase().includes(value.toLowerCase())) !== negated,
+    });
+
+const answers = (index: ReturnType<typeof tabIndex>) => [...Record.keys(TAB_QUERIES), 'workspace sheet'].map((query) => Array.map(index(query).matches(), ({ item, spans }) => [item.id, spans.title.length > 0]));
+
+const highlighted = (index: ReturnType<typeof Query.default.index<(typeof MARKS)[number]>>) =>
+    MARK_QUERIES.map(([query]) => [
+        query,
+        index.matches(query).map(({ item, name, ranges }) => {
+            const text = Option.getOrThrow(name);
+            return [item.id, text, ranges.map(([start, end]) => text.slice(start, end))];
+        }),
+    ]);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const MARKS = [
     { id: 'wall-a', names: ['Curtain Wall CW-8427', 'Envelope Wall CW-8427'] },
@@ -36,29 +58,7 @@ const TABS = [
 const TAB_QUERIES = { '/p cafe tokens': 'cafe', 'site:github.com "pull request"': 'pull', 'g:engineering linear -draft': 'issue', 'is:audible anchor positoning': 'guide' };
 const GRAMMAR = new Grammar({ scopes: { pinned: { prefixes: ['/p'] } }, fields: { host: { aliases: ['site'] }, group: { aliases: ['g'] } }, flags: { audible: { key: 'is', values: ['audible'] } } });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const tabIndex = (tabs: typeof TABS) =>
-    Query.default.fields(tabs, {
-        fields: { title: { value: Struct.get('title'), weight: 3 }, host: { value: Struct.get('host'), weight: 2 }, group: { value: Struct.get('group'), weight: 1 } },
-        prior: (_, index) => -index,
-        grammar: GRAMMAR,
-        matchesScope: (tab, scope) => tab[scope],
-        matchesFilter: (tab, { key, value, negated }) => (key === 'audible' ? tab.audible : tab[key].toLowerCase().includes(value.toLowerCase())) !== negated,
-    });
-
-const answers = (index: ReturnType<typeof tabIndex>) => [...Record.keys(TAB_QUERIES), 'workspace sheet'].map((query) => Array.map(index(query).matches(), ({ item, spans }) => [item.id, spans.title.length > 0]));
-
-const highlighted = (index: ReturnType<typeof Query.default.index<(typeof MARKS)[number]>>) =>
-    MARK_QUERIES.map(([query]) => [
-        query,
-        index.matches(query).map(({ item, name, ranges }) => {
-            const text = Option.getOrThrow(name);
-            return [item.id, text, ranges.map(([start, end]) => text.slice(start, end))];
-        }),
-    ]);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/search', () => {
     it('typo-tolerant name index and highlighted matches', async ({ bench }) => {

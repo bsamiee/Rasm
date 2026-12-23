@@ -5,6 +5,12 @@ import { Action } from '#/action';
 import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const TOOLBAR: typeof LocatorPath.Type = [['toolbar' satisfies Container['kind'], 'tool' satisfies keyof Pointer]];
+const CHOICE = Array.append(TOOLBAR, ['choice' satisfies Control['kind'], 'tool'] as const);
+const CANVAS = Array.append(TOOLBAR, ['region' satisfies Control['kind'], 'canvas'] as const);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Tool = Omit<NonNullable<Control['options']>[number], 'locator'> & { readonly id: string };
@@ -12,20 +18,11 @@ type Source<E = never, R = never, EP = never, RP = never> = {
     readonly [Request in RpcGroup.Rpcs<typeof InterfaceDescription.Rpcs> as Request['_tag']]: (payload: Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, E, R>;
 } & { readonly roots: Effect.Effect<readonly (typeof LocatorPath.Type)[], E, R>; readonly pointer?: Stream.Stream<Pointer, EP, RP> };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TOOLBAR: typeof LocatorPath.Type = [['toolbar' satisfies Container['kind'], 'tool' satisfies keyof Pointer]];
-const CHOICE = Array.append(TOOLBAR, ['choice' satisfies Control['kind'], 'tool'] as const);
-const CANVAS = Array.append(TOOLBAR, ['region' satisfies Control['kind'], 'canvas'] as const);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const LocatorPath = Schema.Struct({ key: Schema.Struct({ identifier: Schema.Struct({ value: Schema.String }) }), role: Schema.String }).pipe(
     Schema.decodeTo(Schema.Tuple([Schema.String, Schema.String]), SchemaTransformation.transform({ decode: ({ role, key }) => [role, key.identifier.value] as const, encode: ([role, value]) => ({ key: { identifier: { value } }, role }) })),
     Schema.NonEmptyArray,
     Schema.fromJsonString,
 );
-const encodePath = Schema.encodeSync(LocatorPath);
 class Control extends Schema.Opaque<Control>()(
     Element.cases.control.mapFields((fields) => ({
         ...Struct.omit(fields, ['_tag', 'ref', 'positional', 'alternate', 'disclosedBy', 'children']),
@@ -36,7 +33,6 @@ class Control extends Schema.Opaque<Control>()(
 ) {}
 class Container extends Schema.Opaque<Container>()(Element.cases.container.mapFields((fields) => ({ ...Struct.pick(fields, ['kind', 'title']), locator: LocatorPath, parent: Schema.optionalKey(LocatorPath), controls: Schema.Array(Control) }))) {}
 class Pointer extends Schema.Opaque<Pointer>()(Element.Pointer.mapFields(Struct.omit(['cursor', 'draggingFrame']))) {}
-const encodePointer = Schema.encodeSync(Pointer);
 const Operation = Schema.TaggedUnion({
     pointer: { locator: LocatorPath, input: Action.PointerInput.check(Schema.makeFilter(({ button = 'left', by, edge, count = 1 }) => button === 'left' && by === undefined && edge === undefined && count === 1, { expected: 'left press or drag' })) },
     press: { locator: LocatorPath, to: Schema.optionalKey(Element.Value) },
@@ -59,8 +55,6 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         ),
     ),
 ) {
-    // --- [CONTRACT]
-
     static readonly LocatorPath = LocatorPath;
     static readonly Operation = Operation;
     static readonly Rpcs = RpcGroup.make(
@@ -71,8 +65,6 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         handlers: InterfaceDescription.Rpcs.toLayer({ describe: flow(describe, Effect.mapError(AutomationError.normalize)), operate: flow(operate, Effect.mapError(AutomationError.normalize)) }),
         pointer: Stream.map(pointer, (held) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(encodePointer(held)) })),
     });
-
-    // --- [SOURCES]
 
     static readonly fromToolbar = <E, R, EC = never, RC = never>({
         current,
@@ -209,8 +201,6 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         };
     });
 
-    // --- [OPERATIONS]
-
     static readonly applyTools = (described: InterfaceDescription, { tools, toolbar = [] }: { readonly tools: HashMap.HashMap<string, Partial<Omit<Tool, 'id'>>>; readonly toolbar?: readonly string[] }): InterfaceDescription =>
         Option.match(Array.head(Array.flatten(Optic.getAll(choices)(described))), {
             onNone: () => described,
@@ -275,6 +265,9 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodePath = Schema.encodeSync(LocatorPath);
+const encodePointer = Schema.encodeSync(Pointer);
 
 const containersIn = (elements: readonly Element[]): readonly (typeof Element.cases.container.Type)[] => Array.flatMap(elements, Element.matchOrElse({ container: (held) => [held, ...containersIn(held.children)] }, Array.empty));
 const choices = Optic.id<InterfaceDescription>()

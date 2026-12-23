@@ -3,18 +3,16 @@ import { CodePointMapData8, type DataProvider, LineBreak, Locale, LocaleFallback
 import overrides from 'icu/dist/word-overrides.json' with { type: 'json' };
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Word = Data.TaggedEnum<{ Letter: { readonly span: Span }; Number: { readonly span: Span } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SIGNIFICANT = { Letter: /[\p{Alphabetic}--\p{M}]/v, Number: /\p{Nd}/v } as const satisfies Record<Word['_tag'], RegExp>;
 const COMPLEX = new Set(CodePointMapData8.createLineBreak().iterRangesForValue(LineBreak.ComplexContext.toIntegerValue()));
 const OVERRIDDEN = new Set<string>(overrides);
 const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Word = Data.TaggedEnum<{ Letter: { readonly span: Span }; Number: { readonly span: Span } }>;
 
 const Word = Data.taggedEnum<Word>();
 

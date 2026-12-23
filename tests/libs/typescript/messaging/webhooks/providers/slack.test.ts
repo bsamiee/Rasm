@@ -7,13 +7,13 @@ import { HttpClient, HttpClientRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { webHandlerClient } from '#/web-handler-client';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'answers a signed url_verification (independent Python hmac) with its challenge without dispatching',

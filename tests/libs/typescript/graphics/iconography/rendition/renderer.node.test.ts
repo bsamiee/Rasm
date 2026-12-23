@@ -16,12 +16,9 @@ import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 import { parse } from 'postcss';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const schemes = Schema.decodeSync(Theme.Schemes)({ light: { color: '#112233' }, dark: { color: '#ffffff' } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const iconOf = (content: string, attributes = 'viewBox="0 0 24 24"') => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`).pipe(Effect.map((master) => Icon.of(master)));
 const half = iconOf('<rect width="12" height="24" fill="currentColor"/>');
 

@@ -4,7 +4,7 @@ import { all, type CustomResourceOptions, invokeOutputOptionsFromResourceOptions
 import { Array, Predicate, Record, Result } from 'effect';
 import { HostingError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BUCKET_SCOPE = 'com.cloudflare.edge.r2.bucket';
 const PERMISSION_GROUPS = { Read: 'Workers R2 Storage Bucket Item Read', Write: 'Workers R2 Storage Bucket Item Write' } as const;

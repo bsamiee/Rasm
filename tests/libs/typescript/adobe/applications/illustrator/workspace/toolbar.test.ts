@@ -5,7 +5,7 @@ import { Effect, Schema } from 'effect';
 import { vi } from 'vitest';
 import { FakeIllustrator, illustratorTestLayer } from '#/fake-illustrator';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(illustratorTestLayer, { buildPerTest: true })('toolbar', (it) => {
     it.effect(

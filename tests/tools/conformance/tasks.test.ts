@@ -6,19 +6,17 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { assert, describe, expect, vi } from 'vitest';
 import { runRule } from '#/run-rule';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const FILES = { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/\n', 'libs/lib/entry.ts': '' };
 const STORE_TOOL = '/nix/store/aw88kfxqdfn0b5nm0phckrs3izp272w4-tool/bin/tool';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const run = (target: TargetConfiguration = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 const codegen = (...inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ executor: '@example/tool:run', cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('tasks', () => {
     it('accepts ignored outputs, sibling prefixes, hashed executors, store paths, and machine paths on unhashed projects', async ({ workspace }) => {

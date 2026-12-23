@@ -22,7 +22,16 @@ import { SecureRandom } from 'effect/crypto';
 import { Jwk } from 'effect/jose';
 import { RpcTest, type Rpc, type RpcGroup } from 'effect/rpc';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Probe = Toolkit.make(Tool.make('probe', { description: 'Observes a synthetic application', parameters: Tool.EmptyParams, success: Schema.Struct({ complete: Schema.Boolean }), dependencies: [Server.Handle] }));
+const Completed = Schema.Struct({ handle: Schema.optionalKey(Schema.String), complete: Schema.Literal(true) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeEntry = Schema.decodeUnknownSync(InterfaceMap.Entry);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const bundle = new URL('file:///Applications/Sketchbook.app/');
 const installation = ApplicationCatalog.Application.make({ url: bundle, identifier: 'test.sketchbook', name: 'Sketchbook', product: 'Sketchbook', channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' });
@@ -48,18 +57,9 @@ const instance = Instance.Watched.make({
 });
 const frame: typeof Capture.Frame.Type = Capture.Frame.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
 const target = { row: installation, live: instance };
-const Probe = Toolkit.make(Tool.make('probe', { description: 'Observes a synthetic application', parameters: Tool.EmptyParams, success: Schema.Struct({ complete: Schema.Boolean }), dependencies: [Server.Handle] }));
-const Completed = Schema.Struct({ handle: Schema.optionalKey(Schema.String), complete: Schema.Literal(true) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const stats = ({ first = '2026-01-01T00:00:00Z', ...stated }: { readonly first?: string; readonly verified?: string } = {}) => ({ seen: 1, missed: 0, first, last: first, revision: first, persistent: true, unexplained: [], ...stated });
 const remembered = (text: string, stated?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(stated) });
-const decodeEntry = Schema.decodeUnknownSync(InterfaceMap.Entry);
 const unexpected = () => Effect.die(new Error('unexpected host call'));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const SyntheticApplication: {
     readonly installation: typeof installation;
     readonly instance: typeof instance;

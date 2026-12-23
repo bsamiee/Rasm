@@ -4,7 +4,7 @@ import { Duration, Effect, Fiber, Option } from 'effect';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const options = KeyboardSession.Options.make({ armDelay: Duration.millis(80) });
 const { Invoked, ArmElapsed, ModifierReleased, Typed, QueryChanged, Escaped, Blurred } = KeyboardSession.Event.cases;
@@ -13,7 +13,7 @@ const invoked = Invoked.make({ at: 100 });
 const held = ArmElapsed.make({ at: 180 });
 const released = ModifierReleased.make({});
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { gesture: 'a press released within the delay', events: [invoked, released], state: Committed.make({ reason: 'tap' }), reveal: false },

@@ -6,12 +6,10 @@ import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
-const MALFORMED = PdfError.from({ _tag: 'Malformed' }, 'XMP metadata');
 
-const encodeXmp = (events: readonly Xml.Event[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.mkUint8Array, Effect.mapError(MALFORMED));
 const NAMESPACES = {
     x: 'adobe:ns:meta/',
     rdf: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
@@ -45,7 +43,7 @@ const FIELDS = {
     Trapped: { prefix: 'pdf', name: 'Trapped', container: Option.none(), entry: 'Name' },
 } as const satisfies Record<keyof Info, { readonly prefix: keyof typeof NAMESPACES; readonly name: string; readonly container: Option.Option<keyof typeof CONTAINERS>; readonly entry: keyof typeof ENTRIES }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const seconds = (instant: DateTime.Utc) => instant.pipe(DateTime.startOf('second'), DateTime.formatIso).replace(/\.\d+(?=Z$)/v, '');
 
@@ -109,6 +107,10 @@ class Properties extends Schema.Opaque<Properties>()(
 class Changes extends Schema.Opaque<Changes>()(Schema.Struct({ info: Schema.optionalKey(Info), language: Schema.optionalKey(Locale), claims: Standard.pipe(Schema.Array, Schema.optionalKey), displayTitle: Schema.optionalKey(Schema.Boolean) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const MALFORMED = PdfError.from({ _tag: 'Malformed' }, 'XMP metadata');
+
+const encodeXmp = (events: readonly Xml.Event[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.mkUint8Array, Effect.mapError(MALFORMED));
 
 const encodeEntries = Schema.encodeEffect(Entries);
 const encodeStatements = Schema.encodeEffect(Statements);
@@ -274,8 +276,6 @@ const current = Effect.fnUntraced(function* (document: PDFDocument) {
     const [dictionary, xmp] = yield* Effect.all([lenient(Entries, entries), lenient(Statements, Record.getSomes(statements))]);
     return { packet, size: Option.match(stored, { onNone: () => 0, onSome: ({ length }) => length }), described, info: Info.make({ ...dictionary, ...xmp }) };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Metadata = {
     Info,

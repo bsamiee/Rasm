@@ -5,14 +5,7 @@ import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { type Syntax, Templates } from '#/ast/templates';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Fragment = { readonly type: ESTree.Node['type']; readonly range: readonly [start: number, end: number]; readonly text: string };
-type Pieces = Readonly<Record<string, ESTree.Node | Fragment>>;
-type Edit = { readonly range: [number, number]; readonly text: string };
-type Span = readonly [start: number, end: number];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RANKS = new Map([
     ['SequenceExpression', 0],
@@ -46,11 +39,19 @@ const SLOTS = new Map<string, Readonly<Record<string, number>>>([
     ['UnaryExpression', { argument: 6 }],
 ]);
 const INVERSE: Partial<Record<ESTree.BinaryOperator, string>> = { '==': '!=', '!=': '==', '===': '!==', '!==': '===' };
-const isTyped = Nodes.is('TSTypeAnnotation', 'TSTypeParameterInstantiation');
 const CONTINUATIONS = /^[\(+\-\/<\[`]/v;
 const BLOCK_STARTS = /^(?:\{|(?:async )?function|class|let ?\[)/v;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Fragment = { readonly type: ESTree.Node['type']; readonly range: readonly [start: number, end: number]; readonly text: string };
+type Pieces = Readonly<Record<string, ESTree.Node | Fragment>>;
+type Edit = { readonly range: [number, number]; readonly text: string };
+type Span = readonly [start: number, end: number];
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isTyped = Nodes.is('TSTypeAnnotation', 'TSTypeParameterInstantiation');
 
 const enclose = (text: string, child: Syntax, parent: Syntax | null, slot: string | undefined): string => {
     const isChained = parent?.type === 'LogicalExpression' && child.operator === parent.operator;
@@ -81,8 +82,6 @@ const fragment = (sourceCode: SourceCode, held: ESTree.Node | Fragment): Fragmen
 const imported = (syntax: Syntax): readonly string[] => [...(Templates.member(syntax)?.slice(0, 1) ?? []), ...Templates.children(syntax).flatMap(([, child]) => imported(child))];
 
 const within = ([start, end]: Span, [from, to]: Span): boolean => from <= start && end <= to;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Edits = {
     imports: (sourceCode: SourceCode, site: ESTree.Node, { replaced, kept, modules }: { readonly replaced: Span; readonly kept: readonly Span[]; readonly modules: ReadonlySet<string> }) => {

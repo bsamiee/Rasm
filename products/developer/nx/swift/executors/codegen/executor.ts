@@ -3,7 +3,7 @@ import { IconComposer } from '@rasm/iconography/platforms/apple';
 import { executor } from '@rasm/nx/executor';
 import { Effect, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const codegen = executor(
     Schema.Struct({

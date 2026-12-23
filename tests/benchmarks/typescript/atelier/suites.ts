@@ -3,7 +3,7 @@ import { Array, Effect, Formatter, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { openAtelierSession } from '#/session';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LAYERS = 100;
 const SPREAD = { pages: 50, rows: 10 } as const;
@@ -12,11 +12,11 @@ const TERMS = ['architecture', 'editorial', 'typography'];
 const FRAME_TEXT = Array.makeBy(10, () => [...TERMS, 'baseline', 'grid', 'layout', 'معماری', 'طراحی', 'صفحه‌آرایی', 'حروفچینی']).flat();
 const PATHS = { columns: 80, rows: 50 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Done = Schema.Literal(true);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 const suites = {
     photoshop: Effect.fnUntraced(function* () {

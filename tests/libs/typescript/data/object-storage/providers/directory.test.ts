@@ -14,7 +14,7 @@ const refusals = (key: string) =>
         Effect.map((errors) => errors.map(({ operation, reason }) => [operation, reason._tag])),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const platform = Layer.merge(layer, Path.layer);
 const directory = Layer.unwrap(FileSystem.FileSystem.use((fs) => Effect.map(fs.makeTempDirectoryScoped(), (root) => Directory.layer({ root })))).pipe(Layer.provide(platform));

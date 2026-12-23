@@ -9,12 +9,12 @@ import type { DebugProtocol } from '@vscode/debugprotocol';
 import { Array, Cause, Context, Deferred, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Queue, Ref, Result, Schema, Struct, Tuple } from 'effect';
 import { vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REQUIRED = createRequire(import.meta.url);
 const DEBUGGER = fileURLToPath(new URL('./fake-extendscript-debugger.ts', import.meta.url));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const fn = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
 const Control = Schema.Struct({
@@ -28,8 +28,6 @@ const Control = Schema.Struct({
 });
 const Response = Schema.Struct({ type: Schema.Literal('response'), request_seq: Schema.Int, command: Schema.String, success: Schema.Boolean, body: Schema.optionalKey(Schema.Unknown), message: Schema.optionalKey(Schema.String) });
 const Event = Schema.Struct({ type: Schema.Literal('event'), event: Schema.String, body: Schema.optionalKey(Schema.Unknown) });
-const writeWire = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const readWire = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Union([Response, Event])));
 const Breakpoints = Schema.Struct({ breakpoints: Schema.Array(Schema.Struct({ id: Schema.Int, verified: Schema.Boolean, line: Schema.Int })) });
 const HostBreakpoints = Schema.Tuple([
     Schema.Literal('setBreakpoints'),
@@ -41,7 +39,12 @@ const Scopes = Schema.Struct({ scopes: Schema.Tuple([Scope, Scope]) });
 const Variables = Schema.Struct({ variables: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String, type: Schema.String, evaluateName: Schema.String, variablesReference: Schema.Int, presentationHint: Schema.optionalKey(Schema.Unknown) })) });
 const LaunchCall = Schema.Tuple([Schema.Literal('eval'), Schema.String, Schema.String, Schema.Struct({ file: Schema.String, source: Schema.String, debug: Schema.Int, breakpoints: Schema.Unknown })]);
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const writeWire = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const readWire = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Union([Response, Event])));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class DebuggerCore extends Context.Service<DebuggerCore>()('@rasm/test-extendscript/debug-adapter.test/DebuggerCore', {
     make: Effect.gen(function* () {
@@ -54,8 +57,6 @@ class DebuggerCore extends Context.Service<DebuggerCore>()('@rasm/test-extendscr
         return { fs, path, folder, control: yield* Effect.suspend(() => Schema.decodeUnknownEffect(Control)(REQUIRED(copy))) };
     }),
 }) {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const makeSession = Effect.fnUntraced(function* () {
     const { fs, path, folder, control } = yield* DebuggerCore;
@@ -158,7 +159,7 @@ const makeSession = Effect.fnUntraced(function* () {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(layer)), { excludeTestServices: true })('ExtendScriptDebugSession', (suite) => {
     suite.effect(

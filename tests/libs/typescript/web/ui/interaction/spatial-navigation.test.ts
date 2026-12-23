@@ -5,13 +5,13 @@ import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story } from 'effect/ui/testing';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const rect = (left: number, top: number) => ({ left, top, right: left + 10, bottom: top + 10 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const grid = [rect(0, 0), rect(20, 0), rect(40, 0), rect(0, 20), rect(20, 20), rect(40, 20)];
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.prop(
     'selects the adjacent row or column and the row/grid endpoints regardless of translation and spacing',

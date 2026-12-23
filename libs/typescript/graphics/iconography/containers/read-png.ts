@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import { decode } from 'fast-png';
 import { IconographyError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Png = transformDecoder(
     createDecoderThatConsumesEntireByteArray(

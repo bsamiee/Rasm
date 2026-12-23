@@ -7,11 +7,11 @@ import { MediaError } from '#/errors';
 import { Load } from '#/view/media-load';
 import { Picture } from '#/view/picture';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const messages = Messages.make('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Playback = Schema.TaggedUnion({ Inline: { label: Schema.NonEmptyString, controls: Schema.Literals(['native', 'branded']) }, Ambient: {} });
 
@@ -103,8 +103,6 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
         }),
     ),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const VideoPlayer = Object.assign(
     Html.component({

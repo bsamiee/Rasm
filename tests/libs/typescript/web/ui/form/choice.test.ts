@@ -4,7 +4,7 @@ import { Effect, Schema } from 'effect';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const options = [
     { value: { id: 4, finish: 'matt' }, label: 'Limestone', description: 'Honed matte finish' },
@@ -12,11 +12,9 @@ const options = [
     { value: { id: 4, finish: 'brushed' }, label: 'Steel' },
 ] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Material = Choice.of(Schema.Struct({ id: Schema.Int, finish: Schema.String }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'emits the typed value of the radio clicked and describes, disables and checks options by theirs',

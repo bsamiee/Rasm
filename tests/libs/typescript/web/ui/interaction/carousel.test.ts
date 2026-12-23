@@ -6,7 +6,7 @@ import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Story } from 'effect/ui/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'tells its parent about requested or newly rested slides without duplicate movement',

@@ -12,13 +12,13 @@ import { Toaster } from 'effect/ui/kit';
 import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SheetPage = Html.component({ name: 'SheetPage', model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => h.div.children(h.button.attrs({ type: 'button' }).children('Remove'), Overlay.Host(h, {})) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const overlays = Overlay.make.pipe(Layer.effectContext, Layer.merge(Toaster.layer), Layer.provideMerge(AtomRegistry.layer));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'returns focus to the button that had it once a confirmation is accepted',

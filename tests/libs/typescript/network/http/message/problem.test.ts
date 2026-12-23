@@ -4,7 +4,7 @@ import { Problem } from '@rasm/http/message/problem';
 import { Array, Cause, Effect, ErrorReporter, Filter, MutableRef, Option, Schema } from 'effect';
 import { HttpServerResponse } from 'effect/http';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const securityProblem = Filter.fromPredicateOption((error: Error) => Option.map(Option.liftPredicate(error, Schema.is(HttpSecurityError)), Problem.fromHttpSecurityError));
 
@@ -20,7 +20,7 @@ const reporting = () => {
     };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'Problem.blank answers with RFC 9457 details named by the status',

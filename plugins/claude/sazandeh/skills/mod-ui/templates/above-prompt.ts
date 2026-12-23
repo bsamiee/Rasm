@@ -5,7 +5,7 @@ import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
 import { Array, DateTime, Effect, HashMap, Layer, Option, Order, Stream, SubscriptionRef } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PANE = 'running';
 const BAND = 3;
@@ -17,6 +17,8 @@ const openPane = (to?: { readonly key: string }) => Ui.use(({ panes }) => panes.
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layer = Layer.effect(Ledger, Ledger.make);
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {

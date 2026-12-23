@@ -3,10 +3,13 @@ import { Grammar } from '@rasm/search/grammar';
 import { Query } from '@rasm/search/query';
 import { Array, Option, Order, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Word = Schema.Literals(['kilo', 'fjord', 'brick', 'waltz', 'nymph']);
 const Words = Schema.Array(Word);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const tabs = Query.default.fields(
     [
         { id: 'launch', title: 'cafe\u{301} 🚀 launch', host: 'github.com', tags: ['ﬁle', 'misc', '۴۲'], pinned: true },

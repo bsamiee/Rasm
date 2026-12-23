@@ -5,7 +5,7 @@ import { Array, Cause, Codegen, Config, Effect, FileSystem, Function, Number, Op
 import { Xml, Yaml } from 'effect/encoding';
 import type { PatternData } from 'justif/hyphenate/liang';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SOURCE = {
     repository: 'https://github.com/hyphenation/tex-hyphen.git',
@@ -14,7 +14,7 @@ const SOURCE = {
     headerEnds: [String.raw`\patterns`, '='.repeat(42)],
 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PatternFile = Schema.TemplateLiteralParser(['hyph-', Schema.String, '.pat.txt']);
 const Minimums = Schema.Struct({ left: Schema.Natural, right: Schema.Natural });
@@ -33,7 +33,7 @@ const decodeHeader = Schema.decodeUnknownEffect(Header);
 const decodeCodeMapping = Schema.decodeUnknownEffect(CodeMapping);
 const encodePattern = Schema.encodeEffect(PatternJson);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
     const [fs, path, cache] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('CACHE_DIR')]);

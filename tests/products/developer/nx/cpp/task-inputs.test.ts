@@ -4,17 +4,17 @@ import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/configured-tree';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\n';
 const CORE = { 'CMakeLists.txt': `${ROOT}add_subdirectory(libs/core)\n`, 'libs/core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n', 'libs/core/core.cpp': 'int one() { return 1; }\n' };
 const CHECKS = 'Checks: "-*,modernize-use-nullptr"\n';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const it = test.extend('hashed', ({ workspace }) =>
     async (project: string, target: string, files: Readonly<Record<string, string>>) =>
         workspace.hashed({ graph: await workspace.write(files).graph(cpp), project, target }));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
     it.for([

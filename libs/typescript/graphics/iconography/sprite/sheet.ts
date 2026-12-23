@@ -7,6 +7,11 @@ import { Master } from '#/source/master';
 import { SpriteSymbol } from '#/sprite/symbol';
 import { type Atrule, type CssNode, find, findAll, generate, type Identifier, ident, keyword, List, lexer, parse, type StringNode } from '#css-tree';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DEFINITION_ELEMENTS = new Set(['defs', ...['nonRendering', 'paintServer'].flatMap((group) => [...(_collections.elemsGroups[group] ?? [])])]).difference(new Set(['symbol']));
+const SPRITE_ATTRIBUTES = { xmlns: 'http://www.w3.org/2000/svg', width: '0', height: '0', 'aria-hidden': 'true', style: 'position:absolute;width:0;height:0;overflow:hidden' };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface RewriteContext {
@@ -20,16 +25,7 @@ interface RewriteContext {
     readonly keyframes: ReadonlySet<string>;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DEFINITION_ELEMENTS = new Set(['defs', ...['nonRendering', 'paintServer'].flatMap((group) => [...(_collections.elemsGroups[group] ?? [])])]).difference(new Set(['symbol']));
-const SPRITE_ATTRIBUTES = { xmlns: 'http://www.w3.org/2000/svg', width: '0', height: '0', 'aria-hidden': 'true', style: 'position:absolute;width:0;height:0;overflow:hidden' };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const SymbolName = Schema.String.check(Schema.isPattern(/^[\w\-.]+$/v));
-const decodeSymbolName = Schema.decodeOption(Schema.Tuple([SymbolName, SpriteSymbol.fields.id]));
-const decodePrefix = Schema.decodeOption(Schema.Union([Schema.Literal(''), SpriteSymbol.fields.id]));
 
 class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique symbol }>('SpriteSheet')({ svg: Schema.NonEmptyString, symbols: Schema.Record(SymbolName, SpriteSymbol).check(Schema.isMinProperties(1)) }) {
     static readonly build = Effect.fn('SpriteSheet.build')(function* (masters: Record.ReadonlyRecord<string, Master>, { prefix = '', optimize = false }: { readonly prefix?: string; readonly optimize?: boolean } = {}) {
@@ -120,6 +116,9 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSymbolName = Schema.decodeOption(Schema.Tuple([SymbolName, SpriteSymbol.fields.id]));
+const decodePrefix = Schema.decodeOption(Schema.Union([Schema.Literal(''), SpriteSymbol.fields.id]));
 
 const isKeyframes = ({ name }: Atrule): boolean => keyword(name).basename === 'keyframes';
 const isKeyframeToken = (node: CssNode): node is Identifier | StringNode => node.type === 'Identifier' || node.type === 'String';

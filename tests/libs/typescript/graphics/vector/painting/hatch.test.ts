@@ -5,7 +5,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Array, Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PATTERNS = { ANSI31: Hatch.make({ description: 'Iron and brick', families: [{ angle: Math.PI / 4, origin: Point.of(1, 2), offset: Point.of(-0.25, 0.5), dashes: [2, -1, 0] }] }) };
 

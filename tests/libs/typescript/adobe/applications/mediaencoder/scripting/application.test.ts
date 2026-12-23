@@ -6,7 +6,7 @@ import { Effect, Option, Struct } from 'effect';
 import { vi } from 'vitest';
 import { FakeMediaEncoder, mediaEncoderTestLayer } from '#/fake-media-encoder';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(mediaEncoderTestLayer, { buildPerTest: true })('MediaEncoder', (it) => {
     it.effect('answers a script returning a job with its group and batch item ids', () =>

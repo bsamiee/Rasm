@@ -6,15 +6,13 @@ import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Story } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const rows = ['A', 'B', 'C', 'D', 'E'];
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Reorder = Reorderable.of({ item: Schema.String, key: (item) => item, label: (item) => item });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'moves disjoint selections as one contiguous stable block',

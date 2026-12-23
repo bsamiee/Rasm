@@ -6,31 +6,23 @@ import type { Path } from '#/path';
 import { Point } from '#/primitives/point';
 import type { Region } from '#/region';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const RUPPERT = Math.asin(Math.SQRT1_2 / 2);
+const ORIENT_ERROR = (3 + 8 * globalThis.Number.EPSILON) * (globalThis.Number.EPSILON / 2);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Face = readonly [number, number, number];
 type Mesh = Pick<Triangulation, 'vertices' | 'indices' | 'constraints'>;
 type Edit = { readonly at: Point; readonly cuts: readonly number[]; readonly faces: readonly number[] };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const RUPPERT = Math.asin(Math.SQRT1_2 / 2);
-const ORIENT_ERROR = (3 + 8 * globalThis.Number.EPSILON) * (globalThis.Number.EPSILON / 2);
-const BY_ANGLE = Order.Struct({ angle: Number.Order });
-const BY_DEPTH = Order.Struct({ depth: Number.Order });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Quality extends Schema.Opaque<Quality, { readonly brand: unique symbol }>()(
     Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT)), Schema.withConstructorDefault(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) }),
 ) {}
 
 class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique symbol }>('Triangulation')({ vertices: Schema.Array(Point), indices: Schema.Array(Schema.Int), constraints: Schema.Int.pipe(Schema.Array, Schema.Array), deviation: Schema.Finite }) {
-    // --- [SCHEMAS]
-
     static readonly Quality = Quality;
-
-    // --- [CONSTRUCTORS]
 
     static readonly of = (region: Region, tolerance: typeof Path.Tolerance.Type): Triangulation => {
         const grid = PolygonKernel.grid([region.path]);
@@ -46,14 +38,15 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
         return seal(legalize(Mesh.conform({ vertices: rings.flat(), indices: indices.flat(), constraints })));
     };
 
-    // --- [OPERATIONS]
-
     refine(quality: Quality = Quality.make({})): Triangulation {
         return seal(Mesh.refine(this, quality));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const BY_ANGLE = Order.Struct({ angle: Number.Order });
+const BY_DEPTH = Order.Struct({ depth: Number.Order });
 
 const sides = <A>(cycle: readonly A[]): readonly (readonly [A, A])[] => Array.zip(cycle, Array.rotate(cycle, -1));
 

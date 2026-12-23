@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const layoutShift = async (page: Page, action: () => Promise<unknown>): Promise<number> => {
     await using observed = await page.evaluateHandle(() => {

@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
 import { Effect, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Completion.UriComponent, () => {
     it.effect(

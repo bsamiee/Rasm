@@ -6,7 +6,7 @@ import { wasmEncoders } from '@rasm/web-media/ingest/wasm-encoders';
 import { ByteSize, Effect } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'writes a JPEG XL codestream where the canvas cannot encode that format',

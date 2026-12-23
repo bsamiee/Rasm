@@ -12,11 +12,11 @@ import type { EditorState } from '#/editor/state';
 import { Labels } from '#/model/labels';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const entryRemoval = Labels.confirm('Remove entry');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const EntryList = Reorderable.of({ item: Schema.toType(Portfolio.Entry), key: Struct.get('id'), label: Labels.entryTitle });
 

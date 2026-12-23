@@ -6,7 +6,7 @@ import { Effect } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { HtmlServer } from 'effect/ui/html';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks, SiteCases.storedPlacements, SiteCases.carouselControls])(
     'server-renders $name into a valid HTML document without render failures',

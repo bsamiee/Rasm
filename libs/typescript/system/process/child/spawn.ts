@@ -32,8 +32,6 @@ const configure = (command: ChildProcess.Command, defaults: ChildProcess.Command
               }),
           );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const spawn = Object.assign(
     (target: readonly [program: string, ...args: readonly CommandLine.Word[]] | ChildProcess.Command, options: ChildProcess.CommandOptions = {}) =>
         Effect.flatMap(traceEnv, (traced) => configure(ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1), { ...options, extendEnv: options.extendEnv ?? true }), options, traced)),

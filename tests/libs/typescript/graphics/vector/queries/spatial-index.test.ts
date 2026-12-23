@@ -4,7 +4,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
 import { Array, Number, Option, Result, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: -20, maximum: 20 }));
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 20 }));

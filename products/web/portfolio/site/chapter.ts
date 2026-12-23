@@ -12,7 +12,7 @@ import { Portfolio } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const entrySchema: Schema.Codec<typeof Portfolio.Entry.Type> = Schema.toType(Portfolio.Entry);
 

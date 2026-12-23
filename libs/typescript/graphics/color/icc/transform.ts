@@ -6,15 +6,7 @@ import { ColorError } from '#/errors';
 import type { IccProfile } from '#/icc/profile';
 import { Raster } from '#/image/raster';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Build = (dataFormat: keyof typeof PATHS) => Result.Result<jsColorEngine.Transform, ColorError>;
-type Spaces = { readonly input: Option.Option<ColorSpace>; readonly output: Option.Option<ColorSpace> };
-type Marks = Pick<jsColorEngine.TransformOptions, 'lutGamutMode' | 'lutGamutLimit' | 'lutGamutMapScale' | 'lutGamutColor' | 'bakeLutGamut'>;
-
-type Alpha = Data.TaggedEnum<{ Added: object; Flattened: { readonly background: Color } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PATHS = { device: { buildLut: false, roundOutput: false }, int8: { buildLut: true }, int16: { buildLut: true } } as const satisfies Partial<Record<jsColorEngine.DataFormat, jsColorEngine.TransformOptions>>;
 
@@ -24,7 +16,13 @@ const LAYOUT = { Opaque: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', '
     readonly [K in Raster['channels']['_tag']]: Extract<Raster['channels'], { readonly _tag: K }>;
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Build = (dataFormat: keyof typeof PATHS) => Result.Result<jsColorEngine.Transform, ColorError>;
+type Spaces = { readonly input: Option.Option<ColorSpace>; readonly output: Option.Option<ColorSpace> };
+type Marks = Pick<jsColorEngine.TransformOptions, 'lutGamutMode' | 'lutGamutLimit' | 'lutGamutMapScale' | 'lutGamutColor' | 'bakeLutGamut'>;
+
+type Alpha = Data.TaggedEnum<{ Added: object; Flattened: { readonly background: Color } }>;
 
 const Integer = Schema.Union([Schema.Uint8Array, Schema.instanceOf<abstract new () => Uint8ClampedArray>(Uint8ClampedArray), Schema.instanceOf<abstract new () => Uint16Array>(Uint16Array)]);
 
@@ -34,11 +32,7 @@ const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const GamutCheck = Schema.TaggedUnion({ None: {}, Replace: { limit: Positive, color: Color }, Measure: { scale: Positive }, Overlay: { scale: Positive, color: Color } });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class IccTransform implements Disposable {
-    // --- [STATE]
-
     readonly #build: Build;
     readonly #device: jsColorEngine.Transform;
     readonly #spaces: Spaces;
@@ -65,8 +59,6 @@ class IccTransform implements Disposable {
     get hasLut(): boolean {
         return this.#device.hasLut() || this.#luts.values().some((lut) => Result.isSuccess(lut) && lut.success.hasLut());
     }
-
-    // --- [CONSTRUCTORS]
 
     static readonly Alpha = Data.taggedEnum<Alpha>();
 
@@ -105,8 +97,6 @@ class IccTransform implements Disposable {
 
     static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) =>
         IccTransform.#make((dataFormat) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { ...options, dataFormat }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }), { input: Option.none(), output: Option.none() });
-
-    // --- [OPERATIONS]
 
     convert(color: Color): Result.Result<Color, ColorError> {
         return Option.match(Option.all(this.#spaces), {

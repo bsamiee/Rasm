@@ -9,11 +9,9 @@ import { HttpClient, HttpClientRequest, HttpClientResponse, HttpTraceContext } f
 import { TestConsole } from 'effect/testing';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Line = Schema.fromJsonString(Schema.Struct({ severity_text: Schema.String, body: Schema.String, attributes: Schema.Record(Schema.String, Schema.Unknown) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const environment = (variables: Readonly<Record<string, string | undefined>>) =>
     Effect.sync(() => {
@@ -52,7 +50,7 @@ const printed = Effect.flatMap(
     Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line)),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'continues the trace and baggage of the environment',

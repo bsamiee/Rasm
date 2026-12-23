@@ -2,9 +2,12 @@ import { assert, expect, it } from '@effect/vitest';
 import { Locale } from '@rasm/format/locale';
 import { Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Tag = Schema.toCodecJson(Locale);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decode = Schema.decodeUnknownSync(Tag);
 
 // --- [TESTS] ---------------------------------------------------------------------------

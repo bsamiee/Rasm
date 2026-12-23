@@ -5,17 +5,15 @@ import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const spec = FocusStrip.Layout.make({ heroWidth: 200, neighborScale: 0.8, heroGap: 16, outerGap: 8, mode: 'spatial-anchor', slots: 5 });
 const rows = ['A', 'B', 'C', 'D', 'E'] as const;
 const strip = { items: rows.map((id) => ({ id, value: id, label: `Tab ${id}` })), label: 'Open tabs', layout: FocusStrip.Layout.make({ heroWidth: 160, neighborScale: 0.8, heroGap: 12, outerGap: 8, mode: 'spatial-anchor', slots: 3 }) };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Strip = FocusStrip.of(Schema.String);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('places hero at scale 1 and neighbors at neighborScale with compositor-only offsets', () => {
     const placed = FocusStrip.place(spec, { count: 3, active: 1 });

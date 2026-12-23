@@ -5,7 +5,7 @@ import { parse } from 'postcss';
 import type { Plugin } from 'vite';
 import type { Theme } from '#/theme';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NAME = `${manifest.name}/theme`;
 
@@ -29,7 +29,7 @@ const ENCODER = new TextEncoder();
 
 const DECODER = new TextDecoder();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ThemePlugin = (theme: Theme, options?: { readonly targets?: Targets | undefined }): Plugin => {
     const css = theme.toCss();

@@ -18,8 +18,6 @@ type Opener<Source> = (source: Source, password?: string) => Effect.Effect<PDFDo
 
 type PageResult<S extends Schema.Top> = Effect.Effect<S['Type'], typeof Failure.Type | RpcClientError.RpcClientError>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const NoSuchElement = Schema.instanceOf(Cause.NoSuchElementError, {
     expected: 'NoSuchElementError',
     toCodecJson: () => Schema.link<Cause.NoSuchElementError>()(Schema.TaggedStruct('NoSuchElementError', { message: Schema.String }), SchemaTransformation.transform({ decode: ({ message }) => new Cause.NoSuchElementError(message), encode: ({ message }) => ({ _tag: 'NoSuchElementError' as const, message }) })),
@@ -71,8 +69,6 @@ const Rpcs = RpcGroup.make(
     Rpc.make('Save', { payload: { ...Id, options: Schema.optional(Document.WriteOptions) }, success: Bytes, error: Failure }),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.make>[0], 'acquire'> | Omit<Parameters<typeof Pool.makeWithTTL>[0], 'acquire'>, engine?: typeof Engine.Type) {
     const initial = yield* RpcWorker.makeInitialMessage(Initial, Effect.succeed(Option.fromUndefinedOr(engine)));
     const acquire = RpcClient.make(Rpcs).pipe(Effect.provideServiceEffect(RpcClient.Protocol, RpcClient.makeProtocolWorker({ size: 1, concurrency: Number.Number.POSITIVE_INFINITY })), Effect.provideService(RpcWorker.InitialMessage, Effect.succeed(initial)));
@@ -99,14 +95,8 @@ const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.ma
     } as const;
 });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker/document-worker/DocumentWorker', { make }) {
-    // --- [CLIENT]
-
     static readonly spawn = () => new Worker(new URL('@rasm/pdf/worker/runner.worker', import.meta.url), { type: 'module' });
-
-    // --- [RUNNER]
 
     static readonly serve = (runtime: {
         readonly runner: Layer.Layer<WorkerRunner.WorkerRunnerPlatform>;

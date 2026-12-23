@@ -9,7 +9,7 @@ import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Array, ByteSize, Effect, FileSystem, Layer, Order, Stream } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/object-storage', () => {
     it('directory object writes and reads', ({ bench, random }) =>

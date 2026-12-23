@@ -11,7 +11,7 @@ import { Image } from 'mupdf';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(DocumentWorker, DocumentWorker.make({ size: 1 })).pipe(Layer.provide(nodeWorkerLayer(Runner.spawn)), Layer.merge(nodeFileSystemLayer)), { excludeTestServices: true })('DocumentWorker', (it) => {
     it.effect(

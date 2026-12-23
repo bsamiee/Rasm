@@ -31,8 +31,6 @@ const sticky = Mount.make('AppShellSticky', { args: { selector: Schema.optionalK
     });
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const AppShell = Object.assign(
     Html.component({ name: 'AppShell', props: Schema.Struct({ sticky: Schema.optionalKey(Schema.Struct({ selector: Schema.String, property: Schema.optionalKey(Schema.String) })) }), model: Schema.Null, message: Schema.Never, slots: ['header', 'main', 'footer'] }).make({
         init: () => null,

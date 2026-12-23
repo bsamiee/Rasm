@@ -3,7 +3,7 @@ import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BUILDERS = new Set(['logic', 'make']);
 const ARRAY_METHODS = new Set(['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted']);
@@ -19,8 +19,6 @@ const callable = (sourceCode: SourceCode, node: ESTree.Node | null | undefined) 
     const unwritten = declaration?.type === 'FunctionDeclaration' && Scopes.isFixed(binding) ? declaration : undefined;
     return Nodes.isCallable(value) ? value : unwritten;
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Components = {
     definitions: (sourceCode: SourceCode): readonly ESTree.Node[] => definitionCache.getOrInsertComputed(sourceCode.ast, () => Members.uses(sourceCode, { Component: ['define'], Html: ['component'], OpenTui: ['component'] })),

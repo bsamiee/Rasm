@@ -14,8 +14,6 @@ type Placed = { readonly page: number; readonly word: typeof Text.Word.Type; rea
 
 type Sample = { readonly bitmap: typeof Raster.Bitmap.Type; readonly x: number; readonly y: number };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Passage extends Schema.Opaque<Passage>()(Schema.Struct({ page: Schema.Natural, words: Schema.NonEmptyArray(Text.Word) })) {}
 
 const Passages = Schema.NonEmptyArray(Passage);
@@ -48,8 +46,6 @@ const passages = (items: readonly Placed[]): Option.Option<Array.NonEmptyReadonl
             ),
         ),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Comparison = {
     Passage,

@@ -5,7 +5,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, FileSystem, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

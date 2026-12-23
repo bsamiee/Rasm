@@ -4,18 +4,16 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 import { runRule } from '#/run-rule';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const library = { root: 'libs/library' };
 const file = joinPathFragments(library.root, 'package.json');
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const missingExports = (paths: readonly string[]) => paths.map((path) => ({ sourceProject: 'library', file, message: `exports names missing file ${joinPathFragments(library.root, path)}` }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('typescript', () => {
     it('reports dangling exact exports and directories and accepts conditional, shorthand, and pattern exports', async ({ workspace }) => {

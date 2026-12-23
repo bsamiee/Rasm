@@ -3,7 +3,7 @@ import { Array, Number, Option, Result, Struct } from 'effect';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const PolygonKernel = {
     fillRule: { nonzero: FillRule.NonZero, evenodd: FillRule.EvenOdd } as const satisfies Record<typeof Path.FillRule.Type, FillRule>,

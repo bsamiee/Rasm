@@ -7,7 +7,7 @@ import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
 import { Effect, FileSystem, Layer, Option, Path, Record } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const svgOf = (width: number, paint = 'currentColor') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${width}" fill="${paint}"><rect width="${width}" height="${width}"/></svg>`;
 const drawings = Effect.all([Master.parse(svgOf(16)), Master.parse(svgOf(24)), Master.parse(svgOf(32))]);

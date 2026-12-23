@@ -8,9 +8,9 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+const { it } = Workspace;
 
 const ROOT = { 'package.json': '{ "name": "root", "workspaces": ["libs/*", "libs/*/*"] }', 'package-lock.json': '' };
 const WORKSPACE = {
@@ -30,11 +30,9 @@ const WORKSPACE = {
     'libs/lib/src/index.ts': 'export {};\n',
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => data.targets);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { place: 'beside a package.json the root workspaces cover', root: 'libs/lib', manifest: 'package.json', checked: ['lib'] },

@@ -6,11 +6,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = test.extend('graph', { scope: 'file' }, ({ fileWorkspace, xcode, swiftpm }) =>
     fileWorkspace.write({ ...xcode, ...swiftpm({ 'packages/cli/Package.swift': 'let package = Package(name: "Cli", targets: [.executableTarget(name: "Cli")])\n' }), 'packages/cli/Sources/Cli/main.swift': 'print("cli")\n' }).graph(swiftPlugin, { outputPath: 'dist' }),
 );
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('writes each declared output of a build where swift build puts the product, writing nothing beside its scratch and cache paths', async ({ graph, fileWorkspace }) => {
     const { runs } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Cli', target: 'build' });

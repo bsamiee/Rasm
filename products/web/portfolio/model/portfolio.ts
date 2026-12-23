@@ -4,7 +4,7 @@ import { Asset } from '#/model/asset';
 import { Placement } from '#/model/placement';
 import { Prose } from '#/model/prose';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const defaulted = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Type'] & S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)), Schema.withConstructorDefault(Effect.succeed(value)));
 const Scale = Schema.Literals(['full', 'medium', 'small']);

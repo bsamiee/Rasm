@@ -5,7 +5,7 @@ import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Formatter, Predicate, Record, Struct } from 'effect';
 import { createFileMap } from 'nx/src/project-graph/file-map-utils';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const runRule = async <Options>(
     workspace: Workspace,

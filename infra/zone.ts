@@ -3,11 +3,11 @@ import { jsonStringify } from '@pulumi/pulumi';
 import { Record, Schema } from 'effect';
 import type { Inventory } from '#/inventory';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ZONE_SCOPE = 'com.cloudflare.api.account.zone';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePermissionGroup = Schema.decodeUnknownPromise(Schema.Struct({ id: Schema.NonEmptyString }));
 

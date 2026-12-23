@@ -5,12 +5,12 @@ import { ConfigProvider, Effect, Layer, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { GenericContainer, Wait } from 'testcontainers';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SETTINGS = { region: 'us-east-1', credentials: { accessKeyId: 'storage-access', secretAccessKey: 'storage-secret' }, forcePathStyle: true };
 const PORT = 9000;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const rustfs = Layer.unwrap(
     Effect.gen(function* () {

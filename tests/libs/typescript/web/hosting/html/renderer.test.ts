@@ -10,12 +10,10 @@ import { Cookies, HttpEffect, HttpServerResponse } from 'effect/http';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlHydrate } from 'effect/ui/html';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const NONCE_PLACEHOLDER = '__CSP_NONCE__';
 const SHELL = `<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="icon" href="/favicon.ico"><script type="module" src="/assets/main-4f2a.js" nonce="${NONCE_PLACEHOLDER}"></script></head><body><div id="app"><!--app-html--></div></body></html>`;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 class DrawingsProps extends Schema.Opaque<DrawingsProps>()(Schema.Struct({ title: Schema.String, sheet: Schema.String })) {}
 
@@ -26,8 +24,6 @@ const DrawingsPage = Html.component({ name: 'DrawingsPage', props: DrawingsProps
     view: (h) => h.main(h.h1(h.props.title), h.p(h.props.sheet)),
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const renderPage = Effect.fn('renderPage')(
     function* (props: DrawingsProps, options: Parameters<typeof Renderer.render>[2] = {}) {
         const response = HttpServerResponse.toWeb(yield* Renderer.render(DrawingsPage, props, { includeProps: true, ...options }));
@@ -36,7 +32,7 @@ const renderPage = Effect.fn('renderPage')(
     Effect.provide([Layer.effect(Renderer, Renderer.make({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) }, { noncePlaceholder: NONCE_PLACEHOLDER })), SecureRandom.layerWebCrypto]),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'renders valid HTML with escaped title text and preserves that text in hydration state',

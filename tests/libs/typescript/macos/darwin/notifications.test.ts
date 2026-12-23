@@ -5,13 +5,11 @@ import { Ffi } from '@rasm/darwin/ffi';
 import { Notifications } from '@rasm/darwin/notifications';
 import { Effect, Layer, Number, Stream } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FIRST = { name: 'org.example.first', token: 0x01_02_03_04 };
 const SECOND = { name: 'org.example.second', token: 0x05_06_07_08 };
 const TOKEN = 91;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const registering = Effect.gen(function* () {
     const [{ ffi, functions }, notifications] = yield* Effect.all([Ffi, Notifications]);
@@ -57,7 +55,7 @@ const connected = Effect.gen(function* () {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Notifications, Notifications.make).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Notifications', (suite) => {
     suite.effect(

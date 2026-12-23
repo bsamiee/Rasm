@@ -10,11 +10,9 @@ import { Renderer } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 import { vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 30, height: 3 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sampled = (sample: Parameters<typeof Progress.Sample.cases.Determinate.make>[0]) => Stream.concat(Stream.succeed(Progress.Sample.cases.Determinate.make(sample)), Stream.never);
 

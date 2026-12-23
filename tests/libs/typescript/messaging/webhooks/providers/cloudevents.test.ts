@@ -9,7 +9,7 @@ import { DateTime, Effect, Option, Redacted, Schema, Struct } from 'effect';
 import { Headers, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { webHandlerClient } from '#/web-handler-client';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const url = new URL('https://hooks.test/cloudevents');
@@ -18,11 +18,9 @@ const delivered = { specversion: '1.0', id: 'ce-2', source: 'https://events.exam
 const Json = Schema.fromJsonString(Schema.Json);
 const wire = Schema.encodeSync(Json)(delivered);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const post = (contentType: string) => HttpClientRequest.post(url).pipe(HttpClientRequest.bearerToken(token), HttpClientRequest.bodyText(wire, contentType));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'reads a structured event under a bearer token and keys the delivery by event id',

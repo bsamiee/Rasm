@@ -8,13 +8,10 @@ import { Array, DateTime, Effect, Match, MutableRef, Option } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const NEW_YEAR = DateTime.makeUnsafe('2026-01-01T00:00:00Z');
 const BUILD = { key: 'worker', name: 'build', command: ChildProcess.make('echo', ['hi']) };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const sessionOf = ({
     id = 'session-a',
     backing = FakeEngine.store(),
@@ -61,7 +58,7 @@ const sessionOf = ({
     };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Detached, () => {
     it.effect('starts a command owned by the running Claude process, found again by its key', () =>

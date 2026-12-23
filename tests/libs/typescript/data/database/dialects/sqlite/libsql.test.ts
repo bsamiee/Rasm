@@ -7,7 +7,7 @@ import { Table } from '@rasm/database/schema/table';
 import { Effect, Schema } from 'effect';
 import { SqlClient } from 'effect/sql';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const items = Table.make('items', { id: Schema.String, label: Schema.String });
 

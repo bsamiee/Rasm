@@ -2,13 +2,14 @@ import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic
 import { Cause, Clock, Context, Duration, Effect, Exit, Function, Metric, Predicate, Record, Schema, Stream, Struct, pipe } from 'effect';
 import { Series } from '#/series';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Tagged = Schema.Struct({ _tag: Schema.NonEmptyString });
-const tagged = Schema.is(Tagged);
-const reason = Schema.is(Schema.Struct({ reason: Tagged }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const tagged = Schema.is(Tagged);
+const reason = Schema.is(Schema.Struct({ reason: Tagged }));
 
 const errorType = (cause: Cause.Cause<unknown>, { unwrapReason = false, interrupted = 'canceled' } = {}) =>
     Cause.hasInterruptsOnly(cause) ? interrupted : pipe(Cause.squash(cause), (error) => (unwrapReason && reason(error) ? error.reason._tag : undefined) ?? (tagged(error) ? error._tag : undefined) ?? (Predicate.isError(error) && error.name.length > 0 ? error.name : ERROR_TYPE_VALUE_OTHER));

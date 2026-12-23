@@ -6,15 +6,15 @@ import { Template } from '#/ast/template';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Message = 'rejectedAutoRepeat' | 'rejectedFlex';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const AXES = { columns: ['grid-template-columns', 'grid-auto-columns'], rows: ['grid-template-rows', 'grid-auto-rows'] } as const;
 const AUTO_REPEAT = new Set(['auto-fill', 'auto-fit']);
 const SUBSTITUTIONS = new Set(['attr', 'env', 'var']);
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Message = 'rejectedAutoRepeat' | 'rejectedFlex';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -15,12 +15,7 @@ import { Tag } from '#/font/tag';
 import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Presentation = 'text' | 'emoji';
-type Aspect = Option.Option.Value<CharacterStyle['sizeAdjust']>['metric'];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONTAINERS: Record.ReadonlyRecord<string, (data: Uint8Array) => Promise<Uint8Array>> = { wOFF: woffDecode, wOF2: woff2Decode };
 const IDENTITY = ['digest', 'selection', 'instance'] as const;
@@ -29,7 +24,10 @@ const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
     [0xfe_0f, 'emoji'],
 ]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Presentation = 'text' | 'emoji';
+type Aspect = Option.Option.Value<CharacterStyle['sizeAdjust']>['metric'];
 
 class Identity extends Data.Class<{ readonly digest: string; readonly selection: (typeof Face.Source.Type)['postscriptName']; readonly instance: typeof Face.Instance.Type; readonly data: Uint8Array }> {
     [Equal.symbol](that: Equal.Equal) {
@@ -232,8 +230,6 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         return Hash.random(this);
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Faces extends Context.Service<Faces, { readonly digest: Digest.Digest['Service']; readonly faces: Cache.Cache<Identity, Face, TypographyError | SearchError | Schema.SchemaError> }>()('@rasm/typography/font/face/Faces') {}
 

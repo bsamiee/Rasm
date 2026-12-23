@@ -3,13 +3,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 import { runRule } from '#/run-rule';
 
-const { it } = Workspace;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const { it } = Workspace;
 
 const run = (target: Record<string, unknown> = {}) => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('targets', () => {
     it('checks base options that the default configuration overrides', async ({ workspace }) => {

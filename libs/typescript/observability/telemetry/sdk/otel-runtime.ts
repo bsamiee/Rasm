@@ -1,7 +1,7 @@
 import { context, logs, propagation, type TracerProvider, trace } from '@opentelemetry/api';
 import { Cause, type Duration, Effect, Function, Option, Predicate, Record, Result } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GLOBAL_API_KEY = Symbol.for('opentelemetry.js.api.1');
 
@@ -30,8 +30,6 @@ const slots = {
     propagation: { read: () => readGlobal('propagation'), disable: () => propagation.disable() },
     context: { read: () => readGlobal('context'), disable: () => context.disable() },
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const OtelRuntime = {
     slots,

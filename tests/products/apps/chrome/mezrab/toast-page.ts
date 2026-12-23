@@ -7,8 +7,6 @@ declare global {
     var shares: (PromiseWithResolvers<void> & { readonly data: ShareData })[];
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class ToastPage {
     static readonly test = ChromeExtension.test.extend<{ readonly toast: ToastPage }>({ toast: ({ page, extension }, use) => use(new ToastPage(page, extension)) });
 

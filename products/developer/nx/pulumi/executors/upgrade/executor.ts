@@ -7,7 +7,7 @@ import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, S
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { PulumiProject } from '#/project';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ dryRun: executor.dryRun }).annotate({
     description: `Moves ${PulumiProject.file} package versions and nx.metadata.pulumi asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release`,
@@ -23,7 +23,7 @@ const decodeReleases = Schema.decodeEffect(
     Schema.Struct({ ...ReleaseEntry.fields, discovered: Schema.DateTimeUtcFromString, assets: Schema.Array(Asset.pipe(Schema.encodeKeys({ url: 'browser_download_url' }))) }).pipe(Schema.encodeKeys({ version: 'tag_name', discovered: 'published_at' }), Schema.fromJsonString, Schema.Array),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);

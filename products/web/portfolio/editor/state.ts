@@ -7,7 +7,7 @@ import { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const RequestError = Schema.TaggedUnion({
     SchemaError: { issue: Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' }) },

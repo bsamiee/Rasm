@@ -14,7 +14,7 @@ import { Headers, HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServe
 import { TestClock } from 'effect/testing';
 import { webHandlerClient } from '#/web-handler-client';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const url = new URL('https://hooks.test/in');
@@ -35,12 +35,10 @@ const token = Redacted.make('ce-bearer-token');
 const cloudEventPayload = encoder.encode('{"specversion":"1.0","id":"ce-1","source":"https://events.sender.example/orders","type":"com.example.order.created","data":{"total":42}}');
 const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>]>> = { t1: [primarySecret], t2: [secondarySecret] };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const postJson = (bytes: Uint8Array) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(bytes, 'application/json'));
 const plainText = Sender.make({ endpoint: Tailscale, secrets: [tailscaleSecret], egress: Egress.permissive }).pipe(Effect.flatMap((sender) => sender.sign(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(tailscaleBody, 'text/plain')), 'id')));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { label: 'standard header timestamp', scheme: Scheme.standard },

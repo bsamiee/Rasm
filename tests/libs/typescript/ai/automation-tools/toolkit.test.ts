@@ -5,7 +5,14 @@ import { Deferred, Effect, Fiber, Option, Record, Result, Schema, Struct, Subscr
 import { McpSchema } from 'effect/ai';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeHandle = Schema.decodeUnknownEffect(Schema.Struct({ handle: Schema.String }));
+const decodeEarly = Schema.decodeUnknownEffect(Schema.Struct({ early: Schema.Struct({ tool: Schema.String, ended: Schema.JsonObject }) }));
+const decodeSubject = Schema.decodeUnknownEffect(Schema.Struct({ of: Schema.Struct({ description: Schema.String }) }));
+const isImage = Schema.is(McpSchema.ImageContent);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { instance, open } = SyntheticApplication;
 const command = { name: 'do javascript', code: 'miscdosc', parameters: [] };
@@ -13,16 +20,6 @@ const Dictionary = {
     absent: Installation.Dictionary.make({ suite: [], command: [command], class: [], 'record-type': [], 'value-type': [], enumeration: [] }),
     present: Installation.Dictionary.make({ suite: [], command: [command], class: [], 'record-type': [], 'value-type': [], enumeration: [], script: Option.some(command) }),
 };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeHandle = Schema.decodeUnknownEffect(Schema.Struct({ handle: Schema.String }));
-const decodeEarly = Schema.decodeUnknownEffect(Schema.Struct({ early: Schema.Struct({ tool: Schema.String, ended: Schema.JsonObject }) }));
-const decodeSubject = Schema.decodeUnknownEffect(Schema.Struct({ of: Schema.Struct({ description: Schema.String }) }));
-const isImage = Schema.is(McpSchema.ImageContent);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const listed = Effect.fnUntraced(function* (install: ReturnType<typeof AutomationTools.layer>) {
     const { client } = yield* open({ install });
     return Record.fromIterableBy((yield* client.listTools()).tools, Struct.get('name'));
@@ -34,7 +31,7 @@ const targeted = Effect.fnUntraced(function* (options: NonNullable<Parameters<ty
     return { running, call: (name: string, given: Readonly<Record<string, Schema.Json>>) => client.callTool({ name, arguments: { handle, ...given } }) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('adds each description given to the tool it names, and loads view always but diagnostics on demand', () =>
     Effect.gen(function* () {

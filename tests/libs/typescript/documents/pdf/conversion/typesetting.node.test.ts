@@ -9,7 +9,7 @@ import { DateTime, Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { qpdf } from '#/qpdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('typesetting', () => {
     it.effect(

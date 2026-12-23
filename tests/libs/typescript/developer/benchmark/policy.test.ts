@@ -4,15 +4,18 @@ import { Array, Effect, Number, Record, Struct, UndefinedOr } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { suiteOf } from '#/suite-builders';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const rounded = Number.round(12);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const micro = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1 });
 const host = new Policy({ alpha: 0.05, minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
-const rounded = Number.round(12);
 const exactCount = { samples: [1000], budget: 'instructions', sampling: 'exact' } as const;
 const timing = (rounds: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, unit = 'ns') => suiteOf([{ name: 'hot', metrics: { wall_ns: { rounds, unit } } }]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Policy, () => {
     it('matches Benjamini and Hochberg 1995 Table 1 and obeys monotonicity, permutation, and clamping laws', () => {

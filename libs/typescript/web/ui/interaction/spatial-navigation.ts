@@ -2,7 +2,7 @@ import { Array, Effect, Iterable, Number, Option, Predicate, Record, Result, Sch
 import { Command, Component, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DEFAULT_SCORING = { crossWeightX: 30, crossWeightY: 2, alignmentWeight: 5 } as const;
 
@@ -16,7 +16,9 @@ const INTERACTIVE_WIDGET_SELECTOR = [
 
 const MODES = { item: { holder: 'item', moves: true, activates: true }, cell: { holder: 'item', moves: true, cross: 'enter' }, widget: { holder: 'widget', moves: true }, entered: { holder: 'widget', cross: 'exit' }, within: { holder: 'widget' } } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const Item = Html.ref('SpatialNavigationItem', 'div');
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Edges = Pick<Html.Rect, 'top' | 'right' | 'bottom' | 'left'>;
 
@@ -61,19 +63,22 @@ const moves = {
 
 const crossings = { enter: { keys: ['Enter', 'F2'], pick: (_item: HTMLElement, widgets: () => Iterable<HTMLElement>) => Option.fromIterable(widgets()) }, exit: { keys: ['Escape'], pick: Option.some<HTMLElement> } };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Move = Schema.Literals(Struct.keys(moves));
 const Focus = Schema.Literals(Struct.keys(MODES));
 const Crossing = Schema.Literals(Struct.keys(crossings));
 const Message = UiSchema.TaggedEnum({ Pressed: { move: Move }, Crossed: { crossing: Crossing }, Focused: { index: Schema.Int }, Rested: { index: Schema.Int, focus: Focus }, Placed: { index: Schema.Int }, Activated: {} });
 const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int }, Activated: { index: Schema.Int } });
-const Item = Html.ref('SpatialNavigationItem', 'div');
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [KEYBOARD]
 
 const moveKeys = Move.literals.map((move) => ({ ...Struct.pick(moves[move], ['key', 'ctrl']), repeat: true, message: Message.Pressed({ move }) }));
 const activateKeys = ['Enter', ' '].map((key) => ({ key, shift: false, message: Message.Activated() }));
 
 const keyHandlers = Record.map(MODES, (m) => HtmlKeyboard.shortcuts([...('moves' in m ? moveKeys : []), ...('activates' in m ? activateKeys : []), ...('cross' in m ? crossings[m.cross].keys.map((key) => ({ key, whileTyping: true, message: Message.Crossed({ crossing: m.cross }) })) : [])]));
+
+// --- [FOCUS]
 
 const measured = <A>(host: { readonly measure: (el: Element) => Html.Rect }, node: Element, mark: string, project: (element: HTMLElement, rect: Html.Rect) => A) =>
     Iterable.filterMap(node.querySelectorAll<HTMLElement>(`[${mark}]`), (el) => {
@@ -107,7 +112,7 @@ const focusFrom = (at: number, pick: (host: { readonly measure: (el: Element) =>
         Effect.flatMap((target) => target.pipe(Option.map(reach), Effect.transposeOption, Effect.as(Component.noop))),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMMANDS]
 
 const Step = Command.make('SpatialNavigationStep', { args: { move: Move, at: Schema.Int } }, ({ move: key, at }) =>
     focusFrom(at, (host, from) => {
@@ -133,6 +138,8 @@ const Inspect = Command.make('SpatialNavigationInspect', { args: { index: Schema
         return yield* Option.match(redirect, { onNone: () => Effect.succeed(Message.Rested({ index, focus })), onSome: (target) => reach(target).pipe(Effect.as(Component.noop)) });
     }),
 );
+
+// --- [COMPONENT]
 
 const SpatialNavigation = Object.assign(
     Html.component({ name: 'SpatialNavigation', props: Schema.Struct({ focused: Schema.Int }), model: Schema.Struct({ focused: Schema.Int, focus: Focus }), message: Message, events: Events }).make({

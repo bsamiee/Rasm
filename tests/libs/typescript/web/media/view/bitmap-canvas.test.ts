@@ -7,14 +7,14 @@ import { HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { buffer } = Uint8Array.of(3, 8, 2);
 const props = { source: new Blob(['preview']), subject: 'thumb', alt: Alt.cases.Described.make({ text: 'Preview' }) };
 const decorative = Alt.cases.Decorative.make({});
 const canvas = Locator.tag('canvas');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('announces a described canvas as a named image and hides a decorative one', () => {
     const hidden = HtmlScene.start(BitmapCanvas, { ...props, alt: decorative }).current.get(canvas).attrs;

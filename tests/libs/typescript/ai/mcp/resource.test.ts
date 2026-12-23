@@ -4,21 +4,9 @@ import { Array, Cause, Effect, Filter, Layer, Number, Queue, Ref, Schema, Stream
 import { McpSchema, McpServer, type McpTest } from 'effect/ai';
 import { SampleServer } from '#/sample-server';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const URIS = { alpha: 'test://template/alpha/data', beta: 'test://template/beta/data', opal: 'test://template/opal/data', watched: 'test://watched-resource' } as const;
-const Siblings = new Map([
-    [undefined, ['fallback']],
-    [7, ['fern', 'fig', 'pine']],
-    [8, ['oak']],
-]);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const updatedUri = Filter.map(Filter.fromPredicateOption(Schema.decodeUnknownOption(Schema.Struct({ method: Schema.Literal(McpSchema.ResourceUpdatedNotification._tag), payload: McpSchema.ResourceUpdatedNotification.payloadSchema.mapFields(Struct.pick(['uri'])) }))), ({ payload }) => payload.uri);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const updatedUri = Filter.map(Filter.fromPredicateOption(Schema.decodeUnknownOption(Schema.Struct({ method: Schema.Literal(McpSchema.ResourceUpdatedNotification._tag), payload: McpSchema.ResourceUpdatedNotification.payloadSchema.mapFields(Struct.pick(['uri'])) }))), ({ payload }) => payload.uri);
 const updated = (client: McpTest.Client, until: string) =>
     Stream.fromQueue(client.notifications).pipe(
         Stream.filterMap(updatedUri),
@@ -27,7 +15,16 @@ const updated = (client: McpTest.Client, until: string) =>
         (uris) => SampleServer.awaited(uris, `no resources/updated notification names ${until}`),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const URIS = { alpha: 'test://template/alpha/data', beta: 'test://template/beta/data', opal: 'test://template/opal/data', watched: 'test://watched-resource' } as const;
+const Siblings = new Map([
+    [undefined, ['fallback']],
+    [7, ['fern', 'fig', 'pine']],
+    [8, ['oak']],
+]);
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('resources of the server', () => {
     it.live(

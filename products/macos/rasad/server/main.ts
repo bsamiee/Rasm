@@ -5,7 +5,7 @@ import { Cli } from '@rasm/mcp/cli.node';
 import { Layer } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Cli.run(
     AutomationTools.serve({

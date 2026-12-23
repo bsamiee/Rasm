@@ -5,7 +5,7 @@ import { Effect, Option, Schema } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(inDesignTestLayer, { buildPerTest: true })('Handlers.findChange', (it) => {
     it.effect.each([

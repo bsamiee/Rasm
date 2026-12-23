@@ -13,19 +13,19 @@ import { Server } from '@rasm/mcp/server';
 import { Array, Effect, Function, HashMap, Match, Option, Predicate, Ref, Result } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { container, control, entry, installation, instance, open, remembered, target } = SyntheticApplication;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const index = (elements: readonly Element[], map = InterfaceMap.empty) => new InterfaceIndex({ instance: instance.instance, tree: { sequence: 0, elements }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty() });
 const locator = (element: Parameters<typeof InterfaceIndex.open>[1]['element']) => ('locator' in element ? element.locator : undefined);
 const resolved = (held: InterfaceIndex, at: number | string) => Effect.fromResult(InterfaceIndex.resolve(held, at));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { container, control, entry, installation, instance, open, remembered, target } = SyntheticApplication;
+const index = (elements: readonly Element[], map = InterfaceMap.empty) => new InterfaceIndex({ instance: instance.instance, tree: { sequence: 0, elements }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty() });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
 const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known container', (operation) =>
     Effect.gen(function* () {

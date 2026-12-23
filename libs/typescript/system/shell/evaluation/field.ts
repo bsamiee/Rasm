@@ -2,25 +2,75 @@ import { Array, Chunk, Data, flow, Glob, HashSet, Match, Option, Predicate, pipe
 import { Origin } from '#/evaluation/origin';
 import type { Dialect } from '#/syntax/dialect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type SegmentInput = Data.TaggedEnum<{ Unknown: { origin: Origin }; Text: { text: string; glob: boolean; secret: boolean } }>;
-type Written = Extract<Piece, { readonly _tag: 'Text' | 'Wild' }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const separator = '';
 const magic = /[#\(\)*<>?\[\\\]^\|~]/v;
 const trailing = /(?<!\/)\/+$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
+type SegmentInput = Data.TaggedEnum<{ Unknown: { origin: Origin }; Text: { text: string; glob: boolean; secret: boolean } }>;
+type Written = Extract<Piece, { readonly _tag: 'Text' | 'Wild' }>;
 type Piece = Data.TaggedEnum<{ Text: { readonly text: string }; Wild: { readonly text: string }; Secret: { readonly text: Redacted.Redacted<string> }; Unknown: { readonly origin: Origin } }>;
-type Matching = Data.TaggedEnum<{ Paths: { readonly glob: Option.Option<Glob.Glob>; readonly unmatched: 'Kept' | 'Dropped' | 'Refused' }; Strings: { readonly glob: Option.Option<Glob.Glob> } }>;
+
 const Piece = Data.taggedEnum<Piece>();
+
+type Matching = Data.TaggedEnum<{ Paths: { readonly glob: Option.Option<Glob.Glob>; readonly unmatched: 'Kept' | 'Dropped' | 'Refused' }; Strings: { readonly glob: Option.Option<Glob.Glob> } }>;
+
 const Matching = Data.taggedEnum<Matching>();
 
 class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly matching: Option.Option<Matching> }> {
+    static known(text: string): Field {
+        return new Field({ pieces: [Piece.Text({ text })], matching: Option.none() });
+    }
+
+    static unknown(origin: Origin): Field {
+        return new Field({ pieces: [Piece.Unknown({ origin })], matching: Option.none() });
+    }
+
+    static substitute(text: string, found: readonly RegExpExecArray[], origin: Origin): Field {
+        const [end, cut] = Array.mapAccum(found, 0, (at, { index, 0: whole, groups }) => {
+            const literal = groups?.['literal'];
+            return [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), literal === undefined ? Piece.Unknown({ origin }) : Piece.Text({ text: literal })]] as const;
+        });
+        return new Field({ pieces: [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== ''), matching: Option.none() });
+    }
+
+    static fromSegments(segments: readonly SegmentInput[], { options, zsh }: Dialect, glob: Option.Option<Matching['_tag']>): Field {
+        const paths = Option.contains(glob, 'Paths');
+        const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
+        const bracket = active.indexOf('[');
+        const globbed = Option.isSome(glob) && (!paths || options.glob) && (/[*?]/v.test(active) || (zsh && active.includes('(')) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1));
+        const pieces = segments.map(
+            Match.type<SegmentInput>().pipe(
+                Match.tag('Unknown', ({ origin }) => Piece.Unknown({ origin })),
+                Match.when({ secret: true }, ({ text }) => Piece.Secret({ text: Redacted.make(text) })),
+                Match.when({ glob: true }, ({ text }) => (globbed ? Piece.Wild({ text }) : Piece.Text({ text }))),
+                Match.orElse(({ text }) => Piece.Text({ text })),
+            ),
+        );
+        const unsupported = !globbed || options.nocaseglob || (zsh && (options.extendedglob ? /[#\(\)^\|~]|\*{3}/v : /[\(\)\|]|\*{3}/v).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./v.test(active));
+        const compiled = unsupported
+            ? Option.none()
+            : pipe(
+                  pieces,
+                  Option.liftPredicate(Array.every(isWritten)),
+                  Option.map((written) => {
+                      const text = written.map(pattern).join('');
+                      const normalized = paths && (zsh || !options.globstar) ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsv, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text;
+                      return Glob.make(paths ? normalized : normalized.replaceAll('/', separator), { dot: !paths || options.dotglob });
+                  }),
+              );
+        const policies = [[options.nomatch, 'Refused'] as const, [options.nullglob, 'Dropped'] as const];
+        const unmatched = Option.match(
+            Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
+            { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
+        );
+        const matching = globbed ? Option.some(paths ? Matching.Paths({ glob: compiled, unmatched }) : Matching.Strings({ glob: compiled })) : Option.none();
+        return new Field({ pieces, matching });
+    }
+
     // --- [READING]
 
     get text(): Option.Option<string> {
@@ -92,8 +142,6 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         );
     }
 
-    // --- [MATCHING]
-
     matches(candidate: string): Option.Option<boolean> {
         return Option.match(this.matching, {
             onNone: () => Option.map(this.text, (text) => text === candidate),
@@ -133,58 +181,6 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const matching = Option.map(this.matching, Matching.$match({ Paths: ({ glob, unmatched }) => Matching.Paths({ glob: whole ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(head)}`, { dot: held.dot })) : Option.none(), unmatched }), Strings: (strings) => strings }));
         const pieces = text === '' ? rest : [Piece.Text({ text }), ...rest];
         return Option.exists(Array.head(this.pieces), Predicate.or(Piece.$is('Unknown'), Piece.$is('Secret'))) || Option.contains(this.text, '') ? this : new Field({ pieces, matching });
-    }
-
-    // --- [CONSTRUCTION]
-
-    static known(text: string): Field {
-        return new Field({ pieces: [Piece.Text({ text })], matching: Option.none() });
-    }
-
-    static unknown(origin: Origin): Field {
-        return new Field({ pieces: [Piece.Unknown({ origin })], matching: Option.none() });
-    }
-
-    static substitute(text: string, found: readonly RegExpExecArray[], origin: Origin): Field {
-        const [end, cut] = Array.mapAccum(found, 0, (at, { index, 0: whole, groups }) => {
-            const literal = groups?.['literal'];
-            return [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), literal === undefined ? Piece.Unknown({ origin }) : Piece.Text({ text: literal })]] as const;
-        });
-        return new Field({ pieces: [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== ''), matching: Option.none() });
-    }
-
-    static fromSegments(segments: readonly SegmentInput[], { options, zsh }: Dialect, glob: Option.Option<Matching['_tag']>): Field {
-        const paths = Option.contains(glob, 'Paths');
-        const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
-        const bracket = active.indexOf('[');
-        const globbed = Option.isSome(glob) && (!paths || options.glob) && (/[*?]/v.test(active) || (zsh && active.includes('(')) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1));
-        const pieces = segments.map(
-            Match.type<SegmentInput>().pipe(
-                Match.tag('Unknown', ({ origin }) => Piece.Unknown({ origin })),
-                Match.when({ secret: true }, ({ text }) => Piece.Secret({ text: Redacted.make(text) })),
-                Match.when({ glob: true }, ({ text }) => (globbed ? Piece.Wild({ text }) : Piece.Text({ text }))),
-                Match.orElse(({ text }) => Piece.Text({ text })),
-            ),
-        );
-        const unsupported = !globbed || options.nocaseglob || (zsh && (options.extendedglob ? /[#\(\)^\|~]|\*{3}/v : /[\(\)\|]|\*{3}/v).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./v.test(active));
-        const compiled = unsupported
-            ? Option.none()
-            : pipe(
-                  pieces,
-                  Option.liftPredicate(Array.every(isWritten)),
-                  Option.map((written) => {
-                      const text = written.map(pattern).join('');
-                      const normalized = paths && (zsh || !options.globstar) ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsv, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text;
-                      return Glob.make(paths ? normalized : normalized.replaceAll('/', separator), { dot: !paths || options.dotglob });
-                  }),
-              );
-        const policies = [[options.nomatch, 'Refused'] as const, [options.nullglob, 'Dropped'] as const];
-        const unmatched = Option.match(
-            Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
-            { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
-        );
-        const matching = globbed ? Option.some(paths ? Matching.Paths({ glob: compiled, unmatched }) : Matching.Strings({ glob: compiled })) : Option.none();
-        return new Field({ pieces, matching });
     }
 }
 

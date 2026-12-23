@@ -4,7 +4,7 @@ import { Component, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Portfolio } from '#/model/portfolio';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Bootstrap extends Schema.Opaque<Bootstrap>()(Schema.Struct({ published: Portfolio.Data, session: Session.State })) {}
 

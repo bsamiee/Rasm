@@ -8,6 +8,16 @@ import { Parameter } from '#/evaluation/parameter';
 import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ifsWhitespace = [' ', '\t', '\n'] as const;
+const limit = 10_000;
+const integral = /^[+\-]?\d+$/v;
+const spreads: Record.ReadonlyRecord<string, boolean> = { '@': true, '*': false };
+const escapes: Record.ReadonlyRecord<string, string> = { a: '\u0007', b: '\b', e: '\u001B', E: '\u001B', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
+const blank: Draft = { segments: Chunk.empty(), certain: false };
+const emptySplit: Splitting = { fields: Chunk.empty(), current: blank, edge: 'Start', exact: true };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Segment = Extract<Token, { readonly _tag: 'Text' | 'Unknown' }>;
@@ -20,12 +30,6 @@ type Frame = { readonly dialect: Dialect; readonly site: Site; readonly quoted: 
 type Carry = { readonly value: Parameter; readonly scope: Scope; readonly splice: Option.Option<readonly Token[]> };
 type Draft = { readonly segments: Chunk.Chunk<Segment>; readonly certain: boolean };
 type Braces = { readonly dialect: Dialect; readonly split: (node: Word | DblQuoted) => Option.Option<Word> };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ifsWhitespace = [' ', '\t', '\n'] as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 type Token = Data.TaggedEnum<{
     Text: { readonly text: string; readonly quoted: boolean; readonly split: boolean; readonly glob: boolean; readonly secret: boolean };
@@ -61,8 +65,6 @@ const separators = (scope: Scope): Option.Option<string> => Binding.$match(scope
 
 // --- [BRACES]
 
-const limit = 10_000;
-const integral = /^[+\-]?\d+$/v;
 const choose = (part: WordPart, braces: Braces): Alternatives =>
     Match.value(part).pipe(
         Match.when({ type: 'BraceExp', sequence: true }, (brace) => {
@@ -142,7 +144,6 @@ const alternate = (parts: readonly WordPart[], braces: Braces, pick: (part: Word
 
 // --- [PARAMETERS]
 
-const spreads: Record.ReadonlyRecord<string, boolean> = { '@': true, '*': false };
 const calculate = (expression: ArithmExpr | null, scope: Scope, frame: Frame) => Integer.evaluate(expression, scope, { dialect: frame.dialect, text: (word, from) => Tuple.evolve(expandWord(word, from, frame), [undefined, spell]) });
 const look = (exp: ParamExp, scope: Scope, frame: Frame): readonly [Scope, Parameter] => {
     const direct = Parameter.read(exp.param?.value ?? '', scope);
@@ -236,7 +237,6 @@ const operators = {
 
 // --- [WORDS]
 
-const escapes: Record.ReadonlyRecord<string, string> = { a: '\u0007', b: '\b', e: '\u001B', E: '\u001B', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
 const byte = (value: number) => `%${value.toString(16).padStart(2, '0')}`;
 const control = (character: string) => byte(character === '?' ? 0x7f : (character.codePointAt(0) ?? 0) & 0x1f);
 const ansi: Record.ReadonlyRecord<string, (escape: { readonly held: string; readonly dialect: Dialect }) => Option.Option<string>> = {
@@ -435,8 +435,6 @@ const expandWord = (word: Word | null | undefined, scope: Scope, frame: Frame): 
 
 // --- [FIELDS]
 
-const blank: Draft = { segments: Chunk.empty(), certain: false };
-const emptySplit: Splitting = { fields: Chunk.empty(), current: blank, edge: 'Start', exact: true };
 const scatters = (segment: Segment | undefined) => segment?._tag === 'Unknown' && segment.many;
 const append = (state: Splitting, segment: Segment): Splitting => {
     const { segments, certain } = state.current;
@@ -462,7 +460,7 @@ const push = (state: Splitting): Splitting => ({ ...state, fields: Chunk.append(
 const delimit = (state: Splitting): Splitting => ({ ...(state.edge === 'Closed' ? state : push(state)), edge: 'Separated' });
 const gather = (chunks: readonly Token[]): Draft => ({ segments: Chunk.fromIterable(chunks.values().filter((chunk): chunk is Segment => chunk._tag === 'Unknown' || (chunk._tag === 'Text' && chunk.text !== ''))), certain: true });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [EXPANSION]
 
 const quotes = (part: WordPart) => (part.type === 'SglQuoted' && !part.dollar && part.value === '') || (part.type === 'DblQuoted' && Array.isReadonlyArrayEmpty(part.parts));
 const positional = (part: WordPart): boolean => (part.type === 'ParamExp' && part.param?.value === '@') || (part.type === 'DblQuoted' && Option.exists(Array.last(part.parts), positional));

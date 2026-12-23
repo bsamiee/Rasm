@@ -1,5 +1,5 @@
 import { Switcher } from '#/switcher/view';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Switcher.run({ mode: 'overlay', key: location.hash.slice(1) });

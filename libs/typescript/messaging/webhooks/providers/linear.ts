@@ -2,7 +2,7 @@ import { Duration, Schema, Struct, Tuple } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const optionalJson = Schema.JsonObject.pipe(Schema.NullOr, Schema.optionalKey);
 const optionalString = Schema.String.pipe(Schema.NullOr, Schema.optionalKey);

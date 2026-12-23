@@ -4,12 +4,12 @@ import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Effect, Function, type Record } from 'effect';
 import { HttpServerRequest } from 'effect/http';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const refusal = (check: Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest>, { method = 'GET', headers }: { readonly method?: string; readonly headers: Record.ReadonlyRecord<string, string> }) =>
     check.pipe(Effect.match({ onFailure: ({ reason }) => reason, onSuccess: Function.constUndefined }), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://app.example/submit', { method, headers: { host: 'app.example', ...headers } }))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { method: 'GET', headers: { 'sec-fetch-site': 'cross-site' }, reason: undefined },

@@ -7,15 +7,14 @@ import type { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Frame = typeof FrameUnion.Type;
-type Fit = typeof Fit.Type;
 type Viewport = { readonly viewBox: Box; readonly size: Box['size']; readonly background: Option.Option<Color>; readonly placement: Option.Option<{ readonly scale: number; readonly origin: Point; readonly fit: Fit }> };
 type Canvas = Pick<Viewport, 'viewBox' | 'size'>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
 const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2));
+
+type Fit = typeof Fit.Type;
+
 const Fit = Schema.TaggedUnion({ Exact: {}, Snapped: { minimum: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) } });
 const EXACT = Fit.cases.Exact.make({});
 const Raster = { width: Pixels, background: Schema.optionalKey(Color.FromInput), fit: Fit.pipe(Schema.withDecodingDefaultKey(Effect.succeed(EXACT)), Schema.withConstructorDefault(Effect.succeed(EXACT))) };
@@ -27,13 +26,7 @@ const FrameUnion = Schema.TaggedUnion({
     Inscribed: { ...Raster, radius: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(1 / 2)) },
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const around = (center: Point, side: number): Box => Box.centered(Box.make({ ...center, width: 0, height: 0 }), side);
-
-const placed = ({ background, fit }: { readonly background?: Color; readonly fit: Fit }, { viewBox, size }: Canvas): Viewport => ({ viewBox, size, background: Option.fromUndefinedOr(background), placement: Option.some({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y), fit }) });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+type Frame = typeof FrameUnion.Type;
 
 const Frame = Object.assign(FrameUnion, {
     Fit,
@@ -68,6 +61,12 @@ const Frame = Object.assign(FrameUnion, {
         });
     },
 } as const);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const around = (center: Point, side: number): Box => Box.centered(Box.make({ ...center, width: 0, height: 0 }), side);
+
+const placed = ({ background, fit }: { readonly background?: Color; readonly fit: Fit }, { viewBox, size }: Canvas): Viewport => ({ viewBox, size, background: Option.fromUndefinedOr(background), placement: Option.some({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y), fit }) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
 import { Option, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('ShortcutNotation', () => {
     it.each([

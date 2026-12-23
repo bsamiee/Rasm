@@ -57,8 +57,6 @@ const open = (config: CliRendererConfig) =>
         ).pipe(Effect.andThen(Effect.promise(() => opened.closed))),
     ).pipe(Effect.map((renderer) => ({ renderer, closed: Effect.promise(() => renderer.closed) })));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const TuiHost = {
     layer,
     open,

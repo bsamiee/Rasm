@@ -24,8 +24,6 @@ const restore = Effect.fnUntraced(function* (root: string, tree: string) {
     yield* NxWorkspace.restore({ root, projectName, targetName, taskGraph: createTaskGraph(graph, {}, [projectName], [targetName], configuration, {}), ...(configuration !== undefined && { configurationName: configuration }) })(tree);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const runBenchmarks = <const Name extends string, const Modes extends readonly string[], E, R, E2 = never, R2 = never>({
     project,
     ecosystem,

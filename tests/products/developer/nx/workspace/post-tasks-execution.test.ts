@@ -12,7 +12,7 @@ import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'ef
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
 const { TYPE_BOOL, TYPE_DOUBLE, TYPE_FIXED64, TYPE_INT32, TYPE_MESSAGE, TYPE_SFIXED64, TYPE_STRING } = ProtobufDescriptorProto.FieldDescriptorProto_Type;
@@ -35,8 +35,6 @@ const OTEL_ENV_KEYS: readonly string[] = [
     'OTEL_SERVICE_VERSION',
     'GITHUB_STEP_SUMMARY',
 ];
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const KeyValue = Schema.Struct({ key: Schema.String, value: Schema.optionalKey(Schema.Struct({ stringValue: Schema.String })) });
 
@@ -151,8 +149,6 @@ const metricsRegistry = ProtobufDescriptor.make([
     },
 ]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const stubOtelEnv = (overrides: Record.ReadonlyRecord<string, string | undefined>) => {
     OTEL_ENV_KEYS.forEach((key) => {
         vi.stubEnv(key, undefined);
@@ -199,7 +195,7 @@ const startCollector = async () => {
     };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('postTasksExecution', () => {
     it.for([

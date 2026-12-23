@@ -3,11 +3,11 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const slide = 'data-carousel-slide';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Rested: { index: Schema.Int }, Requested: { index: Schema.Int } });
 
@@ -53,8 +53,6 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
         ),
     );
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Carousel = Html.component({ name: 'Carousel', props: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)), selected: Schema.Int }), model: Schema.Struct({ current: Schema.Int }), message: Message, events: Events, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
     init: ($) => ({ current: $.props.selected }),

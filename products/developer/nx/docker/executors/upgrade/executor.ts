@@ -6,16 +6,17 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Filter, flow, Number, Option, Order, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REFERENCE = /^(?<repository>[^@]+):(?<tag>\w[\w\-.]*)(?<digest>@[^@]+)?$/v;
-const NUMERIC_ORDER = Order.make(flow(new Intl.Collator('en', { numeric: true }).compare, Number.sign));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Images = Schema.fromJsonString(Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Record(Schema.String, Schema.String) }) }) }) }));
 
-// --- [EDITS] ----------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const NUMERIC_ORDER = Order.make(flow(new Intl.Collator('en', { numeric: true }).compare, Number.sign));
 
 const pins = <P extends { readonly at: string; readonly value: string }>(entries: readonly P[], render: (changed: readonly (P & { readonly to: string })[]) => string) => ({
     values: entries.map(Struct.get('value')),
@@ -25,7 +26,7 @@ const pins = <P extends { readonly at: string; readonly value: string }>(entries
     },
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const upgradeImages = executor(
     Schema.Struct({

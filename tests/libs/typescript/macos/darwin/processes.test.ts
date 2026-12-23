@@ -8,14 +8,12 @@ import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { ByteSize, DateTime, Duration, Effect, Layer, Option, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PID = 700;
 const IDENTITY = { pid: PID, started: DateTime.makeUnsafe('1970-01-01T00:01:40.123Z') };
 const { PROC_PIDTASKINFO, PROC_PIDLISTFDS, PROC_PIDVNODEPATHINFO, RUSAGE_INFO_V6 } = sdk.constants;
 const { kinfo_proc, proc_taskinfo, proc_fdinfo, proc_vnodepathinfo, rusage_info_v6 } = sdk.structs;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inspecting = Effect.fnUntraced(function* ({ seconds = 100n, invocation = Buffer.alloc(0) }: { readonly seconds?: bigint; readonly invocation?: Buffer } = {}) {
     const { functions } = yield* Ffi;
@@ -53,7 +51,7 @@ const inspecting = Effect.fnUntraced(function* ({ seconds = 100n, invocation = B
     return { functions, processes: yield* Processes.make };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.mergeAll(Layer.effect(CoreFoundation, CoreFoundation.make), Layer.mock(Notifications, {})).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Processes', (suite) => {
     suite.effect(

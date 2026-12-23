@@ -6,7 +6,7 @@ import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SCHEME = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
 const MIXED = 'Fixture.xcworkspace/xcshareddata/xcschemes/Viewer.xcscheme';
@@ -24,8 +24,6 @@ const built = (entries: readonly string[], tests = PLANNED) =>
 const tested = (targets: readonly object[]) => `${Formatter.formatJson({ configurations: [{ id: '8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4', name: 'Test Scheme Action', options: {} }], defaultOptions: { codeCoverage: false }, testTargets: targets, version: 1 }, { space: 2 })}\n`;
 const testTarget = (name: string) => ({ target: { containerPath: 'container:', identifier: name, name } });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const read = (tree: FsTree, file: string) => tree.read(file, 'utf-8') ?? '';
 
 const entries = (text: string) =>
@@ -38,8 +36,6 @@ const entries = (text: string) =>
     );
 
 const flagsByTarget = (list: Awaited<ReturnType<typeof entries>>) => Record.fromIterableWith(list, ({ attributes, references }) => [references[0]?.['BlueprintIdentifier'] ?? '', Struct.pick(attributes, FLAG_KEYS)]);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('tree', ({ workspace, swiftpm }) => {
     workspace.write({
@@ -57,6 +53,8 @@ const it = test.extend('tree', ({ workspace, swiftpm }) => {
     });
     return new FsTree(workspace.root, false);
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('package-schemes sync generator', () => {
     it('lists a build entry for each library and executable target the package declares, in declaration order, with the flags of the entry the scheme holds, and none for a system or test target', async ({ tree }) => {

@@ -6,11 +6,9 @@ import { hostValue } from '@rasm/testing/adobe/host-value';
 import { Effect } from 'effect';
 import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WRITTEN = hostValue<Parameters<typeof render>[1]>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhotoshop['Service']['app']['Document']>) => {
     const group = new app.Layer(12, document);
@@ -26,7 +24,7 @@ const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhot
     return [group, inner, target, sibling, uncle, outside] as const;
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(photoshopTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect.each([

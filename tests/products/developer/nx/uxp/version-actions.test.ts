@@ -7,11 +7,9 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema } from 'effect';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PROJECT = { name: 'com.example.panel', type: 'app', data: { root: 'panel' } } satisfies ProjectGraph['nodes'][string];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifest = (version: string) => `{\n\t"manifestVersion": 5,\n\t"id": "${PROJECT.name}",\n\t"name": "Panel",\n\t"version": "${version}",\n\t"host": { "app": "PS", "minVersion": "24.0.0" }\n}\n`;
 const versioned = async () => {
@@ -22,7 +20,7 @@ const versioned = async () => {
     return { tree, file, actions: await Workspace.versionActions(UxpVersionActions, { tree, graph: { nodes: { [name]: PROJECT }, dependencies: {} }, project: name }) };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.prop(
     'writes any stable version into the version field alone, keeping tabs and layout, and reads it back',

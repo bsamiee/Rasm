@@ -4,7 +4,7 @@ import { Array, DateTime, Deferred, Effect, Fiber, Layer, Ref } from 'effect';
 import { ChatThread } from 'effect/chat';
 import { TestClock } from 'effect/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(ThreadRunner, ThreadRunner.make), { buildPerTest: true })('ThreadRunner', (it) => {
     it.effect(

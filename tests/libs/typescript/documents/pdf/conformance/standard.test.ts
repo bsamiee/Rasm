@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Standard } from '@rasm/pdf/conformance/standard';
 import { DateTime, Option } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('conformance standards', () => {
     it.for([

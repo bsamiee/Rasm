@@ -5,7 +5,7 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { Option, Result, Schema } from 'effect';
 import { compose, rotate, scale, translate } from 'transformation-matrix';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Coordinate = Schema.Finite.check(Schema.isBetween({ minimum: -100, maximum: 100 }));
 const Factor = Schema.Finite.check(Schema.isBetween({ minimum: 0.25, maximum: 4 }));

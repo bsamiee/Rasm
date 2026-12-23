@@ -15,20 +15,9 @@ import type { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import type { Words } from '#/text/words';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Mechanism = typeof Mechanism.Type;
-type Class = typeof CharacterClass.Type;
-type Positions = Extract<CharacterStyle['spacingTrim'], { readonly _tag: 'Positions' }>;
-type Spaced = Extract<CharacterStyle['autospace']['spacing'], { readonly _tag: 'Spaced' }>;
-type Item = { readonly face: Face; readonly font: ReturnType<typeof Variations.font>; readonly synthesis: typeof Face.Synthesis.Type; readonly run: typeof ShapedText.Run.Type; readonly style: CharacterStyle; readonly script: ScriptRun; readonly words: Words };
-type Unit = { readonly span: Span; readonly codePoint: number; readonly kind: Class; readonly size: number; readonly level: number };
-type Lever = { readonly mechanism: Mechanism; readonly capacity: number; readonly take: (state: Justification, amount: number) => Justification };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SEPARATORS = GeneralCategoryGroup.separator();
-const CLUSTERS = Function.memoize((words: Words) => new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(words.text));
 const TOGGLES = [0, 1] as const;
 const F2DOT14 = 2 ** 14;
 const WIDTHS = new Set(['halt', 'hwid', 'palt', 'pwid', 'qwid', 'twid', 'valt', 'vhal', 'vpal']);
@@ -73,7 +62,15 @@ const CATEGORIES: Record<ScriptRun['spacing'], { readonly spaces: (paragraph: Pa
     other: { spaces: ({ priority: { word, letter } }) => ({ word: [word], letter: [letter] }) },
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Class = typeof CharacterClass.Type;
+type Positions = Extract<CharacterStyle['spacingTrim'], { readonly _tag: 'Positions' }>;
+type Spaced = Extract<CharacterStyle['autospace']['spacing'], { readonly _tag: 'Spaced' }>;
+type Item = { readonly face: Face; readonly font: ReturnType<typeof Variations.font>; readonly synthesis: typeof Face.Synthesis.Type; readonly run: typeof ShapedText.Run.Type; readonly style: CharacterStyle; readonly script: ScriptRun; readonly words: Words };
+type Unit = { readonly span: Span; readonly codePoint: number; readonly kind: Class; readonly size: number; readonly level: number };
+type Lever = { readonly mechanism: Mechanism; readonly capacity: number; readonly take: (state: Justification, amount: number) => Justification };
+type Mechanism = typeof Mechanism.Type;
 
 const Mechanism = Schema.Literals([...Struct.keys(ParagraphStyle.fields.priority.schema.fields), 'kashida']);
 class Justification extends Data.Class<
@@ -228,6 +225,7 @@ class Justification extends Data.Class<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const CLUSTERS = Function.memoize((words: Words) => new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(words.text));
 const alternate = (style: CharacterStyle) => Option.filter(Record.get(style.features, Layout.justificationAlternates), Number.isGreaterThan(0));
 const rescaled = (glyph: ShapedText['glyphs'][number], ratio: number): ShapedText['glyphs'][number] => ({ ...glyph, xOffset: glyph.xOffset * ratio, scale: { ...glyph.scale, x: glyph.scale.x * ratio }, extents: Option.map(glyph.extents, (box) => ({ ...box, xBearing: box.xBearing * ratio, width: box.width * ratio })) });
 const isWordSpace = (text: string, cluster: number) => CharacterStyle.separators.has(text.codePointAt(cluster) ?? 0);

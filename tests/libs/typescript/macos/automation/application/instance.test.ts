@@ -5,11 +5,14 @@ import { Result, Schema, Struct } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const target = { url: new URL('file:///Applications/Canvas.app'), identifier: 'example.canvas' };
 const decodeInstance = Schema.decodeSync(Instance.fields.instance);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const target = { url: new URL('file:///Applications/Canvas.app'), identifier: 'example.canvas' };
 const instance = (identity: string, fields: Partial<Pick<Instance, 'state' | 'url' | 'identifier'>> = {}) => Instance.make({ ...target, state: { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] }, ...fields, instance: decodeInstance(identity), listeningPorts: Result.succeed([]) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Instance.forApplication', () => {
     const own = instance('10@100');

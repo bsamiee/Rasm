@@ -7,7 +7,7 @@ import { Sender } from '@rasm/webhooks/sender';
 import { Array, DateTime, Effect, Function, Option, Record, Redacted, Ref, Schema, Struct } from 'effect';
 import { webHandlerClient } from '#/web-handler-client';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const secret = Redacted.make('tskey-webhook-kExample1CNTRL-0123456789abcdef');
@@ -36,7 +36,7 @@ const samples = {
     Role: [{ ...envelope, type: 'userRoleUpdated', data: { user: 'alice@example.com', url: 'https://console.tailscale.com/admin/users', actor: 'admin@example.com', oldRoles: ['Member'], newRoles: ['Member', 'IT admin'] } }],
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each(Record.toEntries(samples))(
     'decodes the Tailscale %s wire event family',

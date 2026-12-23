@@ -7,19 +7,17 @@ import { Theme } from '@rasm/web-ui/theme';
 import { Array, Duration, Effect, Number, Schema } from 'effect';
 import { cdp, page } from 'vitest/browser';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const motion = { base: Duration.millis(200), ratio: 3, steps: 3, bounce: 0.4 };
 const type = TypeScale.make({ progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' }, range: { negative: 0, positive: 1 }, leading: [{ size: 16, ratio: 1.5 }], tracking: [{ size: 16, em: 0 }] });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const lengthOf = (element: HTMLElement, token: string) => {
     element.style.setProperty('width', `var(${token})`);
     return globalThis.Number.parseFloat(getComputedStyle(element).width);
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { width: 280, lengths: { '--space-s': 16, '--space-3xs-l': 2, '--text-0': 16, '--text-1': 19.2, '--radius': 8 } },

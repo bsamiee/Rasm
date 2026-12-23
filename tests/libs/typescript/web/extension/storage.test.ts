@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect';
 import { expect, vi } from 'vitest';
 import { it } from '#/unpacked-extension';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { stored: { visits: { drawings: 3 } }, expected: [{ drawings: 3 }] },

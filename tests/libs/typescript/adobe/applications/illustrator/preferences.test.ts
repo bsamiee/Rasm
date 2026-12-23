@@ -5,11 +5,11 @@ import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Option } from 'effect';
 import { installIllustrator } from '#/install-illustrator';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SETTINGS = { 'Adobe Illustrator Prefs': '/plugin { /AIMCPServer { /AuthToken [ 9 696c73745f74657374 ] } /KBSCShortcutFile { /IsPreset 1 /FileName [ 20 496c6c7573747261746f722044656661756c7473 ] } }' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('readPreferences', (suite) => {
     suite.effect(

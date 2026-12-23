@@ -36,11 +36,7 @@ import { blend, modeRgb, useMode } from 'culori/fn';
 import { Array, Boolean, Effect, Filter, Function, Iterable, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import { ColorError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly method: GamutMapMethod; readonly space?: never };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const POWERLESS = 1e-5;
 const HSL_SPACES: ReadonlySet<ColorSpace> = new Set([spaces.HSL, spaces.HSL_P3, spaces.HSL_REC2020]);
@@ -60,7 +56,9 @@ const CONTRAST_HANDLERS = {
     ...Record.map({ Michelson: contrastMichelson, Weber: contrastWeber, Lstar: contrastLstar, DeltaPhi: contrastDeltaPhi }, (fn) => (bg: Color, fg: Color) => fn(bg.toPlain(), fg.toPlain())),
 } as const satisfies Record<Algorithms, (bg: Color, fg: Color) => number>;
 
-// --- [SPACES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly method: GamutMapMethod; readonly space?: never };
 
 const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, engine: { readonly oklch?: GamutRelativeColorSpace; readonly okhsl?: ColorSpace; readonly okhsv?: ColorSpace } = {}) => {
     const oklchId = `${spaces.OKLCH.id}-${space.id}`;
@@ -93,8 +91,6 @@ const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, engine: { readon
     };
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Color')({
     space: Schema.String.pipe(
         Schema.decodeTo(Schema.instanceOf(ColorSpace), {
@@ -105,8 +101,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     coords: Schema.Tuple([Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite)]),
     alpha: Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
 }) {
-    // --- [SCHEMAS]
-
     static readonly Contrast = Schema.Struct(Struct.Record(Struct.keys(CONTRAST_HANDLERS), Schema.optionalKey(Schema.Finite)));
 
     static readonly Css = Schema.String.pipe(
@@ -129,8 +123,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     static readonly Difference = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'colorjs deltaE method' }));
 
-    // --- [GAMUTS]
-
     static readonly gamuts = {
         sRGB: relativeTo(spaces.sRGB, sRGBGamut, { oklch: spaces.OKLCH_sRGB, okhsl: spaces.Okhsl, okhsv: spaces.Okhsv }),
         P3: relativeTo(spaces.P3, DisplayP3Gamut, { oklch: spaces.OKLCH_P3 }),
@@ -138,13 +130,9 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         REC_2020: relativeTo(spaces.REC_2020, Rec2020Gamut, { oklch: spaces.OKLCH_REC_2020 }),
     };
 
-    // --- [STANDARDS]
-
     static readonly levels = { body: { WCAG21: 7, APCA: 75 }, text: { WCAG21: 4.5, APCA: 60 }, large: { WCAG21: 3, APCA: 45 }, ui: { WCAG21: 3, APCA: 30 } } as const satisfies Record<string, typeof Color.Contrast.Type>;
 
     static readonly jnd = 0.02;
-
-    // --- [CONSTRUCTORS]
 
     static readonly clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
 
@@ -432,12 +420,6 @@ const bisect = <A>(curve: (position: number) => A, accepts: (value: A) => boolea
         return accepts(probe) ? { pass: middle, fail: bounds.fail, best: probe } : { ...bounds, fail: middle };
     }).best;
 
-[...Record.values(spaces), ...Record.values(Color.gamuts).flatMap(({ oklch, okhsl, okhsv }) => [oklch, okhsl, okhsv])]
-    .filter((space) => !Record.has(ColorSpace.registry, space.id))
-    .forEach((space) => {
-        ColorSpace.register(space);
-    });
-
 const finite = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
 
 const sanitized = (space: ColorSpace, coords: readonly (number | null | undefined)[], alpha: number | null | undefined): Color => Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) }, { disableChecks: true });
@@ -495,6 +477,14 @@ const carried = (color: Color, space: ColorSpace): Color => {
 };
 
 const filled = ({ coords: [first, second, third], alpha }: Color, { coords: [x, y, z], alpha: opacity }: Color) => ({ coords: [first ?? x, second ?? y, third ?? z], alpha: alpha ?? opacity });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[...Record.values(spaces), ...Record.values(Color.gamuts).flatMap(({ oklch, okhsl, okhsv }) => [oklch, okhsl, okhsv])]
+    .filter((space) => !Record.has(ColorSpace.registry, space.id))
+    .forEach((space) => {
+        ColorSpace.register(space);
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

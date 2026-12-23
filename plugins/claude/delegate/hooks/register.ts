@@ -7,14 +7,14 @@ import { ProcessTree } from '@rasm/process/tree';
 import type { AgentReportResult, AgentStatus, On, ToolCallResult } from 'claude-code';
 import { Array, ByteSize, Cache, Channel, Context, DateTime, Duration, Effect, Equal, Exit, FileSystem, Filter, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const QUIET = { every: Duration.minutes(5), after: Duration.minutes(20) } as const;
 const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/v } as const;
 const FORMAT = new Format({});
 const LIVE: ReadonlySet<AgentStatus> = new Set(['pending', 'running', 'waiting', 'idle']);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Run extends Schema.Opaque<Run>()(
     Schema.Struct({
@@ -31,6 +31,30 @@ const decodeLaunched = Schema.decodeUnknownOption(Engine.Launched);
 const decodeFields = Schema.decodeEffect(FieldsJson);
 const readFields = Schema.decodeOption(FieldsJson);
 const isFields = Schema.is(Fields);
+
+class Runner extends Context.Service<Runner>()('@rasm/delegate/hooks/register/Runner', {
+    make: Effect.gen(function* () {
+        const engine = yield* Engine;
+        const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
+        const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero) });
+        return {
+            tool,
+            agent,
+            runner: (loop: Option.Option<string>) =>
+                loop.pipe(
+                    Option.map((id) => Cache.get(types, id)),
+                    Effect.transposeOption,
+                    Effect.map((found) =>
+                        found.pipe(
+                            Option.flatten,
+                            Option.filter(({ type }) => type === agent),
+                            Option.map(Struct.get('id')),
+                        ),
+                    ),
+                ),
+        };
+    }),
+}) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -80,31 +104,7 @@ const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): 
         ),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-class Runner extends Context.Service<Runner>()('@rasm/delegate/hooks/register/Runner', {
-    make: Effect.gen(function* () {
-        const engine = yield* Engine;
-        const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
-        const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero) });
-        return {
-            tool,
-            agent,
-            runner: (loop: Option.Option<string>) =>
-                loop.pipe(
-                    Option.map((id) => Cache.get(types, id)),
-                    Effect.transposeOption,
-                    Effect.map((found) =>
-                        found.pipe(
-                            Option.flatten,
-                            Option.filter(({ type }) => type === agent),
-                            Option.map(Struct.get('id')),
-                        ),
-                    ),
-                ),
-        };
-    }),
-}) {}
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {

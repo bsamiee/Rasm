@@ -4,9 +4,11 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { expect } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.for([
     { manifest: 'a Manifest V2 extension', text: '{ "manifest_version": 2, "name": "Legacy", "version": "1.0.0" }' },

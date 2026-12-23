@@ -5,12 +5,12 @@ import { SchemaRegistryError } from '@rasm/schema-registry/errors';
 import { Framing } from '@rasm/schema-registry/framing';
 import { Result } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const TOPIC = 'ledger';
 const PAYLOAD = Buffer.from('deadbeef', 'hex');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('confluent V0: protobuf nested indexes travel between the network-byte-order ID and the payload', () => {
     const indexes = [1, 64];

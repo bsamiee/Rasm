@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 vi.mock<unknown>(import('adobe:indesign'), () => {
     class Enumerator {

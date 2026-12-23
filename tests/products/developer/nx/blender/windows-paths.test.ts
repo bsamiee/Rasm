@@ -5,6 +5,8 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { it } = Workspace;
 
 vi.mock(import('node:path'), async (actual) => {
@@ -12,7 +14,7 @@ vi.mock(import('node:path'), async (actual) => {
     return win32Path(await actual());
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('states workspace-relative posix paths for an extension, its probe, and its mirrored suite', async ({ workspace }) => {
     workspace.write({

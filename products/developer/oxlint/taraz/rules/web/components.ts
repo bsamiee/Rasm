@@ -6,7 +6,7 @@ import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RERUN = ['head', 'onPropsChange', 'parts', 'subscriptions', 'update', 'view'];
 const INTL = new Set(['Intl', 'globalThis', 'window', 'self']);

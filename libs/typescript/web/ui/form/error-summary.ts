@@ -5,13 +5,11 @@ import { Button } from 'effect/ui/kit';
 import { FormField } from '#/form/field';
 import { Messages } from '#/messages';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
+// --- [VALUES] --------------------------------------------------------------------------
 
 const Root = Html.ref('ErrorSummary', 'div');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ErrorSummaryMessage = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: FormField.Path } });
 
@@ -19,11 +17,11 @@ const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: FormField.Pat
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
+
 const lines = Function.memoize((issue: SchemaIssue.Issue): readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] =>
     Array.dedupe(formatter(issue).issues.map(({ path = [], message }) => ({ path: path.map((segment) => (Predicate.hasProperty(segment, 'key') ? segment.key : segment)), message }))),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ErrorSummary = Object.assign(
     Html.component({

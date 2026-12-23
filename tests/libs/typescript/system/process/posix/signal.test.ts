@@ -4,6 +4,8 @@ import { assertSome } from '@effect/vitest/utils';
 import { Signal } from '@rasm/process/posix/signal';
 import { Option, Schema, Struct } from 'effect';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const signals = Struct.keys(constants.signals);
 
 // --- [TESTS] ---------------------------------------------------------------------------

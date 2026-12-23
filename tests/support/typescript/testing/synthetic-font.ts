@@ -52,8 +52,6 @@ const named = (names: Readonly<Record<number, string>>) => {
     return [0, strings.length, 6 + strings.length * 12, ...records.flat(), ...strings.map(([, text]) => text)];
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const syntheticFont = (outlines: Uint8Array | Parameters<typeof drawn>[0] = {}, { names, tables = {} }: { readonly names?: Parameters<typeof named>[0]; readonly tables?: Readonly<Record<string, Parameters<typeof encoded>[0]>> } = {}): Uint8Array => {
     const source = Buffer.from(outlines instanceof Uint8Array ? outlines : new Uint8Array(drawn(outlines)));
     const held = Array.makeBy(source.readUInt16BE(4), (index) => {

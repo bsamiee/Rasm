@@ -10,7 +10,7 @@ import { Formatter, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PROJECTS = ['libs/Core/Core.csproj', 'apps/Tool/Tool.csproj', 'tests/Core.Tests/Core.Tests.csproj', 'tests/Win.Tests/Win.Tests.csproj'] as const;
 const FILES = {
@@ -22,8 +22,6 @@ const FILES = {
     'tests/Core.Tests/Core.Tests.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <IsTestProject>true</IsTestProject>\n    <IsPackable>false</IsPackable>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include="../../libs/Core/Core.csproj" />\n  </ItemGroup>\n</Project>\n',
     'tests/Win.Tests/Win.Tests.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0-windows</TargetFramework>\n    <IsPublishable>false</IsPublishable>\n    <IsTestProject>true</IsTestProject>\n    <IsPackable>false</IsPackable>\n  </PropertyGroup>\n</Project>\n',
 };
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Properties = Schema.Struct({
     MSBuildProjectName: Schema.String,
@@ -39,8 +37,6 @@ const Properties = Schema.Struct({
 });
 const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }).pipe(Schema.encodeKeys({ properties: 'Properties', items: 'Items' })));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const evaluated = (workspace: Workspace, file: string, configuration: string) =>
     Schema.decodeSync(Evaluated)(execFileSync(...workspace.spawned('dotnet', ['msbuild', file, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' })));
 
@@ -49,8 +45,6 @@ const folders = (workspace: Workspace, configuration: string) => {
     const { properties } = evaluated(workspace, file, configuration);
     return new Set(Record.values(Struct.pick(properties, ['OutputPath', 'IntermediateOutputPath', 'PublishDir'])).map((path) => posix.normalize(relative(workspace.root, posix.resolve(workspace.root, posix.dirname(file), path.replaceAll('\\', '/')))).replace(/\/$/v, '')));
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test
     .extend('analyzed', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(FILES).graph(plugin) }))
@@ -71,6 +65,8 @@ const it = test
                     : [],
         };
     });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('MsbuildAnalyzer evaluation of a workspace', () => {
     it.for(PROJECTS)('gives %s the name, projectType, targets, metadata.platforms, bare release tag, and edges MSBuild evaluates it to', (file, { analyzed: { workspace, graph } }) => {

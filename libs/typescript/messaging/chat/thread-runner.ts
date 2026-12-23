@@ -1,7 +1,7 @@
 import { Context, DateTime, Effect, Latch, Option, RcMap, Ref, Scope, Semaphore } from 'effect';
 import type { ChatThread } from 'effect/chat';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/thread-runner/ThreadRunner', {
     make: Effect.gen(function* () {

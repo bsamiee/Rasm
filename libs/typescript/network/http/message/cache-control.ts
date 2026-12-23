@@ -1,7 +1,7 @@
 import { Array, Duration, Effect, flow, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
 import { parseDictionary, serializeDictionary, Token } from 'structured-headers';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Delta = Schema.Union([Schema.Natural, Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.numberFromString))]).pipe(
     Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })),
@@ -35,11 +35,7 @@ class CacheControl extends Schema.Opaque<CacheControl>()(
         ),
     ),
 ) {
-    // --- [VALUES]
-
     static readonly noStore: CacheControl = { private: true, 'no-store': true };
-
-    // --- [STORAGE]
 
     static readonly isShared = (directives: CacheControl) => directives['no-store'] !== true && directives.private !== true;
 }

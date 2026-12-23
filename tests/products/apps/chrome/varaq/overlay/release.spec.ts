@@ -1,11 +1,11 @@
 import { expect } from '@playwright/test';
 import { SwitcherPage } from '#/switcher-page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('switches to the selected tab when the modifier is released inside a cross-origin subframe', async ({ page, context, switcher }) => {
     await switcher.site('https://peer.test/', 'Peer');

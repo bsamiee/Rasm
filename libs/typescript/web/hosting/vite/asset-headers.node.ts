@@ -3,7 +3,7 @@ import { Record, Schema } from 'effect';
 import type { Plugin } from 'vite';
 import { App } from '#/app';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodePolicy = Schema.encodeSync(CacheControl);
 

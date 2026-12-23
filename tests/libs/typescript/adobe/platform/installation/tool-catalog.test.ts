@@ -4,7 +4,11 @@ import { assert, describe, it } from '@effect/vitest';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CATALOGS = [
     {
@@ -21,12 +25,6 @@ const CATALOGS = [
     { meta: { host: 'ilst' }, items: [{ name: 'Paintbrush Tool', itemId: 'Adobe Brush Tool', context: { trigger: 'tool_technique' }, cmHelpXDetail: [{ id: 'illustrator/using/tool-techniques/paintbrush-tool' }] }] },
 ];
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const installCatalogs = Effect.fnUntraced(function* (catalogs: readonly unknown[]) {
     const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const bundle = path.join(yield* files.makeTempDirectoryScoped(), 'Adobe Sketch.app');
@@ -42,7 +40,7 @@ const installCatalogs = Effect.fnUntraced(function* (catalogs: readonly unknown[
     return pathToFileURL(`${bundle}/`);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(readToolCatalog, () => {
     it.effect.each([

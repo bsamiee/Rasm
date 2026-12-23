@@ -18,12 +18,14 @@ const unpacked = async (archive: string) => {
     );
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = {}) => {
     const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: '@scope/app', targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
     await packageArchive(options, workspace.context({ graph, project: '@scope/app', target: 'pack' }));
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('package executor', () => {
     test('writes each file of its source with its mode, leaving out source maps', async ({ workspace, packed }) => {

@@ -7,7 +7,7 @@ import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MESSAGES = {
     nestedBackdropFilter: (ancestorProp: string) => `Nested backdrop-filter inside ancestor "${ancestorProp}" breaks Blink compositor readback; isolate blur on ::before/::after`,

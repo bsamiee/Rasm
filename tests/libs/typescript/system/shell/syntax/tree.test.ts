@@ -4,11 +4,11 @@ import { Array, Option } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const index = (source: string) => Tree.index(source, processor(source, { variant: LangVariant.LangBash }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('syntax tree', () => {
     it.each([

@@ -7,7 +7,7 @@ import { DateTime, Effect, Layer, Option, Schema } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { expect } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const wasmUrl = new URL(import.meta.resolve('@6over3/zeroperl-ts/zeroperl.wasm'));
 const fetchWasm = async () => new Response(new Uint8Array(await readFile(wasmUrl)));
@@ -34,7 +34,7 @@ const tagged = Effect.fnUntraced(function* (name: string, tags: ExifTags) {
 
 const readGps = (source: File) => Effect.promise(() => parseMetadata(source, { fetch: fetchWasm, args: ['-json', '-n', '-GPSLatitude', '-GPSLongitude', '-Copyright'] }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.live('normalizes EXIF zoned capture dates, prefers original over created, and retains complete camera identity', () =>
     Effect.gen(function* () {

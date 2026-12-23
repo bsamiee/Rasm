@@ -8,7 +8,7 @@ import type { PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
 import { PdfjsAssets } from '#/viewer/pdfjs-assets';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DEFAULTS = { scale: 'auto', bounds: { minimum: 0.1, maximum: 25 } } as const satisfies { readonly scale: typeof DEFAULT_SCALE_VALUE; readonly bounds: { readonly minimum: typeof MIN_SCALE; readonly maximum: typeof MAX_SCALE } };
 
@@ -22,14 +22,23 @@ const VIEW_CHANGED_EVENTS = ['pagechanging', 'scalechanging', 'annotationeditorm
 
 const FIND_EVENTS = ['updatefindmatchescount', 'updatefindcontrolstate'] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+const worker = Atom.make(
+    Effect.acquireRelease(
+        Effect.sync(() => PDFWorker.create({ port: new Worker(new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url), { type: 'module' }) })),
+        (created) =>
+            Effect.sync(() => {
+                created.port.terminate();
+                created.destroy();
+            }),
+    ),
+).pipe(Atom.keepAlive);
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
 class MatchesCount extends Schema.Opaque<MatchesCount>()(Schema.Struct({ current: Schema.Int, total: Schema.Int })) {}
 class Snapshot extends Schema.Opaque<Snapshot>()(Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor })) {}
-const decodeSnapshot = Schema.decodeUnknownOption(Snapshot);
-const encodeEditor = Schema.encodeEffect(Editor);
 class Gestures extends Schema.Opaque<Gestures>()(Schema.Struct({ wheel: Schema.Finite, bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) })) {}
 const Action = Schema.TaggedUnion({
     StepScale: { delta: Schema.Literals([-1, 1]) },
@@ -50,20 +59,10 @@ const Event = Schema.TaggedUnion({
     Failed: { reason: PdfError.fields.reason, message: Schema.String },
 });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const worker = Atom.make(
-    Effect.acquireRelease(
-        Effect.sync(() => PDFWorker.create({ port: new Worker(new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url), { type: 'module' }) })),
-        (created) =>
-            Effect.sync(() => {
-                created.port.terminate();
-                created.destroy();
-            }),
-    ),
-).pipe(Atom.keepAlive);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSnapshot = Schema.decodeUnknownOption(Snapshot);
+const encodeEditor = Schema.encodeEffect(Editor);
 
 const classifyOpenError = Match.type<unknown>().pipe(
     Match.when(
@@ -89,8 +88,6 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
     );
     return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => PdfError.from(classifyOpenError(cause), subject)(cause) });
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Pdfjs = {
     document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))),

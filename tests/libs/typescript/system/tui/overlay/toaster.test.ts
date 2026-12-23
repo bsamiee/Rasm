@@ -11,19 +11,13 @@ import { Command, Component, UiSchema } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 import { overlayLayer } from '#/overlay-layer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 100, height: 24, depth: 24 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const ToastMessage = UiSchema.TaggedEnum({ Push: { toast: Toaster.Toast }, ClaimedEscape: {} });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class ChangeToast extends Command.Service<ChangeToast>()('test/tui/ChangeToast', { args: { action: ToastMessage } }) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ToastCase = Component.provide(
     OpenTui.component({ name: 'ToastCase', props: Schema.Struct({ interceptEscape: Schema.optionalKey(Schema.Boolean) }), model: Schema.Int, message: ToastMessage }).make({

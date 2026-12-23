@@ -9,18 +9,7 @@ import { Scale } from '#/theme/scale';
 import { Deficiency } from '#/vision/deficiency';
 import { ViewingConditions } from '#/vision/viewing-conditions';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Finding = Data.TaggedEnum<{
-    Contrast: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly index: number; readonly backdrop: readonly (keyof Roles)[]; readonly algorithm: Algorithms; readonly contrast: number; readonly minimum: number };
-    Distinction: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly backdrop: readonly (keyof Roles)[]; readonly distance: number; readonly minimum: number };
-}>;
-
-type Toned = { readonly [Mode in keyof typeof ROOM]: Color };
-
-type Options = Partial<Pick<ColorScheme, 'contrast' | 'distinction' | 'viewing'>> & { readonly seeds?: Partial<typeof Seeds.Encoded> | undefined; readonly variant?: typeof ColorScheme.fields.variant.Encoded | undefined; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ROOM = { light: 1, dark: 0 } as const;
 
@@ -46,7 +35,26 @@ const SAFE_SELECTOR = /^(?=.*\S)[^\n\r;\{\}]+$/v;
 
 const LAYER_NAME = /^[\-A-Z_a-z][\w\-]*(?:\.[\-A-Z_a-z][\w\-]*)*$/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+const LEVELS = pipe(
+    Struct.keys(Color.levels),
+    Array.sortWith((kind) => Color.levels[kind], Order.Struct({ WCAG21: Number.Order, APCA: Number.Order })),
+    (ranked) =>
+        Record.map({ Standard: 0, High: 1 } satisfies Record<ColorScheme['contrast']['_tag'], number>, (shift) => {
+            const promoted = Record.map(Color.levels, (_, kind) => Color.levels[Array.getUnsafe(ranked, Number.min(ranked.indexOf(kind) + shift, ranked.length - 1))]);
+            return { promoted, ladder: Array.dedupe(Array.makeBy(ranked.length, (index) => promoted[Array.getUnsafe(ranked, index)])) };
+        }),
+);
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Toned = { readonly [Mode in keyof typeof ROOM]: Color };
+
+type Options = Partial<Pick<ColorScheme, 'contrast' | 'distinction' | 'viewing'>> & { readonly seeds?: Partial<typeof Seeds.Encoded> | undefined; readonly variant?: typeof ColorScheme.fields.variant.Encoded | undefined; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts] | undefined };
+
+type Finding = Data.TaggedEnum<{
+    Contrast: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly index: number; readonly backdrop: readonly (keyof Roles)[]; readonly algorithm: Algorithms; readonly contrast: number; readonly minimum: number };
+    Distinction: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly backdrop: readonly (keyof Roles)[]; readonly distance: number; readonly minimum: number };
+}>;
 
 const Finding = Data.taggedEnum<Finding>();
 
@@ -57,8 +65,6 @@ class Seeds extends Schema.Opaque<Seeds>()(
 class Roles extends Schema.Opaque<Roles>()(
     Schema.Struct({ ...Struct.Record([...GROUNDS, ...Struct.keys(ROLES.washes), ...Struct.keys(ROLES.shadows), ...Struct.keys(ROLES.inks), ...Struct.keys(ROLES.labels), ...Record.values(ROLES.labels).flat(), ...ROLES.decorative], Color), ...Struct.Record(ROLES.series, Schema.NonEmptyArray(Color)) }),
 ) {
-    // --- [CONSTRUCTORS]
-
     static readonly arrange = ({ canvas, pole, hues, contrast, gamut: { space }, distinction, viewing }: Result.Result.Success<ReturnType<typeof resolve>>['sides'][keyof typeof ROOM]) => {
         const view = viewing.view();
         const { extreme, opposite } = Record.map(extremes(canvas, pole), (lightness) => Color.of(space, [lightness, lightness, lightness]));
@@ -222,13 +228,9 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     viewing: Schema.Struct(Struct.Record(MODES, ViewingConditions)),
     ...Struct.Record(MODES, Roles),
 }) {
-    // --- [SCHEMAS]
-
     static readonly Ground = Schema.Literals(GROUNDS);
 
     static readonly Raised = Schema.Literals(ROLES.grounds.raised);
-
-    // --- [CONSTRUCTORS]
 
     static get default(): ColorScheme {
         return standard(ColorScheme);
@@ -294,8 +296,6 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
             Order.mapInput(Number.Order, (pole) => pole.margin([canvas], Color.levels.text)),
         ),
     ): keyof typeof ROOM => (ink.luminance() > canvas.luminance() ? 'dark' : 'light');
-
-    // --- [OPERATIONS]
 
     level(role: keyof Roles): Option.Option<Parameters<Color['margin']>[1]> {
         return Option.map(Record.get<string, keyof typeof Color.levels>(KINDS, role), (kind) => LEVELS[this.contrast._tag].promoted[kind]);
@@ -414,16 +414,6 @@ const resolve = ({ seeds = {}, variant = { _tag: 'Fidelity' }, contrast = { _tag
         const hues = Struct.omit(tuned, MODES);
         return { given, variant: resolvedVariant, contrast, distinction, gamut, viewed, hues, sides: Record.map({ light: tuned.dark, dark: tuned.light }, (pole, mode) => ({ canvas: tuned[mode], pole, hues, contrast, gamut, distinction, viewing: viewed[mode] })) };
     });
-
-const LEVELS = pipe(
-    Struct.keys(Color.levels),
-    Array.sortWith((kind) => Color.levels[kind], Order.Struct({ WCAG21: Number.Order, APCA: Number.Order })),
-    (ranked) =>
-        Record.map({ Standard: 0, High: 1 } satisfies Record<ColorScheme['contrast']['_tag'], number>, (shift) => {
-            const promoted = Record.map(Color.levels, (_, kind) => Color.levels[Array.getUnsafe(ranked, Number.min(ranked.indexOf(kind) + shift, ranked.length - 1))]);
-            return { promoted, ladder: Array.dedupe(Array.makeBy(ranked.length, (index) => promoted[Array.getUnsafe(ranked, index)])) };
-        }),
-);
 
 const backdrops = (roles: Pick<Roles, (typeof GROUNDS)[number] | keyof typeof ROLES.washes>) =>
     Array.flatMap(GROUNDS, (ground) =>

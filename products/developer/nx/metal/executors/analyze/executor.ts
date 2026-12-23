@@ -4,7 +4,7 @@ import { executor } from '@rasm/nx/executor';
 import { Cause, Effect, Schema } from 'effect';
 import { Metal } from '#/metal';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Group = Schema.Struct({
     units: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Workspace-relative .metal translation units to compile and analyze' }),
@@ -12,7 +12,7 @@ const Group = Schema.Struct({
     pkgConfig: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'pkg-config modules supplying system header and framework search paths'),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const analyze = executor(
     Schema.Struct({

@@ -8,13 +8,11 @@ import { Config, Data, Effect, Option, Record, Redacted, Schema, Struct, Undefin
 import { Inventory } from '#/inventory';
 import manifest from '#/package.json' with { type: 'json' };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const AUTH_PORT = 9091;
 const GOTENBERG_PORT = 3000;
 const { images } = manifest.nx.metadata.docker;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const registryAuth = Config.all({ username: Config.NonEmptyString('DOCKERHUB_USERNAME'), token: Config.Redacted('DOCKERHUB_TOKEN') }).pipe(
     Config.map(({ username, token }) => [{ address: 'registry-1.docker.io', username, password: secret(Redacted.value(token)) }]),
@@ -22,13 +20,10 @@ const registryAuth = Config.all({ username: Config.NonEmptyString('DOCKERHUB_USE
     Config.map(Option.getOrUndefined),
 );
 const autheliaSecrets = Schema.Struct(Struct.Record(['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY'], Schema.NonEmptyString)).pipe(Config.schema);
-const decodeNetwork = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<typeof DockerHost.site>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
-    // --- [SITE]
-
     static readonly site = Effect.fnUntraced(function* (domain: string) {
         const { engines, preview } = yield* Inventory.docker;
         const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(`unix://${preview.socket}`));
@@ -36,8 +31,6 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
         const engine = engines.find((name) => name === stdout.trim()) ?? null;
         return { preview, host, domain, engine, stackName: ['local', ...(engine === null ? [] : [engine]), domain].join('.'), origin: (hostname: string) => new URL(`https://${hostname}:${preview.ports.websecure}`).origin };
     });
-
-    // --- [CONSTRUCTION]
 
     static readonly #connect = Effect.fnUntraced(function* (site: DockerHost['site'], network: (stackName: string, provider: Provider) => Input<string>) {
         const { stackName, host } = site;
@@ -55,15 +48,13 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
         return `owner@${this.site.domain}`;
     }
 
-    // --- [ROUTING]
+    // --- [CONTAINERS]
 
     route(service: string, port: number, extraLabels: Readonly<Record<string, string>> = {}) {
         const hostname = `${service}.${this.site.domain}`;
         const traefikLabels = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${hostname}\`)`, [`traefik.http.routers.${service}.entrypoints`]: 'websecure', [`traefik.http.services.${service}.loadbalancer.server.port`]: `${port}`, ...extraLabels };
         return { hostname, labels: Record.collect(traefikLabels, (label, value) => ({ label, value })) };
     }
-
-    // --- [CONTAINERS]
 
     pull(image: string) {
         const name = image.includes('@sha256:') ? image : interpolate`${image}@${getRegistryImageOutput({ name: image }, { provider: this.provider }).sha256Digest}`;
@@ -97,8 +88,6 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
             { provider: this.provider, ...options },
         );
     }
-
-    // --- [STACK]
 
     static readonly stack = (site: DockerHost['site']) => ({
         stackName: site.stackName,
@@ -169,6 +158,10 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
         }),
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeNetwork = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

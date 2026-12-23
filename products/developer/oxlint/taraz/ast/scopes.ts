@@ -3,15 +3,15 @@ import type { Definition, ESTree, Reference, Scope, SourceCode, Variable } from 
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Static = { readonly value: string | number | bigint | boolean | null | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const indexes = new WeakMap<ESTree.Program, ReadonlyMap<ESTree.Node, Reference>>();
 const ARRAY_COPIES = new Set(['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced', 'with']);
 const ARRAY_BUILDERS = [['empty', 'make'], ['copy', 'getSomes', 'reverse'], ['filter', 'filterMap', 'flatMap', 'makeBy', 'map', 'range', 'sort'], ['sortWith']];
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Static = { readonly value: string | number | bigint | boolean | null | undefined };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,8 +31,6 @@ const evaluate = (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<E
     const infinite = Scopes.isGlobal(sourceCode, held, 'Infinity') || (held.type === 'MemberExpression' && Nodes.key(held) === 'POSITIVE_INFINITY' && Scopes.isGlobal(sourceCode, held.object, 'Number')) ? { value: Infinity } : undefined;
     return own ?? (operator === undefined ? inner : negated) ?? infinite ?? (Scopes.isGlobal(sourceCode, held, 'undefined') ? { value: undefined } : undefined);
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Scopes = {
     lookup: (scope: Scope | null, name: string): Variable | undefined => (scope === null ? undefined : (scope.set.get(name) ?? Scopes.lookup(scope.upper, name))),

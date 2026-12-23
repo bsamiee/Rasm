@@ -3,11 +3,9 @@ import { matchError } from '@rasm/testing-nx/match-error';
 import { Array, Effect, Formatter } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const KERNEL = 'Rasm.Core.Benchmarks.KernelBench.Run';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bdnReport = ({
     ns = 1000,
@@ -53,7 +51,7 @@ const bdnReport = ({
         ],
     });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('BDN full JSON decoder', () => {
     it('decodes Workload Actual measurements, Memory, and custom diagnoser metrics while refusing Debug or attached debugger runs', async () => {

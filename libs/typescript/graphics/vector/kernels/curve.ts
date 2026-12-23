@@ -25,8 +25,6 @@ const contours = (source: readonly PathValues[]): Path['contours'] =>
             : [];
     });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const CurveKernel = {
     bounds: (curve: number[][]) => {
         const [[minX = 0, minY = 0] = [], [maxX = minX, maxY = minY] = []] = getBoundingBox(curve);

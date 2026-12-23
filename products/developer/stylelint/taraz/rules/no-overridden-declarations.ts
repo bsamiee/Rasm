@@ -5,7 +5,7 @@ import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LONGHANDS = new Map<string, ReadonlySet<string>>(stylelint.reference.longhandSubPropertiesOfShorthandProperties);
 const RESETS = new Map<string, readonly string[]>([

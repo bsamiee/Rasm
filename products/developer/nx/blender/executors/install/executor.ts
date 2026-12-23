@@ -5,12 +5,12 @@ import { run } from '@rasm/process/child/run';
 import { Config, Console, Effect, Option, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Status = Schema.Literals(['Installed', 'Reinstalled']);
 const Failed = Schema.is(Schema.TemplateLiteral([Schema.Literals(['ERROR ', 'FATAL_ERROR ', 'Error: ']), Schema.String]));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const install = executor(
     Schema.Struct({ blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender' })) }).annotate({

@@ -4,7 +4,7 @@ import { ProtocolBinding } from '@rasm/cloudevents/bindings/protocol';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { DateTime, Option, Result } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const binaryHeaders = { 'ce-id': attributes.id, 'ce-source': attributes.source, 'ce-type': attributes.type, 'ce-specversion': '1.0', 'content-type': 'application/json' };
@@ -12,7 +12,7 @@ const data = { quantity: -7, sku: 'é' };
 const payload = Uint8Array.fromHex('7b227175616e74697479223a2d372c22736b75223a22c3a9227d');
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { binding: ProtocolBinding.http, headers: binaryHeaders },

@@ -5,7 +5,7 @@ import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Option, Schema, Struct } from 'effect';
 import { Raster } from '#/content/raster';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
@@ -28,17 +28,11 @@ const Block = Schema.TaggedUnion({
     Formula: { latex: Schema.Option(Schema.String), lines: Schema.Array(Line) },
 });
 
-const passages = Block.matchOrElse({ List: ({ items }): readonly (readonly Line[])[] => items, Table: ({ cells }) => cells.map(Struct.get('lines')) }, ({ lines }) => [lines]);
-
 class Recognition extends Schema.Class<Recognition, { readonly brand: unique symbol }>('Recognition')({ width: Raster.Bitmap.fields.width, height: Raster.Bitmap.fields.height, rotation: Schema.Literals([0, 90, 180, 270]), blocks: Schema.Array(Block) }) {
-    // --- [SCHEMAS]
-
     static readonly Word = Word;
     static readonly Line = Line;
     static readonly Cell = Cell;
     static readonly Block = Block;
-
-    // --- [GRAPHEMES]
 
     static readonly graphemes = (text: string): readonly { readonly text: string; readonly slot: number }[] => {
         const graphemes = Span.graphemes(text);
@@ -53,8 +47,6 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
         return graphemes.map((span) => ({ text: span.slice(text), slot: slots.get(span) ?? -1 }));
     };
 
-    // --- [READING]
-
     text(): string {
         return this.blocks
             .flatMap(passages)
@@ -68,6 +60,10 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
         return this.lines().flatMap(Struct.get('words'));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const passages = Block.matchOrElse({ List: ({ items }): readonly (readonly Line[])[] => items, Table: ({ cells }) => cells.map(Struct.get('lines')) }, ({ lines }) => [lines]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

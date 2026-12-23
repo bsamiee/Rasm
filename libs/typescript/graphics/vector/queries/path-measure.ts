@@ -10,12 +10,6 @@ import { SpatialIndex } from '#/queries/spatial-index';
 
 type Span = { readonly points: number[][]; readonly segment: number; readonly start: number; readonly end: number };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BY_DISTANCE = Order.mapInput(Number.Order, (hit: { readonly distance: number }) => hit.distance);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 class ContourMeasure {
     readonly index: number;
     readonly closed: boolean;
@@ -38,8 +32,6 @@ class ContourMeasure {
         this.#spans = spans;
         this.#tree = SpatialIndex.of(boxes);
     }
-
-    // --- [QUERIES]
 
     at(distance: number): typeof PathMeasure.Sample.Type {
         const local = this.#position(distance);
@@ -72,8 +64,6 @@ class ContourMeasure {
         return Path.fromBeziers([arcs.filter(([from, to]) => to > from).flatMap(([from, to]) => this.#pieces(from, to))], false);
     }
 
-    // --- [ARC_LENGTH]
-
     #position(distance: number): number {
         return this.closed && this.length > 0 && !Number.between(distance, { minimum: 0, maximum: this.length }) ? ((distance % this.length) + this.length) % this.length : Number.clamp(distance, { minimum: 0, maximum: this.length });
     }
@@ -104,16 +94,10 @@ class PathMeasure {
         this.#tree = SpatialIndex.of(contours.map(Struct.get('bounds')));
     }
 
-    // --- [SCHEMAS]
-
     static readonly Sample = Schema.Struct({ point: Point, tangent: Schema.Option(Point), normal: Schema.Option(Point), curvature: Schema.Option(Schema.Finite), t: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), contour: Schema.Natural, segment: Schema.Natural });
     static readonly Closest = PathMeasure.Sample.mapFields(Struct.assign({ distance: Box.Extent, offset: Box.Extent }));
 
-    // --- [CONSTRUCTORS]
-
     static readonly of = Function.memoize((path: Path): PathMeasure => new PathMeasure(path));
-
-    // --- [QUERIES]
 
     at(distance: number): Option.Option<typeof PathMeasure.Sample.Type> {
         const clamped = Number.clamp(distance, { minimum: 0, maximum: this.length });
@@ -148,6 +132,8 @@ class PathMeasure {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const BY_DISTANCE = Order.mapInput(Number.Order, (hit: { readonly distance: number }) => hit.distance);
 
 const decodePoint = Schema.decodeUnknownOption(Point);
 

@@ -9,7 +9,7 @@ import { Context, Duration, Effect, Layer, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { environment: 'production' as const, bucket: 'drawing-exports', database: 'drawing-db', protect: true, expiry: 3 },

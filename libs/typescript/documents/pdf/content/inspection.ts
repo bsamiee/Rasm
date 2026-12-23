@@ -6,16 +6,7 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Mark = Data.TaggedEnum<{
-    Paint: { readonly bounds: Box; readonly space: Option.Option<typeof Space.Type>; readonly alpha: number; readonly width: Option.Option<number> };
-    Image: { readonly bounds: Box; readonly alpha: number; readonly image: Image; readonly facts: ImageFacts; readonly resolution: Inventory['images'][number]['resolution'] };
-    Group: TransparencyGroup & { readonly bounds: Box; readonly alpha: number };
-    Mask: { readonly bounds: Box };
-}>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SUBSET = /^[A-Z]{6}\+/v;
 const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
@@ -67,7 +58,14 @@ const ANNOTATIONS = {
     RichMedia: true,
 } as const satisfies Record<PDFAnnotationType, true>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Mark = Data.TaggedEnum<{
+    Paint: { readonly bounds: Box; readonly space: Option.Option<typeof Space.Type>; readonly alpha: number; readonly width: Option.Option<number> };
+    Image: { readonly bounds: Box; readonly alpha: number; readonly image: Image; readonly facts: ImageFacts; readonly resolution: Inventory['images'][number]['resolution'] };
+    Group: TransparencyGroup & { readonly bounds: Box; readonly alpha: number };
+    Mask: { readonly bounds: Box };
+}>;
 
 const Mark = Data.taggedEnum<Mark>();
 
@@ -355,8 +353,6 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
         painted: Box.unionAll([...paints, ...placed].map(({ bounds }) => bounds)),
     }).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
 }, Effect.scoped);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Inspection = {
     Space,

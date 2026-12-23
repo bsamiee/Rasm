@@ -7,31 +7,7 @@ import type { PDFDocument } from 'mupdf';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const FILLED = { code: 'A1B2C', agree: true, plan: 'pro', country: 'DE', tags: ['alpha', 'gamma'] };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const form = samplePdf({}).pipe(
-    Effect.flatMap((bytes) => {
-        const at = (row: number, x = 50) => ({ page: 0, bounds: Box.make({ x, y: 50 + 40 * row, width: 30, height: 18 }) });
-        return Forms.create(bytes, [
-            Forms.FieldSpec.Text({ name: 'code', maxLength: 5, widgets: [at(0)] }),
-            Forms.FieldSpec.Checkbox({ name: 'agree', widgets: [at(1)] }),
-            Forms.FieldSpec.Radio({
-                name: 'plan',
-                widgets: [
-                    { ...at(2), option: 'basic' },
-                    { ...at(2, 90), option: 'pro' },
-                ],
-            }),
-            Forms.FieldSpec.ComboBox({ name: 'country', options: ['US', 'DE', 'JP'], widgets: [at(3)] }),
-            Forms.FieldSpec.ListBox({ name: 'tags', options: ['alpha', 'beta', 'gamma'], multiSelect: true, widgets: [at(4)] }),
-            Forms.FieldSpec.Signature({ name: 'approval' }),
-        ]);
-    }),
-);
 
 const values = (document: PDFDocument) =>
     Forms.fields(document).pipe(
@@ -53,7 +29,30 @@ const values = (document: PDFDocument) =>
         ),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const FILLED = { code: 'A1B2C', agree: true, plan: 'pro', country: 'DE', tags: ['alpha', 'gamma'] };
+const form = samplePdf({}).pipe(
+    Effect.flatMap((bytes) => {
+        const at = (row: number, x = 50) => ({ page: 0, bounds: Box.make({ x, y: 50 + 40 * row, width: 30, height: 18 }) });
+        return Forms.create(bytes, [
+            Forms.FieldSpec.Text({ name: 'code', maxLength: 5, widgets: [at(0)] }),
+            Forms.FieldSpec.Checkbox({ name: 'agree', widgets: [at(1)] }),
+            Forms.FieldSpec.Radio({
+                name: 'plan',
+                widgets: [
+                    { ...at(2), option: 'basic' },
+                    { ...at(2, 90), option: 'pro' },
+                ],
+            }),
+            Forms.FieldSpec.ComboBox({ name: 'country', options: ['US', 'DE', 'JP'], widgets: [at(3)] }),
+            Forms.FieldSpec.ListBox({ name: 'tags', options: ['alpha', 'beta', 'gamma'], multiSelect: true, widgets: [at(4)] }),
+            Forms.FieldSpec.Signature({ name: 'approval' }),
+        ]);
+    }),
+);
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('form fields', () => {
     it.effect(

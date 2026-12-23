@@ -8,7 +8,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const RELEASES = {
     header: '; Unshipped analyzer release\n; https://github.com/dotnet/roslyn/blob/main/src/RoslynAnalyzers/Microsoft.CodeAnalysis.Analyzers/ReleaseTrackingAnalyzers.Help.md\n',
@@ -25,11 +25,7 @@ const FILES = {
     'libs/Rules/AnalyzerReleases.Unshipped.md': RELEASES.header + RELEASES.table + RELEASES.rules.Rules,
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('dotnet', ['msbuild', 'libs/Lib/Lib.csproj', '-getProperty:Version'], { encoding: 'utf-8' })).trim();
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('release', ({ workspace }) =>
     async (manifest = FILES['libs/Lib/Lib.csproj']) => {
@@ -37,6 +33,8 @@ const it = test.extend('release', ({ workspace }) =>
         const tree = new FsTree(workspace.root, false);
         return { actions: await Workspace.versionActions(DotnetVersionActions, { tree, graph, project: 'Lib' }), tree };
     });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('release of a packable project stating its Version', () => {
     it('writes the version MSBuild then evaluates, and moves the unshipped rules of the project and its unreleased reference under the release', async ({ workspace, release }) => {

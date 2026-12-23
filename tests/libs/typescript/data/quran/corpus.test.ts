@@ -10,12 +10,16 @@ import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Rest = Schema.Record(Schema.String, Schema.Unknown);
 const MushafJson = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ mushaf: Schema.StructWithRest(Schema.Struct({ key: Schema.String }), [Rest]), words: Schema.Array(Schema.String) }), [Rest]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const selection = Schema.decodeSync(Corpus.Selection);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const csv = (overrides: Partial<Extract<typeof Corpus.Source.Type, { readonly _tag: 'Csv' }>> = {}) =>
     Corpus.decode(
@@ -32,7 +36,6 @@ const edited = Effect.fnUntraced(function* (edit: (document: typeof MushafJson.T
     const json = yield* Effect.promise((signal) => readFile(new URL('./data/hafs.json', import.meta.resolve('@quran.ws/text')), { encoding: 'utf-8', signal }));
     return yield* Schema.encodeEffect(MushafJson)(edit(yield* Schema.decodeEffect(MushafJson)(json)));
 });
-const selection = Schema.decodeSync(Corpus.Selection);
 const annotated = Effect.gen(function* () {
     yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -75,6 +78,8 @@ const annotated = Effect.gen(function* () {
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DECODING]
 
 it.effect(
     'holds every surah, verse, and printed page of the bundled Hafs mushaf',
@@ -188,6 +193,8 @@ it.effect.each([
     }),
 );
 
+// --- [SELECTION]
+
 it.effect(
     'spans each line of every printed page in its text, one space apart',
     Effect.fnUntraced(function* () {
@@ -288,6 +295,8 @@ it.effect(
     }),
 );
 
+// --- [MARKS]
+
 it.effect.each([
     { covered: ['۝٣', '﴿٣﴾'], digits: Option.none<Digits>(), mark: '۝٣' },
     { covered: ['﴿٣﴾'], digits: Option.none<Digits>(), mark: '﴿٣﴾' },
@@ -330,6 +339,8 @@ it.effect(
         assert.strictEqual(text, 'Invocation\nFirst\u{A0}۝1\nSecond\u{A0}۝2\n');
     }),
 );
+
+// --- [TAJWEED]
 
 it.effect.each([
     {

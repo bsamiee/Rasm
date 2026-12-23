@@ -14,15 +14,13 @@ import { Ini } from 'effect/encoding';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Context = { readonly root: string; readonly plugin: string; readonly dir: string; readonly base: string; readonly name: string; readonly descriptor: string; readonly text: string; readonly manifest: Manifest; readonly shell: { readonly cwd: string; readonly stdout: 'inherit'; readonly stderr: 'inherit' } };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FAB_FOLDERS = new Set(['Config', 'Content', 'Resources', 'Source']);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Context = { readonly root: string; readonly plugin: string; readonly dir: string; readonly base: string; readonly name: string; readonly descriptor: string; readonly text: string; readonly manifest: Manifest; readonly shell: { readonly cwd: string; readonly stdout: 'inherit'; readonly stderr: 'inherit' } };
 
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const decodeFilter = Schema.decodeEffect(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
@@ -170,7 +168,7 @@ const installUsers = Effect.fnUntraced(function* (root: string, builds: string, 
     );
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const unreal = executor(
     Schema.Struct({

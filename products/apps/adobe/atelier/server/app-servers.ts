@@ -10,11 +10,7 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Duration, Effect, Equivalence, Filter, Function, Option, Record, Result, Stream, SubscriptionRef, Tuple } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NATIVE = Record.fromEntries([
     [
@@ -41,7 +37,11 @@ const NATIVE = Record.fromEntries([
     [UxpManifest.hosts.ame.product, { prefix: 'mediaencoder_', server: NetAddress.ipv6Loopback, ports: [3001], path: 'ame/mcp' }],
 ]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const AppServers = {
     instruction: `A running application's own MCP server adds its tools under its prefix, one of ${new Intl.ListFormat('en', { style: 'narrow' }).format(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,

@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { DateTime, Duration, Effect, Function, Option } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { issued: Option.some(-30), expires: Option.some(60), reason: undefined },

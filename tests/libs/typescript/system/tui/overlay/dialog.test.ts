@@ -6,7 +6,7 @@ import { Effect, Option, Schema } from 'effect';
 import { Component, type Validation } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 100, height: 24, depth: 24 } as const;
 const ITEMS = [
@@ -14,8 +14,6 @@ const ITEMS = [
     { id: 'plan', label: 'Graph plan' },
 ] as const;
 const MIN_THREE: Validation.Rule<string> = [(value) => value.length >= 3, 'At least 3 characters'];
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ConfirmCase = Component.provide(
     OpenTui.component({ name: 'ConfirmCase', props: Schema.Struct({ destructive: Schema.Boolean }), model: Schema.Null, message: Dialog.Confirm.success, events: Dialog.Confirm.success }).make({

@@ -10,7 +10,7 @@ import { processor } from 'sh-syntax/sync';
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const spell = (field: Invocation['writes'][number]) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
 
@@ -31,7 +31,7 @@ const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { rea
     return { found, calls: calls.split('\n').slice(0, -1).toSorted() };
 }, Effect.scoped);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     suite.effect.each([

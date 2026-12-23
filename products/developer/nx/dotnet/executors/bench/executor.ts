@@ -9,7 +9,7 @@ import { Array, Effect, FileSystem, Order, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PROFILES = ['default', 'proxy', 'analysis', 'simd', 'trace'] as const;
 const FULL_REPORT = '-report-full.json';
@@ -22,7 +22,7 @@ const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
 
 const runnable = (host?: string) => ({ ecosystem: host ?? 'dotnet', profiles: PROFILES.filter((profile) => host === undefined || profile !== 'simd') });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const bench = Object.assign(
     executor(

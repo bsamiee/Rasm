@@ -12,7 +12,7 @@ const readPlugins = Effect.fnUntraced(function* (source: string) {
     return (yield* readPreferences(product).pipe(Effect.provideService(PreferencesFolder, preferences))).map(Struct.get('plugin'));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('Illustrator preference dictionary', (suite) => {
     suite.effect.each([

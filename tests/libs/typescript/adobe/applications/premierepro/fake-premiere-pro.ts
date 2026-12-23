@@ -4,7 +4,7 @@ import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Effect, Layer, Path, Record } from 'effect';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Sequence {
     readonly name: string;
@@ -28,8 +28,6 @@ class Sequence {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-premierepro/fake-premiere-pro/FakePremierePro', {
     make: Effect.sync(() => {
         const sequences = [new Sequence('Assembly', 'a1', 2, { width: 1920, height: 1080 }), new Sequence('Final', 'b2', 5, { width: 1080, height: 1920 })] as const;
@@ -52,6 +50,8 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
         return { ...module, sequences, emitter };
     }),
 }) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const premiereProTestLayer = Layer.effect(PremierePro, PremierePro.make).pipe(Layer.merge(Path.layer), Layer.provideMerge(Layer.effect(FakePremierePro, FakePremierePro.make)));
 

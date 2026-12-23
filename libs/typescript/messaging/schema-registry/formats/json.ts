@@ -3,13 +3,13 @@ import { Effect, identity, JsonSchema, Record, Result, Schema, Struct } from 'ef
 import { SchemaRegistryError } from '#/errors';
 import { ConfluentCodec } from '#/formats/confluent-codec';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const dialects = { 'draft-2020-12': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, definitions: '$defs', convert: identity<JsonSchema.Document<'draft-2020-12'>> }, 'draft-07': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, definitions: 'definitions', convert: JsonSchema.toDocumentDraft07 } };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type JsonOptions = ConfluentCodec & JsonSerdeConfig & Schema.ToJsonSchemaOptions & { readonly dialect?: keyof typeof dialects; readonly title?: string };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const dialects = { 'draft-2020-12': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, definitions: '$defs', convert: identity<JsonSchema.Document<'draft-2020-12'>> }, 'draft-07': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, definitions: 'definitions', convert: JsonSchema.toDocumentDraft07 } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

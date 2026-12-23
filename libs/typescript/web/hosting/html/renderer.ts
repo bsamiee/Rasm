@@ -6,9 +6,7 @@ import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
 import { HostingError } from '#/errors';
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const encodePolicy = Schema.encodeEffect(CacheControl);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/renderer', {
     make: Effect.fnUntraced(function* (
@@ -50,8 +48,6 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
         };
     }),
 }) {
-    // --- [RENDERING]
-
     static readonly render = Effect.fn('Renderer.render', { captureStackTrace: false })(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L = unknown, RP = never>(
         component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & BrowserHost.HtmlRoot<V>,
         props: Component.PropsInput<Props, never, RP>,
@@ -85,6 +81,10 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
         });
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodePolicy = Schema.encodeEffect(CacheControl);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

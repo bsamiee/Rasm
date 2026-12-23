@@ -7,7 +7,7 @@ import { Array, Effect, FileSystem, Layer, Option, PlatformError, Record, Result
 import { ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const programs: Parameters<typeof Shell.make>[0]['programs'] = [
     {
@@ -47,12 +47,10 @@ const programs: Parameters<typeof Shell.make>[0]['programs'] = [
     },
 ];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const decode = Schema.decodeUnknownSync(Usage);
 const encode = Schema.encodeSync(Usage);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('usage', () => {
     it.each([

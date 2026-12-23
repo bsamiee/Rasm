@@ -17,7 +17,7 @@ import { Xml } from 'effect/encoding';
 import { decode } from 'fast-png';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SYMBOLS_ROOT = fileURLToPath(new URL('outlined/', import.meta.resolve('@material-symbols/svg-400/package.json')));
 const RENDER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layer)), Digest.layerWebCrypto);
@@ -31,7 +31,7 @@ const APPLE_ICON_PIXELS = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 } as con
 const coverage = ({ source, viewBox }: Master) => Region.of(Option.fromUndefinedOr(OUTLINE.exec(source)?.groups?.['data']).pipe(Option.getOrThrow, Schema.decodeSync(Path.Svg))).area() / (viewBox.width * viewBox.height);
 const paths = (element: Xml.Element) => Master.descendants(element).flatMap(({ name, attributes }) => (name === 'path' ? [attributes['d']] : []));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/iconography', () => {
     it('symbol set optimization, sprite sheets, and icon images', { timeout: 900_000 }, ({ bench }) =>

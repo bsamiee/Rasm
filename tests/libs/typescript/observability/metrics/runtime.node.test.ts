@@ -10,7 +10,7 @@ import { Array, Effect, Layer, Metric, Number, Predicate, Record, Result, Schedu
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const collected = Effect.map(Metric.snapshot, (entries) =>
     Record.map(
@@ -26,7 +26,7 @@ const collected = Effect.map(Metric.snapshot, (entries) =>
 );
 const majorCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Literal(constants.NODE_PERFORMANCE_GC_MAJOR) }) }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'reports an empty delay histogram and event loop utilization at the start of each scope',

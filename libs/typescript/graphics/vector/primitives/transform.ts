@@ -4,21 +4,19 @@ import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
 import { Quad } from '#/primitives/quad';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ALIGN = { Min: 0, Mid: 0.5, Max: 1 } as const;
 const FIT = { meet: Math.min, slice: Math.max } as const;
 const ATTRIBUTE = new RegExp(String.raw`^\s*(?:defer\s+)?(?:none|x(${Struct.keys(ALIGN).join('|')})Y(${Struct.keys(ALIGN).join('|')}))(?:\s+(${Struct.keys(FIT).join('|')}))?\s*$`, 'u');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Align = Schema.Literals(Struct.keys(ALIGN));
 
 const Alignment = Schema.TaggedUnion({ None: {}, Uniform: { x: Align, y: Align, fit: Schema.Literals(Struct.keys(FIT)) } });
 
 class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({ a: Schema.Finite, b: Schema.Finite, c: Schema.Finite, d: Schema.Finite, e: Schema.Finite, f: Schema.Finite }) {
-    // --- [SCHEMAS]
-
     static readonly Alignment = Alignment;
     static readonly PreserveAspectRatio = Schema.String.pipe(
         Schema.decodeTo(
@@ -43,8 +41,6 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         ),
     );
 
-    // --- [CONSTRUCTORS]
-
     static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], alignment: typeof Alignment.Type = Alignment.cases.Uniform.make({ x: 'Mid', y: 'Mid', fit: 'meet' })): Option.Option<Transform> =>
         Option.liftPredicate(viewBox, (box) => !box.isEmpty).pipe(
             Option.map((box) => {
@@ -54,8 +50,6 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
                 return Transform.make(compose(translate(target.x + (target.width - box.width * factor.x) * anchor.x, target.y + (target.height - box.height * factor.y) * anchor.y), scale(factor.x, factor.y), translate(-box.x, -box.y)));
             }),
         );
-
-    // --- [OPERATIONS]
 
     inverse(): Option.Option<Transform> {
         return decodeTransform(inverse(this));

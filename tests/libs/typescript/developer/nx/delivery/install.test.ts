@@ -7,7 +7,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Cause, Effect, Record } from 'effect';
 import { describe, expect } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('installed', ({ workspace }) => {
     const at = (path: string) => join(workspace.root, path);
@@ -20,6 +20,8 @@ const test = Workspace.it.extend('installed', ({ workspace }) => {
                 .catch((error: unknown) => error),
     };
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('install', () => {
     test('replaces a file with its source, keeping the mode of the source', async ({ workspace, installed: { at, run } }) => {

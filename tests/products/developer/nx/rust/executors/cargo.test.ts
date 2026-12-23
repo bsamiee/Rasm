@@ -7,7 +7,7 @@ import { Array, Order, Record, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const UNIFIED = { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "workspace"\n' };
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
@@ -19,7 +19,7 @@ const PACKAGES = {
     app: { manifest: '\n[dependencies]\ntwo = { path = "../two", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{}", two::two());\n}\n\n#[test]\nfn reads_two() {\n    assert_eq!(two::two(), 2);\n}\n' } },
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build batch', () => {
     test('fails the crate that does not compile with its own diagnostic, and skips the dependent whose own build succeeds beside it', async ({ workspace, crates, cargo }) => {

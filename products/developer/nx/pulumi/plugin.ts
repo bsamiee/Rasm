@@ -6,7 +6,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { PulumiProject } from '#/project';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RUNS = {
     install: { args: ['install'], afterBuild: true, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
@@ -15,7 +15,7 @@ const RUNS = {
 };
 const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Manifest = Schema.fromJsonString(PulumiProject.Package.mapFields((fields) => ({ ...fields, bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])), name: Schema.optionalKey(Schema.String), ...NxWorkspace.Dependencies.fields })));
 const decodeLink = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['link:', Schema.String]));
@@ -24,7 +24,7 @@ const decodeLink = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['lin
 
 const real = (at: string) => UndefinedOr.liftThrowable((path: string) => realpathSync(path))(at) ?? at;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

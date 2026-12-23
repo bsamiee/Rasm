@@ -6,17 +6,15 @@ import { JsonFormat } from '@rasm/schema-registry/formats/json';
 import { Effect, Result, Schema, SchemaIssue } from 'effect';
 import { memoryRegistry } from '#/memory-registry';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Line = Schema.Struct({ sku: Schema.String, quantity: Schema.Int }).annotate({ identifier: 'Line', 'confluent:tags': ['inventory'], 'confluent:rules': ['positive'] });
 const Order = Schema.Struct({ primary: Line, secondary: Line, note: Schema.optionalKey(Schema.String) });
 const JsonWire = Schema.Struct({ sku: Schema.String, quantity: Schema.FiniteFromString });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { dialect: 'draft-2020-12' as const, schemaUri: 'https://json-schema.org/draft/2020-12/schema', definitions: '$defs', otherDefinitions: 'definitions' },

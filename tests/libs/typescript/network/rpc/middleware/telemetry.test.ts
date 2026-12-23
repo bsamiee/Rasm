@@ -5,11 +5,11 @@ import { Effect, Fiber, Layer, Metric, Schema, Stream } from 'effect';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Jobs = RpcGroup.make(Rpc.make('run'), Rpc.make('find', { error: RpcError }), Rpc.make('watch', { success: Schema.Int, stream: true })).middleware(Telemetry);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'records each call until its response on the server and on the client, with the error of a failed call',

@@ -6,12 +6,10 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ITEM = 'jpignaibiiemhngfjkcpokkamffknabf';
 const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifest = (version: string, name?: string) => `${Formatter.formatJson({ manifest_version: 3, name: 'Clipper', version, key: 'dGVzdA==', ...(name !== undefined && { version_name: name }) }, { space: 4 })}\n`;
 const revision = (state: string, version: string) => ({ state, distributionChannels: [{ crxVersion: version }] });
@@ -26,7 +24,7 @@ const test = Workspace.it.extend('versioned', ({ workspace }) => async (held: st
     return { tree, file, actions: await Workspace.versionActions(ChromeVersionActions, { tree, graph, project }) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { release: 'a first prerelease takes the next build number of the stable version', held: manifest('0.1.0'), next: '0.2.0-alpha.0', written: manifest('0.1.0.1', '0.2.0-alpha.0') },

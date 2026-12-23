@@ -2,19 +2,20 @@ import type { ESTree, SourceCode, Variable } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const listCache = new WeakMap<ESTree.Program, readonly Exported[]>();
+const memberCache = new WeakMap<ESTree.Program, readonly Member[]>();
+const memberValueCache = new WeakMap<ESTree.Program, ReadonlySet<ESTree.Node>>();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Member = { readonly key?: string; readonly node: ESTree.Node; readonly value: ESTree.Node; readonly accessor?: true };
 type Exported = { readonly name: string; readonly node: ESTree.Node; readonly declared?: ESTree.Node; readonly binding?: Variable; readonly typeOnly: boolean };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const listCache = new WeakMap<ESTree.Program, readonly Exported[]>();
-const memberCache = new WeakMap<ESTree.Program, readonly Member[]>();
-const memberValueCache = new WeakMap<ESTree.Program, ReadonlySet<ESTree.Node>>();
-const isType = Nodes.is('TSInterfaceDeclaration', 'TSTypeAliasDeclaration');
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isType = Nodes.is('TSInterfaceDeclaration', 'TSTypeAliasDeclaration');
 
 const isPublic = (node: ESTree.Node): boolean => (!('accessibility' in node) || (node.accessibility !== 'private' && node.accessibility !== 'protected')) && (!('key' in node) || node.key.type !== 'PrivateIdentifier');
 
@@ -101,8 +102,6 @@ const members = (sourceCode: SourceCode, input: ESTree.Node | null | undefined, 
         ...own.flatMap((member) => [member, ...(member.key === undefined ? [] : nested(member.value))]),
     ];
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Exports = {
     name: (node: ESTree.ModuleExportName): string => (node.type === 'Literal' ? node.value : node.name),

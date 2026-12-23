@@ -7,11 +7,9 @@ import { Duration, Effect, Option } from 'effect';
 import { vi } from 'vitest';
 import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OPTIONS = { _obj: 'brushOptions', smoothing: true, opacity: 54, name: 'Architectural', size: { _unit: 'pixelsUnit', _value: 19 }, mode: { _enum: 'blendMode', _value: 'normal' }, advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 37 }, jitter: 4 }, unknown: { note: 'not an ActionObject' } };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const holdPaths = ({ document }: FakePhotoshop['Service']) => {
     const strokePath = vi.fn<(tool: string, pressure: boolean) => Promise<void>>(() => Promise.resolve());
@@ -25,7 +23,7 @@ const holdPaths = ({ document }: FakePhotoshop['Service']) => {
     return { add, strokePath, original };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(photoshopTestLayer, { buildPerTest: true })('toolbar', (it) => {
     it.effect(

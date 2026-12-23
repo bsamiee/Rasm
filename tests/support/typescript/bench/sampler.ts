@@ -4,25 +4,10 @@ import { Bench, type BenchOptions, classifyTimerSaturation, type Fn } from 'tiny
 import { assert, type BenchmarkProvider, type BenchResult } from 'vitest';
 import { Workload } from '#/workload';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-declare module 'vitest' {
-    interface TaskMeta {
-        host?: NonNullable<Suite['host']>;
-        benchmarks?: Readonly<Record<string, Pick<Suite['benchmarks'][number], 'digest' | 'metrics'>>>;
-    }
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ONCE = { time: 0, iterations: 1, warmup: false } as const;
 const MEASURED = { time: 250, iterations: 25, warmupIterations: 8, warmupTime: 100 } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const MODES = {
     sync: {
@@ -46,6 +31,19 @@ const MODES = {
     },
 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+declare module 'vitest' {
+    interface TaskMeta {
+        host?: NonNullable<Suite['host']>;
+        benchmarks?: Readonly<Record<string, Pick<Suite['benchmarks'][number], 'digest' | 'metrics'>>>;
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
+
 const repeat = async (work: () => unknown, ops: number) => {
     const sink: { output: unknown } = { output: undefined };
     const run = () => {
@@ -58,8 +56,6 @@ const repeat = async (work: () => unknown, ops: number) => {
     const output = mode === 'async' ? await last : last;
     return { output, mode, elapsed: performance.now() - started } as const;
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const sample = async (
     { test, registrations, options }: Omit<Parameters<BenchmarkProvider['run']>[0], 'config'>,

@@ -68,34 +68,18 @@ interface SenderConfig<KeyInput, ELoad, RLoad, ESign, ERetry, RRetry, EBreaker> 
     readonly origin: string | undefined;
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Timeout = Schema.Duration.check(Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero));
 const Settings = Schema.Struct({ timeout: Timeout.pipe(Schema.withDecodingDefault(Effect.succeed(Duration.seconds(30)))), origin: Schema.optional(HttpBinding.Origin) });
 const Overrides = Schema.Struct({ timeout: Schema.optional(Timeout) });
 const Verification = Schema.Struct({ ...Overrides.fields, challenge: Schema.optional(Schema.NonEmptyString) });
 const Preflight = Schema.Struct({ ...Overrides.fields, origin: Schema.optional(HttpBinding.Origin), rate: HttpBinding.RequestRate.pipe(Schema.toType, Schema.optional), callback: Schema.optional(Schema.Union([Schema.URL, Schema.URLFromString])) });
 const Broadcast = Schema.Struct({ concurrency: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withDecodingDefault(Effect.succeed(8))) });
-const decodeSettings = Schema.decodeEffect(Settings);
-const decodeOverrides = Schema.decodeEffect(Overrides);
-const decodePreflight = Schema.decodeEffect(Preflight);
-const decodeVerification = Schema.decodeEffect(Verification);
-const decodeBroadcast = Schema.decodeEffect(Broadcast);
-const encodeValidationRequest = Schema.encodeEffect(HttpBinding.ValidationRequest);
-const decodeValidationResponse = Schema.decodeUnknownEffect(HttpBinding.ValidationResponse);
-const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never, RLoad = never, ESign = never, ERetry = never, RRetry = never, EBreaker = never> {
-    // --- [METRICS]
-
     static readonly metrics = Operation.make(
         { duration: Operation.duration(METRIC_MESSAGING_CLIENT_OPERATION_DURATION, { min: '5 millis', max: '10 seconds', precision: 0.35 }), count: Metric.counter(METRIC_MESSAGING_CLIENT_SENT_MESSAGES, { incremental: true, attributes: { unit: '{message}' } }) },
         { attributes: { [ATTR_MESSAGING_SYSTEM_NAME]: 'webhook', [ATTR_MESSAGING_OPERATION_NAME]: MESSAGING_OPERATION_TYPE_VALUE_SEND } },
     );
-
-    // --- [CONSTRUCTORS]
 
     static make<KeyInput, Key extends Effect.Success<ReturnType<Endpoint['protocol']['loadKey']>>, ELoad, RLoad, ESign, Payload extends Schema.Top, B = never, ERetry = never, RRetry = never, Breaker extends CircuitBreaker.CircuitBreaker | undefined = undefined>(
         options: SenderOptions<KeyInput, Key, ELoad, RLoad, ESign, Payload, B, ERetry, RRetry, Breaker>,
@@ -155,8 +139,6 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         this.endpoint = endpoint;
         this.#config = config;
     }
-
-    // --- [OPERATIONS]
 
     sign(request: HttpClientRequest.HttpClientRequest, id: string) {
         return this.#config.sign(request, id);
@@ -290,6 +272,17 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...({ 'webhook-request-origin': this.#config.origin } satisfies (typeof HttpBinding.ValidationRequest)['Encoded']), ...headers } });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSettings = Schema.decodeEffect(Settings);
+const decodeOverrides = Schema.decodeEffect(Overrides);
+const decodePreflight = Schema.decodeEffect(Preflight);
+const decodeVerification = Schema.decodeEffect(Verification);
+const decodeBroadcast = Schema.decodeEffect(Broadcast);
+const encodeValidationRequest = Schema.encodeEffect(HttpBinding.ValidationRequest);
+const decodeValidationResponse = Schema.decodeUnknownEffect(HttpBinding.ValidationResponse);
+const decodeOrigin = Schema.decodeOption(HttpBinding.Origin);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

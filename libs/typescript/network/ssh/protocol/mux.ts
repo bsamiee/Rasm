@@ -9,33 +9,7 @@ import { Socket } from 'effect/socket';
 import { SshError } from '#/errors';
 import { Forward } from '#/forward';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Field = number | bigint | boolean | string | Uint8Array | { readonly raw: Uint8Array };
-
-type SessionOptions<E, R> = {
-    readonly env?: ChildProcess.CommandOptions['env'];
-    readonly pty?: { readonly term?: string | undefined; readonly cols?: number | undefined; readonly rows?: number | undefined; readonly widthPx?: number | undefined; readonly heightPx?: number | undefined; readonly modes?: Uint8Array | undefined } | undefined;
-    readonly stdin?: 'pipe' | Stream.Stream<Uint8Array, E, R> | undefined;
-    readonly closeSignal?: boolean | undefined;
-};
-
-type MuxReply = Data.TaggedEnum<{ readonly Ok: object; readonly Refused: { readonly detail: string }; readonly Alive: { readonly pid: number }; readonly RemotePort: { readonly port: number }; readonly ExtInfo: { readonly message: string }; readonly Proxy: object; readonly Closed: object }>;
-
-type ChannelMessage = Data.TaggedEnum<{
-    readonly OpenConfirmation: { readonly remote: number; readonly window: number; readonly packet: number };
-    readonly OpenFailure: { readonly detail: string };
-    readonly WindowAdjust: { readonly bytes: number };
-    readonly Data: { readonly bytes: Uint8Array };
-    readonly ExtendedData: { readonly dataType: number; readonly bytes: Uint8Array };
-    readonly Eof: object;
-    readonly Close: object;
-    readonly Exit: { readonly status: ChildProcessSpawner.ExitStatus };
-    readonly Request: { readonly wantReply: boolean };
-    readonly Reply: { readonly ok: boolean };
-}>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const wire = {
     version: 4,
@@ -51,16 +25,37 @@ const wire = {
 } as const;
 const encoder = new TextEncoder();
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Field = number | bigint | boolean | string | Uint8Array | { readonly raw: Uint8Array };
+
+type SessionOptions<E, R> = {
+    readonly env?: ChildProcess.CommandOptions['env'];
+    readonly pty?: { readonly term?: string | undefined; readonly cols?: number | undefined; readonly rows?: number | undefined; readonly widthPx?: number | undefined; readonly heightPx?: number | undefined; readonly modes?: Uint8Array | undefined } | undefined;
+    readonly stdin?: 'pipe' | Stream.Stream<Uint8Array, E, R> | undefined;
+    readonly closeSignal?: boolean | undefined;
+};
+
+type MuxReply = Data.TaggedEnum<{ readonly Ok: object; readonly Refused: { readonly detail: string }; readonly Alive: { readonly pid: number }; readonly RemotePort: { readonly port: number }; readonly ExtInfo: { readonly message: string }; readonly Proxy: object; readonly Closed: object }>;
 
 const MuxReply = Data.taggedEnum<MuxReply>();
+
+type ChannelMessage = Data.TaggedEnum<{
+    readonly OpenConfirmation: { readonly remote: number; readonly window: number; readonly packet: number };
+    readonly OpenFailure: { readonly detail: string };
+    readonly WindowAdjust: { readonly bytes: number };
+    readonly Data: { readonly bytes: Uint8Array };
+    readonly ExtendedData: { readonly dataType: number; readonly bytes: Uint8Array };
+    readonly Eof: object;
+    readonly Close: object;
+    readonly Exit: { readonly status: ChildProcessSpawner.ExitStatus };
+    readonly Request: { readonly wantReply: boolean };
+    readonly Reply: { readonly ok: boolean };
+}>;
+
 const ChannelMessage = Data.taggedEnum<ChannelMessage>();
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Mux extends Data.Class<{ readonly control: string; readonly subject: string; readonly timeout: Duration.Input }> {
-    // --- [SCOPE]
-
     static readonly scoped = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R | Scope.Scope>): Effect.fn.Return<A, E, R | Scope.Scope> {
         const scope = Scope.forkUnsafe(yield* Effect.scope);
         return yield* Scope.provide(effect, scope).pipe(Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));

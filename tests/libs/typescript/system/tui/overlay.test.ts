@@ -13,13 +13,11 @@ import { AtomRegistry } from 'effect/reactivity';
 import { Renderer } from 'effect/ui';
 import { overlayLayer } from '#/overlay-layer';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 40, height: 20 };
 const Placement = Overlay.Placement.cases;
 const Kind = Overlay.Kind.cases;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Panel = OpenTui.component({ name: 'SamplePanel', props: Schema.Struct({ title: Schema.String }), message: Schema.String, events: Schema.String, model: Schema.Null }).make({
     init: () => null,
@@ -52,8 +50,6 @@ const Sidebar = OpenTui.component({ name: 'Sidebar', props: Schema.Struct({ widt
             ),
         ),
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const spec = (title: string) => ({ result: Schema.String, content: Panel, props: () => ({ title }), settle: (answer: string) => Option.some(answer) });
 

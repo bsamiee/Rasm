@@ -6,7 +6,7 @@ import { processor } from 'sh-syntax/sync';
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const printers = (origin: Extract<Invocation['words'][number]['field']['pieces'][number], { readonly _tag: 'Unknown' }>['origin']): readonly string[] =>
     Match.value(origin).pipe(
@@ -25,7 +25,7 @@ const analyzeBesideRun = Effect.fnUntraced(function* (program: string, source: s
     return { invocations, leaves, records, unmatched: (candidates = leaves, files: ReadonlyMap<string, string> = new Map()) => realShell.findUnmatched(records, { candidates, leaves, files }) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(installedDialects.layer, { excludeTestServices: true })('analyze', (it) => {
     it.effect.each<{ readonly shell: string; readonly source: string | ((paths: { readonly file: string; readonly dir: string }) => string); readonly wrapper: string; readonly startup?: string; readonly printers?: readonly string[] }>([

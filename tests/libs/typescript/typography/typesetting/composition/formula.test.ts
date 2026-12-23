@@ -9,7 +9,7 @@ import { Array, Effect, Layer, Option, Order, Record } from 'effect';
 import { Digest } from 'effect/crypto';
 import { MathConstant } from 'harfbuzzjs/constants';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const MATH_CONSTANTS: Partial<Record.ReadonlyRecord<keyof typeof MathConstant, number>> = {
     SCRIPT_PERCENT_SCALE_DOWN: 50,
@@ -60,7 +60,7 @@ const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
 const FRACTION = { numerator: Formula.Element.Mn({ text: '2' }), denominator: Formula.Element.Mn({ text: '1' }) };
 const SQUARE_ROOT = Formula.Element.Msqrt({ base: Formula.Element.Mi({ text: 'x' }) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
     methods.effect.each([

@@ -4,7 +4,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, PathFilter, Schema } from 'effect';
 import { npmRunPathEnv } from 'npm-run-path';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const build = executor(
     Schema.Struct({

@@ -3,17 +3,17 @@ import { Members, type Selector } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly subject: ESTree.Node | undefined; readonly rest: readonly ESTree.Node[] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TIMEOUTS = new Set(['timeout', 'timeoutOption', 'timeoutOrElse']);
 const RUNNERS = { Effect: /^run(?:Callback|Fork|(?:Promise|Sync)(?:Exit)?)(?:With)?$/v };
 const RACES = { Effect: ['race', 'raceFirst'] };
 const FAILS = { Effect: ['die', 'fail', 'failCause', 'interrupt'] };
 const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause', 'catchTag', 'ensuring', 'flatMap', 'map', 'mapBoth', 'mapError', 'onExit', 'provide', 'scoped', 'tap', 'tapError', 'withSpan']);
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly subject: ESTree.Node | undefined; readonly rest: readonly ESTree.Node[] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,8 +29,6 @@ const curried = (node: ESTree.CallExpression): Step | undefined => {
 
 const native = (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Step | undefined =>
     node?.type === 'CallExpression' && node.callee.type === 'MemberExpression' && Nodes.key(node.callee) !== 'pipe' && Members.of(sourceCode, node.callee) === undefined ? { node, callee: node.callee, subject: node.callee.object, rest: node.arguments } : undefined;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Pipes = {
     steps: (sourceCode: SourceCode, node: ESTree.Node | null | undefined): readonly ESTree.Node[] => {

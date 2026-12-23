@@ -5,12 +5,10 @@ import { Rendition } from '@rasm/web-media/rendition';
 import { Duration, Effect, Option } from 'effect';
 import { BufferTarget, CanvasSource, Output, Quality, WebMOutputFormat } from 'mediabunny';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const IMAGE_HEADER_END = 33;
 const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 64 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] }), concurrency: 1, buckets: 1 } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const solid = Effect.fnUntraced(function* (width: number, height: number, fill: string) {
     const context = yield* Effect.fromNullishOr(new OffscreenCanvas(width, height).getContext('2d'));
@@ -28,7 +26,7 @@ const probeImage = Effect.fnUntraced(function* (parts: BlobPart[]) {
     return { asset: yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.image)), encoded };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'describes a translucent photo by a placeholder of its proportions and average color',

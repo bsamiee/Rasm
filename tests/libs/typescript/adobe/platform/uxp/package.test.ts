@@ -6,19 +6,25 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { Effect, FileSystem, Path, Record, Schema, SemVer, UndefinedOr } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ADOBE = 'Library/Application Support/Adobe';
 const EXTERNAL = `${ADOBE}/UXP/Plugins/External`;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Json);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const registryFile = (app: UxpManifest['host']['app']) => `${ADOBE}/UXP/PluginsInfo/v1/${app}.json`;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const MANIFEST = '{"manifestVersion":4,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":[{"app":"PS","minVersion":"26.1.0"},{"app":"PS","minVersion":"28.0.0"},{"app":"ID","minVersion":"20.0.0"},{"app":"AI","minVersion":"29.0.0"}]}';
 const manifest = Schema.decodeSync(UxpManifest.Package)(MANIFEST);
 const LEGACY = `${ADOBE}/CEP/extensions/${manifest.id}`;
 const TARGET = `${manifest.id}_${SemVer.format(manifest.version)}`;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Json);
-const registryFile = (app: UxpManifest['host']['app']) => `${ADOBE}/UXP/PluginsInfo/v1/${app}.json`;
 const planned = Effect.fnUntraced(function* (home: Record.ReadonlyRecord<string, string>) {
     const [path, root] = yield* Effect.all([Path.Path, temporaryFolder(home)]);
     const plan = yield* UxpPackage.planInstall(manifest).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home: root }));
@@ -32,7 +38,7 @@ const listed = (app: UxpManifest['host']['app'], user: string, system?: string) 
     return UxpPackage.listInstalled(app).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString: (file) => UndefinedOr.match(registries[file], { onDefined: Effect.succeed, onUndefined: () => missing.readFileString(file) }) })), Effect.provideService(UxpPackage.Machine, machine));
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('UxpPackage.planInstall', (suite) => {
     suite.effect(

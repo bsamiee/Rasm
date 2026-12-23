@@ -1,11 +1,11 @@
 import { Cause, Effect } from 'effect';
 import { HtmlValidate, Rule } from 'html-validate';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CONDITIONAL = /^(?:if\s|endif$)/iv;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ConditionalComment extends Rule {
     override setup() {

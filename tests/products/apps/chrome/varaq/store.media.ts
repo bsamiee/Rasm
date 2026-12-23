@@ -4,7 +4,9 @@ import { storeMedia } from '@rasm/testing/playwright/store-media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
 import { Array, Effect } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [SITES]
 
 const FONT = import.meta.resolve('@fontsource-variable/inter');
 
@@ -67,14 +69,12 @@ const SITES = [
     },
 ] as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SITES]
-
 const address = ({ host }: (typeof SITES)[number]) => `https://${host}.example/`;
 
 const markup = ({ title, color, css, body }: (typeof SITES)[number]) =>
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${color}"/><circle cx="16" cy="16" r="7" fill="white"/></svg>`)}"><link rel="stylesheet" href="${new URL(FONT).pathname}"><style>:root { color-scheme: light; font: 17px / 1.6 'Inter Variable' } body { margin: 0; min-height: 100vh } ${css}</style>${body}`;
+
+const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
 
 // --- [PANEL]
 
@@ -128,9 +128,7 @@ const staged = (drive: (panel: Frame, page: Page) => Effect.Effect<unknown>) => 
         yield* Effect.promise(() => expect(panel.locator('.card:not(:has(canvas[data-status="loaded"]))')).toHaveCount(0));
     }).pipe(Effect.runPromise);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
+// --- [TESTS] ---------------------------------------------------------------------------
 
 storeMedia({ color: varaq.config.brand, font: FONT }, [
     { ...stage, name: 'switch', after: staged(() => Effect.void) },

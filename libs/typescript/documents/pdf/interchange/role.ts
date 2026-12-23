@@ -2,10 +2,6 @@ import { Schema, SchemaTransformation, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Role = typeof Role.Type;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Standard = Schema.TaggedStruct('Standard', {
     type: Schema.Literals([
         'Document',
@@ -63,6 +59,8 @@ const Standard = Schema.TaggedStruct('Standard', {
 });
 
 const Heading = Schema.TaggedStruct('Heading', { level: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) });
+
+type Role = typeof Role.Type;
 
 const Role = Object.assign(Schema.Union([Standard, Heading]).pipe(Schema.toTaggedUnion('_tag')), {
     Name: Schema.Union([

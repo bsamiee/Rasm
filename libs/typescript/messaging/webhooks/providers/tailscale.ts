@@ -2,7 +2,7 @@ import { Array, Schema, Struct } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const NodeData = Schema.Struct(Struct.Record(['nodeID', 'deviceName', 'managedBy', 'actor', 'url'], Schema.String));
 const OptionalData = Schema.OptionFromOptionalNullOr(Schema.JsonObject);

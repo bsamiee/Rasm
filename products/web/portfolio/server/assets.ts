@@ -10,19 +10,17 @@ import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Tables } from '#/server/tables';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PUBLISHED_CACHE_CONTROL = Schema.encodeSync(CacheControl)({ private: true, 'max-age': Duration.days(1) });
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { assets, generatedPaths, guardStorage, references, UploadAttempt } = Tables;
+const PUBLISHED_CACHE_CONTROL = Schema.encodeSync(CacheControl)({ private: true, 'max-age': Duration.days(1) });
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Release extends Schema.Opaque<Release>()(Schema.Struct({ assetId: assets.schema.fields.id, action: Schema.Literals(['discard', 'delete']) })) {}
 const AssetRead = Schema.Struct({ id: assets.schema.fields.id, width: Schema.OptionFromNullOr(Schema.Int) });
 class AssetObject extends Schema.Opaque<AssetObject>()(Schema.Struct({ mime: Schema.String, name: Schema.OptionFromNullOr(Schema.String), published: Schema.BooleanFromBit, objectKey: Schema.String })) {}
 const Released = Schema.Struct({ objects: Schema.fromJsonString(UploadAttempt.fields.objects) });
-const encodeKeys = Schema.encodeEffect(Schema.String.pipe(Schema.Array, Schema.fromJsonString));
 const UploadRow = Schema.toEncoded(UploadAttempt);
 const Declared = Schema.Struct({ key: Schema.NullOr(Schema.String), attempt: Schema.NullOr(Schema.String) });
 const DeclaredObject = Schema.Struct({ assetId: assets.schema.fields.id, attempt: Schema.String, key: Schema.String, size: Schema.Int, mime: Schema.String, uploadId: Schema.OptionFromNullOr(Schema.String) });
@@ -147,6 +145,7 @@ const releaseUploads = Effect.fn('releaseUploads')(
         guardStorage,
     ),
 );
+const encodeKeys = Schema.encodeEffect(Schema.String.pipe(Schema.Array, Schema.fromJsonString));
 const finishRelease = Effect.fn('finishRelease')(
     (assetId: typeof Asset.Id.Type, keys: Array.NonEmptyReadonlyArray<string>) =>
         Effect.all([SqlClient.SqlClient, Effect.orDie(encodeKeys(keys))]).pipe(

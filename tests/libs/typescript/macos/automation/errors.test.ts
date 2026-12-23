@@ -4,18 +4,27 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { SearchError } from '@rasm/search/errors';
 import { ErrorReporter, Result, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const STRICT = { onExcessProperty: 'error' } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const ACTIONABLE_TAG = Schema.Literals(Struct.keys(Struct.omit(AutomationError.fields.reason.cases, ['Reported'])));
 const STATED_JSON = Schema.toCodecJson(AutomationError.Stated);
 const FOREIGN_JSON = Schema.toCodecJson(AutomationError.Foreign);
 const THROWN_JSON = Schema.toCodecJson(AutomationError.Thrown);
-const ABSENT_JSON = { _tag: 'AutomationError', reason: 'absent', values: [], message: 'window absent' } as const;
-const SEARCH_JSON = { _tag: 'SearchError', reason: { _tag: 'Ambiguous' }, subject: 'button', query: 'Save', candidates: ['Save', 'Save As'], message: 'Multiple button matching Save, nearest: Save and Save As' } as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const formatIssue = SchemaIssue.makeFormatterDefault();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const ABSENT_JSON = { _tag: 'AutomationError', reason: 'absent', values: [], message: 'window absent' } as const;
+const SEARCH_JSON = { _tag: 'SearchError', reason: { _tag: 'Ambiguous' }, subject: 'button', query: 'Save', candidates: ['Save', 'Save As'], message: 'Multiple button matching Save, nearest: Save and Save As' } as const;
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(AutomationError, () => {
     it.prop('translates the leading letter of each actionable reason on the wire', { tag: ACTIONABLE_TAG, values: Schema.Array(Schema.String).check(Schema.isMaxLength(4)), message: Schema.String, recoverySuggestion: Schema.UndefinedOr(Schema.String) }, ({ tag, values, message, recoverySuggestion }) => {

@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { accessibilityViolations } from '@rasm/testing/playwright/accessibility';
 import { portfolio } from '#/portfolio';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EDITING = '/?edit=true';
 const UNREVISED = { 'if-match': '"0"' } as const;
@@ -16,9 +16,11 @@ const entries = (owner: Page) => editing(owner).getByRole('list', { name: 'Proje
 
 const chapters = (page: Page) => page.getByRole('heading', { level: 3 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const blank = portfolio.extend<{ readonly blank: void }>({ blank: [({ site: { reset } }, use) => reset().then(use), { auto: true }] });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 blank('offers each identity its own action and opens the editor when the owner follows the visitor sign-in', async ({ page, owner, browser, site }) => {
     await using signed = await browser.newContext({ extraHTTPHeaders: site.headers.guest, baseURL: site.origin });

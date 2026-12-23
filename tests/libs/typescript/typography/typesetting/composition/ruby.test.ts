@@ -12,7 +12,7 @@ import { Span } from '@rasm/typography/text/span';
 import { Array, Effect, Layer, Option, Order, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const RUBY_FONT = syntheticFont({
     glyphs: [
@@ -26,11 +26,9 @@ const RUBY_FACE = Face.open(Face.Source.make({ data: RUBY_FONT }));
 const OBJECT = '\u{FFFC}';
 const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const paragraph = (font: FontStack, size: number) => (text: string) => Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size }), font })]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
     methods.effect.each([

@@ -5,13 +5,15 @@ import { DocumentFile } from '#/document-file.node';
 import { Paddle } from '#/ocr/paddle.node';
 import { DocumentWorker } from '#/worker/document-worker';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const Runner = { spawn: () => new Worker(new URL(import.meta.url)) } as const;
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 if (import.meta.main) {
     runMain(DocumentWorker.serve({ runner: layer, path: DocumentFile.open, paddle: Paddle.layer }));
 }
-
-const Runner = { spawn: () => new Worker(new URL(import.meta.url)) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

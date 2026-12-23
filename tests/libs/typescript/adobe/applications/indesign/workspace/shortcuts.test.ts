@@ -12,7 +12,7 @@ const readInstalled = Effect.fnUntraced(function* (sets: Parameters<typeof tempo
     return yield* readInDesignShortcuts({ url: yield* path.toFileUrl(path.join(root, 'Adobe InDesign 2027 (Beta).app/')) });
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('readInDesignShortcuts', (suite) => {
     suite.effect(

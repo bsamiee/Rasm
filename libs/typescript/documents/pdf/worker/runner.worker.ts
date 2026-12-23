@@ -5,7 +5,7 @@ import { Document } from '#/document';
 import { PaddleEngine } from '#/ocr/paddle-engine';
 import { DocumentWorker } from '#/worker/document-worker';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 runMain(
     DocumentWorker.serve({

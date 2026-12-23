@@ -8,14 +8,14 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Match, Option, type Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { findImports } from 'nx/src/native';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const JSON_MODULES = new Set<number | undefined>([tsEnums.ModuleKind.Node16, tsEnums.ModuleKind.Node18, tsEnums.ModuleKind.Node20, tsEnums.ModuleKind.NodeNext, tsEnums.ModuleKind.Preserve]);
 const GLOB_MAGIC = /[*?\[\{]/v;
 const DECLARATION = /\.d\.[cm]?ts$/v;
 const UNMATCHED_FOLDERS = ['**/node_modules', '**/bower_components', '**/jspm_packages'];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const decodePaths = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['files', 'include', 'exclude'], Schema.String.pipe(Schema.Array, Schema.optionalKey))));
 
@@ -24,8 +24,6 @@ const decodePaths = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['files
 const toExcludeGlob = (workspaceRoot: string, absolutePattern: string): Option.Option<string> =>
     Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, absolutePattern), NxWorkspace.isWorkspacePath).pipe(Option.map((rel) => (!GLOB_MAGIC.test(rel) && posix.extname(posix.basename(rel)) === '' ? `${escapeGlob(rel)}/**` : rel)));
 const isUnderAny = (target: string, folders: readonly string[]): boolean => folders.some((folder) => NxWorkspace.isContained(relative(folder, target)));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Tsconfig = {
     file: 'tsconfig.json',

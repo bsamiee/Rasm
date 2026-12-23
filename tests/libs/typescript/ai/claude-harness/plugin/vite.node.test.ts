@@ -4,13 +4,13 @@ import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
 import { Cause, Effect, FileSystem, Path, Record } from 'effect';
 import { build, type Plugin } from 'vite';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LIMIT = 64 * 1024 * 1024;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const HOOKS = { 'hooks/hooks.json': '{"modules":["./alpha.ts","./nested/beta.ts"]}' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const vitePlugin = () => {
     const plugin = claudeCodePlugin().plugins?.find((candidate): candidate is Plugin => typeof candidate === 'object' && candidate !== null && 'name' in candidate && candidate.name === '@rasm/claude-harness/plugin/vite.node');
     assert(plugin);
@@ -60,7 +60,7 @@ const bundleManifests = Effect.fnUntraced(function* (files: Readonly<Record<stri
     return yield* bundled(root, [{ name: 'sample-start', buildStart }]);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Vite plugin manifests', () => {
     it.live('names an output entry for each hook module of the manifest, folders kept', () =>

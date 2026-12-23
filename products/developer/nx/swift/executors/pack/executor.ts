@@ -4,7 +4,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, FileSystem, Option, Record, Schema, String } from 'effect';
 import { runSanitized } from '#/run-sanitized';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ExportEntry extends Schema.Opaque<ExportEntry>()(
     Schema.Struct({ archive: Schema.String.annotate({ description: 'Existing .xcarchive path relative to the workspace root, written by the archive target' }), outputDir: Schema.String.annotate({ description: 'Destination folder relative to the workspace root where the .zip or .dmg is written' }) }),
@@ -19,7 +19,7 @@ class ProductEntry extends Schema.Opaque<ProductEntry>()(
     }),
 ) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const pack = executor(
     Schema.Struct({

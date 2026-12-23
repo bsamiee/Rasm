@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = Schema.TaggedUnion({ Page: { number: Schema.Int }, Thumbnail: { image: Schema.instanceOf(Blob) }, Done: {} });
 

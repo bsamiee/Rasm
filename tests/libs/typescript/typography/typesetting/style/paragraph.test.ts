@@ -2,15 +2,13 @@ import { assert, it } from '@effect/vitest';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { Effect, Option, SchemaIssue, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const JUSTIFICATION_RANGES = { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { alignment: { _tag: 'Aligned', side: 'left' }, direction: 'LTR', last: false, single: false, expected: 'start' },

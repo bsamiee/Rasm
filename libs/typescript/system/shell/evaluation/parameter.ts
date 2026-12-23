@@ -6,12 +6,26 @@ import { Origin } from '#/evaluation/origin';
 import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const finalComponent = /(?<!\/)(?:\/+|^)(?<name>[^\/]+)\/*$/v;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Content = Data.TaggedEnum<{ Unset: object; Scalar: { readonly text: string }; List: { readonly items: readonly string[]; readonly spread: boolean }; Unknown: { readonly origin: Origin; readonly many: boolean } }>;
 const Content = Data.taggedEnum<Content>();
 
 class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: Content; readonly refusals: readonly { readonly origin: Origin; readonly certain: boolean }[] }> {
+    static read(name: string, scope: Scope): Parameter {
+        const content = Binding.$match(scope.get(name), {
+            Unset: () => Content.Unset(),
+            Known: ({ value }) => Content.Scalar({ text: value }),
+            Listed: ({ items }) => Content.List({ items, spread: name === '@' }),
+            Unknown: ({ origins }) => Content.Unknown({ origin: Origin.Variable({ name, origins }), many: name === '@' || name === '*' }),
+        });
+        return new Parameter({ origin: Origin.Variable({ name, origins: HashSet.empty() }), content, refusals: [] });
+    }
+
     // --- [READING]
 
     get named(): boolean {
@@ -168,24 +182,12 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             );
         });
     }
-
-    // --- [CONSTRUCTION]
-
-    static read(name: string, scope: Scope): Parameter {
-        const content = Binding.$match(scope.get(name), {
-            Unset: () => Content.Unset(),
-            Known: ({ value }) => Content.Scalar({ text: value }),
-            Listed: ({ items }) => Content.List({ items, spread: name === '@' }),
-            Unknown: ({ origins }) => Content.Unknown({ origin: Origin.Variable({ name, origins }), many: name === '@' || name === '*' }),
-        });
-        return new Parameter({ origin: Origin.Variable({ name, origins: HashSet.empty() }), content, refusals: [] });
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/v.test(text));
-const finalComponent = /(?<!\/)(?:\/+|^)(?<name>[^\/]+)\/*$/v;
+
 const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>> = {
     t: (text) => Option.some(finalComponent.exec(text)?.groups?.['name'] ?? ''),
     h: (text) => Option.some(text.slice(0, finalComponent.exec(text)?.index ?? 0) || (text.startsWith('/') ? '/' : '.')),

@@ -4,7 +4,7 @@ import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class RenderJob {
     readonly batchItemID = 'j1';
@@ -14,8 +14,6 @@ class RenderJob {
         return { id: this.groupID, getOutputCount: () => 1 };
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-mediaencoder/fake-media-encoder/FakeMediaEncoder', {
     make: Effect.sync(() => {
@@ -46,6 +44,8 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
         return { ...module, queue, folder, job, progressItems, presets };
     }),
 }) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const mediaEncoderTestLayer = Layer.effect(MediaEncoder, MediaEncoder.make).pipe(Layer.provideMerge(Layer.effect(FakeMediaEncoder, FakeMediaEncoder.make)));
 

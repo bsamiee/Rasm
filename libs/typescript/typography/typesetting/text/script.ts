@@ -2,7 +2,7 @@ import { Array, Function, Match, Option, pipe, Predicate, Record, Schema, Struct
 import { BidiMirroringGlyph, BidiPairedBracketType, CodePointMapData16, CodePointMapData8, CodePointSetData, EastAsianWidth, GeneralCategoryGroup, JoiningType, LineBreak, Script, ScriptWithExtensions } from 'icu';
 import { Span } from '#/text/span';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.letter());
@@ -10,7 +10,7 @@ const UNRESOLVED = new Set([Script.Common, Script.Inherited, Script.Unknown]);
 const WIDE = new Set([EastAsianWidth.Wide, EastAsianWidth.Fullwidth]);
 const SPACINGS = { block: [CodePointMapData8.createEastAsianWidth(), EastAsianWidth.Wide], clustered: [CodePointMapData8.createLineBreak(), LineBreak.ComplexContext], cursive: [CodePointMapData8.createJoiningType(), JoiningType.DualJoining] } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class ScriptRun extends Schema.Class<ScriptRun, { readonly brand: unique symbol }>('ScriptRun')({ span: Span, code: Schema.String.check(Schema.isPattern(/^[A-Z][a-z]{3}$/v)), spacing: Schema.Literals([...Struct.keys(SPACINGS), 'other']) }) {
     static readonly #spacing = Function.memoize((script: Script) =>

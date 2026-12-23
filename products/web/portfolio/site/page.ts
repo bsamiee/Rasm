@@ -16,10 +16,12 @@ import { SiteNavigation } from '#/site/navigation';
 import { SiteState } from '#/site/state';
 import { WorkIndex } from '#/site/work-index';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const OpenerRef = Html.ref('EditorOpener', 'button');
 const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventScroll: true } }).pipe(Command.asNoop);
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class SiteModel extends Schema.Opaque<SiteModel>()(
     Schema.Struct({ editor: SiteState.DialogPhase, revised: Schema.NullOr(Portfolio.Data), preview: Schema.NullOr(Portfolio.Data), activeEntry: Schema.NullOr(Portfolio.Entry.fields.id), selections: Schema.Record(Portfolio.Entry.fields.id, Portfolio.Composition.fields.id), reducedMotion: Schema.Boolean }),

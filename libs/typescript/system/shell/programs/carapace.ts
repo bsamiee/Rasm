@@ -4,11 +4,11 @@ import { CommandLine } from 'effect/process';
 import { ShellError } from '#/errors';
 import { Usage } from '#/programs/usage';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const switches: ReadonlySet<string> = new Set(['bool', 'boolfunc', 'boolSlice', 'count']);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Pflag = Schema.Struct({ ...Struct.Record(['Longhand', 'Shorthand', 'NoOptDefVal'], Schema.optionalKey(Schema.String)), Type: Schema.String }).pipe(
     Schema.decodeTo(Usage.Flag, {
@@ -26,7 +26,7 @@ const Command: Schema.Codec<Usage, unknown> = Schema.Struct({
     ...Struct.Record(['LocalFlags', 'PersistentFlags'], Pflag.pipe(Schema.Array, Schema.optionalKey)),
     Commands: Schema.suspend(() => Command).pipe(Schema.Array, Schema.optionalKey),
 }).pipe(Schema.decodeTo(Schema.toType(Usage), { decode: SchemaGetter.transform(flow(Struct.renameKeys({ Name: 'name', Aliases: 'aliases', LocalFlags: 'flags', PersistentFlags: 'inherited', Commands: 'commands' }), Usage.from)), encode: SchemaGetter.forbiddenEncoding }));
-const decodeListing = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.Struct({ group: Schema.String })))));
+
 const decodeExport = Schema.decodeEffect(Schema.fromJsonString(Command));
 
 class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema.String, groups: Schema.Array(Schema.String), programs: Schema.Record(Schema.String, Usage) })) {
@@ -49,6 +49,10 @@ class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema
 
     static readonly describe = (program: string) => Carapace.export(program).pipe(Effect.flatMap((raw) => Carapace.decode(raw).pipe(Effect.mapError(Carapace.#hostError(program)))));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeListing = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.Struct({ group: Schema.String })))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

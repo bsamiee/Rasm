@@ -12,7 +12,7 @@ import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 import { InterfaceQuery } from '#/interface/query';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { instance } = Instance.fields;
 const Launched = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.optionalKey(Schema.Boolean) }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Stated } });
@@ -33,7 +33,6 @@ const Diagnostics = Rpc.make('diagnostics', {
 const ActionRequest = Schema.Struct({ instance, steps: Schema.NonEmptyArray(Action.Step), record: Schema.optionalKey(Action.Recording), ...Action.Policy.fields });
 const Act: Rpc.Rpc<'act', typeof ActionRequest, typeof Action.Outcome, typeof AutomationError.Thrown> = Rpc.make('act', { payload: ActionRequest, success: Action.Outcome, error: AutomationError.Thrown });
 const Pushed = Schema.toCodecJson(Event);
-const decodePushed = Schema.decodeEffect(Pushed);
 const ApplicationRpcs = RpcGroup.make(
     Rpc.make('subscribe', { success: Schema.Json, stream: true }),
     Rpc.make('installations', { payload: { name: Schema.String }, success: Installation.Listing, error: AutomationError.Thrown }),
@@ -76,8 +75,6 @@ const CaptureRpcs: RpcGroup.RpcGroup<Rpc.Rpc<'capture', typeof CaptureRequest, t
 );
 const Rpcs: RpcGroup.RpcGroup<RpcGroup.Rpcs<typeof ApplicationRpcs | typeof InteractionRpcs | typeof CaptureRpcs> | typeof Act | typeof Diagnostics> = ApplicationRpcs.add(Act).merge(InteractionRpcs, CaptureRpcs).add(Diagnostics);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class AutomationClient extends Context.Service<AutomationClient, Effect.Success<ReturnType<typeof make>>>()('@rasm/macos-automation/client.node/AutomationClient') {
     static readonly Diagnostics = Diagnostics;
     static readonly Rpcs: typeof Rpcs = Rpcs;
@@ -101,6 +98,8 @@ class AutomationClient extends Context.Service<AutomationClient, Effect.Success<
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodePushed = Schema.decodeEffect(Pushed);
 
 const isSocketOpenError = Schema.is(Socket.SocketOpenError);
 

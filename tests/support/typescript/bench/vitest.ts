@@ -3,13 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { vitestConfig } from '@rasm/testing/vitest';
 import { defaultExclude, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BROWSER_PROVIDER = fileURLToPath(import.meta.resolve('#/browser-provider'));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-export const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(import.meta.resolve('#/provider.config')) }: { readonly benchmark: string; readonly provider?: string }): ViteUserConfig =>
+const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(import.meta.resolve('#/provider.config')) }: { readonly benchmark: string; readonly provider?: string }): ViteUserConfig =>
     vitestConfig(folder, {
         packages: benchmark,
         benchmarks: ({ root, name, cacheDir }) => {
@@ -31,3 +31,7 @@ export const benchConfig = (folder: string, { benchmark, provider = fileURLToPat
             ];
         },
     });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { benchConfig };

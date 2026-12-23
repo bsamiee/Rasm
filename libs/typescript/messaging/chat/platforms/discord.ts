@@ -12,20 +12,18 @@ import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientRes
 import type { Persistence } from 'effect/persistence';
 import { BackingStore } from '#/platforms/backing-store';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const fatalCloseCodes: ReadonlySet<number> = new Set([GatewayCloseCodes.AuthenticationFailed, GatewayCloseCodes.InvalidShard, GatewayCloseCodes.ShardingRequired, GatewayCloseCodes.InvalidAPIVersion, GatewayCloseCodes.InvalidIntents, GatewayCloseCodes.DisallowedIntents]);
 const deferredUpdate = HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class PersistedShardState extends Schema.Opaque<PersistedShardState>()(Schema.Struct({ resumeUrl: Schema.String, sequence: Schema.NullOr(Schema.Finite), sessionId: Schema.String })) {}
 
-const interactionEndpoint = Endpoint.make({ protocol: Scheme.discord, payload: Schema.StructWithRest(Schema.Struct({ type: Schema.Finite }), [Schema.JsonObject]), handshake: (payload) => (payload.type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined) });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 const CaptureSlot = Context.Reference<Option.Option<Ref.Ref<Option.Option<Uint8Array>>>>('@rasm/chat/platforms/discord/CaptureSlot', { defaultValue: Option.none });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const captureHttp = HttpClient.makeWith(
     (requests: Effect.Effect<HttpClientRequest.HttpClientRequest, HttpClientError.HttpClientError>) =>
@@ -42,8 +40,6 @@ const captureHttp = HttpClient.makeWith(
         ),
     Effect.succeed,
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const warnStoreFailure =
     <A>(op: string, fallback: A) =>
@@ -89,8 +85,6 @@ const interactionsHandler = ({
                 .pipe(Effect.catchTag('SchemaError', () => Effect.succeed(HttpServerResponse.empty({ status: 400 })))),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Discord = {
     fatalCloseCodes,
     interactionsHandler,
@@ -116,6 +110,10 @@ const Discord = {
         yield* rest.bulkSetApplicationCommands((yield* rest.getMyApplication()).id, [...DiscordChat.commandRequests(group)]);
     }),
 };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const interactionEndpoint = Endpoint.make({ protocol: Scheme.discord, payload: Schema.StructWithRest(Schema.Struct({ type: Schema.Finite }), [Schema.JsonObject]), handshake: (payload) => (payload.type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

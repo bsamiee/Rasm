@@ -5,7 +5,7 @@ import { Array, Cause, Effect, Equal, Function, Match, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Locator, Story } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 100, height: 24, depth: 24 } as const;
 const RESULTS = [

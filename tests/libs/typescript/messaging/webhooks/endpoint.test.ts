@@ -4,11 +4,11 @@ import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { ByteSize, Duration, Effect, Option, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { header: 'application/json; charset=utf-8', expected: true },

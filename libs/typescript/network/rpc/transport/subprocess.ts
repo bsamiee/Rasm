@@ -3,6 +3,12 @@ import { ChildProcessSpawner } from 'effect/process';
 import { RpcClient } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+const EMPTY_BYTES: Uint8Array = new Uint8Array();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Handle = Pick<ChildProcessSpawner.ChildProcessHandle, 'stdin' | 'stdout'> & { readonly stderr?: ChildProcessSpawner.ChildProcessHandle['stderr'] | undefined; readonly exitCode?: ChildProcessSpawner.ChildProcessHandle['exitCode'] | undefined };
@@ -17,12 +23,6 @@ interface ActiveProcess {
     readonly close: (error: Socket.SocketError) => Effect.Effect<void>;
     readonly writeFailure: Effect.Effect<never, Socket.SocketError>;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ENCODER = new TextEncoder();
-const DECODER = new TextDecoder();
-const EMPTY_BYTES: Uint8Array = new Uint8Array();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -168,8 +168,6 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
     );
     return yield* RpcClient.makeProtocolSocket({ ...socketOptions, pingInterval: socketOptions.pingInterval ?? Duration.infinity, retryPolicy }).pipe(Effect.provideService(Socket.Socket, Socket.make({ reader, writer })));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Subprocess = { socket, stdio: Stdio.Stdio.use((io) => socket(Effect.succeed({ stdin: io.stdout(), stdout: io.stdin }))), makeProtocol, layerProtocol: <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: ProtocolOptions) => Layer.effect(RpcClient.Protocol, makeProtocol(spawn, options)) } as const;
 

@@ -13,21 +13,7 @@ import type { Usage } from '#/programs/usage';
 import { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type CommandWord = Arguments['subcommands'][number];
-type Redirection = Invocation['redirections'][number];
-type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
-type Visit = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null };
-type Hosts = {
-    readonly parse: (source: string, dialect: Script['dialect']) => Effect.Effect<Script, ShellError>;
-    readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Script['dialect']>>;
-    readonly read: (path: string) => Effect.Effect<Reading>;
-    readonly directory: (path: string) => Effect.Effect<boolean>;
-    readonly programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
-};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const modes: Partial<Record<RedirOperator, Redirection['modes']>> = {
     [RedirOperator.RdrIn]: ['read'],
@@ -55,7 +41,19 @@ const chains: Partial<Record<BinCmdOperator, 'zero' | 'nonzero'>> = { [BinCmdOpe
 const pipes: ReadonlySet<number> = new Set([BinCmdOperator.Pipe, BinCmdOperator.PipeAll]);
 const escapes: Record.ReadonlyRecord<string, string> = { '%%': '%', '\\\\': '\\', '\\n': '\n', '\\t': '\t' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type CommandWord = Arguments['subcommands'][number];
+type Redirection = Invocation['redirections'][number];
+type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
+type Visit = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null };
+type Hosts = {
+    readonly parse: (source: string, dialect: Script['dialect']) => Effect.Effect<Script, ShellError>;
+    readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Script['dialect']>>;
+    readonly read: (path: string) => Effect.Effect<Reading>;
+    readonly directory: (path: string) => Effect.Effect<boolean>;
+    readonly programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
+};
 
 type Reading = Data.TaggedEnum<{ Missing: object; Opaque: object; Text: { readonly text: string } }>;
 const Reading = Data.taggedEnum<Reading>();

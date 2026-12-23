@@ -11,21 +11,7 @@ import { systemError } from '@rasm/process/posix/errno';
 import { Context, Effect, Function, Match, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
 import { sdk } from '#/sdk';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Call = Parameters<typeof systemError>[0];
-type Field = { readonly offset: number; readonly type: keyof typeof READERS } | { readonly offset: number; readonly type: 'cstring'; readonly size: number };
-interface Read extends Struct.Lambda {
-    (field: Field): number | bigint | string;
-    readonly '~lambda.out': Extract<this['~lambda.in'], Field>['type'] extends 'cstring' ? string : ReturnType<(typeof READERS)[Exclude<Extract<this['~lambda.in'], Field>['type'], 'cstring'>]>;
-}
-type Definition = (typeof sdk.functions)[keyof typeof sdk.functions];
-interface Bind extends Struct.Lambda {
-    (definition: Definition): (...args: readonly unknown[]) => unknown;
-    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Definition>>;
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LITTLE_ENDIAN = endianness() === 'LE';
 const READERS = {
@@ -66,7 +52,19 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     NOTIFY_STATUS_NOT_AUTHORIZED: 'PermissionDenied',
 } satisfies Partial<Record.ReadonlyRecord<keyof typeof sdk.enumerations.kern_return_t | keyof typeof sdk.enumerations.OSStatus | keyof typeof sdk.enumerations.notify_status, PlatformError.SystemErrorTag>>;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Call = Parameters<typeof systemError>[0];
+type Field = { readonly offset: number; readonly type: keyof typeof READERS } | { readonly offset: number; readonly type: 'cstring'; readonly size: number };
+interface Read extends Struct.Lambda {
+    (field: Field): number | bigint | string;
+    readonly '~lambda.out': Extract<this['~lambda.in'], Field>['type'] extends 'cstring' ? string : ReturnType<(typeof READERS)[Exclude<Extract<this['~lambda.in'], Field>['type'], 'cstring'>]>;
+}
+type Definition = (typeof sdk.functions)[keyof typeof sdk.functions];
+interface Bind extends Struct.Lambda {
+    (definition: Definition): (...args: readonly unknown[]) => unknown;
+    readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Definition>>;
+}
 
 class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {

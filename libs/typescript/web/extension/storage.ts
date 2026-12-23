@@ -3,7 +3,7 @@ import { KeyValueStore } from 'effect/persistence';
 import { ExtensionError } from '#/errors';
 import { ExtensionEvents } from '#/events';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Storage = {
     get: <S extends Schema.Top>(area: chrome.storage.AreaName, key: string, schema: S): Effect.Effect<Option.Option<S['Type']>, ExtensionError, S['DecodingServices']> =>

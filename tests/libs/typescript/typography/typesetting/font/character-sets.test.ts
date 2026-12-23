@@ -5,7 +5,7 @@ import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FACE_LAYER = Layer.provideMerge(Face.layer(8), Digest.layerWebCrypto);
 const LATIN_SMALL = Array.from({ length: 26 }, (_, offset) => String.fromCodePoint(0x61 + offset));
@@ -17,7 +17,7 @@ const BENGALI_MAIN = [
     '\u09AF\u09BC',
 ];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('CharacterSets', (methods) => {
     methods.effect.each([

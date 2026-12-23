@@ -5,13 +5,19 @@ import { BinTestOperator, createSourceIndex, type File, type Node, type Redirect
 
 type Link = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Tree extends Data.Class<{ readonly syntax: File; readonly located: (offset: number) => number; readonly links: ReadonlyMap<Node, Link> }> {
-    // --- [STRUCTURE]
-
     readonly heredocs: readonly Redirect[] = this.nodes('Redirect').filter(({ hdoc }) => hdoc !== null);
     readonly #children = Map.groupBy(this.links.values(), ({ parent }) => parent);
+
+    static index(source: string, syntax: File): Tree {
+        const links = new Map<Node, Link>();
+        walk(syntax, (node, parent, prop, index) => {
+            links.set(Equal.byReferenceUnsafe(node), { node, parent, prop, index });
+        });
+        return Equal.byReferenceUnsafe(new Tree({ syntax, located: createSourceIndex(source), links }));
+    }
+
+    // --- [STRUCTURE]
 
     has(type: Node['type']): boolean {
         return this.links.keys().some((node) => node.type === type);
@@ -87,16 +93,6 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly located: (offset
 
     body(stmt: Stmt): number {
         return this.located(stmt.redirs.reduce((end, redirection) => Math.max(end, this.#ends(redirection)), stmt.cmd === null ? stmt.start : Math.max(stmt.start, this.#ends(stmt.cmd))));
-    }
-
-    // --- [CONSTRUCTION]
-
-    static index(source: string, syntax: File): Tree {
-        const links = new Map<Node, Link>();
-        walk(syntax, (node, parent, prop, index) => {
-            links.set(Equal.byReferenceUnsafe(node), { node, parent, prop, index });
-        });
-        return Equal.byReferenceUnsafe(new Tree({ syntax, located: createSourceIndex(source), links }));
     }
 }
 

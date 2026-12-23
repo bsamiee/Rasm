@@ -3,29 +3,29 @@ import { Command, Component, Mount } from 'effect/ui';
 import { Portfolio } from '#/model/portfolio';
 import { SiteState } from '#/site/state';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const silent: NavigationInterceptOptions = { scroll: 'manual', focusReset: 'manual' };
 const instant: ScrollIntoViewOptions = { behavior: 'instant' };
 const jump = Symbol('jump');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Position = Schema.Struct({ project: Portfolio.Entry.fields.id, composition: Schema.optional(Portfolio.Composition.fields.id) });
 const Place = Schema.Union([Schema.fromURLSearchParams(Position), Schema.Literals(['top', 'work'])]);
 type Place = typeof Place.Type;
 const Anchor = Schema.TemplateLiteralParser(['entry-', Portfolio.Entry.fields.id]).pipe(Schema.decodeTo(Schema.toType(Portfolio.Entry.fields.id), SchemaTransformation.transform({ decode: ([, id]) => id, encode: (id) => ['entry-', id] as const })));
-const decodePlace = Schema.decodeUnknownOption(Place);
-const encodePosition = Schema.encodeOption(Place.members[0]);
-const decodeAnchor = Schema.decodeUnknownOption(Anchor);
-const encodeAnchor = Schema.encodeSync(Anchor);
-const decodeEditing = Schema.decodeOption(SiteState.Editing);
 const [top, work] = Place.members[1].literals;
 const Action = Schema.TaggedUnion({ Jump: Position.fields, Select: Position.fields, Rest: { ...Position.fields, project: Schema.Option(Position.fields.project) } });
 const Event = Schema.TaggedUnion({ EditRequested: {}, HashChanged: { ...Position.fields, project: Schema.NullOr(Position.fields.project) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodePlace = Schema.decodeUnknownOption(Place);
+const encodePosition = Schema.encodeOption(Place.members[0]);
+const decodeAnchor = Schema.decodeUnknownOption(Anchor);
+const encodeAnchor = Schema.encodeSync(Anchor);
+const decodeEditing = Schema.decodeOption(SiteState.Editing);
 const href = (place: Place) => `#${typeof place === 'string' ? place : Option.getOrElse(encodePosition(place), () => work)}`;
 
 const read = (hash: string): Option.Option<Place> => {

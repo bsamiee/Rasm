@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { TypeScale } from '@rasm/typography/scale';
 import { Effect, Option, Schema, SchemaIssue } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const LEADING_AND_TRACKING = {
     leading: [
@@ -15,7 +15,7 @@ const LEADING_AND_TRACKING = {
     ],
 } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('steps a static scale by its ratio and holds leading and tracking at the outer point sizes past either end', () => {
     assert.deepStrictEqual(TypeScale.make({ ...LEADING_AND_TRACKING, progression: { _tag: 'Static', size: 16, ratio: 2 }, range: { negative: 1, positive: 2 } }).steps(), [

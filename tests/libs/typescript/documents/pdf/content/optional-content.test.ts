@@ -14,6 +14,8 @@ const visibility = (bytes: Uint8Array) =>
         Effect.map((groups) => groups.map(({ name, visible }) => [name, visible])),
     );
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const layered = Effect.gen(function* () {
     const document = yield* Document.open(yield* samplePdf({}));
     yield* OptionalContent.create(document, { name: 'Watermark', visible: true, intent: 'View' });
@@ -21,7 +23,7 @@ const layered = Effect.gen(function* () {
     return document;
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('optional content', () => {
     it.effect(

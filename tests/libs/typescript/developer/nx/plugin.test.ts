@@ -11,12 +11,20 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Cause, Effect, Formatter, MutableRef, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { it } = Workspace;
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const inferred = async <O>({ createNodes }: Pick<NxPlugin<O>, 'createNodes'>, workspaceRoot: string, file: string, options?: O) => {
+    const results = await createNodes?.[1]([file], options, { workspaceRoot, nxJsonConfiguration: {} });
+    return Object.values(results?.[0]?.[1].projects ?? {})[0];
+};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { it } = Workspace;
 const provider = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["app", "tools/*"] }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
@@ -34,9 +42,6 @@ const provider = {
     'tools/deep/package.json': '{ "name": "@acme/deep", "exports": { ".": "./index.ts" } }',
     'tools/deep/index.ts': 'export const deep = 1;\n',
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const inferring = (app: Plugin['ProjectDefinition'], spec: { readonly versionActions?: string } = {}) => Plugin({ name: 'inferring', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app } }), ...spec });
 
 const executing = (executor: string) => inferring({ targets: { check: { executor, inputs: ['default'] }, shell: { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } } });
@@ -51,12 +56,6 @@ const reading = (sources: readonly string[], module = import.meta.url, environme
             (_missed, { workspaceRoot }) =>
             () => ({ sources, installed: [join(workspaceRoot, 'installed.json')], environment, projects: { lib: { name: 'lib', metadata: { description: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') } } } }),
     });
-
-const inferred = async <O>({ createNodes }: Pick<NxPlugin<O>, 'createNodes'>, workspaceRoot: string, file: string, options?: O) => {
-    const results = await createNodes?.[1]([file], options, { workspaceRoot, nxJsonConfiguration: {} });
-    return Object.values(results?.[0]?.[1].projects ?? {})[0];
-};
-
 const refusing = Plugin({
     name: 'refuser',
     module: import.meta.url,
@@ -83,7 +82,7 @@ export const { name, createNodes } = Plugin({
     }),
 });\n`;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('executor inputs', () => {
     it('hashes the executor import closure for the runner but excludes it for the shell target', async ({ workspace }) => {

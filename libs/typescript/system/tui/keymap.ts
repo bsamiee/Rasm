@@ -5,19 +5,7 @@ import { Array, Chunk, Context, Effect, Function, HashMap, Option, Predicate, Sc
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom } from 'effect/ui';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Action = keyof typeof ACTIONS;
-
-type Step = { readonly [K in Action]: (typeof ACTIONS)[K]['step'] extends 0 ? never : K }[Action];
-
-type On = Action | { readonly chord: string };
-
-type Row =
-    | { readonly on: On; readonly message: unknown; readonly desc?: string | undefined; readonly id?: undefined; readonly category?: undefined; readonly enabled?: undefined }
-    | { readonly on?: On | undefined; readonly message: unknown; readonly desc: string; readonly id: string; readonly category?: string | undefined; readonly enabled?: boolean | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ACTIONS = {
     dismiss: { keys: ['escape'], step: 0 },
@@ -37,14 +25,22 @@ const ACTIONS = {
 
 const PRIORITY = { fallback: -1, default: 0, override: 1 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Action = keyof typeof ACTIONS;
+
+type Step = { readonly [K in Action]: (typeof ACTIONS)[K]['step'] extends 0 ? never : K }[Action];
+
+type On = Action | { readonly chord: string };
+
+type Row =
+    | { readonly on: On; readonly message: unknown; readonly desc?: string | undefined; readonly id?: undefined; readonly category?: undefined; readonly enabled?: undefined }
+    | { readonly on?: On | undefined; readonly message: unknown; readonly desc: string; readonly id: string; readonly category?: string | undefined; readonly enabled?: boolean | undefined };
 
 const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.String, label: Schema.String, continues: Schema.Boolean })), pending: Schema.Array(Schema.String) });
 
 class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keys: Schema.optionalKey(Schema.String), enabled: Schema.Boolean })) {}
 const decodeCommand = Schema.decodeUnknownOption(Command);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEvent>({ keymap, typing, actions = {} }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly actions?: Partial<Record<Action, Array.NonEmptyReadonlyArray<string>>> | undefined }) {
     const registry = yield* AtomRegistry.AtomRegistry;
@@ -138,21 +134,15 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
 });
 
 class KeyMap extends Context.Service<KeyMap>()('@rasm/tui/keymap', { make }) {
-    // --- [SCHEMAS]
-
     static readonly Scope = Context.Reference<Option.Option<number>>('@rasm/tui/KeyMap/Scope', { defaultValue: Option.none });
 
     static readonly Hints = Hints;
 
     static readonly Command = Command;
 
-    // --- [STATE]
-
     static readonly hints = Atom.make<(typeof Hints)['Type']>({ active: [], pending: [] }).pipe(Atom.keepAlive);
 
     static readonly shared = UiAtom.share(KeyMap.hints, { name: 'KeyMap', schema: Hints });
-
-    // --- [OPERATIONS]
 
     static readonly subscribe = <const Rows extends readonly Row[]>(rows: Rows, priority: keyof typeof PRIORITY = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
         Subscription.direct('@rasm/tui/KeyMap', [priority, ...rows.flatMap(({ on, desc, id, category, enabled }) => [Predicate.isString(on) ? on : null, Predicate.isString(on) ? null : (on?.chord ?? null), desc ?? null, id ?? null, category ?? null, enabled ?? null])], rows, (context, { drawn, emit, enter }) => {

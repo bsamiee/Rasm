@@ -7,18 +7,15 @@ import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import { Words } from '#/text/words';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Break = Data.TaggedEnum<{ Mandatory: { readonly offset: number }; Opportunity: { readonly offset: number }; Hyphenation: { readonly offset: number; readonly explicit: boolean } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SOFT_HYPHEN = '\u{AD}';
 const MANDATORY = new Set([LineBreak.MandatoryBreak, LineBreak.CarriageReturn, LineBreak.LineFeed, LineBreak.NextLine]);
 const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
-const HYPHENATOR = Function.memoize(createHyphenator);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Break = Data.TaggedEnum<{ Mandatory: { readonly offset: number }; Opportunity: { readonly offset: number }; Hyphenation: { readonly offset: number; readonly explicit: boolean } }>;
 
 const Break = Data.taggedEnum<Break>();
 const loaders = new Map<string, (typeof languages)[keyof typeof languages]>(Record.toEntries(languages));
@@ -89,6 +86,10 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         return this.breaks.filter(({ offset }) => span.start < offset && offset <= span.end);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const HYPHENATOR = Function.memoize(createHyphenator);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

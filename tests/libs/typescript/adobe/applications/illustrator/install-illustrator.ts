@@ -1,7 +1,7 @@
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Effect, Formatter, Option, Path, Record } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const installIllustrator = Effect.fnUntraced(function* (settings: Record.ReadonlyRecord<string, string>, presets: Record.ReadonlyRecord<string, string> = {}) {
     const path = yield* Path.Path;

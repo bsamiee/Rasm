@@ -10,7 +10,7 @@ import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
 import { Settings } from '#/hooks/state/settings';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LOCK_TTL = Duration.minutes(30);
 
@@ -21,7 +21,7 @@ const DREAM_AGENT_PROMPT = [
     'Fix every index.py validation error reported in tool context. End with ONE concise summary line listing changed and deleted stems.',
 ].join('\n');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class DreamState extends Schema.Opaque<DreamState>()(Schema.Struct({ lastDreamMs: Schema.Finite, sessionIds: Schema.Array(Schema.String) })) {}
 
@@ -115,8 +115,6 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
     );
     return Option.getOrElse(ran, () => ({ line: ['dream: consolidation already running'], isNotable: false }));
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const dreamPass = {
     recordSession: Effect.fnUntraced(

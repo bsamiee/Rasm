@@ -6,12 +6,12 @@ import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, TestHost } from 'effect/ui/testing';
 import { expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const still = { image: { mime: 'image/jpeg', width: 1200, height: 800 }, src: '/full.jpg', sources: [], alt: { _tag: 'Described', text: 'Courtyard' } } as const satisfies typeof Picture.Still.Type;
 const items = [still, { ...still, src: '/detail.jpg', alt: { _tag: 'Decorative' } }] as const satisfies readonly [typeof Picture.Still.Type, typeof Picture.Still.Type];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('emits a single Moved event when clicking an inactive lightbox filmstrip thumb', async () => {
     const emitted = await Effect.gen(function* () {

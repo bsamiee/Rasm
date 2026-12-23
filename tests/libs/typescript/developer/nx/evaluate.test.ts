@@ -8,17 +8,19 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Reply = Schema.Struct({ label: Schema.String, value: Schema.Int });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const dataConfig = (label: string) => `import data from './data.json' with { type: 'json' };\n\nexport default () => ({ label: '${label}', value: data.value });\n`;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const test = Workspace.it.extend('evaluated', ({ workspace }) => {
     const worker = pathToFileURL(join(workspace.write({ 'worker.mjs': "import { pathToFileURL } from 'node:url';\n\nexport const handle = async ({ entry }) => (await import(pathToFileURL(entry).href)).default();\n" }).root, 'worker.mjs')).href;
     return (file: string) => Effect.runPromise(evaluate({ worker, reply: Reply, source: { workspaceRoot: workspace.root, file } }));
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('evaluate', () => {
     test('answers each config from its own modules through one pool and names the workspace files each loaded', async ({ workspace, evaluated }) => {

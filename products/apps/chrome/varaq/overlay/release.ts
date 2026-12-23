@@ -1,3 +1,7 @@
+// --- [VALUES] --------------------------------------------------------------------------
+
+const message = { close: 'Close', released: 'SubframeRelease' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 declare global {
@@ -6,7 +10,6 @@ declare global {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const message = { close: 'Close', released: 'SubframeRelease' } as const;
 const listen = (signal: AbortSignal, notify: () => void): void =>
     globalThis.addEventListener(
         'keyup',

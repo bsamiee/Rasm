@@ -5,17 +5,15 @@ import { Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descriptor = (fields: object = {}) => Formatter.formatJson({ FileVersion: 3, ...fields });
 const enabling = (EngineAssociation: string, ...plugins: readonly string[]) => descriptor({ EngineAssociation, Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
 const releaseDescriptor = descriptor({ Version: 1, VersionName: '1.0.0' });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
     it.for([

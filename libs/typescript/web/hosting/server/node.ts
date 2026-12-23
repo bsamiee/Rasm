@@ -13,7 +13,7 @@ import { HostingError } from '#/errors';
 import { Renderer } from '#/html/renderer';
 import { Mount } from '#/mount';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Listen = Config.schema(
     Schema.Struct({ HOST: Schema.optionalKey(Schema.NonEmptyString), PORT: Schema.Port }).check(
@@ -21,9 +21,11 @@ const Listen = Config.schema(
     ),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodePolicy = Schema.encodeEffect(CacheControl);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = Function.flow(
     Mount.make(({ app, options }) =>

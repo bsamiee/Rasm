@@ -7,7 +7,7 @@ import { ConfigProvider, Context, Effect, Exit, Function, Logger, Metric, Mutabl
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { vi } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class Page extends EventTarget {
     readonly baseURI = 'https://shop.test/app/';
@@ -22,8 +22,6 @@ class Page extends EventTarget {
         return this.#visibility();
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const opened = (visibility: () => DocumentVisibilityState = Function.constant('visible')) =>
     Effect.sync(() => {
@@ -61,7 +59,7 @@ const recorded = Effect.fnUntraced(function* () {
 const installed = (options: Partial<Parameters<typeof BrowserTelemetry.install>[0]>) =>
     BrowserTelemetry.install({ resource: { serviceName: 'shop' }, sinks: [], setGlobals: false, session: false, document: false, instrumentations: false, traces: false, metrics: false, ...options }).pipe(Effect.map(Context.get(BrowserTelemetry)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'leaves instrumentation off where there is no document',

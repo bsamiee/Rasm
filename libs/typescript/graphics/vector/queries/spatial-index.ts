@@ -4,11 +4,7 @@ import { VectorError } from '#/errors';
 import { Box } from '#/primitives/box';
 import type { Point } from '#/primitives/point';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isNatural = Schema.is(Schema.Natural);
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class SpatialIndex {
     readonly #tree: Flatbush | undefined;
@@ -16,8 +12,6 @@ class SpatialIndex {
     private constructor(tree: Flatbush | undefined) {
         this.#tree = tree;
     }
-
-    // --- [CONSTRUCTORS]
 
     static readonly of = (boxes: readonly Box[], nodeSize?: number): SpatialIndex =>
         new SpatialIndex(
@@ -40,16 +34,12 @@ class SpatialIndex {
             Result.mapError(VectorError.from({ _tag: 'Corrupt' }, 'spatial index buffer')),
         );
 
-    // --- [PROPERTIES]
-
     get size(): number {
         return this.#tree?.numItems ?? 0;
     }
     get bounds(): Option.Option<Box> {
         return Option.map(Option.fromUndefinedOr(this.#tree), Box.fromBounds);
     }
-
-    // --- [QUERIES]
 
     search(box: Box, filter?: Parameters<Flatbush['search']>[4]): readonly number[] {
         return this.#tree?.search(box.minX, box.minY, box.maxX, box.maxY, filter) ?? [];
@@ -61,12 +51,14 @@ class SpatialIndex {
         return this.#tree?.neighbors(point.x, point.y, options?.maxResults, options?.maxDistance, options?.filter) ?? [];
     }
 
-    // --- [SERIALIZATION]
-
     toBuffer(): ArrayBuffer {
         return UndefinedOr.match(this.#tree, { onUndefined: () => new ArrayBuffer(0), onDefined: ({ data, byteOffset, _indices }) => new Uint8Array(data, byteOffset, _indices.byteOffset + _indices.byteLength - byteOffset).slice().buffer });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isNatural = Schema.is(Schema.Natural);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

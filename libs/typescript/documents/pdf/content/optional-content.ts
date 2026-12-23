@@ -3,16 +3,12 @@ import type { PDFDocument, PDFObject } from 'mupdf';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Entry = typeof Label.Type | typeof Member.Type | Nested;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const;
 const STATES = { ON: true, OFF: false } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Configuration extends Schema.Opaque<Configuration>()(Schema.Struct({ name: Schema.Option(Schema.String), creator: Schema.Option(Schema.String) })) {}
 
@@ -23,6 +19,9 @@ class Definition extends Schema.Opaque<Definition>()(Schema.Struct({ name: Schem
 const Label = Schema.TaggedStruct('Label', { text: Schema.String });
 const Member = Schema.TaggedStruct('Group', { index: Schema.Int, locked: Schema.Boolean, radio: Schema.Option(Schema.Int) });
 class Nested extends Schema.Opaque<Nested>()(Schema.TaggedStruct('Nested', { label: Schema.Option(Schema.String), entries: Schema.Array(Schema.suspend((): Schema.Codec<Entry> => Entry)) })) {}
+
+type Entry = typeof Label.Type | typeof Member.Type | Nested;
+
 const Entry = Schema.Union([Label, Member, Nested]).pipe(Schema.toTaggedUnion('_tag'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,8 +72,6 @@ const entries = (items: readonly PDFObject[], scope: { readonly groups: readonly
             ),
         ),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const OptionalContent = {
     Configuration,

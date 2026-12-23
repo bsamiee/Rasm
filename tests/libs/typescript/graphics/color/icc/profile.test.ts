@@ -4,7 +4,7 @@ import { IccProfile } from '@rasm/color/icc/profile';
 import { spaces } from 'colorjs.io/fn';
 import { Effect, ErrorReporter, Result, Schema } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const synthesize = Effect.suspend(() => {
     const { source } = Result.getOrThrow(IccProfile.synthesize(spaces.P3, { description: 'Display P3' }));

@@ -1,7 +1,7 @@
 import { Data, Effect, identity, UndefinedOr } from 'effect';
 import type { BenchFnOptions, BenchResult, BenchRunOptions } from 'vitest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Workload<I> extends Data.Class<{ readonly run: (size: number, input: I) => Promise<BenchResult> }> {
     static readonly #projections = new WeakMap<object, { of(output: unknown): unknown }>();

@@ -23,8 +23,6 @@ const uploadProgress = EditorState.UploadStatus.match({
     Failed: ({ message }) => ({ value: 0, valueText: message }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const UploadMenu = ActionMenu.of(EditorState.UploadItem);
 
 const SheetsMenu = ActionMenu.of(Schema.Struct({ entry: Portfolio.Entry.fields.id, asset: Asset.Id }));

@@ -2,11 +2,11 @@ import { Array, Effect, Match, Record, Schema, SchemaGetter, SchemaIssue, Schema
 import { Asset, type ImageAsset, type PdfAsset, type VideoAsset } from '#/model/asset';
 import { Prose } from '#/model/prose';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const focus = { minimum: 0, maximum: 100 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const reference = <K extends (typeof Asset.Type)['kind']>(kind: K) =>
     Asset.Id.pipe(
@@ -40,16 +40,6 @@ const placements = Schema.Union([
     placed('video', { poster: Schema.optionalKey(Schema.Struct({ assetId: reference('image') }).pipe(Schema.decodeTo(Schema.toType(Asset.cases.image), SchemaTransformation.transform({ decode: ({ assetId }) => assetId, encode: (assetId) => ({ assetId }) })))) }),
 ]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dimensions = Match.type<typeof placements.Type>().pipe(
-    Match.when({ kind: 'image', role: 'photograph', framing: { mode: 'cover' } }, () => ({ width: 4, height: 3 })),
-    Match.when({ kind: 'pdf' }, ({ page }) => page),
-    Match.orElse(({ asset }) => asset),
-);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Placement: Schema.Codec<typeof placements.Type, typeof placements.Encoded, typeof placements.DecodingServices> & {
     readonly focus: typeof focus;
     readonly fromAsset: (asset: (typeof placements.Type)['asset']) => Array.NonEmptyReadonlyArray<typeof placements.Type>;
@@ -63,6 +53,14 @@ const Placement: Schema.Codec<typeof placements.Type, typeof placements.Encoded,
         return width / height;
     },
 });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dimensions = Match.type<typeof placements.Type>().pipe(
+    Match.when({ kind: 'image', role: 'photograph', framing: { mode: 'cover' } }, () => ({ width: 4, height: 3 })),
+    Match.when({ kind: 'pdf' }, ({ page }) => page),
+    Match.orElse(({ asset }) => asset),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

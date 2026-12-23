@@ -4,12 +4,12 @@ import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');
     return win32Path(await actual());
 });
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const crates = {
     'rust/Cargo.toml': '[package]\nname = "root"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\nresolver = "3"\nmembers = ["crates/*", "api-checker/core"]\n\n[dependencies]\ncore-kit = { path = "crates/core-kit", version = "0.1.0" }\n',
@@ -24,7 +24,7 @@ const crates = {
     'rust/api-checker/core/src/lib.rs': '',
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Windows path separators', () => {
     test('states roots, inputs, outputs, working folders, and the lock as workspace-relative posix paths, and links each path dependency to the project at its folder', async ({ workspace }) => {

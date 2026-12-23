@@ -8,7 +8,7 @@ import { ByteSize, Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { controlMaster } from '#/control-master';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/ssh', () => {
     it('SFTP transfers over a local control socket', ({ bench, random }) =>

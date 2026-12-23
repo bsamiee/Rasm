@@ -8,8 +8,6 @@ import { Span } from '#/text/span';
 
 type Position = { readonly offset: number; readonly x: number; readonly level: number };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray<Position> }> {
     static readonly of = ({ source, text, offset }: Pick<Paragraph, 'source' | 'text' | 'offset'>, line: Line) =>
         new Caret({

@@ -10,7 +10,7 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Maximize, Minus, Plus } from '
 import { Alt } from '#/view/alt';
 import { Picture } from '#/view/picture';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const zoom = Viewport.Options.make({ step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true });
 
@@ -24,7 +24,7 @@ const messages = Messages.make(
     { fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی', filmstrip: 'نوار تصاویر' }, ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل', filmstrip: 'شريط الصور' } },
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const changes = { Closed: {}, Moved: { index: Schema.Int } };
 
@@ -34,11 +34,9 @@ const Message = UiSchema.TaggedEnum({ ...changes, Hidden: {} });
 
 const Filmstrip = FocusStrip.of(Picture.Still);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 const Stage = Html.ref('MediaLightboxStage', 'div');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Lightbox = Html.component({
     name: 'MediaLightbox',

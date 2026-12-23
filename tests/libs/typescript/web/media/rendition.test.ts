@@ -3,12 +3,12 @@ import { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Number, Option, Order, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const formats = [{ mime: 'image/webp', quality: 0.8 }] as const;
 const widthsOf = (ladder: typeof Rendition.Ladder.Type, original: number) => Array.unfold<readonly Pick<Rendition, 'width' | 'size'>[], number>([], (rungs) => Option.map(Rendition.next(ladder, original, rungs), (width) => [width, [...rungs, { width, size: ByteSize.bytes(1) }]]));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('rendition planning', () => {
     it('uses slot endpoints and density boundaries in a descending, unique ladder capped at original width', () => {

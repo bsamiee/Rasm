@@ -5,11 +5,9 @@ import type { Sse } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SUBSCRIPTION = HttpClientRequest.get('https://events.example/stream');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const eventStream = (body: ConstructorParameters<typeof Response>[0]) => new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
 
@@ -26,7 +24,7 @@ const respondInTurn = Effect.fnUntraced(function* (...responses: readonly Respon
     return { events: (schedule: Parameters<typeof EventSource.stream>[1]) => EventSource.stream(SUBSCRIPTION, schedule).pipe(Stream.provideService(HttpClient.HttpClient, client)), requests: Ref.get(requests) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'EventSource.parse emits a multiline event across a split CRLF before failing on the oversized pending event',

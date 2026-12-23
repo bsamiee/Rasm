@@ -16,8 +16,6 @@ const storeThumb = Effect.fnUntraced(function* (url: string, copy: Blob, tabs: r
     yield* ExtensionError.call('thumbnail cache prune', () => delMany([...new Set(stored).difference(live)]));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const Capture = {
     make: Effect.fnUntraced(function* (capturable: (url: string | undefined) => boolean) {
         const scope = yield* Effect.scope;

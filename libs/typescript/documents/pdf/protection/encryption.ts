@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import { PdfError } from '#/errors';
 import { Libpdf } from '#/libpdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Encryption = {
     protect: Effect.fn('Encryption.protect')(function* (bytes: Uint8Array, protection: ProtectionOptions, password?: string) {

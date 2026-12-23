@@ -7,7 +7,7 @@ import { ReconciliationError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import { Effect, Layer, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const records = Table.make('records', { id: Schema.String, label: Schema.String });
 const children = Table.make('children', { id: Schema.String, recordId: Schema.String }, { references: [{ columns: ['recordId'], table: records }] });

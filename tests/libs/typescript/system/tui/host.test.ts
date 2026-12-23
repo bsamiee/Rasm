@@ -11,7 +11,7 @@ import { Effect, ErrorReporter, Option, Schema, String } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Renderer, Route, RouterStack, UiSchema } from 'effect/ui';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Routes = Route.union({ Home: Route.make('/') });
 
@@ -38,8 +38,6 @@ const Input = OpenTui.component({ name: 'Editor', props: Schema.Struct({ focused
 });
 
 const StackView = OpenTui.component({ name: 'StackView', props: Schema.Struct({ stack: RouterStack.Stack(Routes) }), model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => h.text('stack') });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const session = Effect.acquireRelease(
     Effect.promise(() => createTestRenderer({ width: 20, height: 6 })),

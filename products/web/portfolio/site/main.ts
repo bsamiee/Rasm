@@ -5,6 +5,6 @@ import { Site } from '#/site/page';
 import 'virtual:@rasm/web-ui/theme.css';
 import '#/site/theme.css';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Site.pipe(hydrate, Layer.effectDiscard, Layer.provide(AtomRegistry.layer), Layer.launch, Effect.runFork);

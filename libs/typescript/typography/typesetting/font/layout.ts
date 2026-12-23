@@ -4,7 +4,7 @@ import type { Names } from '#/font/names';
 import type { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CHOOSABLE = /^(?:aalt|salt|cv\d{2})$/v;
 const STYLISTIC = /^ss\d{2}$/v;
@@ -21,7 +21,7 @@ const RIVALS = new Map(EXCLUSIVE.flatMap((values) => values.flat().map((tag) => 
 const LABELS = { name: 'uiLabelNameId', tooltip: 'uiTooltipTextNameId', sample: 'sampleTextNameId' } as const satisfies Record.ReadonlyRecord<string, keyof FeatureNameIds>;
 const SIDES = { left: { feature: 'lfbd', direction: Direction.LTR }, right: { feature: 'rtbd', direction: Direction.RTL } } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Omitted = Schema.optionalKey(Schema.Never);
 const omitMetadata = <S extends Schema.Top>(schema: S) => Omitted.pipe(Schema.decodeTo(schema, { decode: SchemaGetter.forbidden(() => 'Encoded layout omits its face and substitutions'), encode: SchemaGetter.omit() }));

@@ -10,7 +10,7 @@ import { Effect, FileSystem, Schema, Struct } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { run } from '#/executors/run/executor';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const bench = executor(
     Schema.Struct({

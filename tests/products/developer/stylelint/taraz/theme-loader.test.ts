@@ -7,7 +7,7 @@ import plugin from 'stylelint-taraz';
 import { themeReference } from 'stylelint-taraz/theme-loader';
 import { describe, expect, it } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(themeReference, () => {
     it('makes generated registrations and symbols available to native and plugin rules', async () => {

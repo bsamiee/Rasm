@@ -1,7 +1,7 @@
 import type { constants } from 'node:os';
 import { Array, type Cause, Option, PlatformError, Predicate, pipe, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
     ENOENT: 'NotFound',

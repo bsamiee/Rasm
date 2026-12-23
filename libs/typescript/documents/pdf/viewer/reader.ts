@@ -12,7 +12,7 @@ import { DownloadManager, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_view
 import { PdfError } from '#/errors';
 import { Pdfjs } from '#/viewer/pdfjs';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const undetermined = new Intl.Locale('und');
 
@@ -117,10 +117,8 @@ const messages = Messages.make(
     },
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const isFit = Schema.is(Schema.Literals(fits));
-const isTool = Schema.is(Schema.Literals(Struct.keys(tools)));
 const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
 const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures) } });
 const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });
@@ -147,6 +145,9 @@ const Message = UiSchema.TaggedEnum({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isFit = Schema.is(Schema.Literals(fits));
+const isTool = Schema.is(Schema.Literals(Struct.keys(tools)));
 
 const collator = Function.memoize((locale: Intl.Locale) => new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' }));
 
@@ -203,8 +204,6 @@ const Viewing = Mount.makeStream('PdfReader', { args: { source: Source, page: Sc
         }).pipe(Effect.catchTag('PdfError', ({ reason, message }) => Effect.succeed(Stream.make(Pdfjs.Event.cases.Failed.make({ reason, message }))))),
     ),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const findShortcuts = HtmlKeyboard.shortcuts([
     { key: 'Enter', shift: true, whileTyping: true, message: Message.FindStepped({ previous: true }) },

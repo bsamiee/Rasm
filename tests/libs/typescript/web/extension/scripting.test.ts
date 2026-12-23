@@ -1,7 +1,7 @@
 import { expect } from 'vitest';
 import { it } from '#/unpacked-extension';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('runs a script file in a tab and answers its zoom', async ({ page, website }) => {
     const injection = await page.evaluate(async (url) => {

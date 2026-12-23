@@ -6,7 +6,22 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Array, DateTime, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap['observe']>, { build, controls }: ReturnType<typeof scan>, seen: number) => {
+    const entry = Option.getOrThrow(Record.get(containers, CONTAINER));
+    assert.deepStrictEqual(
+        changes.map((change) => (change._tag === 'Relabeled' ? [change.at, Option.getOrThrow(change.from), Option.getOrThrow(change.to)] : [change._tag, change.at])),
+        seen === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
+    );
+    assert.deepStrictEqual(
+        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), since: Option.getOrThrow(stats.since), verified: Option.getOrThrow(stats.verified) })),
+        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, since: FIRST.build, verified: build }]),
+    );
+    assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
+};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const USER = { username: 'architect', homedir: '/Users/architect' };
 const DOCUMENT = `${USER.homedir}/Briefs/brief.indd`;
@@ -14,8 +29,6 @@ const CONTAINER = Formatter.formatJson([{ key: { document: { type: 'com.adobe.in
 const FIRST = { build: '22.1.0.19', at: '2026-12-01T10:00:00.000Z', relabeled: '', suffix: '', shift: [0, 0] } as const;
 const LATER = { ...FIRST, at: '2026-12-01T10:05:00.000Z', relabeled: ' (updated)' } as const;
 const UPDATED = { ...LATER, build: '22.2.0.1', suffix: ' (revised)', shift: [3, 2] } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: typeof FIRST | typeof LATER | typeof UPDATED) => {
     const controls = Array.makeBy(count, (index) => {
@@ -56,20 +69,7 @@ const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: 
     };
 };
 
-const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap['observe']>, { build, controls }: ReturnType<typeof scan>, seen: number) => {
-    const entry = Option.getOrThrow(Record.get(containers, CONTAINER));
-    assert.deepStrictEqual(
-        changes.map((change) => (change._tag === 'Relabeled' ? [change.at, Option.getOrThrow(change.from), Option.getOrThrow(change.to)] : [change._tag, change.at])),
-        seen === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
-    );
-    assert.deepStrictEqual(
-        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), since: Option.getOrThrow(stats.since), verified: Option.getOrThrow(stats.verified) })),
-        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, since: FIRST.build, verified: build }]),
-    );
-    assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/macos-automation/interface/map.node', () => {
     it('merges a window scan into the interface map', ({ bench }) =>

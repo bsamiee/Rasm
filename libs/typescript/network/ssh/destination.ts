@@ -8,6 +8,13 @@ import { LineType, SSHConfig } from 'ssh-config';
 import { SshError } from '#/errors';
 import { SshKey } from '#/key';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const maxInt32 = 2_147_483_647;
+const sunPath: Partial<Record.ReadonlyRecord<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
+const durationUnits: Record.ReadonlyRecord<string, (amount: number) => Duration.Duration> = { s: Duration.seconds, m: Duration.minutes, h: Duration.hours, d: Duration.days, w: Duration.weeks };
+const jumpPattern = /^(?:(?<user>[^\0\n\r]+)@)?(?:\[(?<bracketed>[^\0\n\r@\[\]]+)\](?::(?<bracketPort>\d+))?|(?<host>[^\0\n\r:@\[\]]+)(?::(?<port>\d+))?|(?<ipv6>[^\0\n\r\/:@\[\]]*:[^\0\n\r\/:@\[\]]*:[^\0\n\r\/:@\[\]]*))$/v;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface ConfigOptions {
@@ -22,20 +29,9 @@ interface Lookup {
     readonly localUser: string;
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const maxInt32 = 2_147_483_647;
-const sunPath: Partial<Record.ReadonlyRecord<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
-const durationUnits: Record.ReadonlyRecord<string, (amount: number) => Duration.Duration> = { s: Duration.seconds, m: Duration.minutes, h: Duration.hours, d: Duration.days, w: Duration.weeks };
-const jumpPattern = /^(?:(?<user>[^\0\n\r]+)@)?(?:\[(?<bracketed>[^\0\n\r@\[\]]+)\](?::(?<bracketPort>\d+))?|(?<host>[^\0\n\r:@\[\]]+)(?::(?<port>\d+))?|(?<ipv6>[^\0\n\r\/:@\[\]]*:[^\0\n\r\/:@\[\]]*:[^\0\n\r\/:@\[\]]*))$/v;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const ConfigToken = Schema.NonEmptyString.check(Schema.isPattern(/^(?![#=~])[^\p{Cs}\0\n\r"$%'\\]+$/v));
 const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
 const Seconds = Schema.DurationFromMillis.check(Schema.makeFilter(flow(Duration.toSeconds, Number.isInteger), { expected: 'whole seconds' }), Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.seconds(1), maximum: Duration.seconds(maxInt32) }));
-const isPositivePort = Schema.is(PositivePort);
-const isSeconds = Schema.is(Seconds);
 const address = { host: Schema.Union([Schema.IpAddressFromString, Schema.DomainNameFromString]), port: Schema.OptionFromOptionalKey(PositivePort) };
 const endpoint = {
     name: Schema.DomainNameFromString,
@@ -59,11 +55,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
     compression: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     shell: Schema.Literals(['posix', 'powershell']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('posix'))),
 }) {
-    // --- [MODELS]
-
     static readonly ConfigToken = ConfigToken;
-
-    // --- [CONSTRUCTORS]
 
     static readonly fromConfigText = Effect.fn('Destination.fromConfigText')(function* (alias: string, options: ConfigOptions & { readonly text: string }) {
         const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.from({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
@@ -115,8 +107,6 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
         const text = yield* fs.readFileString(options.path ?? path.join(home, '.ssh', 'config'));
         return yield* Destination.fromConfigText(alias, { ...options, home, text });
     });
-
-    // --- [FILES]
 
     configPath(path: Path.Path, folder: string) {
         return path.join(folder, this.name, 'config');
@@ -207,6 +197,9 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isPositivePort = Schema.is(PositivePort);
+const isSeconds = Schema.is(Seconds);
 
 const withoutCanonicalize = (config: SSHConfig): SSHConfig =>
     new SSHConfig(...Array.filterMap(config, (line) => (line.type === LineType.DIRECTIVE && line.param.toLowerCase() === 'canonicalizehostname' ? Result.failVoid : Result.succeed(line.type === LineType.DIRECTIVE && 'config' in line ? { ...line, config: withoutCanonicalize(line.config) } : line))));

@@ -10,6 +10,8 @@ import { Effect, Layer, Option, Schema } from 'effect';
 
 const decodePointer = Schema.decodeUnknownSync(Schema.BigInt);
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const answering = Effect.fnUntraced(function* (response: Parameters<CoreFoundation['Service']['createValue']>[0], status: number = 0) {
     const [{ functions }, cf, stack] = yield* Effect.all([Ffi, CoreFoundation, Ffi.scopedStack]);
     const held = yield* Effect.fromResult(cf.createValue(response, stack));
@@ -20,7 +22,7 @@ const answering = Effect.fnUntraced(function* (response: Parameters<CoreFoundati
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Keychain, Keychain.make).pipe(Layer.provideMerge(Layer.effect(CoreFoundation, CoreFoundation.make)), Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Keychain', (suite) => {
     suite.effect.each([

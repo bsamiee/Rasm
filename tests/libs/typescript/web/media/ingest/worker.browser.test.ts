@@ -3,11 +3,11 @@ import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Effect, Layer } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 160, maximum: 160 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/webp', quality: 0.9 }] }), concurrency: 1, buckets: 1 } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(IngestWorker, IngestWorker.make), { excludeTestServices: true })('ingest worker', (it) => {
     it.effect(

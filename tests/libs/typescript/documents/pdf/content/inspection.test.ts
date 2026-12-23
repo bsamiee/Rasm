@@ -6,7 +6,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Cause, Effect, Option } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const painted = Effect.fnUntraced(function* (content: string, resources: (document: PDFDocument) => Record<string, Record<string, unknown>> = () => ({})) {
     const document = yield* Document.create();
@@ -16,7 +16,7 @@ const painted = Effect.fnUntraced(function* (content: string, resources: (docume
 
 const image = (document: PDFDocument): PDFObject => document.addStream(new Uint8Array(20 * 10 * 3), { Type: 'XObject', Subtype: 'Image', Width: 20, Height: 10, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('page inspection', () => {
     it.effect(

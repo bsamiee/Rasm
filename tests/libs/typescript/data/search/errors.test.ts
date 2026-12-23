@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Effect, Option, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const drinks = [
     { id: 1, names: ['Café', 'Coffee'] as const },

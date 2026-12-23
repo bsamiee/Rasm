@@ -10,10 +10,6 @@ import { TestClock } from 'effect/testing';
 import { processor } from 'sh-syntax/sync';
 import { FakeEngine } from '#/fake-engine';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BARE = { changes: Array.empty<{ readonly path: string; readonly removed: boolean }>(), commit: Option.none<string>(), background: Option.none<{ readonly task: string; readonly byUser: boolean }>(), end: { _tag: 'Some' } };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const useOf = ({ uses }: Ledger['Service'], call: string) =>
@@ -22,7 +18,11 @@ const useOf = ({ uses }: Ledger['Service'], call: string) =>
         Effect.flatMap((held) => held.pipe(HashMap.get(call), Effect.fromOption)),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const BARE = { changes: Array.empty<{ readonly path: string; readonly removed: boolean }>(), commit: Option.none<string>(), background: Option.none<{ readonly task: string; readonly byUser: boolean }>(), end: { _tag: 'Some' } };
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Ledger, () => {
     it.effect.each<{ readonly answer: string; readonly input: ToolCallInput; readonly result: ToolCallResult; readonly facts: Partial<typeof BARE> }>([

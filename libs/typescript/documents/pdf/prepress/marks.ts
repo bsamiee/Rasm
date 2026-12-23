@@ -7,7 +7,7 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REGISTRATION = { CSReg: ['Separation', 'All', 'DeviceCMYK', { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [1, 1, 1, 1], N: 1 }] } as const;
 
@@ -46,8 +46,6 @@ const boxes = (media: Box, print: PrintOptions, tagged?: Parameters<typeof valid
             };
         }),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Marks = {
     boxes,

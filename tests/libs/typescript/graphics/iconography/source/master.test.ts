@@ -8,7 +8,7 @@ import { Effect, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { list, parse } from 'postcss';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const svgOf = (content: string, attributes = 'viewBox="0 0 24 24" fill="currentColor"') => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ${attributes}>${content}</svg>`;
 

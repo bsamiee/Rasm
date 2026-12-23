@@ -6,6 +6,8 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const machine = vi.hoisted((): { platform: NodeJS.Platform; arch: NodeJS.Architecture } => ({ platform: 'linux', arch: 'x64' }));
 
 vi.mock(import('node:process'), async (actual) => {
@@ -13,11 +15,7 @@ vi.mock(import('node:process'), async (actual) => {
     return Object.defineProperties({ ...process }, { platform: { enumerable: true, get: () => machine.platform }, arch: { enumerable: true, get: () => machine.arch } });
 });
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const INSTALLED = 'STATUS Installed "marker_tools"';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifest = (platforms: readonly string[], { version = '1.2.3', id = 'marker_tools' } = {}) => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\nplatforms = ${Formatter.formatJson(platforms)}\n`;
 
@@ -36,7 +34,7 @@ const test = Workspace.it.extend('installer', async ({ workspace }) => {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('archive choice', () => {
     test.for([

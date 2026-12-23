@@ -9,11 +9,11 @@ import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const format = new Format({});
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Item extends Schema.Opaque<Item>()(Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.String.pipe(Schema.optionalKey), cells: Schema.String.pipe(Schema.Array, Schema.optionalKey), disabled: Schema.Boolean.pipe(Schema.optionalKey) })) {}
 
@@ -56,8 +56,6 @@ const results = (items: AsyncResult.AsyncResult<readonly Item[], string>, query:
         Option.map((all) => rank(all)(query)),
         Option.getOrElse(() => emptyResult),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const moveCursor = <R>($: { readonly model: State; readonly props: { readonly items: AsyncResult.AsyncResult<readonly Item[], string> }; readonly evolve: (patch: Partial<State>) => R & { readonly emit: (event: typeof Event.Type) => R } }, target: (count: number) => number): R => {
     const items = results($.props.items, $.model.query);

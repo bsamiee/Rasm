@@ -15,15 +15,15 @@ import { KeyMap } from '#/keymap';
 import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Session = Pick<NonNullable<Parameters<typeof TuiHost.layer>[2]>, 'actions'> & { readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined; readonly depth?: (typeof Terminal.Encoded)['depth'] | undefined; readonly colors?: Parameters<typeof Theme.of>[0]['colors'] };
 
 type Stage = Session & { readonly width: number; readonly height: number } & NonNullable<Parameters<typeof TestHost.layer>[0]>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,8 +76,6 @@ const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: 
         press: (key: KeyLike) => strokesOf(live.keymap, key).pipe(Effect.flatMap((strokes) => Effect.forEach(strokes, (stroke) => Effect.suspend(() => (live.host.press(stroke.name, stroke).defaultPrevented ? settle : root.pressKey(stroke.name, Struct.pick(stroke, ['ctrl', 'shift', 'meta'])))), { discard: true }))),
     };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const TuiHarness = {
     mount: Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never>(

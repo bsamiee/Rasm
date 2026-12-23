@@ -1,6 +1,6 @@
 import { Option, Record } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hostRequire =
     (modules: Record.ReadonlyRecord<string, unknown>) =>

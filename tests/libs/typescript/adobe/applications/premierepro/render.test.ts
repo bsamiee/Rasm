@@ -6,11 +6,11 @@ import { SearchError } from '@rasm/search/errors';
 import { Effect } from 'effect';
 import { FakePremierePro, premiereProTestLayer } from '#/fake-premiere-pro';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WRITTEN = { name: 'rendered.png', nativePath: '/plugin-temp/rendered.png' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(premiereProTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect(

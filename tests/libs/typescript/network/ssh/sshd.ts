@@ -10,12 +10,12 @@ import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { GenericContainer, Wait } from 'testcontainers';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const served = 22;
 const spare = Array.range(2201, 2216);
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
     make: Effect.gen(function* () {

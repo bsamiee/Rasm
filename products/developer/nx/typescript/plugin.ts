@@ -12,11 +12,7 @@ import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Resul
 import { Tsconfig } from '#/tsconfig';
 import { handle } from '#/worker';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type OxlintConfig = (typeof handle.replies.oxlint.Type)['oxlint'];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const WORKSPACE_ALIAS = /^workspace:(?<name>(?:@[^\/]+\/)?[^\/@]+)@/v;
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
@@ -31,7 +27,9 @@ const MANAGER_ROWS = {
     bun: { lock: [['install'], ['dedupe']], pending: [['install', '--force', '--frozen-lockfile']], prune: ['pm', 'cache', 'rm'], exact: false },
 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type OxlintConfig = (typeof handle.replies.oxlint.Type)['oxlint'];
 
 const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'oxlintConfig', 'stylelintConfig', 'knipConfig', 'jscpdConfig'], Schema.optionalKey(Schema.NonEmptyString)),
@@ -54,7 +52,7 @@ const JscpdJson = Schema.fromJsonString(Schema.Struct({ pattern: Schema.String.p
 const decodeKnipPlugins = Schema.decodeUnknownEffect(KnipPlugins);
 const decodeExecutableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,

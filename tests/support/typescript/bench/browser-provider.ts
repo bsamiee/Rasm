@@ -3,15 +3,13 @@ import type { BenchmarkProvider } from 'vitest';
 import { cdp } from 'vitest/browser';
 import { sample } from '#/sampler';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SPAN = 10;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSeconds = Schema.decodeUnknownSync(Schema.Struct({ layout_ns: Schema.Finite, style_ns: Schema.Finite, script_ns: Schema.Finite }).pipe(Schema.encodeKeys({ layout_ns: 'LayoutDuration', style_ns: 'RecalcStyleDuration', script_ns: 'ScriptDuration' })));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const provider: BenchmarkProvider = {
     run: (group) =>

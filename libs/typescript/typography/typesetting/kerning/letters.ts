@@ -13,13 +13,7 @@ import { TextDirection } from '#/text/direction';
 import type { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Zone = readonly [low: number, high: number];
-type Unit = { readonly text: string; readonly profile: Profile; readonly scale: number };
-type Context = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle; readonly script: ScriptRun['code'] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CASES = { lower: { reference: 'n', round: 'o', ink: 0x78, metric: 'xHeight' }, upper: { reference: 'H', round: 'O', ink: 0x48, metric: 'capHeight' } } as const;
 const STANDARDS = new Set(Record.values(CASES).flatMap(({ reference, round }) => [`${round}${round}`, `${reference}${round}`, `${round}${reference}`]));
@@ -31,6 +25,13 @@ const LETTER = /\p{L}/v;
 const UPPER = /[\p{Lt}\p{Lu}]/v;
 const PUNCTUATION = /^\p{P}$/v;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
+const ANALYSES = new WeakMap<Face, MutableHashMap.MutableHashMap<Omit<Context, 'face'>, Effect.Success<ReturnType<typeof analyze>>>>();
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Zone = readonly [low: number, high: number];
+type Unit = { readonly text: string; readonly profile: Profile; readonly scale: number };
+type Context = { readonly face: Face; readonly synthesis: typeof Face.Synthesis.Type; readonly style: CharacterStyle; readonly script: ScriptRun['code'] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -177,9 +178,6 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
         },
     };
 });
-const ANALYSES = new WeakMap<Face, MutableHashMap.MutableHashMap<Omit<Context, 'face'>, Effect.Success<ReturnType<typeof analyze>>>>();
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const LetterKerning = {
     units: Span.graphemes,

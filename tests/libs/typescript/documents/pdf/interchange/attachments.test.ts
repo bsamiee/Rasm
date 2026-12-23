@@ -7,11 +7,11 @@ import { MIMEType } from 'whatwg-mimetype';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FIRST = { name: 'invoice.xml', media: new MIMEType('application/xml'), bytes: new TextEncoder().encode('first'), created: DateTime.makeUnsafe('2026-04-01T10:20:30Z'), description: 'First invoice', relationship: 'Alternative', checksum: true } as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('file attachments', () => {
     it.effect(

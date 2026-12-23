@@ -3,12 +3,11 @@ import { Headers } from 'effect/http';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HEADER = 'rpc-deadline-ms';
-const decodeDeadline = Schema.decodeUnknownOption(Schema.Trim.check(Schema.isPattern(/^-?\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString), Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)));
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError }) {
     static readonly make = (options?: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined }): Deadline['Service'] => {
@@ -24,6 +23,8 @@ class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/d
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeDeadline = Schema.decodeUnknownOption(Schema.Trim.check(Schema.isPattern(/^-?\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString), Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)));
 
 const enforce =
     (fallback: Duration.Duration, cap = fallback) =>

@@ -13,16 +13,9 @@ import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSyste
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
-type ToolSpecs = Parameters<typeof InterfaceDescription.applyTools>[1];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const disjunction = new Intl.ListFormat('en', { type: 'disjunction' });
-
-// --- [TABLES] --------------------------------------------------------------------------
 
 const SHORTCUTS: Record.ReadonlyRecord<
     string,
@@ -35,7 +28,10 @@ const SHORTCUTS: Record.ReadonlyRecord<
     >
 > = { [UxpManifest.hosts.PS.product]: (row) => Effect.map(readPhotoshopShortcuts(row), ({ rows, toolbar }) => ({ rows, toolbar: toolbar.flat() })), [UxpManifest.hosts.AI.product]: readIllustratorShortcuts, [UxpManifest.hosts.ID.product]: readInDesignShortcuts };
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
+type ToolSpecs = Parameters<typeof InterfaceDescription.applyTools>[1];
 
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {

@@ -4,7 +4,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { Suite } from '@rasm/benchmark/suite';
 import { Array, Data, Effect, Number, Option, Record, Result, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TIME_UNIT_NS = { ns: 1, us: 1e3, ms: 1e6, s: 1e9 } as const;
 const RUN_FIELDS = new Set(['family_index', 'per_family_instance_index', 'repetitions', 'repetition_index', 'threads', 'iterations']);
@@ -12,7 +12,7 @@ const METADATA = ['compiler', 'perf_event_paranoid', 'user_interactive_qos'] as 
 const CONDITIONS: Record.ReadonlyRecord<'thermal_state' | 'power_source' | 'low_power_mode', ReadonlySet<string>> = { thermal_state: new Set(['fair', 'serious', 'critical']), power_source: new Set(['battery']), low_power_mode: new Set(['true']) };
 const NATIVE: typeof Classes.Type = { cpu_ns: { unit: 'ns' }, wall_ns: { unit: 'ns' }, gpu_ns: { unit: 'ns' }, items_per_second: { unit: 'items/s', sampling: 'context' }, bytes_per_second: { unit: 'bytes/s', sampling: 'context' } };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const isFiniteNumber = Schema.is(Schema.Finite);
 const CallSite = Schema.Struct({ stack: Schema.Array(Schema.String), ...Struct.Record(['allocations', 'bytes'], Schema.Finite) });
@@ -49,12 +49,6 @@ const Row = Schema.StructWithRest(
     [Schema.Record(Schema.String, Schema.Unknown)],
 );
 const GoogleBenchmarkJson = Schema.fromJsonString(Schema.Struct({ context: Schema.optionalKey(Context), benchmarks: Schema.Array(Row) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const formatted = (value: number) => globalThis.Number(value.toPrecision(6)).toString();
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 class Report extends Data.Class<{ readonly suite: Suite; readonly sites: Record.ReadonlyRecord<string, readonly (typeof CallSite.Type)[]>; readonly conditions: readonly string[]; readonly environment: Record.ReadonlyRecord<string, string>; readonly counting?: 'true' | 'false' }> {
     static readonly decode = Effect.fnUntraced(function* (text: string, suiteName: string, subject: string) {
@@ -145,6 +139,10 @@ class Report extends Data.Class<{ readonly suite: Suite; readonly sites: Record.
         });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatted = (value: number) => globalThis.Number(value.toPrecision(6)).toString();
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

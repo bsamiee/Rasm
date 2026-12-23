@@ -6,18 +6,18 @@ import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
 import { Array, Option, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DISK = 100 * Math.PI;
 const LENS = (200 * Math.PI) / 3 - 50 * Math.sqrt(3);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: -20, maximum: 20 }));
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 20 }));
 const Rectangle = Schema.Struct({ x: Coordinate, y: Coordinate, width: Side, height: Side });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const rectangle = (x: number, y: number, width: number, height: number) => Path.fromShape({ _tag: 'Rect', x, y, width, height });
 

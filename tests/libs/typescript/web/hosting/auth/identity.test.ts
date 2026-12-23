@@ -12,7 +12,7 @@ import { Cookies, FetchHttpClient, Headers, HttpRouter, HttpServer, HttpServerRe
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ACCESS = { _tag: 'CloudflareAccess', teamDomain: 'https://team.cloudflareaccess.com', audience: 'aud-rasm-hosting-test' } as const;
 const CERTS = new URL('/cdn-cgi/access/certs', ACCESS.teamDomain).href;
@@ -23,8 +23,6 @@ const RSA_OTHER = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const JWK = { ...RSA_PRIMARY.publicKey.export({ format: 'jwk' }), kid: 'cf-access-test-key-1', alg: 'RS256', use: 'sig' };
 const SIGNED_KEYS = Response.json({ keys: [JWK] });
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const ProbeApi = HttpApi.make('probe').add(
     HttpApiGroup.make('access')
         .add(HttpApiEndpoint.get('signedIn', '/api/signed-in', { success: CurrentUser.User }).middleware(CurrentUser.RequireSignedIn))
@@ -32,8 +30,6 @@ const ProbeApi = HttpApi.make('probe').add(
 );
 
 const ProbeHandlers = HttpApiBuilder.group(ProbeApi, 'access', (handlers) => handlers.handle('signedIn', () => CurrentUser.useSync(Function.identity)).handle('allowed', () => CurrentUser.useSync(Function.identity)));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toBase64Url = (value: unknown) => Buffer.from(Schema.encodeSync(JSON_UNKNOWN)(value)).toString('base64url');
 
@@ -80,7 +76,9 @@ const requestWithIdentity = <A, E>(effect: Effect.Effect<A, E, Identity | HttpSe
     return effect.pipe(Effect.provide(Layer.merge(identityLayer, Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(options.request)))));
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CONFIGURATION]
 
 it.effect(
     'fails closed with Unconfigured when access is absent outside development and allowedEmails is non-empty',
@@ -125,6 +123,8 @@ it.effect(
         assert.deepStrictEqual({ decoded, forwardAllowed: forward.ALLOWED }, { decoded: [{ ...ACCESS, teamDomain: new URL(ACCESS.teamDomain).href }, ['Alice@Example.com'], { _tag: 'ForwardAuth', id: 'x-auth-user', email: 'x-auth-email', name: 'x-auth-name', logout: '/logout' }], forwardAllowed: undefined });
     }),
 );
+
+// --- [FORWARD_AUTH]
 
 it.effect.each([
     { label: 'no identity', headers: {}, session: 'signedOut', signedIn: 401, allowed: 401 },
@@ -185,6 +185,8 @@ it.effect.each([
     }),
 );
 
+// --- [CLOUDFLARE_ACCESS]
+
 it.effect.each([
     { label: 'a header token', headers: () => ({ 'cf-access-jwt-assertion': signRs256({ sub: 'sub-1', email: 'Alice@Example.com', name: 'Alice', exp: NOW_SECONDS + 300 }) }), user: Option.some({ id: 'sub-1', email: Option.some('Alice@Example.com'), name: Option.some('Alice') }) },
     { label: 'a cookie service token', headers: () => ({ cookie: `CF_Authorization=${signRs256({ common_name: 'service-token-1', exp: NOW_SECONDS + 300 })}` }), user: Option.some({ id: 'service-token-1', email: Option.none(), name: Option.none() }) },
@@ -223,6 +225,8 @@ it.effect.each([
         assert.strictEqual((yield* requestWithIdentity(Effect.flip(Identity.user), { request, allowedEmails: ['alice@example.com'], config, fetch }))._tag, 'ServiceUnavailable');
     }),
 );
+
+// --- [DEVELOPMENT]
 
 it.effect.each([
     { label: 'a cross-site sign-in', site: 'cross-site', body: 'email=dev%40example.com' },
@@ -265,6 +269,8 @@ it.effect.each([
         assert.strictEqual(yield* Effect.promise(() => handler(new Request('https://app.example/probe/session', { headers: { cookie } })).then((response) => response.json())), 'signedOut');
     }),
 );
+
+// --- [REDIRECTS]
 
 it.effect.each([
     { label: 'a local path with query and fragment', target: '/docs/sheet?tab=2#section', location: '/docs/sheet?tab=2#section' },

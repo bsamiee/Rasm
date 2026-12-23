@@ -1,6 +1,6 @@
 import { Array, Cause, Data, Effect, Iterable, Option, Predicate } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class CMakeLists extends Data.Class<{ readonly text: string; readonly file: string }> {
     static readonly filename = 'CMakeLists.txt';

@@ -2,11 +2,7 @@ import { Invocation } from '@rasm/shell/analysis/invocation';
 import { Array, Cause, Config, Context, Effect, FileSystem, Function, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeCount = Schema.decodeUnknownOption(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural)));
-
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shell/RealShell', {
     make: Effect.gen(function* () {
@@ -103,6 +99,8 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeCount = Schema.decodeUnknownOption(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural)));
 
 const covers = (field: Invocation['words'][number]['field'], value: string) =>
     Option.match(field.text, {

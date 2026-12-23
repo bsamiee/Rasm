@@ -4,15 +4,7 @@ import { Tag } from '#/font/tag';
 import { initial } from '#/style/initial';
 import { TextDirection } from '#/text/direction';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Features = Record.ReadonlyRecord<string, number>;
-interface Keywords extends Struct.Lambda {
-    <T extends { readonly normal: Features }>(table: T): Schema.withConstructorDefault<Schema.Literals<Array<keyof T & string>>>;
-    readonly '~lambda.out': Schema.withConstructorDefault<Schema.Literals<Array<keyof this['~lambda.in'] & string>>>;
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SLANTS = { clockwise: 1, counterclockwise: -1 } as const;
 const OBLIQUE = 14;
@@ -41,7 +33,13 @@ const OPTIONAL = Record.fromIterableWith(
     (tag) => [tag, 0] as const,
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Features = Record.ReadonlyRecord<string, number>;
+interface Keywords extends Struct.Lambda {
+    <T extends { readonly normal: Features }>(table: T): Schema.withConstructorDefault<Schema.Literals<Array<keyof T & string>>>;
+    readonly '~lambda.out': Schema.withConstructorDefault<Schema.Literals<Array<keyof this['~lambda.in'] & string>>>;
+}
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));

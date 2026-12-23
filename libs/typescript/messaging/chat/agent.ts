@@ -2,7 +2,7 @@ import { Array, Chunk, Effect, Function, Match, Number, Option, Predicate, Recor
 import { Prompt, type Response, type Tool } from 'effect/ai';
 import { Chat, type ChatAdapter, ChatInteraction, ChatMarkdown, type ChatMessage, type ChatThread } from 'effect/chat';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Decision extends Schema.Opaque<Decision>()(Schema.Struct({ approvalId: Schema.NonEmptyString, ...Struct.pick(Prompt.ToolApprovalResponsePart.fields, ['approved', 'reason']), ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']) })) {}
 
@@ -31,8 +31,6 @@ const degradeContent = ({ capabilities, limits, platform }: ChatAdapter.Descript
     const refused = Array.getFailures([reply, attached, ...placed]);
     return { markdown: [markdown, refused.flatMap(({ notes }) => notes).join('\n')].filter(String.isNonEmpty).join('\n\n'), replyTo: Result.getOrUndefined(reply), files: Result.getOrElse(attached, () => []), actions: Array.getSuccesses(placed), degraded: Array.dedupe(refused.map(({ capability }) => capability)) };
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const approve = ChatInteraction.button('tool_approve', { label: 'Approve', style: 'primary', value: Decision.mapFields(Struct.pick(['approvalId'])) });
 const reject = ChatInteraction.button('tool_reject', { label: 'Reject', style: 'danger', value: approve.value });

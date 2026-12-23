@@ -10,7 +10,7 @@ import { Array, Cause, Effect, Equal, Exit, FileSystem, Option, Record, Result, 
 import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
@@ -28,7 +28,7 @@ const installMember = Effect.fnUntraced(function* (folder: string, cwd: string, 
     yield* install((yield* install.files(source)).map((file) => [join(source, file), join(root, file)] as const));
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const runCmake = executor.batch(
     Schema.Struct({

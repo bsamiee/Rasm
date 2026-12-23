@@ -10,14 +10,14 @@ import { Signature } from 'effect/crypto';
 import { HttpClient } from 'effect/http';
 import { webHandlerClient } from '#/web-handler-client';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const pingWire = { version: 1, application_id: 'app-1', type: 0 } as const;
 const Json = Schema.fromJsonString(Schema.Unknown);
 const encodeJson = Schema.encodeEffect(Json);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'answers a signed ping with 204 without dispatching',

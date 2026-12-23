@@ -4,7 +4,7 @@ import CppVersionActions from '@rasm/nx-cpp/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, it } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const manifested = async (text: string) => {
     const tree = createTreeWithEmptyWorkspace();
@@ -15,7 +15,7 @@ const manifested = async (text: string) => {
     return { tree, file, actions: await Workspace.versionActions(CppVersionActions, { tree, graph: { nodes: { [name]: { name, type: 'lib', data: { root } } }, dependencies: {} }, project: name }) };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('project(VERSION) in CMakeLists.txt', () => {
     it.for([

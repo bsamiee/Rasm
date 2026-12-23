@@ -5,7 +5,7 @@ import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const typeset = (characters: readonly (readonly [string, number])[], gaps: readonly (readonly [string, number])[]) => {
     const glyphs = characters.map(([contents, extent]) => ({ contents, horizontalOffset: 10, endHorizontalOffset: 10 + extent }));
@@ -19,7 +19,7 @@ const typeset = (characters: readonly (readonly [string, number])[], gaps: reado
     return { text: Option.liftPredicate(text, InDesign.text).pipe(Option.getOrThrow), runs, insertions };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(inDesignTestLayer, { buildPerTest: true })('adjust', (it) => {
     it.effect(

@@ -7,11 +7,11 @@ import { Length } from '#/primitives/length';
 import { PathMeasure } from '#/queries/path-measure';
 import { Region } from '#/region';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MITER_LIMIT = 4;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Dash = Schema.TaggedUnion({
     Solid: {},
@@ -66,8 +66,6 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     pattern: Dash.pipe(Schema.withConstructorDefault(Effect.succeed(Dash.cases.Solid.make({})))),
     profile: Profile.pipe(Schema.withConstructorDefault(Effect.succeed(Profile.cases.Uniform.make({})))),
 }) {
-    // --- [SCHEMAS]
-
     static readonly Dash = Dash;
     static readonly Profile = Profile;
     static readonly Attributes = Attributes.pipe(
@@ -92,8 +90,6 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
             }),
         ),
     );
-
-    // --- [OPERATIONS]
 
     dash(path: Path): Path {
         return Dash.match(this.pattern, {

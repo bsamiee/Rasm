@@ -1,14 +1,12 @@
 import { Array, Schema, Struct } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type TextDirection = keyof typeof DIRECTIONS;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DIRECTIONS = { LTR: { level: 0, start: 'left', end: 'right' }, RTL: { level: 1, start: 'right', end: 'left' } } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type TextDirection = keyof typeof DIRECTIONS;
 
 const TextDirection = Object.assign(Schema.Literals(Struct.keys(DIRECTIONS)), {
     ofLevel: (level: number): TextDirection => (level % 2 === 0 ? 'LTR' : 'RTL'),

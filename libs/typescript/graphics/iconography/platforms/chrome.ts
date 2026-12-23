@@ -4,15 +4,13 @@ import { Frame } from '#/rendition/frame';
 import { Renderer } from '#/rendition/renderer';
 import type { Theme } from '#/rendition/theme';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Sizes = Readonly<Record<string, string>>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CHROME = { store: { size: 128, artwork: 96 }, unsized: 512 } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Sizes = Readonly<Record<string, string>>;
 
 class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique symbol }>('ChromeIcons')({ files: Schema.Record(Schema.NonEmptyString, Schema.Uint8Array) }) {
     static readonly build = Effect.fn('ChromeIcons.build')(function* (icon: Icon, { theme, icons, action = {} }: { readonly theme: Theme; readonly icons: Sizes; readonly action?: string | Sizes | undefined }) {

@@ -4,11 +4,11 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('NxWorkspace.isContained', () => {
     it.for([

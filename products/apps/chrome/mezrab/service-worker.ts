@@ -8,7 +8,7 @@ import { Array, Effect, Function } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { showToast } from '#/show-toast?injection';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GLYPHS: Partial<Record<chrome.runtime.PlatformInfo['os'], string>> = { [browser.runtime.PlatformOs.MAC]: iosShare, [browser.runtime.PlatformOs.WIN]: shareWindows };
 const BADGES = { unreadable: '✕', uncopied: '✕', unconfirmed: '✓' } as const satisfies Partial<Record<keyof typeof messages, string>>;
@@ -18,7 +18,7 @@ const SHAREABLE_PROTOCOLS = new Set(['http:', 'https:']);
 
 const failed = (reason: keyof typeof BADGES) => (cause: unknown) => ({ reason, cause });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Effect.gen(function* () {
     yield* Scripting.forwardZoom();

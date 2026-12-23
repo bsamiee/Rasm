@@ -6,12 +6,9 @@ import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const exiting = (code: number) => [execPath, '--eval', `process.exit(${code})`] as const;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const test = Workspace.it.extend('ran', ({ workspace }) => async (stated: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
     const graph = await workspace.write({ 'package.json': '{ "name": "repo", "nx": {} }', 'sub/kept.txt': '', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.SCOPE ?? 'unset'}|${process.argv.slice(3).join(',')}`);\n" }).graph({});
     const options = stated((file, ...words) => [execPath, join(workspace.root, 'record.mjs'), file, ...words]);
@@ -19,6 +16,8 @@ const test = Workspace.it.extend('ran', ({ workspace }) => async (stated: (recor
         .then(() => undefined)
         .catch((error: unknown) => error);
 });
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('run executor', () => {
     test.for([{ parallel: true }, { parallel: false }])('gives each command its own folder, variables, and words over the shared ones ($parallel)', async ({ parallel }, { workspace, ran }) => {

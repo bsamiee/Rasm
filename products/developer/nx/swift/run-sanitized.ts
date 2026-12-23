@@ -3,7 +3,7 @@ import { run } from '@rasm/process/child/run';
 import { Config, Effect, Function, Record } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CALLER_SETTINGS = new Set(['LERNA_PACKAGE_NAME', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
 
@@ -17,8 +17,6 @@ const sanitizedEnv = Effect.fnUntraced(function* (overrides?: ChildProcess.Comma
     );
     return { ...cleared, GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false', ...overrides };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runSanitized = Object.assign((argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions) => Effect.flatMap(sanitizedEnv(options?.env), (env) => run(argv, { ...options, env })), { env: sanitizedEnv });
 

@@ -12,15 +12,13 @@ import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const options = [
     { value: { id: 4, finish: 'matt' }, label: 'Limestone', description: 'Honed matte finish' },
     { value: { id: 7, finish: 'polished' }, label: 'Marble', disabled: true },
     { value: { id: 9, finish: 'brushed' }, label: 'Steel' },
 ] as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Material = Schema.Struct({ id: Schema.Int, finish: Schema.String });
 
@@ -34,7 +32,7 @@ const MaterialForm = Html.component({ name: 'MaterialForm', props: Schema.Struct
     view: (h, { value }) => MaterialChoice(h, { props: { label: 'Material', description: 'Choose surface finish', required: true, control: h.props.control, options, value, errors: value === null ? ['Selection required'] : [] }, onEmit: { Changed: (event) => Message.Changed(event) } }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'checks the radio clicked and stays accessible before and after',

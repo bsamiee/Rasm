@@ -3,11 +3,11 @@ import { Runtime } from '@rasm/nx/runtime';
 import { describe, expect } from 'vitest';
 import { test } from '#/xcode-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CONFIGS = { kind: 'group', name: 'Configs', path: 'Configs', children: [{ path: 'Base.xcconfig' }] };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(XcodeProject.analyze, () => {
     test('reads configurations, xcconfig includes, conditional settings, expanded macros, test plans, and the SUFeedURL of an archive', async ({ workspace, application, plist }) => {

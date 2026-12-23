@@ -6,7 +6,7 @@ import { Effect, Number } from 'effect';
 import { Image } from 'mupdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('page rasters', () => {
     it.effect.each([

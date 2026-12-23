@@ -6,13 +6,14 @@ import { Indexed } from '#/collection/indexed';
 import { FormField } from '#/form/field';
 import { Messages } from '#/messages';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Model = Schema.Struct({ open: Schema.Boolean });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const SelectControl = makeSelect({ value: Schema.String });
 const RadioControl = makeRadioGroup({ value: Schema.String });
-const Model = Schema.Struct({ open: Schema.Boolean });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Choice = {
     of: <A, I>(value: Schema.Codec<A, I>) => {

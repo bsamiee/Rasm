@@ -8,7 +8,7 @@ import { assetHeaders } from '@rasm/web-hosting/vite/asset-headers.node';
 import { Duration } from 'effect';
 import { build } from 'vite';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('writes the static asset header manifest using the configured Vite base and asset directory', async () => {
     using folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-hosting-vite-'));

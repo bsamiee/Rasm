@@ -4,6 +4,10 @@ import type { ThemeKey } from 'claude-code';
 import { Array, Cause, Context, Data, Effect, HashMap, Option, Predicate, Stream, Struct, SubscriptionRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const LABELS = ['updating memory', 'dreaming'] as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Label = (typeof LABELS)[number];
@@ -11,20 +15,11 @@ type Line = readonly (string | { readonly text: string; readonly color: ThemeKey
 type Mark = { readonly line: Line; readonly color: ThemeKey };
 type Outcome = Data.TaggedEnum<{ Captured: { readonly changes: Line }; Recalled: { readonly count: number }; Skipped: object }>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const LABELS = ['updating memory', 'dreaming'] as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Outcome = Data.taggedEnum<Outcome>();
-const markOf = Outcome.$match({ Captured: ({ changes }): Mark => ({ line: ['memory ', ...changes], color: 'success' }), Recalled: ({ count }): Mark => ({ line: [`memory cued ${count}`], color: 'suggestion' }), Skipped: (): Mark => ({ line: ['memory unchanged'], color: 'inactive' }) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const plain = (line: Line): string => line.map((run) => (Predicate.isString(run) ? run : run.text)).join('');
 
-// --- [SERVICES] ------------------------------------------------------------------------
+const markOf = Outcome.$match({ Captured: ({ changes }): Mark => ({ line: ['memory ', ...changes], color: 'success' }), Recalled: ({ count }): Mark => ({ line: [`memory cued ${count}`], color: 'suggestion' }), Skipped: (): Mark => ({ line: ['memory unchanged'], color: 'inactive' }) });
 
 class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state/activity', {
     make: Effect.gen(function* () {

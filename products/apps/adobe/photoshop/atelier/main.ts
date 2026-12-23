@@ -12,6 +12,8 @@ import { Effect, Layer, Stream } from 'effect';
 
 const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar(toolbar));
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 UxpPlugin.serve({
     layer: Notifications.make.pipe(Layer.effect(Notifications), Layer.merge(Layer.effect(Photoshop, Photoshop.make))),
     connect: (manifest) =>

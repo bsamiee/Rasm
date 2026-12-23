@@ -22,6 +22,8 @@ const texts = (bytes: Uint8Array) =>
         Effect.scoped,
     );
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const layered = Effect.fnUntraced(function* (name: string, configure: (shown: PDFObject, hidden: PDFObject) => object) {
     const document = yield* Document.open(yield* samplePdf({ lines: [name] }));
     const shown = document.addObject({ Type: 'OCG', Name: document.newString(`${name} shown`) });
@@ -33,7 +35,7 @@ const layered = Effect.fnUntraced(function* (name: string, configure: (shown: PD
     return yield* Document.save(document);
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('PDF assembly', () => {
     it.effect(

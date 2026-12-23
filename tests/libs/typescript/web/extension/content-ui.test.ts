@@ -2,12 +2,12 @@ import { Record } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/unpacked-extension';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OPTIONS = { tag: 'drawing-overlay', surface: 'div', mode: 'closed', css: '', zoom: 1.25 } as const;
 const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@layer components { [popover] { color-scheme: ${scheme}; } }`);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('localizes text, input hints, and nested templates in the language of the browser', async ({ page }) => {
     const localized = await page.evaluate(() => {

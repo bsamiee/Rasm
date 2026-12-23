@@ -6,7 +6,7 @@ import { Array, Effect, Layer, Option, Record } from 'effect';
 import { Digest } from 'effect/crypto';
 import { MathConstant } from 'harfbuzzjs/constants';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FACE_LAYER = Layer.provideMerge(Face.layer(8), Digest.layerWebCrypto);
 const GLYPHS = [
@@ -33,12 +33,10 @@ const STATED = new Map([
     [106, 60],
 ]);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const table = (constants: ReadonlyMap<number, number>) =>
     Face.open(Face.Source.make({ data: syntheticFont({ family: 'Stretchy', glyphs: GLYPHS }, { tables: { MATH: [1, 0, 10, 224, 306, ...Array.makeBy(107, (word) => constants.get(word) ?? 0), ...GLYPH_INFO, ...VARIANTS] } }) })).pipe(Effect.flatMap((face) => Effect.fromOption(MathTable.of(face))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('MathTable', (methods) => {
     methods.effect(

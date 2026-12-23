@@ -12,22 +12,8 @@ import type { Dialect } from '#/syntax/dialect';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-type Joint = keyof typeof joints;
-type Refusal = Extract<ShellError['reason'], { readonly _tag: 'Construction' }>['kind'] & Extract<ShellError['reason'], { readonly _tag: 'Edit' }>['kind'];
-type Fragment = Pick<Script, 'source' | 'redacted'>;
-type Replacement = Script | Array.NonEmptyReadonlyArray<CommandLine.Word>;
-type Programs = (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
-type Change = { readonly start: number; readonly end: number; readonly fragment: Fragment };
-type Rejected = { readonly _tag: 'Rejected'; readonly kind: Refusal; readonly offset: number; readonly cause?: unknown };
-type Refused = Omit<Rejected, '_tag' | 'offset'>;
-type Edit = Effect.Effect<Array.NonEmptyReadonlyArray<Change>, Rejected | ShellError>;
-type Unit = { readonly start: number; readonly end: number; readonly container: Lit | SglQuoted; readonly text: string };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const positionError = (): Refused => ({ kind: 'Position' });
 const escaping = /(?<!\\)(?:\\\\)*[$\\]$/v;
 const verbatim = /(?<plain>[\s\S])/gv;
 const emptiable: ReadonlySet<Node['type']> = new Set(['File', 'CmdSubst', 'ProcSubst', 'CaseItem']);
@@ -41,8 +27,18 @@ const backslash = Record.map({ Unquoted: String.raw`\s\S`, Double: '$`"\\\\', He
     return { escape: (text: string) => text.replaceAll(escapable, String.raw`\$&`), units: new RegExp(String.raw`\\\n|\\(?<escaped>[${set}])|(?<plain>[\s\S])`, 'gu') };
 });
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
+type Joint = keyof typeof joints;
+type Refusal = Extract<ShellError['reason'], { readonly _tag: 'Construction' }>['kind'] & Extract<ShellError['reason'], { readonly _tag: 'Edit' }>['kind'];
+type Fragment = Pick<Script, 'source' | 'redacted'>;
+type Replacement = Script | Array.NonEmptyReadonlyArray<CommandLine.Word>;
+type Programs = (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
+type Change = { readonly start: number; readonly end: number; readonly fragment: Fragment };
+type Rejected = { readonly _tag: 'Rejected'; readonly kind: Refusal; readonly offset: number; readonly cause?: unknown };
+type Refused = Omit<Rejected, '_tag' | 'offset'>;
+type Edit = Effect.Effect<Array.NonEmptyReadonlyArray<Change>, Rejected | ShellError>;
+type Unit = { readonly start: number; readonly end: number; readonly container: Lit | SglQuoted; readonly text: string };
 type Quoting = Data.TaggedEnum<{ Unquoted: { readonly whole: boolean; readonly command: boolean }; Double: object; Single: object; Heredoc: { readonly expands: boolean } }>;
 const Quoting = Data.taggedEnum<Quoting>();
 type Content = Data.TaggedEnum<{ Words: { readonly words: readonly CommandLine.Word[]; readonly listed: boolean }; Source: { readonly fragment: Fragment; readonly command: boolean } }>;
@@ -56,8 +52,6 @@ class Editor {
         this.script = script;
         this.#programs = programs;
     }
-
-    // --- [CONSTRUCTION]
 
     static readonly interpolate = Effect.fnUntraced(function* (
         at: { readonly parse: (source: string) => Effect.Effect<File, ShellError>; readonly programs: Programs; readonly dialect: Dialect; readonly origin: Option.Option<Script> },
@@ -467,6 +461,8 @@ class Editor {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const positionError = (): Refused => ({ kind: 'Position' });
+
 // --- [FRAGMENTS]
 
 const fragmentOf = (source: string, word: CommandLine.Word = source): Fragment => ({ source, redacted: Redacted.isRedacted(word) ? [{ start: 0, end: source.length, shown: word }] : [] });
@@ -477,6 +473,7 @@ const joinFragments = (fragments: readonly Fragment[]): Fragment => {
 };
 const wrapFragment = (fragment: Fragment, prefix: string, suffix: string): Fragment => joinFragments([fragmentOf(prefix), fragment, fragmentOf(suffix)]);
 const emptyFragment = fragmentOf('');
+const marker = (strings: readonly string[], base = 'hole'): string => (strings.some((part) => part.includes(base)) ? marker(strings, `${base}_`) : base);
 
 // --- [QUOTING]
 
@@ -626,10 +623,6 @@ const evaluated = Effect.fnUntraced(function* (at: { readonly tree: Tree; readon
     return Option.isSome(yield* Effect.findFirst(calls, ({ words, target }) => evaluates(at.programs, words, target)));
 });
 const spell = (text: Option.Option<string>, node: Option.Option<Word>) => Arguments.word({ field: Option.match(text, { onNone: () => Field.unknown(Origin.Unsupported()), onSome: Field.known }), exact: true, node });
-
-// --- [TEMPLATE]
-
-const marker = (strings: readonly string[], base = 'hole'): string => (strings.some((part) => part.includes(base)) ? marker(strings, `${base}_`) : base);
 
 // --- [EDITS]
 

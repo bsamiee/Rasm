@@ -7,17 +7,17 @@ import { Array, Cause, Console, Effect, Equal, FileSystem, Option, PathFilter, S
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const APPLICATIONS = PathFilter.select(['**/*.app', PathFilter.exclude('**/*.app/*')]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Agent = Schema.Struct({ Label: Schema.NonEmptyString, BundleProgram: Schema.NonEmptyString });
 const decodeAgent = Schema.decodeUnknownEffect(Agent);
 const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const install = executor(
     Schema.Struct({

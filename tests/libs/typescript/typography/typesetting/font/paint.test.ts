@@ -10,7 +10,7 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SRGB = Color.gamuts.sRGB.space;
 const FOREGROUND = Color.of(SRGB, [0, 0.5, 0]);
@@ -43,11 +43,9 @@ const A_OUTLINE = Path.fromPolygons([[Point.of(0, 0), Point.of(0.5, 0), Point.of
 const B_OUTLINE = Path.fromPolygons([[Point.of(0.125, 0), Point.of(0.25, 0), Point.of(0.25, 0.5), Point.of(0.125, 0.5), Point.of(0.125, 0)]]);
 const FACE_LAYER = Layer.provideMerge(Face.layer(4), Digest.layerWebCrypto);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const documented = (stored: Uint8Array) => Face.Source.make({ data: syntheticFont({ glyphs: GLYPHS }, { tables: { 'SVG ': [0, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0, stored.byteLength, stored] } }) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Paint', (methods) => {
     methods.effect.each([

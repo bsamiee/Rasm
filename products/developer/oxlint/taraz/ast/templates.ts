@@ -5,18 +5,18 @@ import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DERIVED = new Set(['end', 'raw', 'start', 'type']);
+const parses = new Map<string, Expression>();
+const matchers = new Map<string, Matcher>();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Captures = Readonly<Record<string, ESTree.Node>>;
 type Matcher = (sourceCode: SourceCode, value: unknown, held: Captures) => Captures | undefined;
 type Piece = { readonly start: number; readonly end: number; readonly text: string };
 type Syntax = { readonly type: string; readonly start: number; readonly end: number; readonly operator?: string };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DERIVED = new Set(['end', 'raw', 'start', 'type']);
-const parses = new Map<string, Expression>();
-const matchers = new Map<string, Matcher>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -113,8 +113,6 @@ const compile = (pattern: unknown): Matcher => {
         : undefined;
     return list ?? node ?? ((_, value, held) => (Object.is(pattern ?? null, value ?? null) ? held : undefined));
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Templates = {
     parse: (text: string): Expression => parses.getOrInsertComputed(text, () => parseExpressionAt(text, 0, { ecmaVersion: 'latest', sourceType: 'module' })),

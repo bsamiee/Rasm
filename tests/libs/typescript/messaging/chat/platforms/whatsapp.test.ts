@@ -8,11 +8,9 @@ import { ChatError, ChatTest, ChatThread } from 'effect/chat';
 import { Persistence } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const template = { name: 'order_status', language: 'en_US' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const makeWhatsAppService = (sent: Ref.Ref<readonly WhatsAppChat.Template[]>) =>
     WhatsAppChat.WhatsAppChat.of({
@@ -26,7 +24,7 @@ const makeWhatsAppService = (sent: Ref.Ref<readonly WhatsAppChat.Template[]>) =>
             ),
     });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'keeps a customer window open for less than 24 hours after the last inbound message',

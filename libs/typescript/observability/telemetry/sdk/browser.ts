@@ -10,97 +10,15 @@ import { OtlpExporter, OtlpMetrics, OtlpSerialization } from 'effect/observabili
 import { LogRecord } from '#/logs/record';
 import { OtelRuntime } from '#/sdk/otel-runtime';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CLAIMS = { logs: Struct.pick(OtelRuntime.slots, ['logs']), traces: Struct.pick(OtelRuntime.slots, ['trace', 'propagation', 'context']) };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type SignalExport = NonNullable<LogsConfig['exportConfig']>;
 
 type InstrumentationConfigs = { readonly [K in keyof typeof INSTRUMENTATIONS]?: Parameters<(typeof INSTRUMENTATIONS)[K]['start']>[0] };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CLAIMS = { logs: Struct.pick(OtelRuntime.slots, ['logs']), traces: Struct.pick(OtelRuntime.slots, ['trace', 'propagation', 'context']) };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const loadOptional = <A>(load: () => Promise<A>, subject: string) =>
-    Effect.tryPromise({ try: load, catch: (cause) => new Cause.UnknownError(cause, `${subject} unavailable`) }).pipe(
-        Effect.tapError((error) => Effect.logWarning(error.message, Cause.fail(error))),
-        Effect.option,
-    );
-
-const durationIn = (input: Duration.Input | undefined) =>
-    Option.fromUndefinedOr(input).pipe(
-        Option.flatMap(Duration.fromInput),
-        Option.filter((duration) => Duration.isFinite(duration) && Duration.isPositive(duration)),
-    );
-
-const parseUrl = (raw: string, base: string, subject: 'baseUrl' | 'signal url') =>
-    Option.liftPredicate(raw.trim(), String.isNonEmpty).pipe(
-        Option.flatMap((url) => Result.getSuccess(Url.fromString(url, base))),
-        Option.filter(({ protocol }) => protocol === 'http:' || protocol === 'https:'),
-        Effect.fromOption,
-        Effect.tapError(() => Effect.logWarning(`invalid browser OTLP ${subject}`).pipe(Effect.annotateLogs({ url: raw }))),
-        Effect.option,
-    );
-
-const activeSignal = <Config extends { readonly url?: string | undefined; readonly processors?: readonly unknown[] | undefined }>(config: false | Config, url: Option.Option<string>) =>
-    Option.liftPredicate(config, (value) => value !== false).pipe(Option.filter((value) => Option.isSome(url) || Array.isReadonlyArrayNonEmpty(value.processors ?? [])));
-
-const ignoreExportUrls = <Config extends { ignoreUrls?: (string | RegExp)[] }>(config: Config | undefined, exportUrls: readonly string[]) => ({ ...config, ignoreUrls: [...exportUrls, ...(config?.ignoreUrls ?? [])] });
-
-const instrumentation = <Module, Config extends object>(row: {
-    readonly signal: keyof typeof CLAIMS;
-    readonly enabled: boolean;
-    readonly load: () => Promise<Module>;
-    readonly pick: (module: Module) => new (config?: Config) => Instrumentation;
-    readonly configure?: (config: NoInfer<Config> | undefined, exportUrls: readonly string[]) => NoInfer<Config>;
-}) => ({
-    ...Struct.pick(row, ['signal', 'enabled']),
-    start: (config: boolean | Config | undefined, exportUrls: readonly string[]) =>
-        Effect.tryPromise({ try: row.load, catch: (cause) => new Cause.UnknownError(cause, 'browser instrumentation failed to load') }).pipe(
-            Effect.map((module) => {
-                const settings = Option.liftPredicate(config, (value): value is Config => Predicate.isObject(value)).pipe(Option.getOrUndefined);
-                return new (row.pick(module))(row.configure?.(settings, exportUrls) ?? settings);
-            }),
-        ),
-});
-
-const INSTRUMENTATIONS = {
-    webVitals: instrumentation({ signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/web-vitals'), pick: Struct.get('WebVitalsInstrumentation') }),
-    errors: instrumentation({ signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/errors'), pick: Struct.get('ErrorsInstrumentation') }),
-    fetch: instrumentation({ signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/fetch'), pick: Struct.get('FetchInstrumentation'), configure: ignoreExportUrls }),
-    xhr: instrumentation({ signal: 'traces', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/xhr'), pick: Struct.get('XhrInstrumentation'), configure: ignoreExportUrls }),
-    documentLoad: instrumentation({ signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/document-load'), pick: Struct.get('DocumentLoadInstrumentation') }),
-    navigation: instrumentation({ signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation'), pick: Struct.get('NavigationInstrumentation') }),
-    navigationTiming: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation-timing'), pick: Struct.get('NavigationTimingInstrumentation') }),
-    resourceTiming: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/resource-timing'), pick: Struct.get('ResourceTimingInstrumentation'), configure: ignoreExportUrls }),
-    elementTiming: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/element-timing'), pick: Struct.get('ElementTimingInstrumentation') }),
-    userAction: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/user-action'), pick: Struct.get('UserActionInstrumentation') }),
-    longAnimationFrame: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/long-animation-frame'), pick: Struct.get('LongAnimationFrameInstrumentation') }),
-    console: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/console'), pick: Struct.get('ConsoleInstrumentation') }),
-};
-
-const acquireSdk = Effect.fnUntraced(function* <Config, Module, Provider>(
-    config: Option.Option<Config>,
-    signal: keyof typeof CLAIMS,
-    load: () => Promise<Module>,
-    start: (settings: Config, modules: Module) => { readonly shutdown: () => Promise<void>; readonly provider: Option.Option<Provider> },
-    shutdownTimeout: Duration.Input,
-) {
-    const settings = yield* Effect.fromOption(config);
-    const modules = yield* loadOptional(load, `@opentelemetry/browser-sdk/${signal}`).pipe(Effect.flatMap(Effect.fromOption));
-    const { provider } = yield* Effect.acquireRelease(
-        Effect.suspend(() => {
-            const { sdk, release } = OtelRuntime.claim(CLAIMS[signal], () => start(settings, modules));
-            const stop = OtelRuntime.shutdown(sdk, shutdownTimeout, `browser ${signal} telemetry`).pipe(Effect.ensuring(Effect.sync(release)));
-            return Option.match(sdk.provider, { onNone: () => Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop), Effect.as(Effect.void)), onSome: () => Effect.succeed(stop) }).pipe(Effect.map((held) => ({ provider: sdk.provider, stop: held })));
-        }),
-        Struct.get('stop'),
-    );
-    return yield* Effect.fromOption(provider);
-}, Effect.catchNoSuchElement);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enable: Effect.Effect<void>; readonly disable: Effect.Effect<void>; readonly flush: Effect.Effect<void>; readonly sessionId: Effect.Effect<Option.Option<string>> }>()('@rasm/telemetry/sdk/browser/BrowserTelemetry') {
     static readonly install = Effect.fnUntraced(function* (
@@ -339,6 +257,86 @@ class BrowserTelemetry extends Context.Service<BrowserTelemetry, { readonly enab
         return yield* Layer.build(LogRecord.layer(Layer.unwrap(exporters), { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }));
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const loadOptional = <A>(load: () => Promise<A>, subject: string) =>
+    Effect.tryPromise({ try: load, catch: (cause) => new Cause.UnknownError(cause, `${subject} unavailable`) }).pipe(
+        Effect.tapError((error) => Effect.logWarning(error.message, Cause.fail(error))),
+        Effect.option,
+    );
+
+const durationIn = (input: Duration.Input | undefined) =>
+    Option.fromUndefinedOr(input).pipe(
+        Option.flatMap(Duration.fromInput),
+        Option.filter((duration) => Duration.isFinite(duration) && Duration.isPositive(duration)),
+    );
+
+const parseUrl = (raw: string, base: string, subject: 'baseUrl' | 'signal url') =>
+    Option.liftPredicate(raw.trim(), String.isNonEmpty).pipe(
+        Option.flatMap((url) => Result.getSuccess(Url.fromString(url, base))),
+        Option.filter(({ protocol }) => protocol === 'http:' || protocol === 'https:'),
+        Effect.fromOption,
+        Effect.tapError(() => Effect.logWarning(`invalid browser OTLP ${subject}`).pipe(Effect.annotateLogs({ url: raw }))),
+        Effect.option,
+    );
+
+const activeSignal = <Config extends { readonly url?: string | undefined; readonly processors?: readonly unknown[] | undefined }>(config: false | Config, url: Option.Option<string>) =>
+    Option.liftPredicate(config, (value) => value !== false).pipe(Option.filter((value) => Option.isSome(url) || Array.isReadonlyArrayNonEmpty(value.processors ?? [])));
+
+const ignoreExportUrls = <Config extends { ignoreUrls?: (string | RegExp)[] }>(config: Config | undefined, exportUrls: readonly string[]) => ({ ...config, ignoreUrls: [...exportUrls, ...(config?.ignoreUrls ?? [])] });
+
+const instrumentation = <Module, Config extends object>(row: {
+    readonly signal: keyof typeof CLAIMS;
+    readonly enabled: boolean;
+    readonly load: () => Promise<Module>;
+    readonly pick: (module: Module) => new (config?: Config) => Instrumentation;
+    readonly configure?: (config: NoInfer<Config> | undefined, exportUrls: readonly string[]) => NoInfer<Config>;
+}) => ({
+    ...Struct.pick(row, ['signal', 'enabled']),
+    start: (config: boolean | Config | undefined, exportUrls: readonly string[]) =>
+        Effect.tryPromise({ try: row.load, catch: (cause) => new Cause.UnknownError(cause, 'browser instrumentation failed to load') }).pipe(
+            Effect.map((module) => {
+                const settings = Option.liftPredicate(config, (value): value is Config => Predicate.isObject(value)).pipe(Option.getOrUndefined);
+                return new (row.pick(module))(row.configure?.(settings, exportUrls) ?? settings);
+            }),
+        ),
+});
+
+const INSTRUMENTATIONS = {
+    webVitals: instrumentation({ signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/web-vitals'), pick: Struct.get('WebVitalsInstrumentation') }),
+    errors: instrumentation({ signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/errors'), pick: Struct.get('ErrorsInstrumentation') }),
+    fetch: instrumentation({ signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/fetch'), pick: Struct.get('FetchInstrumentation'), configure: ignoreExportUrls }),
+    xhr: instrumentation({ signal: 'traces', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/xhr'), pick: Struct.get('XhrInstrumentation'), configure: ignoreExportUrls }),
+    documentLoad: instrumentation({ signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/document-load'), pick: Struct.get('DocumentLoadInstrumentation') }),
+    navigation: instrumentation({ signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation'), pick: Struct.get('NavigationInstrumentation') }),
+    navigationTiming: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation-timing'), pick: Struct.get('NavigationTimingInstrumentation') }),
+    resourceTiming: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/resource-timing'), pick: Struct.get('ResourceTimingInstrumentation'), configure: ignoreExportUrls }),
+    elementTiming: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/element-timing'), pick: Struct.get('ElementTimingInstrumentation') }),
+    userAction: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/user-action'), pick: Struct.get('UserActionInstrumentation') }),
+    longAnimationFrame: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/long-animation-frame'), pick: Struct.get('LongAnimationFrameInstrumentation') }),
+    console: instrumentation({ signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/console'), pick: Struct.get('ConsoleInstrumentation') }),
+};
+
+const acquireSdk = Effect.fnUntraced(function* <Config, Module, Provider>(
+    config: Option.Option<Config>,
+    signal: keyof typeof CLAIMS,
+    load: () => Promise<Module>,
+    start: (settings: Config, modules: Module) => { readonly shutdown: () => Promise<void>; readonly provider: Option.Option<Provider> },
+    shutdownTimeout: Duration.Input,
+) {
+    const settings = yield* Effect.fromOption(config);
+    const modules = yield* loadOptional(load, `@opentelemetry/browser-sdk/${signal}`).pipe(Effect.flatMap(Effect.fromOption));
+    const { provider } = yield* Effect.acquireRelease(
+        Effect.suspend(() => {
+            const { sdk, release } = OtelRuntime.claim(CLAIMS[signal], () => start(settings, modules));
+            const stop = OtelRuntime.shutdown(sdk, shutdownTimeout, `browser ${signal} telemetry`).pipe(Effect.ensuring(Effect.sync(release)));
+            return Option.match(sdk.provider, { onNone: () => Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop), Effect.as(Effect.void)), onSome: () => Effect.succeed(stop) }).pipe(Effect.map((held) => ({ provider: sdk.provider, stop: held })));
+        }),
+        Struct.get('stop'),
+    );
+    return yield* Effect.fromOption(provider);
+}, Effect.catchNoSuchElement);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

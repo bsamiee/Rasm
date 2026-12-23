@@ -8,7 +8,7 @@ import { Span } from '@rasm/typography/text/span';
 import { Effect, Layer, Option, Stream } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const LOWERCASE = [
     { name: 'o', unicode: 0x6f, advance: 500, left: 50, right: 450, top: 500 },
@@ -19,14 +19,12 @@ const UNREFERENCED = Face.Source.make({ data: syntheticFont({ glyphs: LOWERCASE 
 const PRIOR = { depth: 0.25, scale: 0.5, residual: 0 };
 const FACE_LAYER = Layer.provideMerge(Face.layer(2), Digest.layerWebCrypto);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const kerned = (face: Face, kerning: 'optical' | 'metrics', prior: Option.Option<typeof PRIOR>) =>
     OpticalKerning.make({ prior })
         .kerns(BidiInfo.of('xo', Option.some('LTR')), [{ span: Span.make({ start: 0, end: 2 }), face, synthesis: Face.Synthesis.make({}), style: CharacterStyle.make({ size: 20, kerning, language: Option.some('en') }) }], Option.none())
         .pipe(Stream.runCollect);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('OpticalKerning', (methods) => {
     methods.effect(

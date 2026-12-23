@@ -6,29 +6,14 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Metadata } from '#/interchange/metadata';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'chromium' } as const satisfies PdfError['reason'];
 const NONCONFORMING = { _tag: 'Nonconforming', engine: 'chromium' } as const satisfies PdfError['reason'];
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Source = Schema.TaggedUnion({ Url: { url: Schema.URL }, Html: { html: Schema.String, base: Schema.Option(Schema.URL) }, Svg: { svg: Schema.String } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const navigate = (page: Page, url: string, subject: string) =>
-    Effect.tryPromise({ try: (signal) => page.goto(url, { signal }), catch: PdfError.from({ _tag: 'Unavailable' }, subject) }).pipe(
-        Effect.flatMap((response) =>
-            Option.fromNullOr(response).pipe(
-                Option.filter((answered) => !answered.ok()),
-                Option.map((refused) => Effect.fail(PdfError.of(HttpClient.isTransientResponse(HttpClientResponse.fromWeb(HttpClientRequest.get(url), new Response(null, { status: refused.status() }))) ? { _tag: 'Unavailable' } : { _tag: 'Missing' }, subject, refused.statusText()))),
-                Effect.transposeOption,
-            ),
-        ),
-    );
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class WebCapture extends Context.Service<WebCapture>()('@rasm/pdf/conversion/web-capture.node/WebCapture', {
     make: Effect.gen(function* () {
@@ -72,6 +57,19 @@ class WebCapture extends Context.Service<WebCapture>()('@rasm/pdf/conversion/web
 }) {
     static readonly Source = Source;
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const navigate = (page: Page, url: string, subject: string) =>
+    Effect.tryPromise({ try: (signal) => page.goto(url, { signal }), catch: PdfError.from({ _tag: 'Unavailable' }, subject) }).pipe(
+        Effect.flatMap((response) =>
+            Option.fromNullOr(response).pipe(
+                Option.filter((answered) => !answered.ok()),
+                Option.map((refused) => Effect.fail(PdfError.of(HttpClient.isTransientResponse(HttpClientResponse.fromWeb(HttpClientRequest.get(url), new Response(null, { status: refused.status() }))) ? { _tag: 'Unavailable' } : { _tag: 'Missing' }, subject, refused.statusText()))),
+                Effect.transposeOption,
+            ),
+        ),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

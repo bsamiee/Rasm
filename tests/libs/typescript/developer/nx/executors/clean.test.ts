@@ -7,7 +7,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
@@ -28,6 +28,8 @@ const test = Workspace.it
                 return { failure, kept: [...workspace.files('.git', '.cache', '.gitignore', 'record.mjs', 'lib/project.json', 'lib/index.ts')].toSorted() };
             },
     );
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('clean executor', () => {
     test.for([

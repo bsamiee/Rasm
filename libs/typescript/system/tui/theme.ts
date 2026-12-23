@@ -9,15 +9,7 @@ import { TerminalCapabilities } from 'effect/cli';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { UiAtom } from 'effect/ui';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Role = Parameters<ColorScheme['token']>[0];
-
-type Ground = (typeof ColorScheme.Ground)['Type'];
-
-type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'seeds' | 'variant' | 'contrast'> & { readonly mode?: ThemeMode | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CELL = { width: 6, height: 13 } as const;
 
@@ -39,15 +31,17 @@ const SYNTAX: { readonly roles: readonly { readonly scope: ThemeTokenStyle['scop
     series: [['string', 'character', 'boolean', 'number', 'markup.raw'], ['type', 'attribute', 'property'], ['function', 'constructor', 'operator'], ['keyword', 'markup.list'], ['tag']],
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeTerminal = Schema.decodeEffect(Terminal);
+type Role = Parameters<ColorScheme['token']>[0];
+
+type Ground = (typeof ColorScheme.Ground)['Type'];
+
+type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'seeds' | 'variant' | 'contrast'> & { readonly mode?: ThemeMode | undefined };
 
 const Canvas = Schema.TaggedUnion({ Terminal: { color: Color }, Painted: { terminal: Color, color: Color } });
 
 class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly canvas: (typeof Canvas)['Type']; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly syntax: Option.Option<SyntaxStyle>; readonly widthMethod: Option.Option<WidthMethod> }> {
-    // --- [SCHEMAS]
-
     static readonly Step = Schema.Literals(['inset', 'item', 'group']);
 
     static readonly Canvas = Canvas;
@@ -57,8 +51,6 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     static readonly #ground: Ground = Array.headNonEmpty(ColorScheme.Ground.literals);
 
     static readonly elevation = (depth: number): Ground => Array.getUnsafe(ColorScheme.Raised.literals, Number.clamp(depth - 1, { minimum: 0, maximum: ColorScheme.Raised.literals.length - 1 }));
-
-    // --- [CONSTRUCTORS]
 
     static readonly of = ({
         terminal,
@@ -102,8 +94,6 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     });
 
     static readonly #reported = Schema.decodeUnknownOption(Color.Css);
-
-    // --- [STATE]
 
     static readonly atom = Atom.writable(
         () => Result.getOrThrow(Theme.of({ terminal: Option.none() })),
@@ -186,7 +176,7 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         return Option.isSome(this.terminal) && !this.color(role, ground).equals(this.color(reference, ground));
     }
 
-    // --- [TOKENS]
+    // --- [SPACING]
 
     space(step: (typeof Theme.Step)['Type']): { readonly x: number; readonly y: number } {
         const x = 2 ** Theme.Step.literals.indexOf(step);
@@ -292,6 +282,10 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         return [...SYNTAX.roles.map(({ scope, style }) => ({ scope, style: { ...style, foreground: this.color(style.foreground) } })), ...SYNTAX.series.map((scope, index) => ({ scope, style: { foreground: Array.getUnsafe(hues, index % hues.length) } }))];
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeTerminal = Schema.decodeEffect(Terminal);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@ import { cloudflareConfig } from '@rasm/web-hosting/cloudflare/worker-config.nod
 import { HostingError } from '@rasm/web-hosting/errors';
 import { Duration, Result } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { date: '2026-08-03', flags: [], expected: ['enable_request_signal', 'nodejs_als'] },

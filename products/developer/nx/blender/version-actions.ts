@@ -6,11 +6,11 @@ import { Array, Effect, Order, Predicate, Result, Schema, SemVer, Struct } from 
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Listing = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const BlenderVersionActions: versionActions['Class'] = versionActions({ options: Schema.Struct({ storeUrl: Manifest.store, platforms: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }), manifests: [Manifest.file], decode: ({ text, file }) => NxWorkspace.decode(Manifest, file, Manifest.decoding)(text) })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.version),

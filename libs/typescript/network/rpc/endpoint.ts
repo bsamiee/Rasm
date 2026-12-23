@@ -17,33 +17,10 @@ type BaseServerOptions = NonNullable<Parameters<typeof RpcServer.layer>[1]> & { 
 type ClientMakeOptions = Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'>;
 type SocketClientOptions = ClientMakeOptions & NonNullable<Parameters<typeof RpcClient.layerProtocolSocket>[0]>;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const DISCOVER_RPC = Rpc.make('rpc.discover', { payload: Schema.Union([Schema.Tuple([]), Schema.Record(Schema.String, Schema.Never), Schema.Void]), success: Schema.Json });
 const DISCOVER_GROUP = RpcGroup.make(DISCOVER_RPC);
-const encodeOpenRpc = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeOpenRpc = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hasRpcError = (node: SchemaAST.AST, seen: ReadonlySet<SchemaAST.AST> = new Set()): boolean =>
-    Match.value(node).pipe(
-        Match.when({ _tag: 'Declaration' }, ({ run }) => run === RpcError.ast.run),
-        Match.when({ _tag: 'Union' }, ({ types }) => {
-            const visited = new Set(seen).add(node);
-            return !seen.has(node) && types.some((member) => hasRpcError(member, visited));
-        }),
-        Match.when({ _tag: 'Suspend' }, ({ thunk }) => !seen.has(node) && hasRpcError(thunk(), new Set(seen).add(node))),
-        Match.orElse(Function.constFalse),
-    );
-
-const splitClientOptions = <O extends ClientMakeOptions>({ spanPrefix, spanAttributes, generateRequestId, disableTracing, ...rest }: O) => [{ spanPrefix, spanAttributes, generateRequestId, disableTracing }, rest] as const;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 class Endpoint<Rpcs extends Rpc.Any> {
-    // --- [CONSTRUCTORS]
-
     static readonly make = <GroupRpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<GroupRpcs>, options?: EndpointOptions) => new Endpoint(group, options);
 
     readonly group: RpcGroup.RpcGroup<Rpcs>;
@@ -57,7 +34,7 @@ class Endpoint<Rpcs extends Rpc.Any> {
         this.#serialization = serialization;
     }
 
-    // --- [SPEC]
+    // --- [SPECIFICATION]
 
     openRpc(): OpenRpc.OpenRPCSpec {
         return (this.#openRpc ??= this.#describe());
@@ -150,6 +127,24 @@ class Endpoint<Rpcs extends Rpc.Any> {
         return this.#makeClient(Subprocess.layerProtocol(spawn, subprocessProtocol), makeOptions);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeOpenRpc = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeOpenRpc = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+
+const hasRpcError = (node: SchemaAST.AST, seen: ReadonlySet<SchemaAST.AST> = new Set()): boolean =>
+    Match.value(node).pipe(
+        Match.when({ _tag: 'Declaration' }, ({ run }) => run === RpcError.ast.run),
+        Match.when({ _tag: 'Union' }, ({ types }) => {
+            const visited = new Set(seen).add(node);
+            return !seen.has(node) && types.some((member) => hasRpcError(member, visited));
+        }),
+        Match.when({ _tag: 'Suspend' }, ({ thunk }) => !seen.has(node) && hasRpcError(thunk(), new Set(seen).add(node))),
+        Match.orElse(Function.constFalse),
+    );
+
+const splitClientOptions = <O extends ClientMakeOptions>({ spanPrefix, spanAttributes, generateRequestId, disableTracing, ...rest }: O) => [{ spanPrefix, spanAttributes, generateRequestId, disableTracing }, rest] as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

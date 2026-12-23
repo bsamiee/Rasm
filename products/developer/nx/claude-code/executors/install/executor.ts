@@ -7,7 +7,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Installed = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ pluginId: Schema.String, scope: Schema.Literals(['user', 'project', 'local']) })));
 const Plugins = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, scope: Schema.String, projectPath: Schema.optionalKey(Schema.String), installPath: Schema.optionalKey(Schema.String), readFromFolder: Schema.optionalKey(Schema.String) }))));
@@ -16,7 +16,7 @@ const Plugins = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.St
 
 const claude = (cwd: string, ...args: readonly string[]) => Effect.map(run(['claude', 'plugin', ...args, '--json'], { cwd }), ({ stdout }) => stdout);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const install = executor(
     Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative marketplace file listing the plugin' })) }).annotate({ description: 'Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build' }),

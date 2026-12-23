@@ -9,7 +9,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Layer } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SCRIPT_METRICS = new Map([
     [2, 400],
@@ -34,7 +34,7 @@ const RECTANGLES = Face.Source.make({
 const FACE_LAYER = Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto);
 const rectangle = ([left, bottom, right, top]: readonly [number, number, number, number]) => [Point.of(left, bottom), Point.of(right, bottom), Point.of(right, top), Point.of(left, top), Point.of(left, bottom)];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Outline', (methods) => {
     methods.effect.each([

@@ -4,21 +4,17 @@ import type { Lexer } from 'css-tree';
 import { Array, Data, Option } from 'effect';
 import { Value } from '#/ast/value';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Bindings = ReadonlyMap<string, { readonly nodes: readonly ComponentValue[]; readonly start: number; readonly end: number }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HOLE = /@(?<type>[\w\-]+)/v;
 const ORDINAL = /(?<!\d)\d+$/v;
 const LEADING = /^\s*/v;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Bindings = ReadonlyMap<string, { readonly nodes: readonly ComponentValue[]; readonly start: number; readonly end: number }>;
 
 class Template<M extends string> extends Data.Class<{ readonly message: M; readonly find: readonly ComponentValue[]; readonly parts: readonly string[] }> {
-    // --- [ROWS]
-
     static table<const M extends string>(rows: readonly { readonly message: M; readonly find: string; readonly replace: string }[]) {
         const templates = Map.groupBy(
             rows.map(({ message, find, replace }) => new Template({ message, find: Value.parse(find), parts: replace.split(HOLE) })),
@@ -31,8 +27,6 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
                 .toArray(),
         });
     }
-
-    // --- [MATCH]
 
     static #isSame(pattern: ComponentValue | undefined, node: ComponentValue | undefined): boolean {
         return pattern !== undefined && node !== undefined && Value.text([pattern]).toLowerCase() === Value.text([node]).toLowerCase();

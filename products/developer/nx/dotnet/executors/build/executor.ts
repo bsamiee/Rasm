@@ -6,7 +6,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, Equal, FileSystem, Function, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CPU_SWITCH = /^(?:--?|\/)(?:m|maxcpucount)(?=[:=]|$)/iv;
 
@@ -14,7 +14,7 @@ const CPU_SWITCH = /^(?:--?|\/)(?:m|maxcpucount)(?=[:=]|$)/iv;
 
 const joinLines = (...parts: readonly string[]) => parts.filter(String.isNonEmpty).join('\n');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const build = executor.batch(
     Schema.Struct({

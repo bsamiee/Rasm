@@ -12,12 +12,16 @@ import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const COLLECTION_FIELDS = ['executors', 'generators'] as const;
 const IMPLEMENTATION_EXTENSIONS = ['', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'] as const;
+const NX_VALIDATOR = new Ajv({ strict: false, allErrors: true });
+const SCHEMA_VALIDATOR_2020 = new Ajv2020({ strict: false, allErrors: true });
+const VALIDATE_NX = NX_VALIDATOR.compile(nxSchema);
+const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struct.pick(nxManifest, ['name', 'version', 'nx-migrations'])).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PackageManifest = Schema.Struct({ ...Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.String)), keywords: Schema.String.pipe(Schema.Array, Schema.optionalKey), nx: Schema.optionalKey(Schema.Struct({ tags: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) });
 
@@ -27,18 +31,11 @@ const CollectionEntry = Schema.Struct({ implementation: Schema.NonEmptyString, s
 
 const Metadata = Schema.Struct({ platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey), technologies: Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique()).pipe(Schema.optionalKey), host: Schema.optionalKey(Schema.NonEmptyString) });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeMetadata = Schema.decodeUnknownResult(Metadata, { errors: 'all' });
 const decodeCollectionEntry = Schema.decodeUnknownResult(CollectionEntry);
 const decodeRuntimeInput = Schema.decodeUnknownOption(Schema.Struct({ runtime: Schema.String }));
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const NX_VALIDATOR = new Ajv({ strict: false, allErrors: true });
-const SCHEMA_VALIDATOR_2020 = new Ajv2020({ strict: false, allErrors: true });
-const VALIDATE_NX = NX_VALIDATOR.compile(nxSchema);
-const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struct.pick(nxManifest, ['name', 'version', 'nx-migrations'])).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeJson = <A>(text: string, schema: Schema.Decoder<A, never>): Result.Result<A, string> =>
     Result.try({ try: (): unknown => parseJson(text), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }).pipe(Result.flatMap((parsed) => Schema.decodeUnknownResult(schema)(parsed).pipe(Result.mapError((cause) => cause.message))));

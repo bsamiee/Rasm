@@ -8,14 +8,14 @@ import type { Node } from 'sh-syntax';
 import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const find =
     (script: Script) =>
     <T extends Node['type']>(type: T, written: string) =>
         Option.getOrThrow(Array.findFirst(script.tree.nodes(type), (node) => script.source.slice(script.tree.located(node.start), script.tree.located(node.end)) === written));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(installedDialects.layer, { excludeTestServices: true })('editor', (it) => {
     it.effect.each<{ readonly name: string; readonly source: string; readonly fragment?: string; readonly edits: (editor: Editor, at: ReturnType<typeof find>, fragment: Script) => readonly ReturnType<Editor['replace']>[]; readonly args: readonly (readonly string[])[]; readonly input?: string }>([

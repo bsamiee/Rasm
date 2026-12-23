@@ -5,6 +5,10 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Entry {
@@ -23,18 +27,67 @@ type Rule = (entry: Entry) => Option.Option<readonly string[]>;
 
 type Items = (entry: Entry) => readonly string[];
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const;
-const ACTIONS = Schema.is(Schema.Literals(['JavaScript', 'Launch', 'SubmitForm', 'ImportData']));
-const POSITIONS = Schema.is(Schema.Literals(['A', 'Next']));
-const DELETION = Order.mapInput(Order.flip(Order.Number), ({ ordinal }: Entry) => ordinal);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const has = (object: PDFObject, key: string): boolean => Option.isSome(PdfObject.present(object.get(key)));
 
 const identity = (value: PDFObject, at: string, key: string | number): string => (value.isIndirect() ? `${value.asIndirect()}` : `${at}/${key}`);
+
+const ACTIONS = Schema.is(Schema.Literals(['JavaScript', 'Launch', 'SubmitForm', 'ImportData']));
+const POSITIONS = Schema.is(Schema.Literals(['A', 'Next']));
+
+const own: Items = ({ at }) => [at];
+
+const nested: Items = () => [];
+
+const keyed =
+    (table: Readonly<Record<string, Items>>): Rule =>
+    (entry) =>
+        Predicate.isString(entry.key) ? Option.map(Record.get(table, entry.key), (items) => items(entry)) : Option.none();
+
+const annotated = (subtypes: Array.NonEmptyReadonlyArray<PDFAnnotationType>): Rule => {
+    const member = Schema.is(Schema.Literals(subtypes));
+    return ({ annotation }) =>
+        annotation.pipe(
+            Option.filter(({ subtype }) => member(subtype)),
+            Option.map(({ owner }) => [owner]),
+        );
+};
+
+const valued =
+    (predicate: (value: PDFObject) => boolean): Rule =>
+    ({ value, at, dictionary }) =>
+        dictionary && predicate(value) ? Option.some([at]) : Option.none();
+
+const either =
+    (rules: Array.NonEmptyReadonlyArray<Rule>): Rule =>
+    (entry) =>
+        Option.firstSomeOf(rules.map((rule) => rule(entry)));
+
+const CATEGORIES = {
+    Metadata: keyed({ Info: own, Metadata: own }),
+    Attachments: either([keyed({ EmbeddedFiles: nested, AF: nested }), annotated(['FileAttachment']), valued((value) => has(value, 'EF'))]),
+    Scripts: either([
+        keyed({ JavaScript: nested, OpenAction: own, AA: ({ value, at }) => PdfObject.pairs(value).map(([key, action]) => identity(action, at, key)) }),
+        ({ name, value, at, dictionary }) => (dictionary && (has(value, 'JS') || (POSITIONS(name) && Option.exists(PdfObject.named(value.get('S')), ACTIONS))) ? Option.some([at]) : Option.none()),
+    ]),
+    Comments: annotated(['Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Caret', 'Stamp', 'Ink', 'Sound', 'Redact', 'Projection', 'Popup']),
+    FormFields: either([
+        keyed({ AcroForm: nested }),
+        annotated(['Widget']),
+        ({ value, at, dictionary }) => (dictionary && !has(value, 'Subtype') && (has(value, 'FT') || (has(value, 'T') && (has(value, 'Kids') || has(value, 'Parent')))) ? Option.some(PdfObject.pairs(value.get('Kids')).some(([, kid]) => has(kid, 'T')) ? [] : [at]) : Option.none()),
+    ]),
+    Bookmarks: either([keyed({ Outlines: nested }), valued((value) => has(value, 'Title') && has(value, 'Parent'))]),
+    Links: annotated(['Link']),
+    Thumbnails: keyed({ Thumb: own }),
+    PrivateData: keyed({ PieceInfo: own }),
+} satisfies Record<string, Rule>;
+
+const Category = Schema.Literals(Struct.keys(CATEGORIES));
+
+class Report extends Schema.Opaque<Report>()(Schema.Struct({ found: Schema.ReadonlyMap(Category, Schema.Int), hiddenGroups: Schema.Int, revisions: Schema.Int })) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const DELETION = Order.mapInput(Order.flip(Order.Number), ({ ordinal }: Entry) => ordinal);
 
 const located = (holder: () => PDFObject, at: string, name: string): readonly Entry[] =>
     PdfObject.pairs(holder()).flatMap(([key, value], ordinal) => {
@@ -70,59 +123,6 @@ const located = (holder: () => PDFObject, at: string, name: string): readonly En
         return !value.isIndirect() && (dictionary || value.isArray()) ? [entry, ...located(() => value, here, entry.name)] : [entry];
     });
 
-const own: Items = ({ at }) => [at];
-
-const nested: Items = () => [];
-
-const keyed =
-    (table: Readonly<Record<string, Items>>): Rule =>
-    (entry) =>
-        Predicate.isString(entry.key) ? Option.map(Record.get(table, entry.key), (items) => items(entry)) : Option.none();
-
-const annotated = (subtypes: Array.NonEmptyReadonlyArray<PDFAnnotationType>): Rule => {
-    const member = Schema.is(Schema.Literals(subtypes));
-    return ({ annotation }) =>
-        annotation.pipe(
-            Option.filter(({ subtype }) => member(subtype)),
-            Option.map(({ owner }) => [owner]),
-        );
-};
-
-const valued =
-    (predicate: (value: PDFObject) => boolean): Rule =>
-    ({ value, at, dictionary }) =>
-        dictionary && predicate(value) ? Option.some([at]) : Option.none();
-
-const either =
-    (rules: Array.NonEmptyReadonlyArray<Rule>): Rule =>
-    (entry) =>
-        Option.firstSomeOf(rules.map((rule) => rule(entry)));
-
-// --- [CATEGORIES] ----------------------------------------------------------------------
-
-const CATEGORIES = {
-    Metadata: keyed({ Info: own, Metadata: own }),
-    Attachments: either([keyed({ EmbeddedFiles: nested, AF: nested }), annotated(['FileAttachment']), valued((value) => has(value, 'EF'))]),
-    Scripts: either([
-        keyed({ JavaScript: nested, OpenAction: own, AA: ({ value, at }) => PdfObject.pairs(value).map(([key, action]) => identity(action, at, key)) }),
-        ({ name, value, at, dictionary }) => (dictionary && (has(value, 'JS') || (POSITIONS(name) && Option.exists(PdfObject.named(value.get('S')), ACTIONS))) ? Option.some([at]) : Option.none()),
-    ]),
-    Comments: annotated(['Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Caret', 'Stamp', 'Ink', 'Sound', 'Redact', 'Projection', 'Popup']),
-    FormFields: either([
-        keyed({ AcroForm: nested }),
-        annotated(['Widget']),
-        ({ value, at, dictionary }) => (dictionary && !has(value, 'Subtype') && (has(value, 'FT') || (has(value, 'T') && (has(value, 'Kids') || has(value, 'Parent')))) ? Option.some(PdfObject.pairs(value.get('Kids')).some(([, kid]) => has(kid, 'T')) ? [] : [at]) : Option.none()),
-    ]),
-    Bookmarks: either([keyed({ Outlines: nested }), valued((value) => has(value, 'Title') && has(value, 'Parent'))]),
-    Links: annotated(['Link']),
-    Thumbnails: keyed({ Thumb: own }),
-    PrivateData: keyed({ PieceInfo: own }),
-} satisfies Record<string, Rule>;
-
-const Category = Schema.Literals(Struct.keys(CATEGORIES));
-
-class Report extends Schema.Opaque<Report>()(Schema.Struct({ found: Schema.ReadonlyMap(Category, Schema.Int), hiddenGroups: Schema.Int, revisions: Schema.Int })) {}
-
 const scan = (document: PDFDocument) =>
     [
         ...located(() => document.getTrailer(), 'trailer', 'trailer'),
@@ -138,8 +138,6 @@ const scan = (document: PDFDocument) =>
             ),
         ),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HiddenInformation = {
     Category,

@@ -5,17 +5,17 @@ import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
 import { RecallIndex } from '#/hooks/state/recall-index';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type NextOf<N extends 'prompt.submit' | 'tool.call' | 'session.compact'> = (input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, HarnessError>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LIMITS = { cues: 3, contextChars: 1024 } as const;
 const SHELL = /^\s*<bash-input>(?<command>[\s\S]*?)<\/bash-input>/v;
 const MARKUP = /<pasted_content\b[\s\S]*?<\/pasted_content[^>]*>|<!--[\s\S]*?-->|^[\t ]*>.*$/gmv;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type NextOf<N extends 'prompt.submit' | 'tool.call' | 'session.compact'> = (input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, HarnessError>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const promptRecall = {
     hooks: {

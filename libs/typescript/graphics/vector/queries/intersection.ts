@@ -6,18 +6,15 @@ import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
 import { SpatialIndex } from '#/queries/spatial-index';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Intersection = typeof IntersectionUnion.Type;
-type Curve = ReturnType<typeof curves>[number];
-type Interval = Pick<X['ri1'], 'tS' | 'tE'>;
-type Raw = { readonly tag: typeof Kind.Type; readonly hit: Hit; readonly ri1: Interval; readonly ri2: Interval };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SELF_ACCURACY = 4 * globalThis.Number.EPSILON;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Curve = ReturnType<typeof curves>[number];
+type Interval = Pick<X['ri1'], 'tS' | 'tE'>;
+type Raw = { readonly tag: typeof Kind.Type; readonly hit: Hit; readonly ri1: Interval; readonly ri2: Interval };
 
 class Location extends Schema.Opaque<Location>()(Schema.Struct({ contour: Schema.Int, segment: Schema.Int, t: Schema.Finite })) {}
 
@@ -26,6 +23,22 @@ class Hit extends Schema.Opaque<Hit>()(Schema.Struct({ point: Point, first: Loca
 const Kind = Schema.Literals([1, 4, 5, 6]).transform(['Crossing', 'Endpoint', 'Overlap', 'Degenerate']);
 
 const IntersectionUnion = Schema.TaggedUnion({ Crossing: Hit.fields, Endpoint: Hit.fields, Overlap: { start: Hit, end: Hit }, Degenerate: Hit.fields });
+
+type Intersection = typeof IntersectionUnion.Type;
+
+const Intersection = Object.assign(IntersectionUnion, {
+    Location,
+    Hit,
+    between: (a: Path, b: Path): readonly Intersection[] => {
+        const candidates = nearby(curves(b));
+        return curves(a).flatMap((left) => candidates(left).flatMap((right) => fold(raws(left, right), Function.constFalse)));
+    },
+    within: (path: Path): readonly Intersection[] => {
+        const all = curves(path);
+        const candidates = nearby(all);
+        return all.flatMap((a, i) => candidates(a, (j) => j >= i).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
+    },
+} as const);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -80,22 +93,6 @@ const fold = (found: readonly Raw[], joined: Predicate.Predicate<Raw>): readonly
     );
     return [...points, ...Array.chunksOf(bounds, 2).map((ends): Intersection => ({ _tag: 'Overlap', start: Array.headNonEmpty(ends), end: Array.lastNonEmpty(ends) }))];
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const Intersection = Object.assign(IntersectionUnion, {
-    Location,
-    Hit,
-    between: (a: Path, b: Path): readonly Intersection[] => {
-        const candidates = nearby(curves(b));
-        return curves(a).flatMap((left) => candidates(left).flatMap((right) => fold(raws(left, right), Function.constFalse)));
-    },
-    within: (path: Path): readonly Intersection[] => {
-        const all = curves(path);
-        const candidates = nearby(all);
-        return all.flatMap((a, i) => candidates(a, (j) => j >= i).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
-    },
-} as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

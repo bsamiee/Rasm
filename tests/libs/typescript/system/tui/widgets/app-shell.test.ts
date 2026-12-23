@@ -8,18 +8,14 @@ import { Cause, Effect, Schema } from 'effect';
 import { Route, RouterStack, UiSchema } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 100, height: 24, depth: 24 } as const;
 const PANES = { sidebar: 'Explorer', main: 'Editor', inspector: 'Properties' } as const;
 const SHELL = { title: 'Studio', focus: 'inspector', titles: PANES } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Routes = Route.union({ Home: Route.make('/'), Detail: Route.make('/detail') });
 const ShellCommand = UiSchema.TaggedEnum({ Pinged: {} });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const visiblePane = (title: string) =>
     Locator.make(`visible pane ${title}`, (root) =>
@@ -34,8 +30,6 @@ const visibleBox = (label: string) =>
             .all(root)
             .filter((node) => node.props?.['visible'] === true && Locator.textOf(node).includes(label)),
     );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ShellCase = OpenTui.component({ name: 'ShellCase', props: AppShell.props, model: Schema.Null, message: Schema.Union([AppShell.events, ShellCommand]), events: AppShell.events }).make({
     init: () => null,

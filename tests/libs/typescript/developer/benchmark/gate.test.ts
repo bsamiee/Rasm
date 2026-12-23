@@ -8,16 +8,18 @@ import { Array, Effect, FileSystem, Ref, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { suiteOf } from '#/suite-builders';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { it } = Workspace;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite), comparisons: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey) })));
 const readReport = (artifact: string) => decodeReport(readFileSync(artifact, 'utf-8'));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { it } = Workspace;
 const timing = (duration: number) => suiteOf([{ name: 'hot', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
 const opened = (artifact: string, suite = 'unit') => BenchGate.open({ ecosystem: 'cpp', suite, artifact, alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('benchmark gate', () => {
     it('checks out the merge base of HEAD and the ref, prepares that tree, and removes it after success or a failed preparation', async ({ workspace }) => {

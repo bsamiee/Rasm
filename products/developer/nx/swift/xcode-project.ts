@@ -4,6 +4,15 @@ import { Xcconfig } from '@rasm/nx/xcconfig';
 import { Array, Cause, Effect, FileSystem, Formatter, Function, Glob, Iterable, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Json5, Xml } from 'effect/encoding';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const VERSION_PATH = ['build-settings', 'MARKETING_VERSION'] as const;
+const VERSION_SETTINGS = new RegExp(`"${RegExp.escape(VERSION_PATH[0])}"\\s*:\\s*\\{`, 'gv');
+const BRACE_DELTA: Record.ReadonlyRecord<string, number> = { '{': 1, '}': -1 };
+const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
+const APPLICATION_TYPES = new Set(['application', 'com.apple.product-type.application']);
+const VIRTUAL_PREFIXES = ['<PRODUCTS>/', '<DEVELOPER>/', '<SDK>/', '<SOURCE_ROOT>/'] as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface FileNodeEncoded {
@@ -30,17 +39,6 @@ interface BuiltProject {
     readonly configuration: string;
     readonly products: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string | undefined>>;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VERSION_PATH = ['build-settings', 'MARKETING_VERSION'] as const;
-const VERSION_SETTINGS = new RegExp(`"${RegExp.escape(VERSION_PATH[0])}"\\s*:\\s*\\{`, 'gv');
-const BRACE_DELTA: Record.ReadonlyRecord<string, number> = { '{': 1, '}': -1 };
-const RESOLVED_SETTINGS = ['INFOPLIST_FILE', 'CODE_SIGN_ENTITLEMENTS'] as const;
-const APPLICATION_TYPES = new Set(['application', 'com.apple.product-type.application']);
-const VIRTUAL_PREFIXES = ['<PRODUCTS>/', '<DEVELOPER>/', '<SDK>/', '<SOURCE_ROOT>/'] as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const BuildSettingsMap = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)]));
 const GroupTreeRef = Schema.Union([Schema.String, Schema.Struct({ anchor: Schema.String, 'relative-path': Schema.optionalKey(Schema.String) })]);
@@ -80,12 +78,12 @@ const decodeTestPlan = Schema.decodeUnknownEffect(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [DECODING]
+
 const stemOf = (path: string) => basename(path, extname(path));
 const formatError = (error: unknown): string => (Error.isError(error) ? error.message : globalThis.String(error));
 const failWith = (origin: string, verb: string) => (error: unknown) => new Cause.UnknownError(error, `${origin} ${verb} ${formatError(error)}`);
 const decodeJson5 = <A, E, R>(file: string, text: string, decode: (value: unknown) => Effect.Effect<A, E, R>) => Json5.parse(text).pipe(Effect.fromResult, Effect.flatMap(decode), Effect.mapError(failWith(file, 'undecodable')));
-const WORKSPACE_LOCATIONS: Record.ReadonlyRecord<string, (groupDir: string, root: string, rawPath: string) => string> = { group: (groupDir, _, rawPath) => Xcconfig.locate(groupDir, rawPath), container: (_, root, rawPath) => Xcconfig.locate(root, rawPath), absolute: (_, __, rawPath) => posix.normalize(rawPath) };
-
 const parseXml = (file: string, text: string) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect, Effect.mapError(failWith(file, 'undecodable')));
 const selectXml = (events: readonly Xml.Event[], ...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(path)), Stream.runCollect);
 
@@ -99,6 +97,8 @@ const readPlistString = Effect.fnUntraced(function* (file: string, text: string,
     const value = found === -1 ? undefined : elements[found + 1];
     return value?.name === 'string' ? value.children.filter(Predicate.isString).join('') : undefined;
 });
+
+// --- [CONTAINERS]
 
 const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, container: string, built: ReadonlyMap<string, BuiltProject>) {
     const fs = yield* FileSystem.FileSystem;
@@ -167,6 +167,8 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
         }),
     );
 });
+
+const WORKSPACE_LOCATIONS: Record.ReadonlyRecord<string, (groupDir: string, root: string, rawPath: string) => string> = { group: (groupDir, _, rawPath) => Xcconfig.locate(groupDir, rawPath), container: (_, root, rawPath) => Xcconfig.locate(root, rawPath), absolute: (_, __, rawPath) => posix.normalize(rawPath) };
 
 const workspaceMembers = (element: Xml.Element, groupDir: string, root: string): readonly string[] =>
     element.children
@@ -309,8 +311,6 @@ const analyzeProject = Effect.fnUntraced(function* (workspaceRoot: string, conta
         references: [...[...projectBase.values()].flat().map(Struct.get('reference')), ...evaluatedTargets.flatMap(Struct.get('references'))],
     };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const XcodeProject = {
     analyze: Effect.fnUntraced(function* (workspaceRoot: string, containerFiles: readonly string[]) {

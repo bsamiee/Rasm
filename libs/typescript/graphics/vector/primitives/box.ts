@@ -1,27 +1,22 @@
 import { Array, Effect, Function, Iterable, Number, Option, Schema, SchemaIssue, SchemaTransformation, Struct, UndefinedOr } from 'effect';
 import { Point } from '#/primitives/point';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Extents = Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EXTENTS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
 const BOUNDS = UndefinedOr.makeReducer(EXTENTS);
 const OVERLAP = Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin });
 const VIEW_BOX = new RegExp(String.raw`^\s*${Array.makeBy(4, Function.constant(String.raw`([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)`)).join(String.raw`(?:\s*,\s*|\s+)`)}\s*$`, 'iu');
-const viewBoxText = ({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): string => [x, y, width, height].join(' ');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Extents = Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>;
 
 const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: Extent, height: Extent })) {}
 
 class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ x: Schema.Finite, y: Schema.Finite, ...Size.fields }) {
-    // --- [SCHEMAS]
-
     static readonly Extent = Extent;
     static readonly Size = Size;
     static readonly NonEmpty = Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'box of positive width and height' }));
@@ -39,8 +34,6 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
         ),
     );
 
-    // --- [CONSTRUCTORS]
-
     static readonly zero = Box.make({ x: 0, y: 0, width: 0, height: 0 });
     static readonly fromBounds = ({ minX, minY, maxX, maxY }: Extents): Box => Box.make({ x: Math.min(minX, maxX), y: Math.min(minY, maxY), width: Math.abs(maxX - minX), height: Math.abs(maxY - minY) });
     static readonly centered = (box: Box, width: number, height = width): Box => Box.make({ x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height });
@@ -54,8 +47,6 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
     static unionAll(extents: Iterable<Extents>): Option.Option<Box> {
         return Option.map(Option.fromUndefinedOr(BOUNDS.combineAll(extents)), Box.fromBounds);
     }
-
-    // --- [BOUNDS]
 
     get minX(): number {
         return this.x;
@@ -85,8 +76,6 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
         return Math.max(Math.abs(this.minX), Math.abs(this.minY), Math.abs(this.maxX), Math.abs(this.maxY));
     }
 
-    // --- [OPERATIONS]
-
     containsPoint(point: Point): boolean {
         return Number.between(point.x, { minimum: this.minX, maximum: this.maxX }) && Number.between(point.y, { minimum: this.minY, maximum: this.maxY });
     }
@@ -114,6 +103,8 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({ 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const viewBoxText = ({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): string => [x, y, width, height].join(' ');
 
 const decodeBox = Schema.decodeOption(Box);
 

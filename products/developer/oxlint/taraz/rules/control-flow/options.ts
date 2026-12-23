@@ -5,7 +5,7 @@ import { Scopes } from '#/ast/scopes';
 import type { Captures } from '#/ast/templates';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const VARIANTS = new Map([
     ['Option', { absent: 'onNone', field: undefined, present: 'onSome', value: 'value' }],

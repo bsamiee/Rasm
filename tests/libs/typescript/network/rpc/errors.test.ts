@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/errors';
 import { Array, Duration, Effect, ErrorReporter, MutableRef, Number, Schema, Struct } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'round-trips its wire form and drops the cause a peer adds',

@@ -4,7 +4,7 @@ import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension'
 import { storeMedia } from '@rasm/testing/playwright/store-media';
 import { ToastPage } from '#/toast-page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const FONT = import.meta.resolve('@fontsource-variable/inter');
 
@@ -14,15 +14,13 @@ const JOURNAL = {
     lede: '<small>Instruments</small><h1>The plectrum, a short history</h1><p>From the eagle quill of the medieval oud to the tortoiseshell picks of the baroque guitar, players have struck strings with whatever sounded one clean note.</p>',
 } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const shared = async (page: Page, extension: ChromeExtension) => {
     const toast = new ToastPage(page, extension);
     await toast.acceptShares();
     await toast.show();
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 storeMedia({ color: mezrab.config.brand, font: FONT }, [
     { name: 'copy', after: shared, url: JOURNAL.url, body: `${JOURNAL.head}<article>${JOURNAL.lede}<p>The Persian mezrab still names that small striking tool, held between thumb and finger and drawn across the course in one motion.</p></article>` },

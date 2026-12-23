@@ -9,7 +9,7 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { serve as serveUxp } from '@rasm/uxp/serve.node';
 import { Array, Effect, FileSystem, Path, Schema } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const serve = executor(Schema.Struct({}).annotate({ description: 'Serves an unpacked Adobe UXP plugin build to running Adobe hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit' }), function* (_options, { root, project, sources }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);

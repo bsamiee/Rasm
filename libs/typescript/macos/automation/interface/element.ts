@@ -1,24 +1,20 @@
 import { Schema, Struct } from 'effect';
 import { omitDefault } from '#/omit-default';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type AttributeValue = (typeof scalars)[number]['Type'] | { readonly _tag: 'list'; readonly values: readonly AttributeValue[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue>> };
 interface Branch<Tag extends string, Child> {
     readonly _tag: Tag;
     readonly children: readonly Child[];
 }
-type Element = (Schema.Struct.Type<typeof container> & Branch<'container', Element>) | (Schema.Struct.Type<typeof control> & Branch<'control', Element>) | (Schema.Struct.Type<typeof option> & Branch<'option', Element>);
 interface OptionFromOptionalKeyLambda extends Struct.Lambda {
     <S extends Schema.Constraint>(self: S): Schema.OptionFromOptionalKey<S>;
     readonly '~lambda.out': this['~lambda.in'] extends Schema.Constraint ? Schema.OptionFromOptionalKey<this['~lambda.in']> : never;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const Ref = Schema.Natural;
 const Locator = Schema.String;
@@ -42,6 +38,9 @@ const scalars = [
     Schema.TaggedStruct('element', { id: Schema.Int }),
     Schema.TaggedStruct('refused', { error: Schema.Int }),
 ] as const;
+
+type AttributeValue = (typeof scalars)[number]['Type'] | { readonly _tag: 'list'; readonly values: readonly AttributeValue[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue>> };
+
 const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([
     ...scalars,
     Schema.TaggedStruct('list', { values: Schema.Array(Schema.suspend((): Schema.Codec<AttributeValue> => AttributeValue)) }),
@@ -181,6 +180,8 @@ class Observation extends Schema.Opaque<Observation>()(
     }),
 ) {}
 class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ sequence: Schema.Int, elements: children, pointer: Schema.optionalKey(Pointer) })) {}
+
+type Element = (Schema.Struct.Type<typeof container> & Branch<'container', Element>) | (Schema.Struct.Type<typeof control> & Branch<'control', Element>) | (Schema.Struct.Type<typeof option> & Branch<'option', Element>);
 
 const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
     Ref,

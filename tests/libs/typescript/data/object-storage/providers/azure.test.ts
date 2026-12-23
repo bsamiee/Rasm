@@ -10,12 +10,9 @@ import { getContainerRuntimeClient } from 'testcontainers';
 import manifest from '#/package.json' with { type: 'json' };
 import { storageCases } from '#/storage-cases';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { CreateMultipartUpload, GetObject, PutObject } = Presigned.Request.cases;
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class BlobService extends Context.Service<BlobService, BlobServiceClient>()('@rasm/test-object-storage/providers/azure.test/BlobService') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,7 +20,7 @@ class BlobService extends Context.Service<BlobService, BlobServiceClient>()('@ra
 const send = (method: 'GET' | 'PUT', { url, headers }: Presigned, body?: string) =>
     HttpClient.execute(body === undefined ? HttpClientRequest.make(method)(url, { headers }) : HttpClientRequest.make(method)(url).pipe(HttpClientRequest.bodyText(body), HttpClientRequest.setHeaders(headers))).pipe(Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, text }))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const azurite = Layer.effect(
     BlobService,

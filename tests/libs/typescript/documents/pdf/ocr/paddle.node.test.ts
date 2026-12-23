@@ -9,11 +9,11 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Effect, Option } from 'effect';
 import { type DocumentBlock, type DocumentItem, type DocumentPageResult, PaddleOcrService, type RecognitionResult, type TableCell } from 'ppu-paddle-ocr';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DOCUMENT = join(dirname(createRequire(import.meta.url).resolve('ppu-paddle-ocr')), 'core', 'document');
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const held = (text: string, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => ({ box, text, lines: [[{ kind: 'text' as const, text, box, confidence: 1 }]] });
 
@@ -28,7 +28,7 @@ const recognize = Effect.fnUntraced(function* (page: Pick<DocumentPageResult, 'b
     return { recognition, started: initialize.mock.contexts, stopped: destroy.mock.contexts };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Paddle recognition', () => {
     it.effect(

@@ -3,13 +3,13 @@ import { StyleTag, tagFromString, tagToString } from 'harfbuzzjs/constants';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, tagToString);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Coordinates = Record.ReadonlyRecord<string, number>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, tagToString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,8 +28,6 @@ const resolve = (face: Face, style: CharacterStyle): Coordinates => {
         ),
     );
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Variations = {
     registered,

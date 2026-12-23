@@ -8,21 +8,19 @@ import { Curve } from '#/curve';
 import { Pigment } from '#/spectral/pigment';
 import { Spectrum } from '#/spectral/spectrum';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Interpolation = (typeof Method)['Type'];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ARCS = { shorter: fixupHueShorter, longer: fixupHueLonger, increasing: fixupHueIncreasing, decreasing: fixupHueDecreasing, raw: Function.identity<number[]> } satisfies Record<NonNullable<RangeOptions['hue']>, (hues: number[]) => number[]>;
 
 const SPLINES = { basis: interpolatorSplineBasis, basisClosed: interpolatorSplineBasisClosed, natural: interpolatorSplineNatural, naturalClosed: interpolatorSplineNaturalClosed, monotone: interpolatorSplineMonotone, monotone2: interpolatorSplineMonotone2, monotoneClosed: interpolatorSplineMonotoneClosed };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Method = Schema.TaggedUnion({ Linear: Curve.Coordinates, Spline: { ...Curve.Coordinates, curve: Schema.Literals(Struct.keys(SPLINES)) }, Pigment: { illuminant: Schema.optionalKey(Spectrum.Illuminant), observer: Schema.optionalKey(Spectrum.Observer), adaptation: Schema.optionalKey(Color.Adaptation) } });
 
 const Sampling = Schema.TaggedUnion({ Count: { count: Schema.Int.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Color.Difference) }, Step: { distance: Schema.Finite.check(Schema.isGreaterThan(0)), method: Schema.optionalKey(Color.Difference) } });
+
+type Interpolation = (typeof Method)['Type'];
 
 const Interpolation = Object.assign(Method, {
     Sampling,

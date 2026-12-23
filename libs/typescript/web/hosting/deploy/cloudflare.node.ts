@@ -33,11 +33,7 @@ import { createR2Credentials } from '#/deploy/r2-credentials.node';
 import { stageAssetTree } from '#/deploy/stage-assets.node';
 import { HostingError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type BindingSpec = Omit<types.input.WorkerVersionBinding, 'name'>;
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MODULE_CONTENT_TYPES = {
     esm: 'application/javascript+module',
@@ -51,15 +47,23 @@ const MODULE_CONTENT_TYPES = {
     'python-requirement': 'text/x-python-requirement',
 } satisfies Record<NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'], string>;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type BindingSpec = Omit<types.input.WorkerVersionBinding, 'name'>;
+
 const Properties = Schema.Record(Schema.String, Schema.Unknown);
 const stagedFields = {
     modules: Schema.StructWithRest(Schema.Struct({ name: Schema.NonEmptyString, contentFile: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.Array, Schema.optionalKey),
     assets: Schema.StructWithRest(Schema.Struct({ directory: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.NullOr, Schema.optionalKey),
 };
+
+const readVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodePriorVersion = Schema.decodeUnknownEffect(
     Schema.StructWithRest(Schema.Struct({ id: Schema.NonEmptyString, inputs: Schema.StructWithRest(Schema.Struct({ ...stagedFields, workerId: Schema.NonEmptyString }), [Properties]), outputs: Schema.StructWithRest(Schema.Struct(stagedFields), [Properties]) }), [Properties]),
 );
-const readVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
 
 const decodePostgresUrl = Schema.decodeEffect(
     Schema.URLFromString.pipe(
@@ -91,8 +95,6 @@ const decodePostgresUrl = Schema.decodeEffect(
 const decodeSecret = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 const isHostingError = Schema.is(HostingError);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind: string, entries: readonly B[], setting?: (entry: B) => unknown) =>
     Effect.reduce(entries, Record.empty<string, B>, (indexed, entry) =>
         Effect.fromNullishOr(entry.name).pipe(
@@ -104,8 +106,6 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind
             Effect.map((name) => Record.set(indexed, name, entry)),
         ),
     );
-
-// --- [STAGING] -------------------------------------------------------------------------
 
 const stage = Effect.fnUntraced(function* <E, R>(stamp: string, entries: readonly (readonly [name: string, source: string])[], required: readonly string[], write: Effect.Effect<unknown, E, R>) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
@@ -202,8 +202,6 @@ const stageWorkerVersion = Effect.fnUntraced(function* ({ config, bundleDir, ass
     });
     return { modules: Array.match(files, { onEmpty: () => undefined, onNonEmpty: (modules) => modules.map((module) => Struct.omit(module, ['source'])) }), assets, restore: (({ oldState }) => Effect.runPromiseWith(context)(migrate(oldState))) satisfies StateMigration };
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
     app,

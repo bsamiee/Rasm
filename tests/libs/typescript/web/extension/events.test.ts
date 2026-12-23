@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { ExtensionEvents } from '@rasm/web-extension/events';
 import { Context, Deferred, Effect, Fiber, Logger, Queue, Stream } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class ChromeEvent<Args extends readonly unknown[], Filter extends readonly unknown[] = readonly []> {
     readonly #listeners = new Map<(...args: Args) => void, Filter>();
@@ -24,11 +24,9 @@ class ChromeEvent<Args extends readonly unknown[], Filter extends readonly unkno
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Window extends Context.Service<Window, number>()('@rasm/test-web-extension/events.test/Window') {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('ExtensionEvents.stream', () => {
     it.effect(

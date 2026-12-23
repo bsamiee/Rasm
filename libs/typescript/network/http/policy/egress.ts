@@ -4,12 +4,12 @@ import { Host, IpNetwork, NetAddress } from 'effect/net';
 import ipaddr from 'ipaddr.js';
 import { HttpSecurityError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const defaultPorts = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 } as const;
 const globalUnicast = IpNetwork.fromStringUnsafe('2000::/3');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const HostPattern = Schema.String.pipe(
     Schema.decodeTo(Schema.Struct({ host: Schema.HostFromString, subdomains: Schema.Boolean }), {
@@ -27,15 +27,11 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
     blockedNetworks: Schema.Array(Schema.IpNetworkFromString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     redirects: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
 }) {
-    // --- [CONSTRUCTORS]
-
     static readonly publicOnly = Egress.make({});
 
     static readonly permissive = Egress.make({ protocols: ['https:', 'http:'], allowPrivate: true });
 
     readonly #hosts = this.hosts?.map(({ host, subdomains }) => ({ host: canonical(host), subdomains }));
-
-    // --- [OPERATIONS]
 
     allows(address: NetAddress.IpAddress): boolean {
         const held = NetAddress.toCanonical(address);

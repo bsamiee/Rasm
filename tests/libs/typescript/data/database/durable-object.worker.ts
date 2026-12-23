@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 class DatabaseObject extends DurableObject {}
 

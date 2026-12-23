@@ -7,28 +7,22 @@ import { Array, Match, Number, Option, Order, Record, Schema, Struct } from 'eff
 import { Frame } from '#/rendition/frame';
 import { Ink } from '#/rendition/ink';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const AXES = { x: { along: 'y', bounds: ['minX', 'maxX'] }, y: { along: 'x', bounds: ['minY', 'maxY'] } } as const satisfies Record<keyof Point, { readonly along: keyof Point; readonly bounds: readonly [keyof Box, keyof Box] }>;
+const CAP_REACH = { butt: 0, round: 1 / 2, square: 1 / 2 } as const satisfies Record<typeof Path.Cap.Type, number>;
+const F26DOT6 = 2 ** -6;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Axis = keyof typeof AXES;
 type Edge = { readonly axis: Axis; readonly at: number; readonly span: readonly [number, number]; readonly inward: number };
 type Knot = { readonly axis: Axis; readonly at: number; readonly target: number };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const AXES = { x: { along: 'y', bounds: ['minX', 'maxX'] }, y: { along: 'x', bounds: ['minY', 'maxY'] } } as const satisfies Record<keyof Point, { readonly along: keyof Point; readonly bounds: readonly [keyof Box, keyof Box] }>;
-const CAP_REACH = { butt: 0, round: 1 / 2, square: 1 / 2 } as const satisfies Record<typeof Path.Cap.Type, number>;
-const F26DOT6 = 2 ** -6;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Offset = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 / 2 }));
 
 class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({ scale: Schema.Finite.check(Schema.isGreaterThan(0)), origin: Point, minimum: Frame.Fit.cases.Snapped.fields.minimum }) {
-    // --- [SCHEMAS]
-
     static readonly Crispness = Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });
-
-    // --- [MEASUREMENTS]
 
     crispness(ink: Ink): typeof PixelFit.Crispness.Type {
         const roundoff = Path.Tolerance.binary32(ink.canvas.reach);
@@ -40,8 +34,6 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
             aligned: Option.getOrElse(mean(edges.map(({ length, offset }) => [length, offset <= F26DOT6 ? 1 : 0])), () => 1),
         };
     }
-
-    // --- [TRANSFORMS]
 
     apply(ink: Ink): Ink {
         const roundoff = Path.Tolerance.binary32(ink.canvas.reach);

@@ -6,7 +6,7 @@ import plugin from 'stylelint-taraz';
 import { describe, expect, it } from 'vitest';
 import { testRule } from '#/test-rule';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 testRule('no-unknown-references', {
     setting: [true, { ignoreCustomProperties: [/^--runtime$/gv, '/--host/uy'] }],

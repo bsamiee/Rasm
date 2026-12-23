@@ -3,11 +3,9 @@ import type { Element } from '@rasm/claude-harness/session/element';
 import type { On } from 'claude-code';
 import { Context, Data, Effect, Layer, Record, Stream, SubscriptionRef } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Seen extends Data.Class<{ readonly tools: Record.ReadonlyRecord<string, number>; readonly turn: { readonly calls: number; readonly refused: number } }> {}
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/transcript/Calls', { make: SubscriptionRef.make(new Seen({ tools: {}, turn: { calls: 0, refused: 0 } })) }) {}
 
@@ -18,6 +16,8 @@ const change = (update: (seen: Seen) => Seen) => Calls.use(SubscriptionRef.updat
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const layer = Layer.effect(Calls, Calls.make);
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {

@@ -4,11 +4,9 @@ import { layoutShift } from '@rasm/testing/playwright/layout-shift';
 import { Array, Effect, Number, Result } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = SwitcherPage.test;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const flattened = <N extends { readonly children?: readonly N[]; readonly shadowRoots?: readonly N[]; readonly pseudoElements?: readonly N[] }>(node: N): readonly N[] => [node, ...[node.children, node.shadowRoots, node.pseudoElements].flatMap((nested = []) => nested.flatMap(flattened))];
 
@@ -21,7 +19,7 @@ const extent = (surface: Element) => {
     return { width, height };
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [PAGE]
 

@@ -3,7 +3,7 @@ import { Context, Duration, Effect, Schema, SchemaGetter } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpServerResponse } from 'effect/http';
 import { SchemaRegistryError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Secret = Schema.RedactedFromValue(Schema.String);
 const Bearer = { logicalCluster: Schema.String, identityPoolId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String).pipe(Schema.mutable)])) };
@@ -34,10 +34,6 @@ class RegistryConfig extends Schema.Opaque<RegistryConfig>()(
         retriesMaxWait: Schema.optionalKey(Schema.DurationFromMillis),
     }).pipe(Schema.encodeKeys({ cacheLatestTtl: 'cacheLatestTtlSecs', retriesWait: 'retriesWaitMs', retriesMaxWait: 'retriesMaxWaitMs' })),
 ) {}
-
-const encodeConfig = Schema.encodeEffect(RegistryConfig);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-registry/client/SchemaRegistry', {
     make: Effect.fnUntraced(function* (config: RegistryConfig) {
@@ -77,6 +73,10 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
         return { client, call: <A>(subject: string, run: (client: Client) => Promise<A>) => Effect.tryPromise({ try: () => run(client), catch: SchemaRegistryError.fromForeign(subject) }) };
     }),
 }) {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeConfig = Schema.encodeEffect(RegistryConfig);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

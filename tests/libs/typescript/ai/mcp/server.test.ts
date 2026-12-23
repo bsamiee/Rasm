@@ -9,11 +9,7 @@ import { Host } from 'effect/net';
 import { TestClock } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const INITIALIZE = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: McpProtocol.v2025_11_25.protocolVersion, capabilities: {}, clientInfo: { name: 'gate', version: '1.0.0' } } } as const;
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Call = Schema.Struct({ call: Schema.Int, tool: Schema.String });
 const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, ended: Schema.Json }), pending: Schema.Array(Call).pipe(Schema.optionalKey) }));
@@ -40,11 +36,15 @@ const Problem = Schema.Struct({ type: Schema.Literal('about:blank'), status: Sch
 const OriginRefused = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Null, error: Schema.Struct({ code: Schema.Literal(-32_600), message: Schema.String }) });
 const ProgressTool = Toolkit.make(Tool.make('calculation', { success: Schema.String }));
 const Toggled = Toolkit.make(Tool.make('toggled', { success: Schema.String }));
-const readAnswer = Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.String, result: McpSchema.CallToolResult }));
 const Progress = Schema.Struct({ method: Schema.Literal(McpSchema.ProgressNotification._tag), params: McpSchema.ProgressNotification.payloadSchema.mapFields(Struct.pick(['progressToken', 'progress', 'total'])) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const readAnswer = Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.String, result: McpSchema.CallToolResult }));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const INITIALIZE = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: McpProtocol.v2025_11_25.protocolVersion, capabilities: {}, clientInfo: { name: 'gate', version: '1.0.0' } } } as const;
 const registering = <E>(add: (server: McpServer.McpServer['Service']) => Effect.Effect<void, E>) => Layer.effectDiscard(McpServer.McpServer.use(add));
 const Registrations = [
     { registered: 'tool', changed: 'tools', registrations: (annotations: Context.Context<never>) => Layer.effectDiscard(ToolCall.register(Toggled, { annotations })).pipe(Layer.provide(Toggled.toLayer({ toggled: () => Effect.succeed('ok') }))) },
@@ -124,7 +124,7 @@ const noticeSession = Effect.fnUntraced(function* (limit: number) {
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('detached calls', () => {
     it.effect('returns early at the configured answer deadline even without an end signal', () =>

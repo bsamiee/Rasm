@@ -4,15 +4,13 @@ import { Slack } from '@rasm/chat/platforms/slack';
 import { Array, Effect, Ref } from 'effect';
 import { Chat, ChatError, ChatTest } from 'effect/chat';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const stamp = { eventType: 'document_saved', payload: { document: '9' } };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const makeSlackService = (findPosts: SlackChat.SlackChat['Service']['findPosts']) => SlackChat.SlackChat.of({ teamId: 'work', botUserId: Effect.die('unused botUserId'), botId: Effect.die('unused botId'), user: () => Effect.die('unused user'), interaction: () => Effect.die('unused interaction'), findPosts });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(ChatTest.layer({ platform: 'slack' }), { buildPerTest: true })('Slack', (it) => {
     it.effect.each([

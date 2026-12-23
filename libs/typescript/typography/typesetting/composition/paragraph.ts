@@ -17,25 +17,7 @@ import { Span } from '#/text/span';
 import { TextTransform } from '#/text/transform';
 import { Words } from '#/text/words';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Widths = LineWidths | ((line: number) => number);
-type Shaping = Parameters<typeof Justification.measure>[0];
-type Placed = { readonly span: Span; readonly source: number; readonly level: number };
-type Overhang = { readonly start: number; readonly end: number };
-type Styled = Data.TaggedEnum<{ Text: { readonly span: Span; readonly style: CharacterStyle; readonly font: FontStack }; Inline: { readonly span: Span; readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang?: Overhang } }>;
-type Item = Data.TaggedEnum<{
-    Text: Placed & { readonly shaping: Shaping };
-    Initial: Placed & { readonly shaping: Shaping; readonly drop: number; readonly sink: number };
-    Tab: Placed & { readonly shaping: Shaping };
-    Inline: Placed & { readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang: Overhang };
-}>;
-type Break = Breaks['breaks'][number];
-type Atom = { readonly item: ParagraphItems['items'][number]; readonly span: Span; readonly tab: Option.Option<(pen: number) => number>; readonly ascent: number; readonly descent: number };
-type Measure = (line: number) => { readonly width: number; readonly indent: number };
-type Walk = { readonly start: number; readonly last: Option.Option<number>; readonly breaks: Chunk.Chunk<number> };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SPACES = /(?<run>[\t\n ]+)/v;
 const TABS = /\t/gv;
@@ -77,9 +59,27 @@ const WHITE_SPACE = {
     'break-spaces': { hangs: false, replace: (run) => run },
 } as const satisfies Record<ParagraphStyle['whiteSpace']['collapse'], { readonly hangs: boolean; readonly replace: (run: string, around: Option.Option<readonly [string, string]>) => string }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Widths = LineWidths | ((line: number) => number);
+type Shaping = Parameters<typeof Justification.measure>[0];
+type Placed = { readonly span: Span; readonly source: number; readonly level: number };
+type Overhang = { readonly start: number; readonly end: number };
+type Break = Breaks['breaks'][number];
+type Atom = { readonly item: ParagraphItems['items'][number]; readonly span: Span; readonly tab: Option.Option<(pen: number) => number>; readonly ascent: number; readonly descent: number };
+type Measure = (line: number) => { readonly width: number; readonly indent: number };
+type Walk = { readonly start: number; readonly last: Option.Option<number>; readonly breaks: Chunk.Chunk<number> };
+type Styled = Data.TaggedEnum<{ Text: { readonly span: Span; readonly style: CharacterStyle; readonly font: FontStack }; Inline: { readonly span: Span; readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang?: Overhang } }>;
 
 const Styled = Data.taggedEnum<Styled>();
+
+type Item = Data.TaggedEnum<{
+    Text: Placed & { readonly shaping: Shaping };
+    Initial: Placed & { readonly shaping: Shaping; readonly drop: number; readonly sink: number };
+    Tab: Placed & { readonly shaping: Shaping };
+    Inline: Placed & { readonly width: number; readonly ascent: number; readonly descent: number; readonly overhang: Overhang };
+}>;
+
 const Item = Data.taggedEnum<Item>();
 
 class Paragraph extends Data.Class<{

@@ -1,12 +1,12 @@
 import { TextEncoder } from 'node:util';
 import { Array, ByteSize, Console, DateTime, Duration, Effect, Equal, FileSystem, Formatter, Logger, Option, Path, Ref, Schema, SchemaTransformation, ScopedRef } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DEFAULTS = { size: ByteSize.mebibytes(8), age: Duration.days(1), backups: 7, batchWindow: Duration.millis(100) };
 const NEWLINE = 0x0a;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PositiveIntString = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/v));
 const PositiveIntFromString = PositiveIntString.pipe(Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt())));
@@ -14,14 +14,13 @@ const PositiveByteSize = Schema.ByteSize.check(Schema.makeIsGreaterThan({ order:
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 
 class Policy extends Schema.Opaque<Policy>()(Schema.Struct({ size: PositiveByteSize, age: PositiveDuration, backups: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
-const decodePolicy = Schema.decodeEffect(Policy);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodePolicy = Schema.decodeEffect(Policy);
+
 const same = (held: FileSystem.File.Info, info: FileSystem.File.Info) => info.dev === held.dev && Equal.equals(info.ino, held.ino);
 const olderThan = (age: Duration.Duration) => Effect.map(DateTime.now, (now) => (date: Date) => DateTime.isLessThanOrEqualTo(DateTime.fromDateUnsafe(date), DateTime.subtractDuration(now, age)));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const RotatingFile = {
     Size: Schema.Trim.pipe(Schema.decodeTo(Schema.Union([Schema.ByteSizeFromString, PositiveIntString.pipe(Schema.decodeTo(Schema.BigIntFromString), Schema.decodeTo(Schema.ByteSizeFromBigInt))])), Schema.decodeTo(PositiveByteSize)),

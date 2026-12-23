@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 

@@ -6,6 +6,12 @@ import { addPinchListeners, motionValue, PanSession } from 'motion-dom';
 import { Resize } from '#/interaction/resize';
 import { Messages } from '#/messages';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const TOOLBAR_ITEMS = [{ value: 'zoom-out' }, { value: 'reset' }, { value: 'zoom-in' }] as const;
+
+const WHEEL_SCALE_UNIT = 100;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type RawGesture = Data.TaggedEnum<{
@@ -17,14 +23,6 @@ type RawGesture = Data.TaggedEnum<{
     readonly PanMoved: { readonly session: PanSession; readonly delta: Point; readonly offset: Point };
     readonly PanEnded: { readonly session: PanSession; readonly offset: Point };
 }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TOOLBAR_ITEMS = [{ value: 'zoom-out' }, { value: 'reset' }, { value: 'zoom-in' }] as const;
-
-const WHEEL_SCALE_UNIT = 100;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 const RawGesture = Data.taggedEnum<RawGesture>();
 
@@ -48,6 +46,8 @@ const Events = UiSchema.TaggedEnum({ Changed: { scale: Schema.Finite, x: Schema.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TRANSFORMS]
+
 const room = ({ scale, content, frame }: State) => ({ x: Number.max(0, scale * content.width - frame.width) / 2, y: Number.max(0, scale * content.height - frame.height) / 2 });
 
 const clamp = (s: State, l = room(s)) => State.make({ ...s, x: Number.clamp(s.x, { minimum: -l.x, maximum: l.x }), y: Number.clamp(s.y, { minimum: -l.y, maximum: l.y }) });
@@ -66,6 +66,8 @@ const apply = (m: State, action: typeof Action.Type, bounds: Options['bounds']):
 const transform = ({ x, y, scale }: Pick<State, 'x' | 'y' | 'scale'>) => `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
 
 const scaleAt = (node: HTMLElement, factor: number, x: number, y: number, r = node.getBoundingClientRect()) => Action.Scale({ factor, origin: Point.make({ x: x - r.left, y: y - r.top }) });
+
+// --- [GESTURES]
 
 const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'> & { readonly onPreview?: ((action: Option.Option<typeof Action.Type>) => Effect.Effect<void>) | undefined }): Stream.Stream<typeof Action.Type> =>
     Stream.callback<typeof Action.Type>((out) =>
@@ -193,7 +195,7 @@ const Frame = Mount.makeStream('ViewportFrame', { args: { wheel: Options.fields.
 
 const Surface = Mount.makeStream('ViewportSurface', {}, (node: HTMLElement) => Resize.observe(node).pipe(Stream.map((size) => Action.Measured({ box: 'content', size }))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPONENT]
 
 const Viewport = Object.assign(
     Html.component({ name: 'Viewport', props: Options, model: State, message: Action, events: Events, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({

@@ -2,7 +2,7 @@ import { workspaceRoot } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
 import { Effect, Schema, Struct } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const read = <A, E>(schema: Schema.Codec<A, E>, field = '') =>
     run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', `platform#lib.infrastructure${field}`], { cwd: workspaceRoot }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(schema))), Effect.cached, Effect.runSync);

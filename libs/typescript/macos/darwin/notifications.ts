@@ -5,7 +5,7 @@ import { Array, Context, Effect, PlatformError, Result, Stream } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Notifications extends Context.Service<Notifications>()('@rasm/darwin/notifications', {
     make: Effect.gen(function* () {

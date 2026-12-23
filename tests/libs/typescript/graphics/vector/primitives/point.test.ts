@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Point } from '@rasm/vector/primitives/point';
 import { Option, Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Coordinate = Schema.Finite.check(Schema.isBetween({ minimum: -100, maximum: 100 }));
 

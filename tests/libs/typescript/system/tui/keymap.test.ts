@@ -7,15 +7,11 @@ import { Array, Chunk, Context, Effect, Function, Layer, MutableRef, Option, Sch
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Locator } from 'effect/ui/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 60, height: 18 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Counter = OpenTui.component({ name: 'KeyCounter', model: Schema.Int, message: Schema.Int }).make({ init: () => 0, update: (_, value) => value, subscriptions: ({ model }) => [KeyMap.subscribe([{ on: 'next', desc: 'Advance', message: model + 1 }])], view: (h, count) => h.text(`Count: ${count}`) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const setup = Effect.fnUntraced(function* () {
     const context = yield* Layer.build(AtomRegistry.layer);

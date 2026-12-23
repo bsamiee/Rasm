@@ -4,7 +4,7 @@ import { Pytest } from '@rasm/benchmark/pytest';
 import { Suite } from '@rasm/benchmark/suite';
 import { Array, Effect, Predicate, Record, Result, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SESSION_METRICS = {
     ru_maxrss_bytes: { unit: 'bytes', budget: 'ceiling' },
@@ -16,7 +16,7 @@ const SESSION_METRICS = {
 } as const;
 const RENDER_METRICS = { render_ns: { unit: 'ns', budget: 'latency' }, render_sample_ns: { unit: 'ns', budget: 'latency' }, render_peak_bytes: { unit: 'bytes', budget: 'ceiling' } } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Counter = Schema.NullOr(NonNegative).pipe(Schema.optionalKey);

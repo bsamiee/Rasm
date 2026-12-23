@@ -8,14 +8,14 @@ import { IconographyError } from '#/errors';
 import { Ink } from '#/rendition/ink';
 import { Master } from '#/source/master';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly paint: (paint: usvg.Color | Exclude<usvg.Paint['type'], 'color'>) => typeof Ink.Paint.Type; readonly subject: string };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FILL_RULES = { nonZero: 'nonzero', evenOdd: 'evenodd' } as const satisfies Record<usvg.FillRule, typeof Path.FillRule.Type>;
 const ORDER = { fillAndStroke: ['fill', 'stroke'], strokeAndFill: ['stroke', 'fill'] } as const satisfies Record<usvg.PaintOrder, readonly ('fill' | 'stroke')[]>;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Scope = { readonly chain: readonly Transform[]; readonly opacity: number; readonly clips: readonly Region[]; readonly surface: 'Fill' | 'Text'; readonly paint: (paint: usvg.Color | Exclude<usvg.Paint['type'], 'color'>) => typeof Ink.Paint.Type; readonly subject: string };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

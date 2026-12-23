@@ -12,8 +12,6 @@ import { assert, describe, it } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toolsOf = (count: number) => Array.makeBy(count, (index) => ({ id: 1000 + index, tag: `t${index.toString(36).padStart(3, '0')}`, name: `Adobe Tool ${index}`, letter: String.fromCodePoint(97 + (index % 26)), bound: index % 7 !== 0, context: index % 9 === 0 ? 'TextContext' : 'DefaultContext' }));
-
 const measureShortcuts = <E>(
     bench: Parameters<typeof Workload.measure>[0],
     name: string,
@@ -33,11 +31,14 @@ const measureShortcuts = <E>(
         yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload(`${name} tools`, { work: (input) => run(input.read), verify: (shortcuts, input) => assert.deepStrictEqual(shortcuts, input.expected) })]));
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const toolsOf = (count: number) => Array.makeBy(count, (index) => ({ id: 1000 + index, tag: `t${index.toString(36).padStart(3, '0')}`, name: `Adobe Tool ${index}`, letter: String.fromCodePoint(97 + (index % 26)), bound: index % 7 !== 0, context: index % 9 === 0 ? 'TextContext' : 'DefaultContext' }));
 const ascii = (text: string) => Buffer.from(text, 'ascii');
 const u32 = (value: number) => Uint8Array.of(value >>> 24, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff);
 const charId = (tag: string) => ascii(tag).readUInt32BE();
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/illustrator', () => {
     it('keyboard shortcuts of the preset named in preferences', ({ bench }) => {

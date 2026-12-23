@@ -4,18 +4,17 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { DateTime, Formatter, Option, Record, SemVer } from 'effect';
 import { describe, expect } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const project = { 'marker/project.json': '{ "name": "marker" }' };
-const independent = { projects: ['*'], projectsRelationship: 'independent' };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parseVersion = (raw: string) => SemVer.parse(raw).pipe(Option.getSuccess, Option.getOrThrow);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
+const project = { 'marker/project.json': '{ "name": "marker" }' };
+const independent = { projects: ['*'], projectsRelationship: 'independent' };
 const test = Workspace.it.extend('graph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(project).graph({}));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('Release.tag', () => {
     test.for([

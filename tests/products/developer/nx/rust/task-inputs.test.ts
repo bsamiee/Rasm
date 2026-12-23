@@ -6,15 +6,15 @@ import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PACKAGES = { kit: { files: { 'src/lib.rs': 'pub fn one() -> u32 {\n    1\n}\n' } }, app: { manifest: '\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{}", kit::one());\n}\n', 'notes/plan.md': '# plan\n' } } };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('hashed', ({ workspace }) =>
     async (project: string, target: string, files: Readonly<Record<string, string>>) =>
         workspace.hashed({ graph: await workspace.write(files).graph(rust), project, target }));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('sources', () => {
     it.for([

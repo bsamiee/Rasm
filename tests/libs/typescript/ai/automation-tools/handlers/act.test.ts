@@ -12,16 +12,16 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { container, control, entry, frame, installation, instance, open, remembered, target, window } = SyntheticApplication;
-const canvasRefusal = AutomationError.of({ _tag: 'NotOpen' }, 'canvas');
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeAct = Schema.decodeUnknownEffect(Tools.act.parametersSchema);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { container, control, entry, frame, installation, instance, open, remembered, target, window } = SyntheticApplication;
+const canvasRefusal = AutomationError.of({ _tag: 'NotOpen' }, 'canvas');
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { last: Action.StepOutcome.make({ proof: 'accepted' }), continues: true },

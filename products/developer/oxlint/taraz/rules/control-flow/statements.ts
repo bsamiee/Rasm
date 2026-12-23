@@ -7,7 +7,7 @@ import { Scopes } from '#/ast/scopes';
 import { Templates } from '#/ast/templates';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CALLBACKS = { Array: ['forEach', 'map', 'match'], Iterable: ['forEach'], Option: ['flatMap', 'map', 'match', 'tap'], Result: ['flatMap', 'map', 'match', 'tap'], UndefinedOr: ['map', 'match'] };
 const BRANCHES = new Map([
@@ -29,11 +29,6 @@ const CARRIERS = Object.fromEntries(
 );
 const BINDINGS = new Set<string>(['FunctionName', 'Variable']);
 const THUNKS = { Effect: ['callback', 'promise', 'sync', 'try', 'tryPromise'] };
-const isTransfer = Nodes.is('AwaitExpression', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement', 'YieldExpression');
-const isVoidType = Nodes.is('TSUndefinedKeyword', 'TSVoidKeyword');
-const isHeader = Nodes.is('ForStatement', 'ForInStatement', 'ForOfStatement');
-const isTarget = Nodes.is('ArrayPattern', 'AssignmentPattern', 'ObjectPattern', 'Property', 'RestElement', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression');
-const isNamespace = Nodes.is('TSModuleDeclaration');
 const procedures = new WeakMap<ESTree.Program, Map<ESTree.Node, boolean>>();
 const EACH = new Set(['forEach']);
 const MUTATORS = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
@@ -41,6 +36,12 @@ const REDUCE = { Array: ['reduce', 'reduceRight'] };
 const NATIVE_REDUCE = new Set(['reduce', 'reduceRight']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isTransfer = Nodes.is('AwaitExpression', 'BreakStatement', 'ContinueStatement', 'ReturnStatement', 'ThrowStatement', 'YieldExpression');
+const isVoidType = Nodes.is('TSUndefinedKeyword', 'TSVoidKeyword');
+const isHeader = Nodes.is('ForStatement', 'ForInStatement', 'ForOfStatement');
+const isTarget = Nodes.is('ArrayPattern', 'AssignmentPattern', 'ObjectPattern', 'Property', 'RestElement', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression');
+const isNamespace = Nodes.is('TSModuleDeclaration');
 
 const outcome = (sourceCode: SourceCode, arm: ESTree.Node | null | undefined): 'effect' | 'value' | undefined => {
     const origin = Scopes.origin(sourceCode, arm);

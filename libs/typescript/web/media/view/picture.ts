@@ -7,7 +7,7 @@ import { Rendition } from '#/rendition';
 import { Alt } from '#/view/alt';
 import { Load } from '#/view/media-load';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const loads = {
     critical: { lazy: false, fetchpriority: 'high', decoding: undefined, preload: true },
@@ -16,7 +16,7 @@ const loads = {
     hidden: { lazy: true, fetchpriority: 'low', decoding: 'async', preload: false },
 } as const satisfies Record<string, { readonly lazy: boolean; readonly fetchpriority: 'high' | 'low' | undefined; readonly decoding: 'async' | undefined; readonly preload: boolean }>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Priority = Schema.Literals(Struct.keys(loads));
 
@@ -64,8 +64,6 @@ const Ready = Mount.make('PictureReady', {}, (node: HTMLImageElement) =>
               node.addEventListener('error', () => resume(Effect.succeed(Load.Message.FailedLoad())), { once: true, signal });
           }),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Picture = Object.assign(
     Html.component({ name: 'MediaPicture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority }), model: Load, message: Load.Message, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({

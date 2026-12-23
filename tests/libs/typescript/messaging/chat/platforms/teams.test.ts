@@ -7,7 +7,7 @@ import { Chat, ChatError } from 'effect/chat';
 import { Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const crypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 const cloud = {
@@ -22,7 +22,7 @@ const cloud = {
 };
 const config = ConfigProvider.layer(ConfigProvider.fromUnknown({ customTeams: { appId: 'app-id', tenantId: 'tenant-id', clientSecret: 'teams-secret' } }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'derives Teams Connector and token-service egress from the configured cloud and prefix',

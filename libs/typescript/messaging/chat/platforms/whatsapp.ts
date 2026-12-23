@@ -4,11 +4,11 @@ import { Chat, type ChatAdapter, type ChatError, ChatThread } from 'effect/chat'
 import { ChatDispatchError } from '#/errors';
 import { BackingStore } from '#/platforms/backing-store';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const windowDuration = Duration.hours(24);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const PersistedWindow = Schema.Struct({ lastInboundAt: Schema.DateTimeUtcFromString });
 const PersistedIdentity = Schema.Struct({ phone: Schema.optional(Schema.String), userId: Schema.optional(Schema.String), canonicalThread: ChatThread.ChatThread });
@@ -16,8 +16,6 @@ const PersistedIdentity = Schema.Struct({ phone: Schema.optional(Schema.String),
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isOutsideWindowError = (error: ChatError.ChatError) => error.reason._tag === 'Forbidden' && error.reason.detail === WhatsAppChat.outsideWindow;
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const WhatsApp = {
     CustomerWindow: {

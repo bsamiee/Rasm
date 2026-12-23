@@ -6,11 +6,11 @@ import { findUxpLogs } from '@rasm/uxp/logs.node';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { Effect, Option, Path, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LOGS = 'Library/Logs/Adobe';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const found = Effect.fnUntraced(function* (application: { readonly name: string; readonly version: string }, folders: readonly string[]) {
     const [path, home] = yield* Effect.all([Path.Path, temporaryFolder(Record.fromIterableWith(folders, (folder) => [`${LOGS}/${folder}/UXPLogs_1.log`, '']))]);
@@ -18,7 +18,7 @@ const found = Effect.fnUntraced(function* (application: { readonly name: string;
     return { logs, at: (folder: string) => pathToFileURL(path.join(home, LOGS, folder)) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('findUxpLogs', (suite) => {
     suite.effect.each([

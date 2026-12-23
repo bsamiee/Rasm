@@ -7,20 +7,17 @@ import stylelint, { type Plugin, type PostcssResult, type Problem, type RuleMess
 import { Sheet } from '#/ast/sheet';
 import { manifest } from '#/manifest';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Decoder = Schema.Top & { readonly DecodingServices: never };
-type Arguments = NonNullable<Problem['messageArgs']>;
-type Site = Node | (Pick<Problem, 'fix'> & { readonly node: Node; readonly index?: number; readonly endIndex?: number });
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const REGEX_LITERAL = /^\/(?<body>.*)\/(?<flags>[a-z]*)$/v;
 const STYLELINT_OPTIONS = ['severity', 'message', 'url', 'reportDisables', 'disableFix'] as const;
 const ENABLED = Option.some(true as const);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
+type Decoder = Schema.Top & { readonly DecodingServices: never };
+type Arguments = NonNullable<Problem['messageArgs']>;
+type Site = Node | (Pick<Problem, 'fix'> & { readonly node: Node; readonly index?: number; readonly endIndex?: number });
 const Matcher = Schema.declare((input: unknown): input is Predicate.Predicate<string> => Predicate.isFunction(input), { expected: 'string predicate' });
 
 const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
@@ -41,7 +38,7 @@ const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
     }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const LintRule = {
     Pattern,

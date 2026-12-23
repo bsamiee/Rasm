@@ -7,11 +7,9 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const MANIFEST = '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.4" }';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const suite = (name: string, dependencies: object, media: boolean) => {
     const root = join('suites', name);
@@ -36,7 +34,7 @@ const test = Workspace.it.extend('extension', ({ workspace }) =>
     }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 test.for([
     { targets: ['pack', 'install'], using: 'the default build target but only compile exists', options: {}, expected: [] },

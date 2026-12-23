@@ -11,13 +11,13 @@ import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { OsCounters } from '@rasm/metrics/os-counters';
 import { ByteSize, Effect, Layer, Option, Record } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const PAGE_SIZE = BigUint64Array.of(4096n);
 const TASK = Uint32Array.of(259);
 const { ifmibdata, proc_fdinfo, proc_taskinfo, rusage_info_v6, vm_statistics64 } = sdk.structs;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes.make)), Layer.provide(Layer.mergeAll(Layer.effect(CoreFoundation, CoreFoundation.make), Layer.mock(Notifications, {}))), Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('KernelStatistics', (suite) => {
     suite.effect.each([

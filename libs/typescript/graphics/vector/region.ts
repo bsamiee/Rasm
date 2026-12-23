@@ -10,21 +10,17 @@ import { Path } from '#/path';
 import type { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const COMBINE = { union: (region, others) => unite([region, ...others]), intersection: intersect, difference: subtract, xor: exclude } as const satisfies Record<string, (region: RegionValues, others: RegionValues[]) => RegionValues>;
 
 const MINKOWSKI = { sum: { sweep: minkowskiSum, sign: 1 }, difference: { sweep: minkowskiDiff, sign: -1 } } as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Region')({ path: Path, fillRule: Path.FillRule }) {
-    // --- [SCHEMAS]
-
     static readonly Operation = Schema.Literals(Struct.keys(COMBINE));
     static readonly Moments = Schema.Struct({ area: Schema.Finite, centroid: Point, ixx: Schema.Finite, iyy: Schema.Finite, ixy: Schema.Finite, principalAxes: Schema.Struct({ eigenValues: Schema.Tuple([Schema.Finite, Schema.Finite]), eigenVectors: Schema.Tuple([Point, Point]) }) });
-
-    // --- [CONSTRUCTORS]
 
     static readonly of = (path: Path, fillRule: typeof Path.FillRule.Type = 'nonzero'): Region => Region.make({ path: path.close(), fillRule });
 
@@ -76,7 +72,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
         );
     }
 
-    // --- [OPERATIONS]
+    // --- [TRANSFORMS]
 
     combine(others: Region | Array.NonEmptyReadonlyArray<Region>, operation: typeof Region.Operation.Type): Region {
         return Region.of(Path.make({ contours: CurveKernel.contours(COMBINE[operation](values(this), Array.ensure(others).map(values)).paths) }));

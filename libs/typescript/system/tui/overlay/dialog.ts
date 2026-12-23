@@ -10,30 +10,17 @@ import { ActionRow } from '#/widgets/action-row';
 import { Form } from '#/widgets/form';
 import { List } from '#/widgets/list';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ANSWERS = [false, true] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Frame = { title: Schema.optionalKey(Schema.String), placement: Schema.optionalKey(Overlay.Placement) };
 
 const Alert = { body: Schema.String, accept: Schema.String, reject: Schema.String, destructive: Schema.optionalKey(Schema.Boolean) };
 
 const Listing = { items: Schema.NonEmptyArray(List.Item), filter: Schema.optionalKey(Schema.Struct({ placeholder: Schema.optionalKey(Schema.String) })), empty: Schema.optionalKey(Schema.String) };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const answered = <A>({ value }: { readonly value: A }) => Option.some(value);
-
-const named =
-    ({ accept, reject }: { readonly accept: string; readonly reject: string }) =>
-    (answer: boolean) =>
-        answer ? accept : reject;
-
-const implement = <A, B>(open: (args: A) => Effect.Effect<B, never, Overlay>) => Effect.map(Effect.context<Overlay>(), (context) => flow(open, Effect.provideContext(context)));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 class Confirm extends Command.Service<Confirm>()('@rasm/tui/Dialog/Confirm', { args: { ...Frame, ...Alert }, success: Schema.Boolean }) {
     static readonly #Message = UiSchema.TaggedEnum({ Focused: { value: Confirm.success }, Answered: { value: Confirm.success } });
@@ -97,6 +84,19 @@ class Choose extends Command.Service<Choose>()('@rasm/tui/Dialog/Choose', { args
     static readonly open = ({ title, placement, ...listing }: Parameters<typeof Choose.make>[0]) =>
         Overlay.use((overlay) => overlay.open({ frame: { title }, placement, result: Choose.success, content: Choose.#content, props: ({ ground }) => ({ ...listing, ground }), settle: answered, close: () => Effect.succeedSome(Option.none()) }));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const answered = <A>({ value }: { readonly value: A }) => Option.some(value);
+
+const named =
+    ({ accept, reject }: { readonly accept: string; readonly reject: string }) =>
+    (answer: boolean) =>
+        answer ? accept : reject;
+
+const implement = <A, B>(open: (args: A) => Effect.Effect<B, never, Overlay>) => Effect.map(Effect.context<Overlay>(), (context) => flow(open, Effect.provideContext(context)));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Dialog = { Confirm, Prompt, Choose, layer: Layer.mergeAll(Confirm.toLayer(implement(Confirm.open)), Prompt.toLayer(implement(Prompt.open)), Choose.toLayer(implement(Choose.open))) };
 

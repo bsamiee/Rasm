@@ -8,8 +8,6 @@ import { sdk } from '#/sdk';
 type Value = Effect.Success<ReturnType<CoreFoundation['Service']['decodePropertyList']>>;
 type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (typeof sdk.strings.SecItem)[Key]['values'] | Parameters<CoreFoundation['Service']['createValue']>[0] } & ({ readonly kSecAttrType?: never } | { readonly kSecAttrKeyType?: never });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Keychain extends Context.Service<Keychain>()('@rasm/darwin/frameworks/keychain', {
     make: Effect.gen(function* () {
         const [{ functions }, cf] = yield* Effect.all([Ffi, CoreFoundation]);

@@ -1,11 +1,11 @@
 import { Effect, Queue, Schema, Stream } from 'effect';
 import { resize } from 'motion-dom';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: Schema.Finite, height: Schema.Finite })) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Resize = {
     Size,

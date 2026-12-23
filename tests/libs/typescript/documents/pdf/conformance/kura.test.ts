@@ -9,7 +9,7 @@ import { Effect, Layer, Option, Struct } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe.each([
     { engine: 'wasm', kura: Layer.effect(Kura, Kura.make()) },

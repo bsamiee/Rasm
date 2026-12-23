@@ -15,7 +15,7 @@ import { HttpRouter, HttpServer } from 'effect/http';
 import { HttpApiSchema } from 'effect/http-api';
 import { Host } from 'effect/net';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 const TEXT = 'This is a simple text response for testing.';
@@ -29,9 +29,8 @@ const CLIENT = { name: 'sample-client', version: '1.0.0' } as const;
 const SETTLED = Duration.seconds(5);
 const SETTINGS = { retention: Duration.minutes(1), limit: 64, within: Duration.minutes(1) } as const;
 const ROUTED: Record.ReadonlyRecord<string, string> = { [McpSchema.ReadResource._tag]: 'uri', [McpSchema.CallTool._tag]: 'name', [McpSchema.GetPrompt._tag]: 'name' };
-const platform = Layer.provideMerge(HandleStore.layer, [layerAead, layerSecureRandom, layer, Path.layer]);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
 const Events = HttpApiSchema.StreamSse({ data: Schema.Unknown });
@@ -39,11 +38,6 @@ const Meta = Schema.Struct({ _meta: Schema.Record(Schema.String, Schema.Unknown)
 const Weather = Schema.Struct({ temperature: Schema.Finite, conditions: Schema.String });
 const Templated = Schema.Struct({ id: Schema.String, templateTest: Schema.Literal(true), data: Schema.String, version: Schema.Int });
 const Valued = Schema.Struct({ value: Schema.String });
-const readLine = Schema.decodeUnknownOption(McpSchema.TextContent);
-const decodeCall = Schema.decodeUnknownEffect(Schema.Struct({ result: McpSchema.CallToolResult }));
-const decodeJson = Schema.decodeUnknownEffect(Json);
-const encodeJson = Schema.encodeUnknownEffect(Json);
-const decodeMeta = Schema.decodeUnknownOption(Meta);
 const { contentType } = HttpApiSchema.getResponseEncodingSchema(Json);
 const Issued = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)) }));
 const Served = Toolkit.make(
@@ -58,9 +52,6 @@ const Served = Toolkit.make(
     Tool.make('test_tool_with_progress', { description: 'Reports progress in three steps', success: Schema.String }).annotate(Tool.Readonly, true),
     Tool.make('test_input', { description: 'Asks for client input, then answers with the state it sealed', success: Schema.String, failure: Schema.ErrorInstance(), dependencies: [McpSchema.McpRequestContext] }).annotate(Tool.Readonly, true),
 );
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 class Probe extends Context.Service<Probe>()('@rasm/test-mcp/sample-server/Probe', {
     make: Effect.gen(function* () {
         const [calls, watched, versions] = yield* Effect.all([Ref.make<readonly string[]>([]), SubscriptionRef.make('open'), SubscriptionRef.make<Record.ReadonlyRecord<string, number>>({})]);
@@ -68,8 +59,36 @@ class Probe extends Context.Service<Probe>()('@rasm/test-mcp/sample-server/Probe
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+const readLine = Schema.decodeUnknownOption(McpSchema.TextContent);
+const decodeCall = Schema.decodeUnknownEffect(Schema.Struct({ result: McpSchema.CallToolResult }));
+const decodeJson = Schema.decodeUnknownEffect(Json);
+const encodeJson = Schema.encodeUnknownEffect(Json);
+const decodeMeta = Schema.decodeUnknownOption(Meta);
+const messages = (response: Response) =>
+    Effect.promise(() => response.text()).pipe(
+        Effect.filterOrFail(
+            () => response.status === 200,
+            () => new Cause.IllegalArgumentError(`Expected HTTP 200, received ${response.status}`),
+        ),
+        Effect.flatMap((text) =>
+            new MIMEType(response.headers.get('content-type') ?? contentType).essence === Events.contentType
+                ? Stream.succeed(text).pipe(
+                      Stream.pipeThroughChannel(Sse.decodeSchema(Events.events)),
+                      Stream.catchTag('Retry', () => Stream.empty),
+                      Stream.map(Struct.get('data')),
+                      Stream.runCollect,
+                  )
+                : Effect.forEach([text].filter(String.isNonEmpty), (record) => decodeJson(record)),
+        ),
+    );
+
+const awaited = <A, E, R>(effect: Effect.Effect<A, E, R>, absent: string) => Effect.timeoutOrElse(effect, { duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${absent} after ${Duration.format(SETTLED)}`)) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const platform = Layer.provideMerge(HandleStore.layer, [layerAead, layerSecureRandom, layer, Path.layer]);
 const app = ({ calls, watched, versions }: Probe['Service']) => {
     const called = <A, E, R>(name: string, answer: Effect.Effect<A, E, R>) => calls.pipe(Ref.update(Array.append(name)), Effect.andThen(answer));
     const image = McpSchema.ImageContent.make({ data: Uint8Array.fromBase64(PNG), mimeType: 'image/png' });
@@ -128,27 +147,6 @@ const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Omi
     const [probe, name, address] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
     return { probe, layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([McpServer.McpServer.layer, HttpServer.layerServices, platform])) };
 });
-
-const messages = (response: Response) =>
-    Effect.promise(() => response.text()).pipe(
-        Effect.filterOrFail(
-            () => response.status === 200,
-            () => new Cause.IllegalArgumentError(`Expected HTTP 200, received ${response.status}`),
-        ),
-        Effect.flatMap((text) =>
-            new MIMEType(response.headers.get('content-type') ?? contentType).essence === Events.contentType
-                ? Stream.succeed(text).pipe(
-                      Stream.pipeThroughChannel(Sse.decodeSchema(Events.events)),
-                      Stream.catchTag('Retry', () => Stream.empty),
-                      Stream.map(Struct.get('data')),
-                      Stream.runCollect,
-                  )
-                : Effect.forEach([text].filter(String.isNonEmpty), (record) => decodeJson(record)),
-        ),
-    );
-
-const awaited = <A, E, R>(effect: Effect.Effect<A, E, R>, absent: string) => Effect.timeoutOrElse(effect, { duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${absent} after ${Duration.format(SETTLED)}`)) });
-
 const SampleServer = {
     PNG,
     INSTRUCTIONS,

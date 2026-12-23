@@ -8,10 +8,9 @@ import { Array, ByteSize, Effect, Number, Option, Ref, Schedule, Stream } from '
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { rustfs } from '#/rustfs';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MIB = 1024 * 1024;
-const FILE = new Blob([new Uint8Array(5 * MIB).fill(31), new Uint8Array(5 * MIB).fill(67), new Uint8Array(MIB).fill(119)]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,6 +39,10 @@ const stored = (key: string) =>
         Effect.flatMap(({ bytes }) => bytes),
         Effect.map(digest),
     );
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const FILE = new Blob([new Uint8Array(5 * MIB).fill(31), new Uint8Array(5 * MIB).fill(67), new Uint8Array(MIB).fill(119)]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { ErrorReporter } from 'effect';
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class TuiError extends ReasonError.tagged<TuiError>()('TuiError', { NotInteractive: {}, Unavailable: {} }) {
     override get [ErrorReporter.severity]() {

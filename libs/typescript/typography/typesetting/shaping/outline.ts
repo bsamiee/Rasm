@@ -5,6 +5,8 @@ import type { Font, SvgPathCommand } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import type { ShapedText } from '#/shaping/shaped-text';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const COMMANDS: Record.ReadonlyRecord<string, (values: SvgPathCommand['values']) => ReturnType<(typeof Path.Command)['Move' | 'Line' | 'Quad' | 'Cubic' | 'Close']>> = {
     M: (values) => Path.Command.Move({ to: Point.fromTuple(values) }),
     L: (values) => Path.Command.Line({ to: Point.fromTuple(values) }),

@@ -9,7 +9,7 @@ import { Sse } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SECRET = 'rfc9421-shared-secret-of-the-deploy-hook';
 const PAIR = generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
@@ -22,10 +22,13 @@ const CHUNK = 1400;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const post = (body: Uint8Array) => HttpClientRequest.bodyUint8Array(HttpClientRequest.post(TARGET), body);
 const header = (message: HttpClientRequest.HttpClientRequest, name: string) => Option.getOrThrow(Headers.get(message.headers, name));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const post = (body: Uint8Array) => HttpClientRequest.bodyUint8Array(HttpClientRequest.post(TARGET), body);
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/http', () => {
     it.for(ALGORITHMS)('$algorithm signatures over 1 KiB requests', ({ algorithm, signing, verifying, holds }, { bench, random }) =>

@@ -7,22 +7,22 @@ import { Array, Duration, Effect, Layer, Number, Schema, Struct } from 'effect';
 import { McpTest, Tool, Toolkit } from 'effect/ai';
 import { assert, describe, it } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CALLS = [10, 100] as const;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Layout = Schema.Struct({ elements: Schema.Array(Schema.Struct({ id: Schema.String, role: Schema.String, label: Schema.String, frame: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) })) });
 const Placement = Toolkit.make(Tool.make('place', { description: 'Moves every element frame one point right', parameters: Layout, success: Layout }));
-const decodeLayout = Schema.decodeUnknownSync(Layout);
-const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeLayout = Schema.decodeUnknownSync(Layout);
+const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 const shifted = ({ elements }: typeof Layout.Type): typeof Layout.Type => ({ elements: elements.map(({ frame: [x, y, width, height], ...element }) => ({ ...element, frame: [x + 1, y, width, height] })) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/mcp', () => {
     it('tool calls through the in-memory server', ({ bench, random }) =>

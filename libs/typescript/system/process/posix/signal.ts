@@ -1,7 +1,7 @@
 import { type Option, pipe, Schema, String } from 'effect';
 import type { ChildProcess } from 'effect/process';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Signal = Object.assign(
     Schema.Literals([
@@ -46,6 +46,8 @@ const Signal = Object.assign(
     ]),
     { parse: (raw: string): Option.Option<ChildProcess.Signal> => pipe(raw, String.trim, String.toUpperCase, String.replace(/^(?!SIG)/v, 'SIG'), decodeSignal) },
 );
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSignal = Schema.decodeUnknownOption(Signal);
 

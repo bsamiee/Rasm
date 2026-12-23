@@ -7,7 +7,7 @@ import { Xml } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { XcodeProject } from '#/xcode-project';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString), feed: Schema.optionalKey(Schema.NonEmptyString) });
 
@@ -21,7 +21,7 @@ const plistVersion = (text: string, version?: string) => {
     return Effect.map(run(['plutil', verb, 'CFBundleShortVersionString', ...flags, '-o', '-', '-'], { stdin: Stream.encodeText(Stream.make(text)) }), Struct.get('stdout'));
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const SwiftVersionActions = versionActions({
     options: Options,

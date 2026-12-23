@@ -7,7 +7,7 @@ import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Call = Schema.Struct({ call: Schema.Int, tool: Schema.String });
 const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, ended: Schema.Json }), pending: Schema.Array(Call).pipe(Schema.optionalKey) }));
@@ -22,7 +22,7 @@ const Jobs = Toolkit.make(
 );
 const Labels = Toolkit.make(Tool.make('set_label', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Server.Handle] }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const jobs = Effect.fnUntraced(function* () {
     const [ended, started, done] = yield* Effect.all([Queue.unbounded<string>(), Deferred.make<void>(), Deferred.make<string>()]);
@@ -45,7 +45,7 @@ const jobs = Effect.fnUntraced(function* () {
     return { registrations, ended, started };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('persistent handles', () => {
     it.live(

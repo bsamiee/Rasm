@@ -3,13 +3,12 @@ import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'ef
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptor.FieldDescriptorProto_Label;
 const { TYPE_BOOL, TYPE_BYTES, TYPE_INT32, TYPE_INT64, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptor.FieldDescriptorProto_Type;
-const numbered = (...fields: readonly Omit<ProtobufDescriptorProto.FieldDescriptorProto, 'number'>[]): readonly ProtobufDescriptorProto.FieldDescriptorProto[] => fields.map((field, index) => ({ label: LABEL_OPTIONAL, ...field, number: index + 1 }));
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ProtoTimestamp = Schema.Struct({ seconds: Schema.Int.check(Schema.isBetween({ minimum: -62_135_596_800, maximum: 253_402_300_799 })), nanos: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 999_999_999 })) }).pipe(
     Schema.decodeTo(
@@ -37,6 +36,8 @@ const ProtoData = Schema.TaggedUnion({ binary_data: { value: Schema.Uint8Array }
 const ProtoEvent = Schema.Struct({ id: Schema.String, source: Schema.String, spec_version: Schema.String, type: Schema.String, attributes: Schema.Record(Schema.String, Schema.Struct({ attr: ProtoValue })), data: Schema.optionalKey(ProtoData) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const numbered = (...fields: readonly Omit<ProtobufDescriptorProto.FieldDescriptorProto, 'number'>[]): readonly ProtobufDescriptorProto.FieldDescriptorProto[] => fields.map((field, index) => ({ label: LABEL_OPTIONAL, ...field, number: index + 1 }));
 
 const isProtoAny = Schema.is(ProtoAny);
 const encodeJson = Schema.encodeUnknownResult(CloudEvent.JsonText);
@@ -86,8 +87,6 @@ const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
         const payload = yield* Result.transposeMapOption(Option.fromUndefinedOr(data), ProtoData.match({ binary_data: ({ value }) => Result.succeed<unknown>(value), text_data: ({ value }) => (json ? decodeJson(value) : Result.succeed<unknown>(value)), proto_data: ({ value }) => Result.succeed<unknown>(value) }));
         return yield* CloudEvent.fromAttributes({ ...values, ...context, specversion: spec_version }, payload);
     });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const registry = Result.getOrThrow(
     ProtobufDescriptor.make([

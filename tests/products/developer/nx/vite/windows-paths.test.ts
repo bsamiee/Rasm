@@ -3,6 +3,8 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');
     return win32Path(await actual());
@@ -10,7 +12,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 const { it } = Workspace;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('keeps forward slashes in the paths Nx and vite receive for a build into an outputPath', async ({ workspace }) => {
     const graph = await workspace

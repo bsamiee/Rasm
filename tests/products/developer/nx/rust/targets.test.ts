@@ -10,7 +10,7 @@ import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/cargo-workspace';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
 const ONE = 'pub fn one() -> u32 {\n    1\n}\n';
@@ -21,15 +21,11 @@ const LINTED = `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path =
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
 const RECORDING = { cargo: 'echo "$*" >> "${0%/*}/../cargo.txt"' };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const decodeMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ target_directory: Schema.String })));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const recorded = (root: string) => readFileSync(join(root, 'cargo.txt'), 'utf-8').trim().split('\n');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('inference', () => {
     test.for([

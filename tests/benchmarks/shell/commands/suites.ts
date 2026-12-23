@@ -4,14 +4,14 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Option, Schema, String } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const INPUTS = join(import.meta.dirname, 'inputs');
 const FOUNDRY = { python: '.venv/bin/python', distribution: 'rasm-foundry' } as const;
 const DERANG = { crate: 'derang', profile: 'dist' } as const;
 const RUNS = 30;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const CargoMetadata = Schema.fromJsonString(Schema.Struct({ target_directory: Schema.NonEmptyString, packages: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString, targets: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, kind: Schema.Array(Schema.String) })) })) }));
 const Installed = Schema.fromJsonString(Schema.Struct({ script: Schema.NonEmptyString, version: Schema.NonEmptyString, commands: Schema.NonEmptyArray(Schema.NonEmptyString) }));
@@ -32,7 +32,7 @@ const answered = <S extends Schema.Top & { readonly DecodingServices: never }>(o
         Effect.flatMap(({ result }) => BenchmarkError.decode(schema, name)(result)),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [BENCHMARKS] ----------------------------------------------------------------------
 
 const suites = {
     startup: (context: Parameters<typeof measureCommands>[0] & { readonly workspace: string }) =>

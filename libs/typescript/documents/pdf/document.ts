@@ -4,13 +4,13 @@ import type { PageBox, PDFDocument, PDFPage, Rect, Stream } from 'mupdf';
 import { PdfError } from '#/errors';
 import { Qpdf } from '#/qpdf';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const MUPDF = { streams: { compressed: { compress: true }, decompressed: { decompress: true } }, garbage: { collect: 'yes', compact: 'compact', deduplicate: 'deduplicate' }, appearance: { missing: 'yes', all: 'all' }, encryption: { keep: 'keep', remove: 'none' } } as const;
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
 const BOXES = { MediaBox: true, CropBox: true, BleedBox: true, TrimBox: true, ArtBox: true } as const satisfies Record<PageBox, true>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Rewrite = {
     streams: Schema.optionalKey(Schema.Literals(Struct.keys(MUPDF.streams))),
@@ -85,8 +85,6 @@ const write = (document: PDFDocument, { streams, garbage, appearance, encryption
             }),
         'document write',
     ).pipe(Effect.map((buffer) => buffer.asUint8Array().slice()));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Document = {
     WriteOptions,

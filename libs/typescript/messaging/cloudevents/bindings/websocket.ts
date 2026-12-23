@@ -5,7 +5,7 @@ import type { EventFormat } from '#/format';
 import { JsonFormat } from '#/formats/json';
 import { ProtobufFormat } from '#/formats/protobuf';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const structuredFormats: readonly EventFormat[] = [JsonFormat.event, ProtobufFormat.event];
 const protocols = structuredFormats.flatMap((format) => Option.toArray(format.subprotocol));

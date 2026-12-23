@@ -5,21 +5,43 @@ import { Atom } from 'effect/reactivity';
 import { UiAtom } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SYSTEM = 'light dark' as const;
 
 const MAX_AGE = Duration.days(400);
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Preference = Schema.Literals(['light', 'dark', SYSTEM]);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeStored = Schema.decodeUnknownOption(Preference.pipe(Schema.toCodecJson, Schema.fromJsonString));
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 const failed = (fields: { readonly method: string; readonly key?: string }) => (cause: unknown) => new KeyValueStore.KeyValueStoreError({ ...fields, message: `cookie ${fields.method}`, cause });
+
+const fromCookies = ({ cookies: held }: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>): typeof Preference.Type =>
+    pipe(
+        Record.get(held, Root.definition.name),
+        Option.flatMap(decodeStored),
+        Option.getOrElse(() => SYSTEM),
+    );
+
+const Root = Html.component({ name: 'Appearance', props: Schema.Struct({ preference: Preference }), model: Schema.Null, message: Schema.Never, slots: ['content'] }).make({
+    init: () => null,
+    update: ($) => $.model,
+    head: ({ props }): readonly HtmlHead.Style[] => [HtmlHead.style(`:root { color-scheme: ${props.preference}; }`, { key: Root.definition.name })],
+    view: (h) => h.slots.content,
+});
+
+const fromStore = <E>(store: Layer.Layer<KeyValueStore.KeyValueStore, E>) => {
+    const { name } = Root.definition;
+    const atom = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(store), key: name, schema: Preference, defaultValue: () => SYSTEM }), { name, schema: Preference });
+    return { atom, initial: (preference: typeof Preference.Type = SYSTEM) => Atom.initialValue(atom.atom, preference), Root } as const;
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const cookies = Layer.effect(
     KeyValueStore.KeyValueStore,
@@ -56,30 +78,6 @@ const cookies = Layer.effect(
         );
     }),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fromCookies = ({ cookies: held }: Pick<HttpServerRequest.HttpServerRequest, 'cookies'>): typeof Preference.Type =>
-    pipe(
-        Record.get(held, Root.definition.name),
-        Option.flatMap(decodeStored),
-        Option.getOrElse(() => SYSTEM),
-    );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const Root = Html.component({ name: 'Appearance', props: Schema.Struct({ preference: Preference }), model: Schema.Null, message: Schema.Never, slots: ['content'] }).make({
-    init: () => null,
-    update: ($) => $.model,
-    head: ({ props }): readonly HtmlHead.Style[] => [HtmlHead.style(`:root { color-scheme: ${props.preference}; }`, { key: Root.definition.name })],
-    view: (h) => h.slots.content,
-});
-
-const fromStore = <E>(store: Layer.Layer<KeyValueStore.KeyValueStore, E>) => {
-    const { name } = Root.definition;
-    const atom = UiAtom.share(Atom.kvs({ runtime: Atom.runtime(store), key: name, schema: Preference, defaultValue: () => SYSTEM }), { name, schema: Preference });
-    return { atom, initial: (preference: typeof Preference.Type = SYSTEM) => Atom.initialValue(atom.atom, preference), Root } as const;
-};
 
 const { atom, initial } = fromStore(cookies);
 

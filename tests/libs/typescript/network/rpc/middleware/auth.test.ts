@@ -5,21 +5,17 @@ import { Context, Effect, Function, Layer, Record, Schema, Struct } from 'effect
 import { Headers } from 'effect/http';
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()('@rasm/test-rpc/middleware/auth.test/CurrentUser') {}
 class Sessions extends Context.Service<Sessions, Record.ReadonlyRecord<string, { readonly id: string }>>()('@rasm/test-rpc/middleware/auth.test/Sessions') {}
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const UserAuth = Auth(CurrentUser, '@rasm/test-rpc/middleware/auth.test/UserAuth');
 const Accounts = RpcGroup.make(Rpc.make('whoami', { success: Schema.String })).middleware(UserAuth);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const handlers = Accounts.toLayer({ whoami: () => CurrentUser.useSync(Struct.get('id')) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
     { authorization: 'Bearer secret', answer: 'user-42' },

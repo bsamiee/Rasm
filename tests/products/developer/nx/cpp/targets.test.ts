@@ -8,7 +8,7 @@ import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/configured-tree';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ROOT = 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nenable_testing()\n';
 const MAIN = 'int main() { return 0; }\n';
@@ -20,7 +20,7 @@ const TREE = {
     'tool/main.cpp': 'int one();\n\nint main() { return one() - 1; }\n',
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('build', () => {
     test.for([

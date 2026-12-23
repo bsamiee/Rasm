@@ -2,13 +2,13 @@ import { type RangeOptions, defaults, spaces } from 'colorjs.io/fn';
 import { Array, Function, Number, Option, Schema } from 'effect';
 import { Color } from '#/color';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const HUES = ['shorter', 'longer', 'increasing', 'decreasing', 'raw'] as const satisfies readonly NonNullable<RangeOptions['hue']>[];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type CoordinatesInput = { readonly space?: (typeof Color.fields.space)['Type'] | undefined; readonly hue?: NonNullable<RangeOptions['hue']> | undefined; readonly premultiplied?: boolean | undefined };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const HUES = ['shorter', 'longer', 'increasing', 'decreasing', 'raw'] as const satisfies readonly NonNullable<RangeOptions['hue']>[];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,8 +31,6 @@ const linear = (stops: Array.NonEmptyReadonlyArray<Color>, coordinates?: Coordin
     const at = piecewise(ranges(stops, coordinates).parts);
     return (t: number) => at(Color.clampUnit(progression(Color.clampUnit(t))));
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Curve = {
     Coordinates: { space: Schema.optionalKey(Color.fields.space), hue: Schema.optionalKey(Schema.Literals(HUES)), premultiplied: Schema.optionalKey(Schema.Boolean) },

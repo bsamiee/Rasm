@@ -4,7 +4,7 @@ import { tagToString } from 'harfbuzzjs/constants';
 import { TypographyError } from '#/errors';
 import { Names } from '#/font/names';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TYPES = {
     uint8: { size: 1, read: (view: DataView, at: number) => view.getUint8(at) },
@@ -90,7 +90,7 @@ const INWARD = { left: 1, right: -1 } as const;
 const LANGUAGES = { design: 'dlng', supported: 'slng' } as const;
 const UTF8 = new TextDecoder();
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Outlines = Schema.Literals(['glyf', 'CFF ', 'CFF2']);
 class Embedding extends Schema.Opaque<Embedding>()(Schema.Struct({ permission: Schema.Literals(['installable', ...Record.keys(USAGE)]), subsetting: Schema.Boolean, outlines: Schema.Boolean })) {}

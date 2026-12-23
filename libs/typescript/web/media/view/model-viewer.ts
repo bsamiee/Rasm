@@ -7,7 +7,7 @@ import { MediaError } from '#/errors';
 import { Load } from '#/view/media-load';
 import { Picture } from '#/view/picture';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: { width: Schema.Finite }, PreferredMotion: { reduced: Schema.Boolean } });
 
@@ -34,8 +34,6 @@ const Viewing = Mount.makeStream('ModelViewing', {}, (node: HTMLElement) =>
         ),
     ),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ModelViewer = Html.component({
     name: 'ModelViewer',

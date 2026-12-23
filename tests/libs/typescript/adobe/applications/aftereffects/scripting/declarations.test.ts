@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations';
 import { Effect, Option, Struct } from 'effect';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(readDocuments, () => {
     it.effect(

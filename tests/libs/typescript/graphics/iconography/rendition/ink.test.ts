@@ -9,7 +9,7 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
 import { Option, Record, Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CANVAS = Box.make({ x: 0, y: 0, width: 24, height: 24 });
 const RAIL = Ink.Layer.cases.Stroke.make({ path: Schema.decodeSync(Path.Svg)('M4 12H20'), stroke: Stroke.make({ width: 2 }), paint: Ink.Paint.cases.Part.make({ name: 'rail' }), opacity: 0.5 });

@@ -3,7 +3,7 @@ import { Effect, Function, Predicate } from 'effect';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const DocumentFile = {
     open: Effect.fn('DocumentFile.open')(function* (path: string, password?: string) {

@@ -4,8 +4,6 @@ import { Array, Effect, Equal, Filter, Function, HashMap, Option, Predicate, pip
 
 type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly commands?: readonly Encoded[] };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Encoded'] & S['~type.make.in']) =>
     schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(schema, { decode: SchemaGetter.withDefault(Effect.succeed(value)), encode: SchemaGetter.transformOptional(Option.filter((held) => !Equal.equals(held, value))) }), Schema.withConstructorDefault(Effect.succeed(value)));
 const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), []);
@@ -42,8 +40,6 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         }),
     ),
 ) {
-    // --- [CONSTRUCTION]
-
     static readonly Flag = Flag;
     static readonly blank = Usage.make({ name: '' });
 
@@ -51,8 +47,6 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         const persistent = overlay([], inherited, true);
         return Usage.make({ name, aliases, flags: overlay([], flags, true).filter(disjoint(persistent)), inherited: persistent, commands });
     }
-
-    // --- [READING]
 
     flag(spelling: string): Option.Option<Flag> {
         const { spellings } = index(this);
@@ -68,8 +62,6 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
     value(flag: Pick<Flag, 'spellings'>): Option.Option<Slot> {
         return Array.findFirst(flag.spellings, (spelling) => Record.get(this.values, spelling));
     }
-
-    // --- [LAYERING]
 
     merge(over: Usage): Usage {
         const [local, persistent] = Array.partition(over.flags, Filter.fromPredicate(disjoint(this.inherited)));

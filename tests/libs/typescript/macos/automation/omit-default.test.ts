@@ -2,13 +2,16 @@ import { assert, describe, it } from '@effect/vitest';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { Schema } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Drawing = Schema.Struct({ enabled: omitDefault(Schema.Boolean, true), labels: omitDefault.list(Schema.String), count: omitDefault(Schema.Int, 3), tags: omitDefault.optional(Schema.Array(Schema.String), []) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decode = Schema.decodeSync(Drawing);
 const encode = Schema.encodeSync(Drawing);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe(omitDefault, () => {
     it.each([

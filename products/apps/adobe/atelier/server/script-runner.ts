@@ -20,12 +20,7 @@ import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
-type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope }; Acrobat: object; Script: { readonly around: Option.Option<string> } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UxpManifest.hosts.ID.product]: DoScriptEnvelope };
 const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UxpManifest.hosts.AI.product]: AlertSuppression };
@@ -34,7 +29,10 @@ const DIALOGS = await bundleScript('@rasm/acrobat/suppress-dialogs.es5', 'dialog
 const SHIM = await bundleScript('es5-shim');
 const SHAM = await bundleScript('es5-shim/es5-sham.js');
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
+type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Uxp: { readonly parameter: string; readonly script: typeof DoScriptEnvelope }; Acrobat: object; Script: { readonly around: Option.Option<string> } }>;
 
 const Route = Data.taggedEnum<Route>();
 const ResultJson = Schema.toCodecJson(UxpPeer.Evaluate.Result);
@@ -45,8 +43,6 @@ const decodeCompletion = Schema.decodeUnknownEffect(Completion.UriComponent);
 
 const bodyLine = (line: number) => Option.liftPredicate(line - 1, (at) => at > 0);
 const reline = (line: (at: number) => Option.Option<number>) => (error: ObjectModelError) => ObjectModelError.fields.reason.matchOrElse(error.reason, { Thrown: ({ line: at }) => ObjectModelError.thrown(error.subject, Option.flatMap(at, line))(error.cause) }, () => error);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: Effect.Effect<readonly EvaluationPeer[]>; readonly changes: Stream.Stream<readonly EvaluationPeer[]> }, identifier: string) {
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);

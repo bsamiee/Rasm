@@ -4,13 +4,13 @@ import { Html } from 'effect/ui/html';
 import { Menu, MenuProps } from 'effect/ui/kit';
 import { Indexed } from '#/collection/indexed';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Model = Schema.Struct({ open: Schema.Boolean });
 
 const Tone = Schema.Literals(['neutral', 'danger']);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ActionMenu = {
     of: <A, I>(item: Schema.Codec<A, I>) => {

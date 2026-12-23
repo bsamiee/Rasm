@@ -2,7 +2,7 @@ import { Engine } from '@rasm/claude-harness/session/engine';
 import type { ModelEffort } from 'claude-code';
 import { Config, ConfigProvider, Context, Effect, Option, Schema, Struct, SynchronizedRef } from 'effect';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const EffortOption = Schema.Literals(Struct.keys({ session: true, low: true, medium: true, high: true, xhigh: true, max: true } as const satisfies Record<'session' | ModelEffort, true>));
 
@@ -24,8 +24,6 @@ class Values extends Schema.Opaque<Values>()(
 ) {}
 
 const decodeValues = Schema.decodeEffect(Values);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 class Settings extends Context.Service<Settings>()('@rasm/dreamweave/hooks/state/settings', {
     make: Effect.gen(function* () {

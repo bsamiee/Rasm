@@ -3,15 +3,9 @@ import { IconographyError } from '#/errors';
 import { Master } from '#/source/master';
 import { MasterFile } from '#/source/master-file';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CANONICAL = Order.Struct({ size: Order.Struct({ width: Order.Number, height: Order.Number }), digest: Order.String });
-
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')({ masters: Schema.NonEmptyArray(Master).check(Schema.makeFilter((masters) => Array.window(masters, 2).every(([left, right]) => CANONICAL(left, right) <= 0), { expected: 'masters in canonical ascending size order' })) }) {
-    // --- [CONSTRUCTORS]
-
     static readonly of = (...masters: Array.NonEmptyReadonlyArray<Master>): Icon => Icon.make({ masters: Array.sort(masters, CANONICAL) });
 
     static readonly fromFiles = (...filePaths: Array.NonEmptyReadonlyArray<string>) => Effect.forEach(filePaths, Master.fromFile, { concurrency: 'unbounded' }).pipe(Effect.map((loaded) => Icon.of(...loaded)));
@@ -36,16 +30,12 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
         return yield* Icon.fromFiles(...files);
     });
 
-    // --- [ACCESSORS]
-
     get largest(): Master {
         return Array.lastNonEmpty(this.masters);
     }
     get smallest(): Master {
         return Array.headNonEmpty(this.masters);
     }
-
-    // --- [OPERATIONS]
 
     select(targetWidth = Number.POSITIVE_INFINITY): Master {
         return Array.match(
@@ -63,6 +53,8 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const CANONICAL = Order.Struct({ size: Order.Struct({ width: Order.Number, height: Order.Number }), digest: Order.String });
 
 const decodeMasterName = Schema.decodeUnknownResult(MasterFile.Name);
 

@@ -14,7 +14,7 @@ import { Cause, Effect, Exit, Fiber, Layer, Schema, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { TestClock } from 'effect/testing';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } = sdk.enumerations.darwin_vision_status;
 const ENGLISH = new Intl.Locale('en-US');
@@ -27,8 +27,6 @@ const BOUNDS = [
 const LINE = { text: 'Cell', quad: QUAD, words: [{ text: 'Cell', quad: QUAD }], confidence: 0.72, languages: ['en'] };
 const TEXT = { transcript: 'Cell', bounds: BOUNDS, lines: [LINE] };
 const CONTAINER = { text: TEXT, bounds: BOUNDS, paragraphs: [], tables: [], lists: [], barcodes: [] };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
 const encodeReply = Schema.encodeEffect(Json);
@@ -56,7 +54,7 @@ const answering = Effect.fnUntraced(function* (reply: unknown, statuses: readonl
 const recognizing = (options: typeof Recognizer.VisionOptions.Type, reply: unknown) =>
     Effect.flatMap(answering(reply), ({ vision }) => Recognizer.use((recognizer) => recognizer.recognize(IMAGE, { languages: [ENGLISH] })).pipe(Effect.provide(VisionRecognizer(options).pipe(Layer.provide(Layer.succeed(Vision, vision))))));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make)), Layer.provideMerge(SecureRandom.layerWebCrypto)))('Vision', (suite) => {
     suite.effect.each([

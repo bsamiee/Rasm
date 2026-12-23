@@ -8,16 +8,14 @@ import { Ink } from '#/rendition/ink';
 import { Theme } from '#/rendition/theme';
 import { Font, Glyph, Path } from '#opentype';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Entry = Data.TaggedEnum<{ Part: { readonly name: string; readonly role: keyof Pick<typeof Theme.Part.Type, 'fill' | 'stroke'>; readonly opacity: number }; Fixed: { readonly color: Color; readonly opacity: number } }>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const GLYPHS = 0xff_ff;
 const COMPONENTS = 64;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Entry = Data.TaggedEnum<{ Part: { readonly name: string; readonly role: keyof Pick<typeof Theme.Part.Type, 'fill' | 'stroke'>; readonly opacity: number }; Fixed: { readonly color: Color; readonly opacity: number } }>;
 
 const Entry = Data.taggedEnum<Entry>();
 const Name = Theme.Finding.cases.Contrast.fields.part.value;
