@@ -67,7 +67,7 @@ jobs:
               run: |-
                   dev-setup pnpm
                   jq -er -L .github 'include "delivery";
-                      "NX_DISABLE_PLUGINS=\(disable_for(["pulumi", "typescript", "vite"]))",
+                      "NX_DISABLE_PLUGINS=\(disable_for(["docker", "pulumi", "typescript", "vite"]))",
                       "PROGRAM=\(.name)"
                   ' infra/package.json >> "${GITHUB_ENV}"
 

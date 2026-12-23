@@ -44,7 +44,7 @@
                         "runtime": "\"$(em-config BINARYEN_ROOT)/bin/wasm-opt\" --version"
                     },
                     {
-                        "runtime": "ast-grep --version"
+                        "runtime": "ast-grep --version 2>/dev/null"
                     },
                     {
                         "externalDependencies": []
