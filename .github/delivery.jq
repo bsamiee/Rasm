@@ -43,7 +43,7 @@ def stacks($program):
 
 def stack_summary($projects):
     map(.project) as $reached
-    | if $projects == [] then "### No affected stacks"
+    | if $projects == [] then "### No stacks selected"
     else "### Stacks", "",
         table(["Time"]; (.[] | {
             Stack: "`\(.stack)`",

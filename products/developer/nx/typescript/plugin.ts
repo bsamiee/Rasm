@@ -50,6 +50,8 @@ const KnipPlugins = Schema.Struct({
 });
 const JscpdJson = Schema.fromJsonString(Schema.Struct({ pattern: Schema.String.pipe(Schema.NullOr, Schema.optionalKey), ignore: Schema.Array(Schema.String).pipe(Schema.optionalKey) }));
 const decodeKnipPlugins = Schema.decodeUnknownEffect(KnipPlugins);
+// Manifest target taking the modules of its executor through the spread of its inputs
+const decodeExtending = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.NonEmptyString, options: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)), inputs: Schema.Array(Schema.Unknown).check(Schema.makeFilter((inputs) => inputs.includes('...'))) }));
 const decodeExecutableFiles = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -606,6 +608,7 @@ const plugin = Plugin({
                               }),
                           ]
                         : []),
+                    ...Record.toEntries(context.readDeclaredTargets(root)).flatMap(([name, declared]) => Option.toArray(decodeExtending(declared)).map(({ executor: stated, options = {} }) => ({ name, technology: null, target: { executor: stated, options, inputs: [{ externalDependencies: [] }] } }))),
                     ...(publint !== undefined && manifest !== undefined ? [publintRow(root, manifest)] : []),
                     ...Option.toArray(stylelint.check),
                     ...Option.toArray(stylelint.fix),

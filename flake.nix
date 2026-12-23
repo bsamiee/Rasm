@@ -78,6 +78,41 @@
               variables.HDF5_DIR = "@native@";
             }
             // lib.optionalAttrs isDarwin { compiler = llvmPackages.stdenv.cc; };
+
+            # --- [PRODUCTS]
+
+            wasmTools = rec {
+              binaryen = pkgs.binaryen.overrideAttrs (
+                final: previous: {
+                  version = "132";
+                  src = previous.src.override {
+                    rev = "version_${final.version}";
+                    hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
+                  };
+                }
+              );
+              emscripten = pkgs.emscripten.override {
+                inherit binaryen;
+                jre = javaJdk;
+              };
+              rust = (inputs.platform.inputs.rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchain {
+                inherit ((lib.importTOML ./rust-toolchain.toml).toolchain) channel;
+                profile = "minimal";
+                components = [ "rust-src" ];
+              };
+              rustPlatform = pkgs.makeRustPlatform {
+                cargo = rust;
+                rustc = rust;
+              };
+              vendorCargo =
+                crate:
+                pkgs.symlinkJoin {
+                  name = "${crate.pname}-${crate.version}-vendor";
+                  paths = [ (rustPlatform.fetchCargoVendor crate) ];
+                  postBuild = "${lib.getExe pkgs.lndir} -silent ${rust}/lib/rustlib/src/rust/library/vendor $out/source-registry-0";
+                };
+            };
+            product = lib.callPackageWith (pkgs // wasmTools);
           in
           {
 
@@ -258,9 +293,10 @@
                 };
               };
 
-              rust-src.rust.components = [ "rust-src" ];
-
-              unreal.requires = [ "native-build" ];
+              unreal = {
+                requires = [ "native-build" ];
+                cpp = { };
+              };
 
               # --- [DOTNET]
 
@@ -296,7 +332,6 @@
                     dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
                       --source https://api.nuget.org/v3/index.json \
                       --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
-                    dotnet workload clean
                   '';
                 };
               };
@@ -341,7 +376,6 @@
               apple = {
                 requires = [
                   "ts"
-                  "wasm"
                   "cpp-llvm"
                   "swift"
                 ];
@@ -411,32 +445,8 @@
 
               # --- [WEB]
 
-              wasm = {
-                requires = [
-                  "base"
-                  "rust-src"
-                ];
-                packages = [
-                  pkgs.coreutils
-                  pkgs.sd
-                  pkgs.local.icu4x-datagen
-                  (pkgs.emscripten.override {
-                    jre = javaJdk;
-                    binaryen = pkgs.binaryen.overrideAttrs (
-                      final: previous: {
-                        version = "132";
-                        src = previous.src.override {
-                          rev = "version_${final.version}";
-                          hash = "sha256-di/M4QidDwa1doomy79yfN7chCng9VcDB2KgmaEunDc=";
-                        };
-                      }
-                    );
-                  })
-                ];
-              };
-
               browser = {
-                requires = [ "wasm" ];
+                requires = [ "base" ];
                 variables = {
                   PLAYWRIGHT_BROWSERS_PATH =
                     if isDarwin then
@@ -454,15 +464,9 @@
                 };
               };
 
-              codegen.packages = lib.optionals isLinux [
-                pkgs.carapace
-                pkgs.claude-code
-              ];
-
               ts = {
                 requires = [
                   "base"
-                  "codegen"
                   "pulumi"
                 ];
                 packages = [
@@ -495,7 +499,6 @@
                   "python"
                   "dotnet"
                   "cpp"
-                  "codegen"
                 ];
                 packages = lib.optional isDarwin pkgs.local.sparkle-tools;
               };
@@ -562,7 +565,6 @@
             # --- [PACKAGES]
 
             packages = {
-              inherit (pkgs.local) hk;
               nuget-local = pkgs.symlinkJoin {
                 name = "nuget-local";
                 paths = [
@@ -583,6 +585,19 @@
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-TSjsDysM35eCnMcddOQunzxeZDrGzdF+tYB1ZOmIdRE=";
               };
+              inherit (pkgs) claude-code;
+              carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix {
+                specs = [
+                  { name = "google"; }
+                  { name = "redeploy"; }
+                ];
+              };
+              typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
+            }
+            // lib.optionalAttrs linuxX64 {
+              harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
+              icu4x = product ./libs/typescript/typography/icu/icu4x.nix { inherit (pkgs.local) icu4x-datagen; };
+              page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
 
             # --- [WINDOWS_TOOLCHAIN]

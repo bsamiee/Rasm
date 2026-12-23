@@ -34,16 +34,28 @@
     "nx": {
         "targets": {
             "codegen": {
-                "command": "bash codegen.sh emscripten && bash codegen.sh tsdown",
+                "executor": "@rasm/nx:codegen",
                 "options": {
-                    "cwd": "{projectRoot}"
+                    "package": "packages.x86_64-linux.harfbuzz",
+                    "commands": [
+                        [
+                            "bash",
+                            "codegen.sh"
+                        ]
+                    ]
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/codegen.sh",
+                    "{projectRoot}/harfbuzz.nix",
                     "{workspaceRoot}/.config/patches/git/harfbuzzjs-{native,typescript}.patch",
+                    "{workspaceRoot}/flake.{nix,lock}",
                     {
-                        "runtime": "em++ --version"
+                        "input": "production",
+                        "projects": [
+                            "@rasm/process"
+                        ]
                     },
                     {
                         "externalDependencies": [
@@ -55,21 +67,10 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/dist",
-                    "{workspaceRoot}/.artifacts/emscripten/{projectName}"
+                    "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Builds the harfbuzzjs and subset WebAssembly modules with Emscripten from a patched checkout private to the run, then bundles the patched TypeScript with tsdown beside them into dist"
-                }
-            },
-            "clean": {
-                "configurations": {
-                    "cache": {
-                        "cache": true,
-                        "cachePatterns": [
-                            ".cache/.build/harfbuzzjs"
-                        ]
-                    }
+                    "description": "Bundles the patched harfbuzzjs TypeScript with tsdown beside the WebAssembly modules of the harfbuzz flake package"
                 }
             }
         }

@@ -64,7 +64,6 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
-        "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "parse5": "catalog:"
@@ -75,27 +74,26 @@
     "nx": {
         "targets": {
             "codegen": {
-                "executor": "nx:run-commands",
+                "executor": "@rasm/nx:codegen",
                 "options": {
-                    "cwd": "{projectRoot}",
+                    "package": "typography-data",
                     "commands": [
-                        "node codegen/hyphenation.ts",
-                        "node codegen/unicode.ts"
+                        [
+                            "node",
+                            "codegen/hyphenation.ts"
+                        ],
+                        [
+                            "node",
+                            "codegen/unicode.ts"
+                        ]
                     ]
                 },
                 "cache": true,
                 "inputs": [
-                    "{projectRoot}/codegen/hyphenation.ts",
-                    "{projectRoot}/codegen/unicode.ts",
-                    {
-                        "input": "production",
-                        "projects": [
-                            "@rasm/process"
-                        ]
-                    },
-                    {
-                        "runtime": "node --version"
-                    },
+                    "...",
+                    "{projectRoot}/codegen/{hyphenation,unicode}.ts",
+                    "{projectRoot}/typography-data.nix",
+                    "{workspaceRoot}/flake.{nix,lock}",
                     {
                         "externalDependencies": [
                             "@effect/platform-node",
@@ -105,24 +103,13 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/hyphenation/languages.ts",
-                    "{projectRoot}/hyphenation/tables",
+                    "{projectRoot}/hyphenation",
                     "{projectRoot}/composition/operator-dictionary.ts",
                     "{projectRoot}/text/italic-mappings.ts",
                     "{projectRoot}/font/mac-encodings.ts"
                 ],
                 "metadata": {
-                    "description": "Writes hyphenation tables from tex-hyphen patterns at the pinned revision, the MathML Core operator dictionary and math-auto italic mappings from the w3c tables at the pinned revision, and Mac OS script encodings from the unicode.org Apple mappings"
-                }
-            },
-            "clean": {
-                "configurations": {
-                    "cache": {
-                        "cache": true,
-                        "cachePatterns": [
-                            ".cache/.build/tex-hyphen"
-                        ]
-                    }
+                    "description": "Writes hyphenation tables with their language index, the MathML Core operator dictionary, math-auto italic mappings, and Mac OS script encodings from the typography-data flake package"
                 }
             }
         }

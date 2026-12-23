@@ -4,17 +4,14 @@
 
     <PropertyGroup Label="Bindings">
         <_ClangSharpTargetsImported>true</_ClangSharpTargetsImported>
-        <_BindingOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
+        <_BindingOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'bindings'))</_BindingOutputDir>
+        <_BindingGenerators Condition="'$(DesignTimeBuild)' != 'true'">GenerateBindings;WriteInterfaceDigest;WriteBindingWidths</_BindingGenerators>
     </PropertyGroup>
 
     <PropertyGroup Label="Clang">
         <_BindingLanguage Condition="'$(_BindingLanguage)' == ''">c</_BindingLanguage>
         <_BindingStandard Condition="'$(_BindingStandard)' == '' and $(_BindingLanguage.EndsWith('++'))">c++2d</_BindingStandard>
         <_BindingStandard Condition="'$(_BindingStandard)' == ''">c2y</_BindingStandard>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Interface Digest">
-        <_InterfaceDigestScript>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))</_InterfaceDigestScript>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -25,9 +22,12 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Toolchain" Condition="'@(BindingHeader)' != ''">
+    <ItemGroup Label="Tool Versions">
         <_BindingVersionCommand Include="ClangSharpPInvokeGenerator --version;clang++ -dumpversion" />
-        <NxRuntimeInput Include="@(_BindingVersionCommand)" />
+        <NxRuntimeInput Include="@(_BindingVersionCommand)" Condition="'@(BindingHeader)' != ''" />
+    </ItemGroup>
+
+    <ItemGroup Label="Compiler Options" Condition="'@(BindingHeader)' != ''">
         <_BindingFlag Include="-ffreestanding;--target=arm64-apple-macos" />
         <_BindingGeneratorOption Include="--config types=unix;--generate generated-code=type;--generate enum-member-type-name=false;--generate file-scoped-namespaces;--log exclusions" />
     </ItemGroup>
@@ -54,22 +54,25 @@
         <Using Include="System;System.IO" />
     </ItemGroup>
 
+    <ItemGroup Label="Interface Digest" Condition="'@(BindingHeader->HasMetadata('LibraryPath'))' != ''">
+        <_InterfaceDigestScript Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'cmake', 'digest.cmake'))" />
+        <_InterfaceHeader Include="@(InterfaceHeader)" />
+        <_InterfaceHeader Include="@(BindingHeader->HasMetadata('LibraryPath'))" Condition="'@(InterfaceHeader)' == ''" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <!-- [BINDING_SETS] -->
 
-    <Target Name="ListBindingSets" Condition="'@(BindingHeader)' != ''">
+    <Target Name="ListBindingSets">
         <ItemGroup>
             <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry;Bundled" KeepDuplicates="false" />
             <_BindingLibrary Include="@(_BindingSet->HasMetadata('LibraryPath'))" />
-            <_BindingRemap Include="@(BindingRemap->HasMetadata('MethodClassName'))" />
-            <_BindingRemap Include="@(BindingRemap->WithMetadataValue('MethodClassName', ''))" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingNumericRemap Include="@(_BindingNumericType)" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingNumericRemap Remove="@(_BindingRemap)" MatchOnMetadata="MethodClassName;Declaration" />
+            <_BindingSource Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).g.cs');@(_BindingSet->'$(_BindingOutputDir)%(Identity).Widths.g.cs');@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')" KeepMetadata="MethodClassName" />
         </ItemGroup>
     </Target>
 
-    <Target Name="ListBindingHelpers" DependsOnTargets="ListBindingSets" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'" Outputs="%(_BindingSet.Namespace)">
+    <Target Name="ListBindingHelpers" DependsOnTargets="ListBindingSets" Outputs="%(_BindingSet.Namespace)">
         <PropertyGroup>
             <_BindingNamespaceSets>@(_BindingSet)</_BindingNamespaceSets>
         </PropertyGroup>
@@ -78,8 +81,24 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="PrepareBindingSets" DependsOnTargets="ListBindingHelpers" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="ReadBindingTools" Returns="@(_BindingTools)">
+        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
+        </Exec>
+        <Exec Command="%(_BindingVersionCommand.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" ItemName="_BindingToolVersion" />
+        </Exec>
         <ItemGroup>
+            <_BindingTools Include="$(_BindingResources)" Versions="@(_BindingToolVersion, ' ')" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PrepareBindingSets" DependsOnTargets="ListBindingHelpers">
+        <ItemGroup>
+            <_BindingRemap Include="@(BindingRemap->HasMetadata('MethodClassName'))" />
+            <_BindingRemap Include="@(BindingRemap->WithMetadataValue('MethodClassName', ''))" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingNumericRemap Include="@(_BindingNumericType)" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingNumericRemap Remove="@(_BindingRemap)" MatchOnMetadata="MethodClassName;Declaration" />
             <_BindingOrphan Include="@(_BindingRemap)" />
             <_BindingOrphan Remove="@(_BindingSet)" MatchOnMetadata="MethodClassName" />
         </ItemGroup>
@@ -89,14 +108,12 @@
 
         <PropertyGroup>
             <_BindingLibraryNamespace>@(_BindingLibrary->'%(Namespace)')</_BindingLibraryNamespace>
+            <_InterfaceDigestCommand Condition="'@(_BindingLibrary)' != ''">cmake -Dinterface_headers:STRING=&quot;@(_InterfaceHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot;') -P &quot;@(_InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
         </PropertyGroup>
-        <MakeDir Directories="$(_BindingOutputDir)" />
-        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_BindingResources" />
-        </Exec>
-        <Exec Command="%(_BindingVersionCommand.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" ItemName="_BindingToolVersion" />
-        </Exec>
+        <MSBuild Projects="$(MSBuildThisFileFullPath)" Targets="ReadBindingTools" RemoveProperties="Configuration;TargetFramework"> <!-- One instance answers every binding project of a build -->
+            <Output TaskParameter="TargetOutputs" PropertyName="_BindingResources" />
+            <Output TaskParameter="TargetOutputs" ItemName="_BindingTools" />
+        </MSBuild>
 
         <ItemGroup>
             <_BindingArgument Include="@(_BindingSet->'--language $(_BindingLanguage) --std $(_BindingStandard) --additional -Werror --resource-directory &quot;$(_BindingResources)&quot;')" KeepMetadata="MethodClassName" />
@@ -112,51 +129,51 @@
             <_BindingArgument Include="@(_BindingRemap->HasMetadata('Namespace')->'--with-using &quot;*=%(Namespace)&quot;')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingSet->HasMetadata('Using')->'--with-using &quot;*=%(Using)&quot;')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingSet->'--namespace %(Namespace) --method-class-name %(Identity) --with-access-specifier &quot;*=%(Access)&quot;')" KeepMetadata="MethodClassName" />
-            <_BindingStamp Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).inputs')" KeepMetadata="MethodClassName" />
-            <FileWrites Include="@(_BindingStamp);@(_BindingSet->'$(_BindingOutputDir)%(Identity).d')" />
+            <_BindingFact Include="@(_BindingArgument)" />
+            <_BindingFact Include="@(_BindingLibrary->'$(_InterfaceDigestCommand) %(DigestEntry) %(Bundled)')" KeepMetadata="MethodClassName" />
+            <_BindingInputs Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).inputs')" KeepMetadata="MethodClassName" />
         </ItemGroup>
-        <WriteLinesToFile File="$(_BindingOutputDir)%(_BindingArgument.MethodClassName).inputs" Lines="@(_BindingToolVersion);@(_BindingArgument)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_BindingOutputDir)%(_BindingFact.MethodClassName).inputs" Lines="@(_BindingTools->'%(Versions)');@(_BindingFact)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <!-- [HEADER_DEPENDENCIES] -->
-
-    <Target Name="ListBindingInputs" DependsOnTargets="PrepareBindingSets" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Target Name="ListBindingInputs" DependsOnTargets="PrepareBindingSets">
         <Error Condition="!Exists('%(BindingHeader.FullPath)')" Text="$(MSBuildProjectName) lacks %(BindingHeader.FullPath)" />
+        <Delete Files="%(_BindingSource.FullPath).stamp" Condition="!Exists('%(_BindingSource.FullPath)') or !Exists('$(_BindingOutputDir)%(_BindingSource.MethodClassName).headers')" />
+        <PropertyGroup>
+            <_BoundLibrary>@(_BindingLibrary->'lib%(LibraryPath)')</_BoundLibrary>
+        </PropertyGroup>
         <ItemGroup>
-            <_CachedBindingDep Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(_BindingOutputDir)%(_BindingSet.Identity).d')), '(?m)^\S+:(?=\s)|\\\r?\n|(?&lt;!\\)\s+', ';')), '\\([ #])', '$1'))))" MethodClassName="%(_BindingSet.Identity)" Condition="Exists('$(_BindingOutputDir)%(_BindingSet.Identity).d')" />
-        </ItemGroup>
-    </Target>
-
-    <Target Name="UpdateBindingDeps" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(BindingHeader);@(_CachedBindingDep);@(_BindingStamp);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)%(MethodClassName).d">
-        <Exec Command="clang++ -x $(_BindingLanguage) -std=$(_BindingStandard) @(_BindingFlag, ' ') @(BindingHeader->HasMetadata('IncludeDirectory')->'-I &quot;%(IncludeDirectory)&quot;'->Distinct(), ' ') -MM -MT %(BindingHeader.MethodClassName) @(BindingHeader->'&quot;%(FullPath)&quot;', ' ') &gt; &quot;$(_BindingOutputDir)%(BindingHeader.MethodClassName).d.tmp&quot;" />
-        <Move SourceFiles="$(_BindingOutputDir)%(BindingHeader.MethodClassName).d.tmp" DestinationFiles="$(_BindingOutputDir)%(BindingHeader.MethodClassName).d" />
-        <OnError ExecuteTargets="DeletePartialBindings" />
-    </Target>
-
-    <Target Name="ReadBindingDeps" AfterTargets="ListBindingInputs" DependsOnTargets="UpdateBindingDeps" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
-        <ItemGroup>
-            <_BindingDeps Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(_BindingOutputDir)%(_BindingSet.Identity).d')), '(?m)^\S+:(?=\s)|\\\r?\n|(?&lt;!\\)\s+', ';')), '\\([ #])', '$1'))))" MethodClassName="%(_BindingSet.Identity)" />
+            <_IncludedHeader Include="$([MSBuild]::Unescape($([System.IO.File]::ReadAllText('$(_BindingOutputDir)%(_BindingSet.Identity).headers'))))" MethodClassName="%(_BindingSet.Identity)" Condition="Exists('$(_BindingOutputDir)%(_BindingSet.Identity).headers')" />
+            <_BuiltDigestFile Include="@(NativeAsset->WithMetadataValue('Filename', '$(_BoundLibrary)')->WithMetadataValue('Preset', '')->'%(FullPath).digest'->Exists())" />
         </ItemGroup>
     </Target>
 
     <!-- [GENERATED_SOURCES] -->
 
-    <Target Name="GenerateBindings" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(BindingHeader);@(_BindingDeps);@(_BindingStamp);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)%(MethodClassName).g.cs">
+    <Target Name="GenerateBindings" DependsOnTargets="ListBindingInputs" Inputs="@(BindingHeader);@(_IncludedHeader);@(_BindingInputs);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)%(MethodClassName).g.cs.stamp">
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
+            <_BindingSourceFile>$(_BindingOutputDir)$(_BindingClass).g.cs</_BindingSourceFile>
+            <_BindingScratchDir>$(_BindingOutputDir)$(_BindingClass)/</_BindingScratchDir>
         </PropertyGroup>
-        <Exec Command="ClangSharpPInvokeGenerator @(_BindingArgument->WithMetadataValue('MethodClassName', '$(_BindingClass)'), ' ') --output &quot;$(_BindingOutputDir)$(_BindingClass).g.cs.tmp&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
-        <Move SourceFiles="$(_BindingOutputDir)$(_BindingClass).g.cs.tmp" DestinationFiles="$(_BindingOutputDir)$(_BindingClass).g.cs" />
-        <OnError ExecuteTargets="DeletePartialBindings" />
+        <MakeDir Directories="$(_BindingScratchDir)" />
+        <Exec Command="clang++ -x $(_BindingLanguage) -std=$(_BindingStandard) @(_BindingFlag, ' ') @(BindingHeader->HasMetadata('IncludeDirectory')->'-I &quot;%(IncludeDirectory)&quot;'->Distinct(), ' ') -MM -MT $(_BindingClass) @(BindingHeader->'&quot;%(FullPath)&quot;', ' ') &gt; &quot;$(_BindingScratchDir)headers.d&quot;" />
+        <Exec Command="ClangSharpPInvokeGenerator @(_BindingArgument->WithMetadataValue('MethodClassName', '$(_BindingClass)'), ' ') --output &quot;$(_BindingScratchDir)$(_BindingClass).g.cs&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
+        <GetFileHash Files="$(_BindingScratchDir)$(_BindingClass).g.cs">
+            <Output TaskParameter="Hash" PropertyName="_GeneratedHash" />
+        </GetFileHash>
+        <GetFileHash Files="$(_BindingSourceFile)" Condition="Exists('$(_BindingSourceFile)')">
+            <Output TaskParameter="Hash" PropertyName="_CompiledHash" />
+        </GetFileHash>
+        <Move SourceFiles="$(_BindingScratchDir)$(_BindingClass).g.cs" DestinationFiles="$(_BindingSourceFile)" Condition="'$(_GeneratedHash)' != '$(_CompiledHash)'" />
+        <WriteLinesToFile File="$(_BindingOutputDir)$(_BindingClass).headers" Lines="$([System.Text.RegularExpressions.Regex]::Replace($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(_BindingScratchDir)headers.d')), '(?m)^\S+:(?=\s)|\\\r?\n|(?&lt;!\\)\s+', ';')), '\\([ #])', '$1'))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <RemoveDir Directories="$(_BindingScratchDir)" />
+        <Touch Files="$(_BindingSourceFile).stamp" AlwaysCreate="true" />
     </Target>
 
-    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'@(BindingHeader->HasMetadata('LibraryPath'))' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(BindingHeader->HasMetadata('LibraryPath'));@(InterfaceHeader);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');$(_InterfaceDigestScript);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')">
+    <Target Name="WriteInterfaceDigest" DependsOnTargets="ListBindingInputs" Condition="'@(_BindingLibrary)' != ''" Inputs="@(_InterfaceHeader);@(_InterfaceDigestScript);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');@(_BuiltDigestFile);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs.stamp')">
         <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
-        <ItemGroup>
-            <_InterfaceHeader Include="@(InterfaceHeader)" />
-            <_InterfaceHeader Include="@(BindingHeader->HasMetadata('LibraryPath'))" Condition="'@(InterfaceHeader)' == ''" />
-        </ItemGroup>
-        <Exec Command="cmake -Dinterface_headers:STRING=&quot;@(_InterfaceHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot;') -P &quot;$(_InterfaceDigestScript)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Exec Command="$(_InterfaceDigestCommand)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>
         <PropertyGroup>
@@ -164,13 +181,10 @@
             <_DigestLibrary>@(_BindingLibrary->'%(LibraryPath)')</_DigestLibrary>
             <_DigestEntry>@(_BindingLibrary->'%(DigestEntry)')</_DigestEntry>
         </PropertyGroup>
-        <ItemGroup>
-            <_BoundNativeAsset Include="@(NativeAsset->WithMetadataValue('Filename', 'lib$(_DigestLibrary)')->WithMetadataValue('Preset', ''))" />
-        </ItemGroup>
-        <ReadLinesFromFile File="@(_BoundNativeAsset->'%(FullPath).digest')" Condition="'@(_BoundNativeAsset)' != '' and Exists('@(_BoundNativeAsset->'%(FullPath).digest')')">
+        <ReadLinesFromFile File="@(_BuiltDigestFile)" Condition="'@(_BuiltDigestFile)' != ''">
             <Output TaskParameter="Lines" PropertyName="_BuiltDigest" />
         </ReadLinesFromFile>
-        <Error Condition="'$(_BuiltDigest)' != '' and !$(_BuiltDigest.Equals('$(_InterfaceDigest)', StringComparison.OrdinalIgnoreCase))" Text="@(_BoundNativeAsset) was built from older headers than $(MSBuildProjectName) binds, and nx build @(_BoundNativeAsset->'%(NxImplicitDependency)') writes the newer one" />
+        <Error Condition="'$(_BuiltDigest)' != '' and !$(_BuiltDigest.Equals('$(_InterfaceDigest)', StringComparison.OrdinalIgnoreCase))" Text="@(_BuiltDigestFile->'%(RootDir)%(Directory)%(Filename)') was built from older headers than $(MSBuildProjectName) binds, and nx build @(_BuiltDigestFile->'%(NxImplicitDependency)') writes the newer one" />
         <ItemGroup>
             <_DigestLine Include="using Rasm.ClangSharp%3B" Condition="'@(_BindingLibrary->'%(Bundled)')' == 'true'" />
             <_DigestLine Include="@(_BindingLibrary->'namespace %(Namespace)%3B')" />
@@ -183,9 +197,10 @@
             <_DigestLine Include="}" />
         </ItemGroup>
         <WriteLinesToFile File="$(_BindingOutputDir)$(_DigestClass).InterfaceDigest.g.cs" Lines="@(_DigestLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Touch Files="$(_BindingOutputDir)$(_DigestClass).InterfaceDigest.g.cs.stamp" AlwaysCreate="true" />
     </Target>
 
-    <Target Name="WriteBindingWidths" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'@(BindingHeader)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(BindingHeader);@(_BindingDeps);@(_BindingStamp);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)%(MethodClassName).Widths.g.cs">
+    <Target Name="WriteBindingWidths" DependsOnTargets="GenerateBindings" Inputs="@(BindingHeader);@(_IncludedHeader);@(_BindingInputs);$(MSBuildThisFileFullPath)" Outputs="$(_BindingOutputDir)%(MethodClassName).Widths.g.cs.stamp">
         <PropertyGroup>
             <_WidthClass>%(BindingHeader.MethodClassName)</_WidthClass>
             <_WidthNamespace>@(_BindingSet->WithMetadataValue('MethodClassName', '$(_WidthClass)')->'%(Namespace)')</_WidthNamespace>
@@ -197,7 +212,7 @@
             <_BindingStale Remove="@(_BindingStale)" />
             <_BindingTypedef Remove="@(_BindingTypedef)" />
             <_BindingWidth Remove="@(_BindingWidth)" />
-            <_BindingDeclaration Include="@(BindingHeader->'%(FullPath)');@(_BindingDeps->'%(FullPath)')" KeepDuplicates="false" />
+            <_BindingDeclaration Include="$([MSBuild]::Unescape($([System.IO.File]::ReadAllText('$(_BindingOutputDir)$(_WidthClass).headers'))))" KeepDuplicates="false" />
             <_BindingSetRemap Include="@(_BindingRemap->WithMetadataValue('MethodClassName', '$(_WidthClass)'))" />
             <_BindingName Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BindingDeclaration.FullPath)')), '\W*(\w+)\W*', '$1;'))))" Condition="'@(_BindingSetRemap)' != ''" />
             <_BindingStale Include="@(_BindingSetRemap->'%(Declaration)')" />
@@ -221,24 +236,15 @@
             </_BindingWidth>
         </ItemGroup>
         <WriteLinesToFile File="$(_BindingOutputDir)$(_WidthClass).Widths.g.cs" Lines="namespace $(_WidthNamespace)%3B;static partial class $(_WidthClass) {;@(_BindingWidth->'    private const int %(Declaration) = 1 / (sizeof(%(Qualified)) == sizeof(%(Width)) ? 1 : 0)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Touch Files="$(_BindingOutputDir)$(_WidthClass).Widths.g.cs.stamp" AlwaysCreate="true" />
     </Target>
 
     <!-- [COMPILATION] -->
 
-    <Target Name="IncludeGeneratedBindings" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingSets;GenerateBindings;WriteInterfaceDigest;WriteBindingWidths" Condition="'@(BindingHeader)' != ''">
+    <Target Name="IncludeGeneratedBindings" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ListBindingSets;$(_BindingGenerators)" Condition="'@(BindingHeader)' != ''">
         <ItemGroup>
-            <Compile Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).g.cs'->Exists())" />
-            <Compile Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).Widths.g.cs'->Exists())" />
-            <Compile Include="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs'->Exists())" />
-            <FileWrites Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).g.cs')" />
-            <FileWrites Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).Widths.g.cs')" />
-            <FileWrites Include="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).InterfaceDigest.g.cs')" />
+            <Compile Include="@(_BindingSource->Exists())" />
+            <FileWrites Include="@(_BindingSource);@(_BindingSource->'%(Identity).stamp');@(_BindingInputs);@(_BindingSet->'$(_BindingOutputDir)%(Identity).headers')" />
         </ItemGroup>
-    </Target>
-
-    <!-- [CLEANUP] -->
-
-    <Target Name="DeletePartialBindings">
-        <Delete Files="@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).g.cs.tmp'->Distinct());@(BindingHeader->'$(_BindingOutputDir)%(MethodClassName).d.tmp'->Distinct())" />
     </Target>
 </Project>
