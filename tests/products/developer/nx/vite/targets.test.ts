@@ -4,9 +4,9 @@ import { BoundSocket, createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { type ProjectGraph, readProjectsConfigurationFromProjectGraph } from '@nx/devkit';
-import { runCommandsExecutor } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-vite';
 import { clean } from '@rasm/nx/executors/clean/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { ReadinessProbe } from 'nx/src/native';
@@ -108,7 +108,7 @@ it.for([
     const task = { graph, project: 'web', target: 'build' };
     const held = workspace.files('node_modules', 'tmp');
 
-    await expect(workspace.execute(runCommandsExecutor, task)).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
 
     const written = workspace.files('node_modules', 'tmp').difference(held);
 
@@ -118,7 +118,7 @@ it.for([
 it('empties the outputPath folder of files an earlier build left', async ({ workspace }) => {
     const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { build: ${library()} };\n`, '.artifacts/vite/web/stale.js': 'export {};\n' }).graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
 
-    await expect(workspace.execute(runCommandsExecutor, { graph, project: 'web', target: 'build' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runCommands, { graph, project: 'web', target: 'build' })).resolves.toMatchObject({ success: true });
     expect(existsSync(join(workspace.root, '.artifacts/vite/web/stale.js'))).toBe(false);
 });
 

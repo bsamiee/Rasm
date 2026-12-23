@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-vite';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Schema } from 'effect';
+import { Formatter } from 'effect';
 import { expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -24,7 +24,8 @@ it('keeps forward slashes in the paths Nx and vite receive for a build into an o
         })
         .graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
 
-    const commands = Schema.decodeUnknownSync(Schema.Record(Schema.Literals(['build', 'preview']), Schema.Struct({ options: Schema.Struct({ command: Schema.String }) })))(graph.nodes['web']?.data.targets, { onExcessProperty: 'ignore' });
+    const { build, preview } = graph.nodes['web']?.data.targets ?? {};
 
-    expect([Workspace.unportable(graph), Object.values(commands).filter(({ options }) => options.command.includes('\\'))]).toStrictEqual([[], []]);
+    expect(Workspace.unportable(graph)).toStrictEqual([]);
+    expect(Formatter.formatJson([build, preview])).not.toContain(String.raw`\\`);
 });
