@@ -3,7 +3,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Pytest } from '@rasm/benchmark/pytest';
 import { executor, ExecutorCommand } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { restore } from '@rasm/nx/restore';
 import { Array, Effect, FileSystem, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 
@@ -65,7 +65,7 @@ const bench = executor(
         };
         const compare = Effect.gen(function* () {
             const gate = yield* BenchGate.open({ ecosystem: 'python', suite: suiteName, artifact: join(resolve(root, outputDir), `${suiteName}.suite.json`), ...thresholds });
-            const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
+            const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) });
             return yield* gate.paired({ base: (index) => measure(tree, `base-${index}`), head: (index) => measure(root, `head-${index}`), baseCommit: sha });
         });
         yield* dryRun ? pytest(root, timing(join(rounds, 'head.json'))) : compare;

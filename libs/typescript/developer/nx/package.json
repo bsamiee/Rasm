@@ -33,6 +33,7 @@
         "./plugin": "./plugin.ts",
         "./reach": "./reach.ts",
         "./release": "./release.ts",
+        "./restore": "./restore.ts",
         "./runtime": "./runtime.ts",
         "./version-actions": "./version-actions.ts",
         "./workspace": "./workspace.ts",

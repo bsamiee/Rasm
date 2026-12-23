@@ -3,7 +3,7 @@ import process from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { executor } from '@rasm/nx/executor';
-import { NxWorkspace } from '@rasm/nx/workspace';
+import { restore } from '@rasm/nx/restore';
 import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Record, Ref, Schema, Struct } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
@@ -49,7 +49,7 @@ const runBench = executor(
             prepare: (at) =>
                 Effect.acquireRelease(Effect.succeed(new CMakeTree({ workspaceRoot: at, tree })), ({ records }) => Effect.ignore(fs.remove(records, { recursive: true, force: true }))).pipe(
                     Effect.tap((source) => Effect.scoped(source.configure(preset))),
-                    Effect.andThen(NxWorkspace.restore(context)(at)),
+                    Effect.andThen(restore(context)(at)),
                 ),
         });
         yield* Effect.validate(

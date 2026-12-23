@@ -5,6 +5,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
+import { restore } from '@rasm/nx/restore';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Effect, FileSystem, Schema, Struct } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
@@ -33,7 +34,7 @@ const bench = executor(
                     .pipe(Effect.filterOrFail(Struct.get('success'), ({ terminalOutput }) => BenchmarkError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name)));
                 return yield* BenchmarkError.decode(Suite, config)({ ecosystem, suite: suiteName, benchmarks, host: { platform, arch, ...host } });
             });
-            const { tree, sha } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
+            const { tree, sha } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: restore(context) });
             return yield* gate.paired({ base: () => round(tree), head: () => round(root), baseCommit: sha });
         }).pipe(Effect.scoped);
     },
