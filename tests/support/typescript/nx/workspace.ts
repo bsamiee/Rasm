@@ -248,7 +248,7 @@ class Workspace {
         const options: unknown = readTargetOptions(target, this.context({ ...task, target: target.target }));
         return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(options);
     }
-    context({ graph, project, target, configuration }: Task): ExecutorContext {
+    context({ graph, project, target, configuration }: Task, taskGraph = target in (graph.nodes[project]?.data.targets ?? {}) ? createTaskGraph(graph, {}, [project], [target], configuration, {}) : undefined): ExecutorContext {
         return {
             root: this.root,
             cwd: this.root,
@@ -257,7 +257,7 @@ class Workspace {
             targetName: target,
             ...(configuration !== undefined && { configurationName: configuration }),
             projectGraph: graph,
-            ...(target in (graph.nodes[project]?.data.targets ?? {}) && { taskGraph: createTaskGraph(graph, {}, [project], [target], configuration, {}) }),
+            ...(taskGraph !== undefined && { taskGraph }),
             projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph),
             nxJsonConfiguration: readNxJsonFromDisk(this.root),
         };
@@ -284,7 +284,8 @@ class Workspace {
         { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string },
         overrides: object = {},
     ) {
-        const context = Struct.omit(this.context({ graph, project: Array.headNonEmpty(projects), target }), ['projectName', 'targetName']);
+        const taskGraph = createTaskGraph(graph, {}, [...projects], [target], undefined, {});
+        const context = Struct.omit(this.context({ graph, project: Array.headNonEmpty(projects), target }, taskGraph), ['projectName', 'targetName']);
         const run = async (tasks: ReturnType<typeof createTaskGraph>): Promise<readonly (readonly [string, R])[]> => {
             const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, { ...context, projectName: each.target.project }), ...overrides }));
             const results = await globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]);
@@ -293,7 +294,7 @@ class Workspace {
             const left = removeTasksFromTaskGraph(tasks, [...passed, ...Reach.from(failed, (task) => dependents[task] ?? [])]);
             return results.length === 0 || Record.isEmptyRecord(left.tasks) ? results : [...results, ...(await run(left))];
         };
-        return run(createTaskGraph(graph, {}, [...projects], [target], undefined, {})).then(Record.fromEntries);
+        return run(taskGraph).then(Record.fromEntries);
     }
 
     // --- [RELEASE]

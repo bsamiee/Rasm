@@ -111,7 +111,7 @@ const executor = Object.assign(
             return Object.assign(
                 (...call: readonly [raw: unknown, context: TaskContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
                     const singleTask = call.length === 2;
-                    const context: TaskContext = call.length === 2 ? call[1] : { ...call[3], taskGraph: call[0] };
+                    const context: TaskContext = call.length === 2 ? call[1] : { ...call[3], taskGraph: call[3].taskGraph ?? call[0] };
                     const { projectName = '', targetName = '', configurationName } = context;
                     const stated = call.length === 2 ? [{ id: createTaskId(projectName, targetName, configurationName), name: projectName, target: targetName, raw: call[0] }] : Record.values(call[0].tasks).map(({ id, target: { project, target } }) => ({ id, name: project, target, raw: call[1][id] }));
                     return Effect.forEach(stated, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })))

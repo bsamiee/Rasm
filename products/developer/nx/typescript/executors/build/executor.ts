@@ -12,7 +12,6 @@ import type { API, Diagnostic, formatDiagnostics, sortAndDeduplicateDiagnostics 
 import { Array, Cause, Clock, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 import { InProcessTaskHasher } from 'nx/src/hasher/task-hasher';
 import { DbCache } from 'nx/src/tasks-runner/cache';
-import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -95,22 +94,10 @@ const build = executor.batch(
                 );
             const base = yield* Effect.acquireDisposable(ask('the packages of the workspace', () => api.createSnapshot({ fileSystem: { kind: 'layer', files: Object.fromEntries(configs) }, createPrograms: runtimes.map(({ compilerOptions }) => ({ rootFiles: [], compilerOptions })) })));
 
-            const graphs = Record.map(Array.groupBy(tasks, Struct.get('target')), (members, target) =>
-                createTaskGraph(
-                    projectGraph,
-                    {},
-                    members.map(({ project }) => project.name),
-                    [target],
-                    undefined,
-                    {},
-                ),
-            );
             const planned = yield* Effect.forEach(
                 tasks,
                 Effect.fnUntraced(function* (stated) {
-                    const { id, project, target } = stated;
-                    const graph = yield* Effect.fromNullishOr(graphs[target]);
-                    const task = yield* Effect.fromNullishOr(taskGraph?.tasks[id] ?? graph.tasks[id]);
+                    const { project } = stated;
                     const own = Array.sortWith(
                         (packages[project.name] ?? []).filter(({ sources }) => sources.length > 0),
                         Struct.get('depth'),
@@ -129,7 +116,7 @@ const build = executor.batch(
                             },
                         };
                     });
-                    return { ...stated, task, graph, compiled, published: yield* Deferred.make<boolean>() };
+                    return { ...stated, compiled, published: yield* Deferred.make<boolean>() };
                 }),
             );
             const plannedAt = new Map(planned.map((plan) => [plan.id, plan]));
@@ -186,12 +173,13 @@ const build = executor.batch(
             return Stream.fromIterable(planned).pipe(
                 Stream.mapEffect(
                     Effect.fnUntraced(function* (plan) {
-                        const { id, task, graph, published } = plan;
-                        const upstream = (graph.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(plannedAt.get(dependency.id)));
+                        const { id, published } = plan;
+                        const task = taskGraph?.tasks[id];
+                        const upstream = (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(plannedAt.get(dependency.id)));
                         const verified = yield* Effect.forEach(upstream, (held) => Deferred.await(held.published), { concurrency: 'unbounded' });
                         const run = Effect.gen(function* () {
                             const startTime = yield* Clock.currentTimeMillis;
-                            const [restored] = upstream.length === 0 || process.env['NX_SKIP_NX_CACHE'] === 'true' ? [] : yield* restore(task, graph);
+                            const [restored] = taskGraph === undefined || task === undefined || upstream.length === 0 || process.env['NX_SKIP_NX_CACHE'] === 'true' ? [] : yield* restore(task, taskGraph);
                             const outcome = restored ?? (yield* compileProject(plan));
                             const endTime = yield* Clock.currentTimeMillis;
                             return [{ task: id, result: { ...outcome, startTime, endTime } } satisfies BatchExecutorTaskResult];
