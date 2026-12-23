@@ -35,7 +35,7 @@ const plugin = Plugin({
                       const actions = actionGlobs.flat();
                       const flake = flakes.length > 0;
                       const moves = [
-                          ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--no-write-lock-file'] }) as const),
+                          ...Array.map(flakes, () => ({ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/null'] }) as const),
                           ...(actions.length > 0 ? [{ apply: ['jactionlint', 'update', '--apply'], preview: ['jactionlint', 'update', '--diff'] } as const] : []),
                           ...Array.map(flakes, () => ({ apply: ['bash', '-c', FOLLOW_LOCK, 'follow-lock', hooks, ...actions] }) as const),
                           ...Array.map(locks, () => RELOCK),
