@@ -208,7 +208,7 @@ struct Denoiser {
 
     auto request(const Request_shape& shape, id<MTLBuffer> image, id<MTLBuffer> output = nil) const -> metal_denoise_request {
         const auto plane = [](id<MTLBuffer> _Nullable held, metal_pixel_format format) static {
-            return metal_denoise_plane{.buffer = (__bridge void*)held, .byte_offset = 0U, .row_bytes = 0U, .format = format};
+            return metal_denoise_plane{.buffer = (__bridge void*)held, .byte_offset = 0U, .row_bytes = 0U, .format = format, .reserved = 0U};
         };
         return {
             .image = plane(image, shape.format),
@@ -271,7 +271,7 @@ auto reference_denoise(oidn::DeviceRef& device, const Denoiser& fixture, const m
         std::pair{input, request.image},
         std::pair{std::string{"albedo"}, request.albedo},
         std::pair{std::string{"normal"}, request.normal},
-        std::pair{std::string{"output"}, metal_denoise_plane{.buffer = (__bridge void*)output, .byte_offset = 0U, .row_bytes = 0U, .format = format}}
+        std::pair{std::string{"output"}, metal_denoise_plane{.buffer = (__bridge void*)output, .byte_offset = 0U, .row_bytes = 0U, .format = format, .reserved = 0U}}
     };
     std::ranges::for_each(images | std::views::filter([](const auto& entry) static { return entry.second.buffer != nullptr; }), [&](const auto& entry) {
         const auto& [name, plane] = entry;
@@ -374,7 +374,7 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         filled.resize(static_cast<std::size_t>(std::ssize(bytes) + delta), std::byte{0xA5});
         const auto candidate = fixture.buffer(filled);
         auto request = fixture.request({.albedo = true, .normal = true}, image);
-        request.*member = {.buffer = (__bridge void*)candidate, .byte_offset = sizeof(sample), .row_bytes = row_stride * sizeof(sample), .format = metal_pixel_format_float4};
+        request.*member = {.buffer = (__bridge void*)candidate, .byte_offset = sizeof(sample), .row_bytes = row_stride * sizeof(sample), .format = metal_pixel_format_float4, .reserved = 0U};
         const auto outcome = fixture.execute(request);
         REQUIRE(outcome.status == (delta < 0 ? metal_status_invalid : metal_status_done));
         CHECK(outcome.message().contains("smaller") == (delta < 0));

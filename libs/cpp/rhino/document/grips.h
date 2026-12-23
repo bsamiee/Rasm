@@ -66,6 +66,7 @@ typedef struct rhino_cage_cv_index {
 typedef struct rhino_grip_transform {
     rhino_xform value;
     bool full;
+    uint8_t reserved[7];
 } rhino_grip_transform;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
