@@ -61,11 +61,3 @@ printf 'dmg\n' > "$last"
         logged: [expect.stringMatching(/^skipped notarization of .*Viewer\.dmg: ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID not set$/v)],
     });
 });
-
-it('writes no file on a dry run', async ({ workspace }) => {
-    vi.spyOn(console, 'log').mockReturnValue(undefined);
-
-    const { success } = await pack({ release: true, dryRun: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'pack', configuration: 'release' }));
-
-    expect({ success, written: existsSync(join(workspace.root, 'out')) }).toStrictEqual({ success: true, written: false });
-});

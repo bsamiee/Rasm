@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
@@ -35,13 +35,27 @@ describe('benchmark gate', () => {
 
         const prepared = await Runtime(
             BenchGate.base({ root: workspace.root, ref: 'upstream', prepare: (tree) => FileSystem.FileSystem.use((fs) => fs.writeFileString(join(tree, 'prepared'), 'ready')) }).pipe(
-                Effect.map(({ sha, tree }) => ({ sha, tree, revision: git('-C', tree, 'rev-parse', 'HEAD').toString().trim(), input: readFileSync(join(tree, 'input.txt'), 'utf-8'), prepared: readFileSync(join(tree, 'prepared'), 'utf-8') })),
+                Effect.map(({ sha, tree, environment }) => ({
+                    sha,
+                    tree,
+                    leaf: basename(tree),
+                    cache: environment['CACHE_DIR'] === join(tree, '.cache'),
+                    revision: git('-C', tree, 'rev-parse', 'HEAD').toString().trim(),
+                    input: readFileSync(join(tree, 'input.txt'), 'utf-8'),
+                    prepared: readFileSync(join(tree, 'prepared'), 'utf-8'),
+                })),
             ),
         );
 
         await expect(Runtime(BenchGate.base({ root: workspace.root, ref: 'upstream', prepare: (tree) => FileSystem.FileSystem.use((fs) => fs.writeFileString(refused, tree)).pipe(Effect.andThen(Effect.fail('offline install refused'))) }))).rejects.toThrow(/offline install refused/v);
 
-        expect({ ...Struct.omit(prepared, ['tree']), retained: [prepared.tree, readFileSync(refused, 'utf-8')].map((tree) => existsSync(dirname(tree))) }).toStrictEqual({ sha: fork, revision: fork, input: 'fork', prepared: 'ready', retained: [false, false] });
+        expect({
+            ...Struct.omit(prepared, ['tree']),
+            retained: [prepared.tree, readFileSync(refused, 'utf-8')].map((tree) => existsSync(dirname(tree))),
+            worktrees: git('worktree', 'list', '--porcelain')
+                .toString()
+                .match(/^worktree .+$/gmv),
+        }).toStrictEqual({ sha: fork, leaf: basename(workspace.root), cache: true, revision: fork, input: 'fork', prepared: 'ready', retained: [false, false], worktrees: [`worktree ${workspace.root}`] });
     });
 
     it.for([

@@ -51,7 +51,7 @@
 
 | [INDEX] | [TOOL]      | [GUIDANCE]                                                                                                         |
 | :-----: | :---------- | :----------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `outline`   | `ast-grep outline <paths> --view expanded` runs once over a target's paths, as each process loads every catalog    |
+|  [01]   | `outline`   | `ast-grep outline <paths> --view expanded` lists a target's symbols with signatures in one run over all its paths  |
 |  [02]   | `fd`        | `-g` with a wildcard can miss files `-I` finds, so file lists a compiler or checker reads come from `git ls-files` |
 |  [03]   | `rg`        | Literals, comments, and prose, symbol readers coming from a compiler, `-t ts` covering `.mts` and `.cts`           |
 |  [04]   | `jq`/`yq`   | `yq` has no `r` subcommand, `jq` needs `-r` for shell values and `[]?` on optional arrays                          |

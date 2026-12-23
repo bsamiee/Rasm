@@ -18,7 +18,7 @@ const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid 
 
 it('check accepts a manifest the Blender extension builder takes and fails on one it refuses', async ({ expect, workspace }) => {
     const graph = await workspace.write({ 'apps/marker/blender_manifest.toml': manifest('1.2.3'), 'apps/marker/__init__.py': '' }).graph(blender);
-    const task = { graph, project: 'marker_tools', target: 'check' };
+    const task = { graph, project: 'marker_tools', target: 'check--blender' };
 
     await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
 

@@ -100,7 +100,7 @@ Checks that need types, symbols, or resolved names use a rule API. Syntax patter
 - Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`
 - `sgconfig.yml` languages pick each rule's files from every file `hk` passes, and SARIF output brings rule ids to diagnostics
 - `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
-- `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, extending built-in `cpp`, `java`, and `yaml` and each custom language
+- `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, adding to ast-grep's own extractors for built-in languages and holding the whole outline of each custom language
 - Custom languages load grammars newer than ast-grep bundles, as Bash 5.3 substitutions parse in the custom `bashlang` grammar alone
 
 ## [04]-[LANGUAGES]
@@ -187,7 +187,7 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Lists end without a trailing comma, which pins one element per line: `EnumTrailingComma` clears enums, `ast-grep` `no-trailing-comma` braced lists
-- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`, alone under `-c metal`
+- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through `nx check <project>`
 
 ### [04.8]-[CROSS_LANGUAGE]
 

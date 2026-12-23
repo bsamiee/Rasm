@@ -46,16 +46,11 @@
                 },
                 "cache": true,
                 "inputs": [
+                    "...",
                     "{projectRoot}/codegen.sh",
                     "{projectRoot}/harfbuzz.nix",
                     "{workspaceRoot}/.config/patches/git/harfbuzzjs-{native,typescript}.patch",
                     "{workspaceRoot}/flake.{nix,lock}",
-                    {
-                        "input": "codegen",
-                        "projects": [
-                            "@rasm/nx"
-                        ]
-                    },
                     {
                         "input": "production",
                         "projects": [

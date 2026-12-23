@@ -95,8 +95,15 @@ const stacks = Command.make(
     },
     Effect.fnUntraced(function* ({ action, operation, appConfig, hosting, exclude, refresh }) {
         const isDeploy = action === 'deploy';
-        const [{ name, description, repository }, secrets, project, artifacts, { revision, ref }, locked] = yield* Effect.all(
-            [readPackageManifest, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)), Config.NonEmptyString('NX_TASK_TARGET_PROJECT'), Config.NonEmptyString('ARTIFACTS_DIR'), checkout, platform],
+        const [{ name, description, repository }, secrets, project, runner, { revision, ref }, locked] = yield* Effect.all(
+            [
+                readPackageManifest,
+                Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)),
+                Config.NonEmptyString('NX_TASK_TARGET_PROJECT'),
+                Config.option(Config.NonEmptyString('RUNNER_TEMP')),
+                checkout,
+                platform,
+            ],
             { concurrency: 'unbounded' },
         );
         const localDomain = `${name}.localhost`;
@@ -160,8 +167,7 @@ const stacks = Command.make(
                     );
                     const url = Option.all({ page, console: Option.flatMapNullishOr(account, (held) => (shared ? held.url : undefined)) }).pipe(Option.map(({ page: path, console }) => new URL(`/${qualified}${path}`, console).href));
                     const text = yield* encodeStackResult({ project, stack: qualified, checkout: revision, platform: locked, operation, result: Exit.isSuccess(exit) ? 'succeeded' : 'failed', summary: MutableRef.get(summary), url, outputs });
-                    yield* fs.makeDirectory(join(artifacts, 'pulumi'), { recursive: true });
-                    yield* fs.writeFileString(join(artifacts, 'pulumi', `${stackName}.ndjson`), `${text}\n`, { flag: 'a' });
+                    yield* Option.match(runner, { onNone: () => Effect.void, onSome: (temporary) => fs.writeFileString(join(temporary, 'stacks.ndjson'), `${text}\n`, { flag: 'a' }) });
                 }),
             ),
         );
