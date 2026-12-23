@@ -7030,6 +7030,9 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/system/process
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.2.0-dev.20261217.1
