@@ -178,6 +178,9 @@
                     "{projectRoot}/sdk"
                 ],
                 "metadata": {
+                    "platforms": [
+                        "darwin"
+                    ],
                     "description": "Compiles sdk.cpp against the macOS SDK and the release DarwinExports library, then replaces the sdk folder with the layouts, constants, names, node:ffi signatures, and image install names it prints and the stripped, ad hoc signed library"
                 }
             },
