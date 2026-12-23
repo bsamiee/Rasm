@@ -29,9 +29,9 @@
       },
       "LanguageExt.Core": {
         "type": "Direct",
-        "requested": "[5.0.0-beta-78.2, )",
-        "resolved": "5.0.0-beta-78.2",
-        "contentHash": "j3bR5rT5n5P7KwrdmhxA4mpVBBiJkz7lI8SjA6CiieSxg5kzncXrHMAUh5KhVb6mbiVaQATCcVYbFgCrjNkU9g=="
+        "requested": "[5.0.0-beta-78.p14f2b57d, )",
+        "resolved": "5.0.0-beta-78.p14f2b57d",
+        "contentHash": "UsSGgODFxmnn+7XM4VnoLj/aK+bkGXjA50tLwgsAp+/6BFPlHtzH5djdBjneYK46stewOusSXOsZrOuC+4Wo8g=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
